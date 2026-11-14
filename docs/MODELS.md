@@ -1,38 +1,73 @@
-# AI models in opsh
+# Models
 
-`opsh` uses a model registry. Add one or more entries under `llm.models` in `~/.config/opsh/config.yaml`, then choose the active entry with `llm.active`, `/model <id>`, or `opsh models use <id>`.
+`opsh` uses a configuration-driven model registry. Add entries under `llm.models`, then choose one with `llm.active`, `/model <id>`, or `opsh models use <id>`.
 
-Model names are never hard-coded. API keys are **only** read from environment variables; `opsh` never writes a key to config, state, task history, or logs.
+Model names are never hard-coded. API keys are read only from environment variables; `opsh` never writes a key to configuration, state, task history, or logs.
 
-## Known providers
+## Model entry
 
 ```yaml
 llm:
-  active: claude
+  active: local
+  models:
+    - id: local
+      label: Local model            # optional display name
+      provider: openai-compatible
+      model: <served-model-name>
+      baseURL: http://127.0.0.1:11434/v1
+      # apiKeyEnv: OPSH_LOCAL_API_KEY
+      # streamUsage: false
+      # maxTokensField: max_completion_tokens
+      inputCostPerMTok: 0
+      outputCostPerMTok: 0
+```
+
+| Key | Required | Meaning |
+| --- | --- | --- |
+| `id` | yes | Unique selector used by `/model`; letters, numbers, dot, underscore, dash. |
+| `label` | no | Display name in the UI. |
+| `provider` | yes | `anthropic`, `openai`, or `openai-compatible`. |
+| `model` | yes | Model name served by the provider. |
+| `apiKeyEnv` | no | Environment variable containing the API key. |
+| `baseURL` | for `openai-compatible` | API root, usually ending in `/v1`. |
+| `streamUsage` | no | Set `false` if the server rejects `stream_options`. |
+| `maxTokensField` | no | `max_tokens` (default) or `max_completion_tokens`. |
+| `inputCostPerMTok` | no | Per-model input price. Overrides the global price. |
+| `outputCostPerMTok` | no | Per-model output price. Overrides the global price. |
+
+Global request and task limits such as `maxTokens`, `maxTokensPerTask`, and `maxCostUsd` are covered in [Configuration](CONFIGURATION.md).
+
+## Known providers
+
+### Anthropic
+
+```yaml
+llm:
   models:
     - id: claude
       provider: anthropic
       model: <anthropic-model-name>
       apiKeyEnv: OPSH_ANTHROPIC_API_KEY
+```
 
+If `apiKeyEnv` is omitted, `ANTHROPIC_API_KEY` is used.
+
+### OpenAI
+
+```yaml
+llm:
+  models:
     - id: openai
       provider: openai
       model: <openai-model-name>
       apiKeyEnv: OPSH_OPENAI_API_KEY
 ```
 
-```bash
-export OPSH_ANTHROPIC_API_KEY=...
-export OPSH_OPENAI_API_KEY=...
-opsh models list
-opsh models use claude
-```
+If `apiKeyEnv` is omitted, `OPENAI_API_KEY` is used.
 
-If `apiKeyEnv` is omitted, `anthropic` falls back to `ANTHROPIC_API_KEY` and `openai` to `OPENAI_API_KEY`.
+## Custom and local inference
 
-## Custom or local inference
-
-Use `provider: openai-compatible` for any server exposing OpenAI-style `/chat/completions` with streaming and tool calls.
+Use `provider: openai-compatible` for any server exposing OpenAI-style `/chat/completions` with streaming and tool calls. This covers Ollama, LM Studio, llama.cpp server, vLLM, LocalAI, and similar services.
 
 ### Ollama
 
@@ -72,16 +107,18 @@ llm:
       provider: openai-compatible
       model: <served-model-name>
       baseURL: http://gpu-box:8000/v1
-      apiKeyEnv: OPSH_VLLM_API_KEY   # if your gateway requires auth
+      apiKeyEnv: OPSH_VLLM_API_KEY   # only if the gateway requires auth
       inputCostPerMTok: 0
       outputCostPerMTok: 0
 ```
 
+For a local server with no authentication, omit `apiKeyEnv`. For a remote endpoint or gateway, prefer TLS and an environment-provided key.
+
 ## Select a model
 
 ```bash
-opsh models list             # shows ids, providers, key status, active marker
-opsh models use ollama       # persists the selection
+opsh models list             # ids, providers, key status, active marker
+opsh models use ollama       # persist the selection
 opsh config validate
 ```
 
@@ -92,27 +129,28 @@ In the TUI:
 /model ollama
 ```
 
-The selection is stored in `~/.local/share/opsh/state.json` (mode `0600`) and overrides `llm.active` at startup. Only the model id is stored.
+The selection is stored in `~/.local/share/opsh/state.json` (mode `0600`) and overrides `llm.active` at startup. Only the model id is stored. Restart the TUI after adding or editing model entries; selection itself can change at runtime.
 
-`opsh` reads `config.yaml` at startup. Restart the TUI after adding or editing model entries. Model selection itself can change at runtime with `/model`.
+Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, `llm.baseURL`) are accepted when `llm.models` is empty and appear as a model with id `default`.
 
 ## Compatibility notes
 
 - `baseURL` is the API root, usually ending in `/v1`, not the full `/chat/completions` URL.
 - `streamUsage: false` avoids sending `stream_options` to servers that reject it. Token usage is then approximated from text length for task caps.
-- `maxTokensField: max_completion_tokens` can be set for servers that reject `max_tokens`.
-- The model must support tool/function calling to drive the agent loop. A chat-only local model can still be selected, but it cannot run remote commands; `/run` remains available as a deterministic fallback.
-- Per-model `inputCostPerMTok` and `outputCostPerMTok` override the global prices. Set them to `0` for local inference so cost caps do not treat local tokens as paid usage.
-- Other protocols (native Gemini, Bedrock, or proprietary local APIs) require a new `LLMProvider` implementation.
+- `maxTokensField: max_completion_tokens` is for servers that reject `max_tokens`.
+- The model must support OpenAI-style tool/function calls to drive the agent loop. A chat-only model can be selected, but it cannot run remote commands; `/run` remains available.
+- `opsh` enforces a per-request output cap and a per-task token/cost cap. It does not enforce a per-model context window; that is the inference server's responsibility.
+- Set per-model prices to `0` for local inference so cost caps do not treat local tokens as spend.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 | --- | --- |
 | `needs an API key in environment variable ...` | Export that variable in the shell that starts `opsh`. |
-| `has no baseURL` | Add `baseURL` to the `openai-compatible` model entry. |
+| `has no baseURL` | Add `baseURL` to the `openai-compatible` entry. |
 | `cannot reach ... endpoint` | Check the URL, port, and that the inference server is running. |
-| HTTP 404 | Usually the base URL includes an extra path or is missing `/v1`. |
-| HTTP 4xx from a local server about `stream_options` | Set `streamUsage: false`. |
+| HTTP 404 | Usually the base URL has an extra path or is missing `/v1`. |
+| HTTP 4xx about `stream_options` | Set `streamUsage: false`. |
 | HTTP 4xx about `max_tokens` | Set `maxTokensField: max_completion_tokens`. |
 | Model chats but never runs tools | Use a tool-capable model/serving configuration, or use `/run`. |
+| Configuration rejected | Run `opsh config validate`; unknown keys are errors. |

@@ -1,0 +1,17 @@
+# opsh documentation
+
+New here? Start with [Getting started](GETTING-STARTED.md), then add hosts and a model.
+
+| Document | Read it for |
+| --- | --- |
+| [Getting started](GETTING-STARTED.md) | Install, first run, and a short tour |
+| [Configuration](CONFIGURATION.md) | Config files, precedence, and the full reference |
+| [Hosts and targets](HOSTS.md) | `hosts.yaml`, SSH auth, import, and target expressions |
+| [Models](MODELS.md) | Providers, local inference, selection, and troubleshooting |
+| [TUI](TUI.md) | Full-screen UI, scrolling, keys, slash commands, and `/run` |
+| [Security model](../SECURITY.md) | Threat model, enforced controls, and known limits |
+| [Architecture](DESIGN.md) | Layers, state, agent loop, and SSH internals |
+| [Development](DEVELOPMENT.md) | Build, test, project layout, and fixtures |
+| [Docker OpenSSH fixture](../test/integration/docker/README.md) | Containerized integration testing |
+
+The root [README](../README.md) is intentionally short. Detailed behavior belongs in the documents above.

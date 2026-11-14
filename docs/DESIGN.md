@@ -1,38 +1,48 @@
-# opsh design
+# Architecture
 
-`opsh` is a terminal operator assistant with a hard safety boundary between an LLM and real remote hosts. This document is intentionally short; implementation details live next to the code.
+`opsh` is a terminal operator assistant with a deliberate safety boundary between an LLM and real remote hosts. Implementation details live next to the code; this document describes the shape of the system.
 
-## Stack decisions
+## Goals
 
-- **TypeScript on Node.js 20+.** The ecosystem has mature SSH, streaming, and TUI libraries, and a single language keeps the engine testable with Vitest.
-- **`ssh2` (pure JS).** Chosen over shelling out to `ssh`. It provides explicit host-key verification, multiple concurrent channels per connection, jump-host forwarding, keepalives, keyboard-interactive prompts, and programmatic timeouts. It avoids parsing OpenSSH's stderr and terminal prompts.
-- **Ink (React for CLIs).** The transcript, sidebar, approvals, and inline plan editor are stateful components. Rendering lives in `src/ui/`; `src/core/` imports no UI modules.
-- **`LLMProvider` implementations for Anthropic, OpenAI, and OpenAI-compatible/local endpoints.** A model registry (`llm/registry.ts`) resolves configured model ids, API-key environment variables, base URLs, and the active selection. The OpenAI-compatible provider covers Ollama, LM Studio, llama.cpp, vLLM, and similar services. Streaming text and tool calls are supported. `MockLLMProvider` is used by agent-loop tests. API keys are never persisted; only the selected model id is saved in `state.json`.
+- Make multi-host operations convenient without letting a model silently expand scope.
+- Put every command through one target, risk, approval, timeout, redaction, and audit path.
+- Keep the engine usable without the TUI so it can be tested with a scripted model.
+- Prefer explicit configuration over hard-coded provider or model names.
+
+Non-goals: a shell sandbox, full shell-language semantic analysis, or protection from a compromised local account.
+
+## Stack
+
+- **TypeScript on Node.js 20+.** One language for the SSH engine, provider clients, CLI, and tests.
+- **`ssh2`.** Explicit host-key verification, concurrent channels, jump-host forwarding, keepalives, keyboard-interactive prompts, and programmatic timeouts. No parsing of OpenSSH stderr or terminal prompts.
+- **Ink.** React-style components for the transcript, sidebar, approvals, host forms, and inline plan editor. The TUI runs in the terminal's alternate screen. Rendering lives in `src/ui/`; `src/core/` imports no UI modules.
+- **Provider interface.** Anthropic and OpenAI-compatible implementations cover hosted and local endpoints. A registry resolves model ids, key environment variables, base URLs, pricing, and the active selection. Tests use `MockLLMProvider`.
 
 ## Layers
 
-```
+```text
 CLI (src/cli.ts)
-  ├─ subcommands: hosts import/list/add/remove, models list/use, audit tail, config validate
+  ├─ subcommands: hosts import/list/add/remove, models list/use,
+  │               audit tail, config validate
   └─ TUI (src/ui/App.tsx, AppController.ts)
         │
         ├─ core/agent.ts        agent loop, plan gate, caps, history
         ├─ core/target.ts       target expression parser/resolver
-        ├─ tools/executor.ts    target enforcement, parallel execution, tool results
-        ├─ safety/              classifier, approvals, redaction, audit, sudo memory
-        ├─ ssh/manager.ts       connection state machine, reconnect, sessions
-        └─ llm/                 provider interface, registry, Anthropic + OpenAI-compatible providers
+        ├─ tools/executor.ts    target enforcement, parallel execution
+        ├─ safety/              classifier, approvals, redaction, audit, sudo
+        ├─ ssh/manager.ts       connection state, reconnect, sessions
+        └─ llm/                 provider interface, registry, providers
 ```
 
-`ToolExecutor` is the only path from the agent to the remote side. `ConnectionManager` is the only path to SSH. The UI can call connection commands, but it cannot execute arbitrary commands without going through the safety gate.
+`ToolExecutor` is the only path from the agent to the remote side. `ConnectionManager` is the only path to SSH. The sidebar can request connect/disconnect actions, but command execution always goes through the safety gate.
 
-## State model
+## State
 
-### Connection
+### Connections
 
-`HostView` combines immutable host metadata with mutable connection status:
+`HostView` combines immutable host metadata with mutable status:
 
-```
+```text
 disconnected -> connecting -> connected
                     │             │
                     ├-> auth-failed (terminal until manual action)
@@ -40,90 +50,95 @@ disconnected -> connecting -> connected
                     └-> reconnecting (exponential backoff) -> connected
 ```
 
-Each status update is emitted by `ConnectionManager` and rendered in the sidebar. Reconnect attempts increment `attempt`; auth failures and host-key mismatches are not retried blindly. A disconnect always increments a generation counter so stale reconnect timers cannot resurrect a manually closed session.
+Reconnect attempts increment `attempt`. Auth failures and host-key mismatches are not retried blindly. A disconnect increments a generation counter so stale reconnect timers cannot resurrect a manually closed session.
 
-Credentials live in memory maps inside the manager (SSH password/passphrase) and `InMemorySudo` (sudo). They are cleared on shutdown and never serialized.
+SSH passwords, key passphrases, and sudo passwords live only in memory and are cleared on shutdown.
 
 ### Models
 
-`llm.models` is a list of `{ id, provider, model, apiKeyEnv?, baseURL?, streamUsage?, maxTokensField?, inputCostPerMTok?, outputCostPerMTok? }` entries. The registry falls back to legacy single-model fields when the list is empty. `llm.active` is the configuration default; `/model <id>` or `opsh models use <id>` persists an override in `data/state.json`. Switching only swaps the provider object; task history and target state are unchanged. API keys are resolved per model at provider construction and never written to disk. Local OpenAI-compatible endpoints may omit `apiKeyEnv`.
+`llm.models` is a list of model entries. Each entry carries an id, provider, served model name, optional key environment variable, base URL, stream settings, and per-model pricing. The registry falls back to legacy single-model fields when the list is empty.
 
-### Task
+`llm.active` is the configuration default. `/model <id>` and `opsh models use <id>` persist an override in `state.json`. Switching a model swaps the provider object; task history and target state are unchanged. Keys are resolved per model at provider construction and are never written to disk.
 
-```
+### Tasks
+
+```text
 TaskRecord:
   id, prompt (redacted), target expression, target hosts,
-  plan { text, status }, tool calls, full redacted per-host command results,
+  plan { text, status }, tool calls, full redacted per-host results,
   summary, status, iterations, usage { input/output tokens, cost }
 ```
 
-The engine emits `AgentEvent`s (streaming text, tool starts, host output, plans, usage, completion). The TUI is one consumer; tests can consume the same events without a terminal.
+The engine emits `AgentEvent`s (streaming text, tool starts, host output, plans, usage, completion). The TUI is one consumer; tests consume the same events without a terminal.
 
-### Target set
+### Targets
 
-The target set is resolved once per task from an expression and copied into the tool context. Every host list from the model is checked against a `Set` of allowed names before any I/O occurs. A violation rejects the whole call and returns a model-visible error. Disconnected hosts remain in the set and become per-host `skipped` results.
+The target set is resolved once per task from an expression and copied into the tool context. Every host list from the model is checked against the allowed set before any I/O. A violation rejects the whole call and returns a model-visible error. Disconnected hosts remain in the set and become per-host `skipped` results.
 
-### Approvals and denial
+### Approvals and denials
 
-`ApprovalManager` is a central policy gate. Auto-approved read-only commands still pass through it. Multi-host confirmation is cached per task and target set. Denied commands are stored in a session-wide set of normalized command strings, so a retry cannot slip through via a later task.
+`ApprovalManager` is the central policy gate. Auto-approved read-only commands still pass through it. Multi-host confirmation is cached per task and target set. Denied commands are stored in a session-wide set of normalized command strings, so a retry cannot slip through later in the same process.
 
 ## Agent protocol
 
-1. Target confirmation (if over threshold).
-2. System prompt includes the fixed target list, host metadata, and safety rules.
-3. The model streams text and structured tool calls.
-4. For multi-host targets, `run_command`/`write_file` are refused until `propose_plan` is approved. The operator can edit the plan inline; edits become the approved plan.
-5. Tools execute one call at a time; a call may fan out across hosts in parallel (`mapLimit`, default 10).
-6. Truncated tool results (with explicit omission notes) go back to the model. Full redacted results stay in `TaskRecord`.
-7. `summarize` or a plain final assistant message ends the task.
-8. Iteration, token, and cost caps are checked every turn. `/stop` aborts the provider stream and remote commands.
+1. Confirm the target set if it exceeds the configured threshold.
+2. Send the model the fixed target list, host metadata, safety rules, and conversation.
+3. Stream text and structured tool calls.
+4. For multi-host targets, refuse `run_command`/`write_file` until `propose_plan` is approved. The operator can edit the plan inline; edits become the approved plan.
+5. Execute one tool call at a time; a call may fan out across hosts in parallel (`app.concurrency`, default 10).
+6. Send truncated tool results with omission notes back to the model. Full redacted results stay in `TaskRecord`.
+7. End on `summarize` or a plain final assistant message.
+8. Check iteration, token, and cost caps every turn. `/stop` and two `Ctrl+C` presses abort streams and remote commands.
 
 ## Command path
 
-```
+```text
 model tool call
   -> target subset validation
-  -> risk classification (rules)
-  -> effective risk escalation for sudo
+  -> risk classification
+  -> sudo risk escalation
   -> denied-command check
   -> approval policy + interactive approval
-  -> remote execution via ConnectionManager (concurrency limit, failFast option)
+  -> remote execution via ConnectionManager
   -> streaming redaction
   -> audit append (redacted)
-  -> task result (full redacted) + truncated tool result (redacted)
+  -> task result (full redacted) + truncated tool result
 ```
 
 There is no alternate execution path in the TUI or CLI.
 
-`/run` (direct operator commands) skips the LLM and plan gate, but calls the same `run_command` tool path with the same target set, classifier, approval manager, concurrency, timeout, redaction, audit, and task-history code. It is implemented in `AgentEngine.runDirectCommand` and is explicitly not a safety bypass.
+`/run` skips the LLM and plan gate, but calls the same command path with the same target set, classifier, approval manager, concurrency, timeout, redaction, audit, and task history. It is implemented by `AgentEngine.runDirectCommand` and is not a safety bypass.
 
 ## SSH details
 
-- Host key verification uses `known_hosts` parsing in `src/ssh/knownHosts.ts`; invalid/changed keys are refused. `accept-new` appends only unknown keys.
-- Jump hosts are resolved from `hosts.yaml` or `user@host:port`, recursively through a chain; `forwardOut` creates the stream for the next hop.
-- Each command runs inside a new remote session/process group. The wrapper prints a PID marker; timeout sends TERM/KILL to the group on a new channel.
-- SSH keepalives are configured. Reconnect uses deterministic exponential backoff `min(max, initial * 2^(attempt-1))`, which is unit-tested.
-- SFTP is used for size-limited reads and writes.
+- Host-key verification parses `known_hosts`. Unknown keys are refused in `strict` mode; `accept-new` appends only first-seen keys.
+- Jump hosts resolve from `hosts.yaml` or `user@host:port`, recursively through a chain; `forwardOut` creates the next hop.
+- Each command runs in a new remote session/process group and prints a PID marker. On timeout, `opsh` opens a second channel and sends TERM then KILL to the group.
+- Keepalives are configured. Reconnect delay is `min(maxDelayMs, initialDelayMs * 2^(attempt - 1))`.
+- SFTP handles size-limited reads and writes.
 
 ## Configuration and rules
 
-Defaults are code; `config.yaml` and `./opsh.yaml` are merged deeply, then validated with Zod. Errors name `opsh`, the file, and the key path. Risk rules are data files in `rules/`, with regex, risk, description, reason, and enabled fields. User redaction patterns are additive to built-ins.
+Defaults live in code. `config.yaml` and `./opsh.yaml` are deep-merged, then validated with Zod. Errors name the file and key path. Risk rules are data files in `rules/` with regex, risk, description, reason, and enabled fields. User redaction patterns extend the built-ins.
 
-## Deliberate safer defaults
+## Safer defaults
 
 - Host keys: `strict`.
 - Unknown commands: `modifying`.
 - Multi-host confirmation: on, threshold 1.
-- Approval: everything except read-only.
-- Sudo: never remembered on disk; sudo commands escalated to at least `modifying`.
-- Disconnected hosts: skip, never silently execute elsewhere.
+- Approval: everything except read-only prompts by default.
+- Sudo commands: escalated to at least `modifying`; passwords never persisted.
+- Disconnected hosts: skipped, never silently executed elsewhere.
 - Denied commands: blocked for the session.
-- Project config overrides user config, but redaction rules can only be extended, not weakened.
-- `read_file` and `write_file` are target-checked like commands; writes always require approval.
+- Project config can override user config, but redaction patterns can only be extended.
+- `read_file` and `write_file` are target-checked; writes always require approval.
 
-## Testing strategy
+## TUI rendering
 
-- Pure unit tests for parsing, classification, redaction, approvals, backoff, and the agent loop with a scripted LLM.
-- Real OpenSSH integration tests start unprivileged `sshd` fixtures with generated keys (no mocks). They cover key auth, three concurrent hosts, jump host, timeout kill, changed host key, auth failure, and SFTP.
-- A Docker OpenSSH fixture is included for CI/manual runs.
-- CI runs unit tests on every push and integration tests on workflow dispatch/nightly.
+The TUI renders a fixed-height layout: header, sidebar, transcript viewport, and prompt. The transcript is measured with Ink's layout metrics and scrolled with `contentOffsetY`; it clips overflow instead of pushing the prompt off screen. The prompt is a fixed-height region. Mouse wheel events are parsed from SGR sequences because Ink exposes no mouse API; all normal keyboard input is forwarded unchanged.
+
+## Testing
+
+- Unit tests cover target expressions, risk rules, redaction, approvals, reconnect backoff, known-hosts parsing, SSH config parsing, model registry/provider behavior, mouse parsing, and the agent loop with a mocked model.
+- Integration tests start real unprivileged OpenSSH daemons with generated keys. They cover key auth, concurrency, jump hosts, host-key refusal, auth failure, SFTP, and remote timeout kills.
+- A Docker OpenSSH fixture is available for containerized runs. CI runs unit tests on every push and integration tests on demand or nightly.

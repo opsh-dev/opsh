@@ -1,0 +1,95 @@
+# Getting started
+
+## Requirements
+
+- Node.js 20 or newer.
+- OpenSSH and `ssh-agent` (or key files) for host authentication.
+- A terminal at least 80 columns wide.
+
+`opsh` never stores SSH passwords, key passphrases, sudo passwords, or API keys on disk. Authentication secrets are used from memory; API keys come from environment variables.
+
+## Install
+
+From a checkout:
+
+```bash
+npm install
+npm run build
+npm link        # or: npm install -g .
+opsh
+```
+
+For development, run `npm run dev` instead of building and linking.
+
+## First run
+
+`opsh` creates the following files and directories when needed:
+
+| Path | Purpose |
+| --- | --- |
+| `~/.config/opsh/config.yaml` | Main configuration |
+| `~/.config/opsh/hosts.yaml` | Host inventory; never contains secrets |
+| `~/.config/opsh/rules/*.yaml` | Editable command risk rules |
+| `~/.local/share/opsh/audit.jsonl` | Append-only command audit log |
+| `~/.local/share/opsh/tasks/<task_id>.json` | Redacted task history and full command output |
+| `~/.local/share/opsh/state.json` | Persisted UI state, including the selected model id |
+
+`$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` are respected. On first launch, concrete entries from `~/.ssh/config` are imported into `hosts.yaml`. Wildcard `Host` blocks, `Match` blocks, and `Include` directives are skipped rather than guessed.
+
+Re-import at any time:
+
+```bash
+opsh hosts import           # add missing hosts
+opsh hosts import --update  # replace existing entries from ~/.ssh/config
+opsh hosts list
+```
+
+## Add a model
+
+Models live under `llm.models`. Add at least one entry to `~/.config/opsh/config.yaml`, then select it:
+
+```yaml
+llm:
+  active: local
+  models:
+    - id: local
+      provider: openai-compatible
+      model: <served-model-name>
+      baseURL: http://127.0.0.1:11434/v1
+      inputCostPerMTok: 0
+      outputCostPerMTok: 0
+```
+
+```bash
+opsh models list
+opsh models use local
+opsh config validate
+```
+
+Known providers are `anthropic`, `openai`, and `openai-compatible`. See [Models](MODELS.md) for provider-specific examples and compatibility notes.
+
+## A short tour
+
+1. Start `opsh` in a terminal that can reach your servers.
+2. Press `Tab` to focus the sidebar, use `↑`/`↓` to pick a host, and press `Space` to add it to the target set. Alternatively type `/target web-01` or `/target tag:web`.
+3. Type a task in the prompt, for example: `Check disk usage on the selected hosts.`
+4. Review the proposed plan and approve it. For multi-host targets, a plan is required before commands run.
+5. Review each modifying or destructive command before approving it.
+6. Press `Ctrl+O` to collapse or expand the newest command output. Use the mouse wheel, `PgUp`/`PgDn`, or `Home`/`End` to scroll the transcript.
+7. Use `/run <command>` when you already know the exact command and do not need the model.
+
+Useful first commands:
+
+```bash
+opsh models list
+opsh hosts list
+opsh audit tail
+opsh config validate
+```
+
+## Where to next
+
+- [Configuration](CONFIGURATION.md) — every setting and how files are merged.
+- [Hosts and targets](HOSTS.md) — inventory, SSH auth, jump hosts, and target expressions.
+- [TUI](TUI.md) — full-screen UI, keys, slash commands, and `/run`.
+- [Security model](../SECURITY.md) — what is enforced and what is not.

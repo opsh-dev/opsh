@@ -1,0 +1,84 @@
+# Development
+
+## Setup
+
+```bash
+npm install
+npm run dev       # tsx src/cli.ts
+npm run build     # tsc to dist/
+npm run typecheck
+```
+
+Node.js 20 or newer is required. The TUI requires an interactive terminal; non-interactive use is limited to CLI subcommands such as `hosts`, `models`, `audit`, and `config`.
+
+## Scripts
+
+| Script | Purpose |
+| --- | --- |
+| `npm run dev` | Run the TypeScript entry point directly with `tsx`. |
+| `npm run build` | Compile to `dist/` and mark the CLI executable. |
+| `npm run typecheck` | Type-check without emitting files. |
+| `npm test` | Run unit and integration tests. |
+| `npm run test:unit` | Run only `test/unit`. |
+| `npm run test:integration` | Run only `test/integration`. |
+
+## Project layout
+
+```text
+src/
+  cli.ts          CLI entry point and TUI launcher
+  config/         XDG paths, config/hosts validation, SSH import, rules
+  core/           target resolution, task model, agent loop
+  ssh/            ssh2 connection manager, jump hosts, known hosts
+  llm/            provider interface, registry, Anthropic/OpenAI-compatible
+  safety/         risk classifier, approvals, redaction, audit, sudo
+  tools/          command/file/ask/plan/summarize tools, target enforcement
+  ui/             Ink components, controller, mouse parser, layout
+test/
+  unit/
+  integration/    real OpenSSH fixtures and Docker fixture
+docs/             user and developer documentation
+```
+
+The engine (`src/core`, `src/tools`, `src/safety`, `src/ssh`, `src/llm`) must not import from `src/ui`. Tests exercise the engine without a terminal.
+
+## Tests
+
+Unit tests cover:
+
+- target expressions and glob matching;
+- risk classification and approval policy;
+- secret redaction;
+- reconnect backoff;
+- known-hosts and SSH config parsing;
+- model registry, OpenAI-compatible provider behavior, and mouse parsing;
+- the agent loop with a scripted provider, including target escapes, plan gating, denials, skipped hosts, and secret leakage.
+
+Integration tests start real `sshd` processes with generated keys. They verify key auth, concurrent channels, multiple hosts, jump hosts, host-key refusal, auth failure, SFTP read/write, and remote timeout kills.
+
+Run the Docker fixture when containers are preferred:
+
+```bash
+cd test/integration/docker
+ssh-keygen -q -t ed25519 -N '' -f /tmp/opsh-test-key
+export OPSH_TEST_PUBKEY="$(cat /tmp/opsh-test-key.pub)"
+docker compose up -d --build
+```
+
+See [the Docker fixture README](../test/integration/docker/README.md) for the full sequence and the optional Docker-backed Vitest command.
+
+## TUI notes
+
+- The TUI uses Ink's alternate screen. The terminal's scrollback is not used while the app runs.
+- The prompt is fixed-height. The transcript viewport is measured with `useBoxMetrics` and scrolled with `contentOffsetY`.
+- Mouse wheel events are parsed from SGR sequences in `src/ui/mouse.ts` because Ink has no mouse API. Normal input is forwarded through a pass-through stream.
+- When changing layout code, keep the prompt and header `flexShrink={0}` and leave shrinking to the transcript viewport.
+- Test rendering changes manually in a real terminal; unit tests cannot validate ANSI layout.
+
+## Adding a provider
+
+Implement the `LLMProvider` interface in `src/llm/`, register the provider kind in `src/config/types.ts` and `src/llm/registry.ts`, and add validation plus tests. Provider construction must not write secrets. Local providers should support cancellation and streaming tool calls if they are intended to drive the agent.
+
+## Packaging
+
+`npm run build` writes the executable to `dist/cli.js`. The package includes `dist`, `README.md`, `SECURITY.md`, and `docs`.

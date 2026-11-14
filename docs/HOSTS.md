@@ -1,0 +1,129 @@
+# Hosts and targets
+
+Host inventory lives in `~/.config/opsh/hosts.yaml`. It contains connection metadata only; passwords and passphrases are never stored there.
+
+## Host file
+
+```yaml
+version: 1
+hosts:
+  - name: web-01
+    address: 10.20.0.11
+    port: 22
+    user: deploy
+    auth:
+      type: key
+      keyPath: ~/.ssh/id_ed25519
+      # passphraseEnv: OPSH_WEB_KEY_PASSPHRASE   # optional, memory only
+    tags: [web, prod]
+    group: eu-west
+    # connect: eager
+
+  - name: bastion
+    address: bastion.example.com
+    user: ops
+    auth:
+      type: agent
+    tags: [infra]
+    group: eu-west
+
+  - name: behind-jump
+    address: 10.20.1.5
+    user: deploy
+    auth:
+      type: agent
+    proxyJump: bastion
+```
+
+Fields:
+
+| Field | Required | Notes |
+| --- | --- | --- |
+| `name` | yes | Unique name used by targets, commands, and audit entries. |
+| `address` | yes | Host name or IP address. |
+| `port` | no | Defaults to `22`. |
+| `user` | yes | SSH user. |
+| `auth` | yes | See authentication below. |
+| `proxyJump` | no | Configured host name, `user@address:port`, or a comma-separated chain. |
+| `tags` | no | List of strings used by `tag:` targets. |
+| `group` | no | Group name used by `group:` targets. |
+| `connect` | no | `eager` or `lazy`; overrides `app.connectMode` for this host. |
+
+## Authentication
+
+| `auth.type` | Behavior |
+| --- | --- |
+| `agent` | Uses `$SSH_AUTH_SOCK`. |
+| `key` | Reads `keyPath` at connection time. Encrypted keys prompt for a passphrase; it stays in memory. |
+| `password` | Prompts on demand. No password field exists in the schema. |
+| `keyboard-interactive` | Prompts on demand. |
+
+Optional `passphraseEnv` names an environment variable containing a key passphrase. The value is read from memory at connection time and is never written to disk.
+
+## Import from `~/.ssh/config`
+
+On first launch, `opsh` imports concrete hosts from `~/.ssh/config`. You can re-run the import:
+
+```bash
+opsh hosts import
+opsh hosts import --update
+```
+
+- `hosts import` adds missing hosts; existing entries are left alone.
+- `hosts import --update` replaces existing entries with values from `~/.ssh/config`.
+- Wildcard `Host` blocks, `Match` blocks, and `Include` directives are skipped rather than guessed. Add those hosts explicitly to `hosts.yaml`.
+
+Other host commands:
+
+```bash
+opsh hosts list
+opsh hosts add --name web-01 --address 10.0.0.11 --user deploy --key ~/.ssh/id_ed25519 --tags web,prod
+opsh hosts remove web-01
+```
+
+Project-local `hosts:` entries in `./opsh.yaml` are merged over `hosts.yaml` by name; the project entry wins.
+
+## Host keys
+
+`ssh.hostKeyPolicy` defaults to `strict`:
+
+- `strict` — unknown and changed keys are refused.
+- `accept-new` — a first-seen key is appended to `known_hosts`; a **changed** key is still refused.
+
+A mismatch is shown in the sidebar and connection error text. `opsh` never silently accepts a changed host key.
+
+## Target expressions
+
+The target set controls every tool call. Select hosts in the sidebar with `Space`, or use `/target`:
+
+```text
+/target web-01
+/target web-01,web-02,db-01
+/target tag:web
+/target tag:web AND NOT tag:staging
+/target group:eu-west
+/target (tag:web OR tag:db) AND group:prod
+/target name:web-*
+/target all
+```
+
+Supported terms:
+
+| Term | Matches |
+| --- | --- |
+| `name` | Exact host name. |
+| `name:web-*` / `host:web-*` | Host name glob (`*` and `?`). |
+| `tag:web` | Any host tag matching the glob. |
+| `group:eu-west` | Host group matching the glob. |
+| `all` | Every configured host. |
+
+Operators: `AND`, `OR`, `NOT`, parentheses, comma-separated unions, and quoted terms. When a target expression contains an unknown term, it is reported as missing rather than silently ignored.
+
+Disconnected hosts stay in the target set and appear as `skipped` results. They are never silently replaced by other hosts.
+
+## Connection behavior
+
+- `connectMode: lazy` connects target hosts on first use; `eager` connects at startup.
+- Reconnect uses exponential backoff: `min(maxDelayMs, initialDelayMs * 2^(attempt - 1))`.
+- A manual disconnect prevents stale reconnect timers from resurrecting the session.
+- Auth failures and host-key mismatches are surfaced and are not retried blindly.
