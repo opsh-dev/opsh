@@ -95,6 +95,93 @@ export interface VisibleInputLine {
   cursor: boolean;
 }
 
+export interface WrappedTextWindow {
+  lines: VisibleInputLine[];
+  startLine: number;
+  endLine: number;
+  totalLines: number;
+  cursorLine?: number;
+}
+
+interface VisualLine {
+  text: string;
+  cursor?: number;
+}
+
+function visualLines(text: string, width: number, cursor?: number): { lines: VisualLine[]; cursorLine?: number } {
+  const budget = Math.max(1, Math.trunc(width));
+  const logical = text.split('\n');
+  const cursorPosition = cursor === undefined ? undefined : cursorLineColumn(text, cursor);
+  const lines: VisualLine[] = [];
+  let cursorLine: number | undefined;
+
+  for (let lineIndex = 0; lineIndex < logical.length; lineIndex++) {
+    const chars = Array.from(logical[lineIndex] ?? '');
+    if (chars.length === 0) {
+      const onCursor = cursorPosition?.line === lineIndex && cursorPosition.column === 0;
+      if (onCursor) cursorLine = lines.length;
+      lines.push({ text: '', ...(onCursor ? { cursor: 0 } : {}) });
+      continue;
+    }
+
+    const chunks = Math.ceil(chars.length / budget);
+    const isCursorLine = cursorPosition?.line === lineIndex;
+    const cursorChunk = isCursorLine
+      ? cursorPosition!.column === chars.length && chars.length % budget === 0
+        ? chunks - 1
+        : Math.floor(cursorPosition!.column / budget)
+      : undefined;
+
+    for (let chunk = 0; chunk < chunks; chunk++) {
+      const start = chunk * budget;
+      const end = Math.min(chars.length, start + budget);
+      const line: VisualLine = { text: chars.slice(start, end).join('') };
+      if (cursorChunk === chunk) {
+        cursorLine = lines.length;
+        line.cursor = cursorPosition!.column - start;
+      }
+      lines.push(line);
+    }
+  }
+
+  return { lines, cursorLine };
+}
+
+/** Number of visual lines after hard-wrapping at `width`. */
+export function wrappedLineCount(text: string, width: number): number {
+  return visualLines(text, width).lines.length;
+}
+
+/** Build a wrapped, height-limited window of text around the cursor or a top offset. */
+export function wrappedTextWindow(
+  text: string,
+  width: number,
+  maxLines: number,
+  options: { cursor?: number; top?: number } = {},
+): WrappedTextWindow {
+  const { lines, cursorLine } = visualLines(text, width, options.cursor);
+  const totalLines = lines.length;
+  const size = Math.max(1, Math.min(Math.max(1, Math.trunc(maxLines)), totalLines));
+  const start =
+    cursorLine !== undefined
+      ? Math.max(0, Math.min(cursorLine - Math.floor(size / 2), totalLines - size))
+      : Math.max(0, Math.min(Math.max(0, Math.trunc(options.top ?? 0)), totalLines - size));
+  const end = start + size;
+
+  return {
+    lines: lines.slice(start, end).map((line) => {
+      if (line.cursor === undefined) return { before: line.text, after: '', cursor: false };
+      const split = splitAtCursor(line.text, line.cursor);
+      return { before: split.before, after: split.after, cursor: true };
+    }),
+    startLine: start,
+    endLine: end,
+    totalLines,
+    ...(cursorLine === undefined ? {} : { cursorLine }),
+  };
+}
+
+
 export interface VisibleMultilineInput {
   lines: VisibleInputLine[];
   startLine: number;

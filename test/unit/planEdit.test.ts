@@ -66,4 +66,21 @@ describe('plan editing', () => {
     controller.respondApproval(true);
     await pending;
   });
+
+  it('scrolls the decide view within bounds', async () => {
+    const controller = new AppController();
+    const pending = controller.requestApproval(planRequest);
+
+    controller.scrollApprovalDetail(1, 2);
+    expect(approvalForm(controller).detailScroll).toBe(1);
+
+    controller.scrollApprovalDetail(100, 2);
+    expect(approvalForm(controller).detailScroll).toBe(2);
+
+    controller.scrollApprovalDetail(-100, 2);
+    expect(approvalForm(controller).detailScroll).toBe(0);
+
+    controller.respondApproval(true);
+    await pending;
+  });
 });

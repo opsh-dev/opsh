@@ -5,7 +5,8 @@ import { Header, InputBar } from './components/Chrome.js';
 import { Sidebar } from './components/Sidebar.js';
 import { Transcript } from './components/Transcript.js';
 import { Modal } from './components/Modal.js';
-import { textLength } from './input.js';
+import { textLength, wrappedLineCount } from './input.js';
+import { approvalViewport, approvalDetailText } from './approvalView.js';
 import { slashSuggestions, suggestionWindow } from './slash.js';
 import { completionChoices } from './completions.js';
 import { KEY_BINDINGS } from './help.js';
@@ -45,6 +46,17 @@ export function App(props: { controller: AppController }): React.ReactElement {
       ? slashSuggestions(PALETTE_COMMANDS, state.input, argumentChoices)
       : [];
   const selectedSuggestion = suggestions[Math.min(slashIndex, suggestions.length - 1)];
+  // Header is a bordered single line. InputBar has a border plus one status
+  // row; input lines and slash suggestions grow inside it.
+  const columns = size.columns;
+  const rows = size.rows;
+  const sidebarWidth = state.sidebarHidden
+    ? 0
+    : Math.min(32, Math.max(21, Math.floor(columns * 0.25)));
+  const transcriptWidth = Math.max(40, columns - sidebarWidth - 2);
+  const headerHeight = 3;
+  const inputBarHeight = 3;
+  const bodyHeight = Math.max(8, rows - headerHeight - inputBarHeight);
 
   useEffect(() => {
     setSlashIndex(0);
@@ -103,6 +115,41 @@ export function App(props: { controller: AppController }): React.ReactElement {
     const interaction = state.interaction;
     if (interaction) {
       if (interaction.type === 'approval') {
+        if (interaction.mode !== 'edit-plan') {
+          const viewport = approvalViewport(transcriptWidth, bodyHeight, {
+            multiHost: interaction.request.kind === 'multi-host',
+            answer: interaction.mode === 'answer',
+          });
+          const detailText = approvalDetailText(interaction.request);
+          const maxScroll = Math.max(
+            0,
+            wrappedLineCount(detailText, viewport.width) - viewport.rows,
+          );
+          if (key.upArrow) {
+            controller.scrollApprovalDetail(-1, maxScroll);
+            return;
+          }
+          if (key.downArrow) {
+            controller.scrollApprovalDetail(1, maxScroll);
+            return;
+          }
+          if (key.pageUp) {
+            controller.scrollApprovalDetail(-viewport.rows, maxScroll);
+            return;
+          }
+          if (key.pageDown) {
+            controller.scrollApprovalDetail(viewport.rows, maxScroll);
+            return;
+          }
+          if (key.home) {
+            controller.scrollApprovalDetail(-Number.MAX_SAFE_INTEGER, maxScroll);
+            return;
+          }
+          if (key.end) {
+            controller.scrollApprovalDetail(Number.MAX_SAFE_INTEGER, maxScroll);
+            return;
+          }
+        }
         if (interaction.mode === 'edit-plan') {
           if (key.escape) controller.setApprovalMode('decide');
           else if (key.ctrl && (input === 's' || input === 'S')) controller.submitApprovalAnswer();
@@ -312,18 +359,7 @@ export function App(props: { controller: AppController }): React.ReactElement {
     );
   }
 
-  const columns = size.columns;
-  const rows = size.rows;
-  const sidebarWidth = state.sidebarHidden
-    ? 0
-    : Math.min(32, Math.max(21, Math.floor(columns * 0.25)));
-  const transcriptWidth = Math.max(40, columns - sidebarWidth - 2);
   const connected = state.hosts.filter((host) => host.status === 'connected').length;
-  // Header is a bordered single line. InputBar has a border plus one status
-  // row; input lines and slash suggestions grow inside it.
-  const headerHeight = 3;
-  const inputBarHeight = 3;
-  const bodyHeight = Math.max(8, rows - headerHeight - inputBarHeight);
   const maxInputLines = Math.max(1, Math.min(8, rows - 10 - (suggestions.length > 0 ? 8 : 0)));
   const paletteRows = Math.max(1, bodyHeight - 4);
   const paletteCommands = suggestionWindow(PALETTE_COMMANDS, state.paletteIndex, paletteRows);

@@ -38,7 +38,7 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Ctrl+A` / `Ctrl+E` | Prompt start / end |
 | `Backspace` / `Delete` | Delete before / at the prompt, host-form field, or plan cursor |
 | `Ctrl+U` | Clear the prompt |
-| `↑` / `↓` | Sidebar navigation; command history or line navigation; host-form fields; plan lines |
+| `↑` / `↓` | Sidebar navigation; command history or line navigation; host-form fields; plan lines or approval scroll |
 | `Space` | Toggle the selected host in the target set |
 | `c` / `x` / `r` | Connect / disconnect / reconnect the selected host |
 | `a` / `e` / `d` | Add / edit / delete the selected host |
@@ -49,7 +49,7 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Ctrl+P` | Open the command palette |
 | `Ctrl+O` | Collapse or expand the newest per-host output block |
 | `Ctrl+B` | Show or hide the hosts sidebar; ignored during `Ctrl+G` selection mode |
-| `PgUp` / `PgDn` | Scroll transcript by a page |
+| `PgUp` / `PgDn` | Scroll the transcript or a long approval/plan by a page |
 | `Ctrl+Home` / `Ctrl+End` | Transcript top / follow new output |
 | `Ctrl+G` | Toggle mouse capture; hides the sidebar while released |
 | `Ctrl+X` | Clear the prompt |
@@ -65,6 +65,8 @@ Use `Ctrl+J` to insert a newline. `Shift+Enter` only works when the terminal rep
 A multiline prompt shows at most eight input lines (fewer on short terminals). It scrolls to keep the cursor line visible and shows a `lines X-Y/Z` counter when lines are hidden. Use `↑`/`↓` to move between input lines.
 
 Approval prompts show the exact command and host list. `write_file` always shows a diff and requires approval.
+
+Approval modals fill the available height. Long lines wrap, and long details or plans scroll with `↑`/`↓`, `PgUp`/`PgDn`, or `Home`/`End`. In plan edit mode, the text wraps and the view follows the cursor.
 
 ## Slash commands
 

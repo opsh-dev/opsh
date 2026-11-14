@@ -1,7 +1,8 @@
 import React from 'react';
 import { Box, Text } from 'ink';
 import type { HostFormValues, Interaction } from '../AppController.js';
-import { splitAtCursor, visibleMultilineInput } from '../input.js';
+import { splitAtCursor } from '../input.js';
+import { approvalViewport, approvalWindow, approvalDetailText } from '../approvalView.js';
 
 function clip(text: string, maxLines: number): string {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
@@ -30,66 +31,66 @@ export function Modal(props: {
   if (interaction.type === 'approval') {
     const request = interaction.request;
     const titleColor = request.kind === 'plan' ? 'yellow' : request.risk === 'destructive' ? 'red' : 'yellow';
-    const editorHeight = Math.min(16, Math.max(5, props.height - 14));
-    const draftView =
-      interaction.mode === 'edit-plan'
-        ? visibleMultilineInput(
-            interaction.draft,
-            interaction.draftCursor,
-            Math.max(10, props.width - 6),
-            Math.max(1, editorHeight - 2),
-          )
-        : undefined;
+    const editing = interaction.mode === 'edit-plan';
+    const multiHost = request.kind === 'multi-host';
+    const answer = interaction.mode === 'answer';
+    const viewport = approvalViewport(props.width, props.height, { editing, multiHost, answer });
+    const detailView = approvalWindow(
+      editing ? interaction.draft : approvalDetailText(request),
+      viewport,
+      editing ? { cursor: interaction.draftCursor } : { top: interaction.detailScroll },
+    );
+    const scrollable = detailView.totalLines > viewport.rows;
     return (
-      <Box flexDirection="column" borderStyle="double" borderColor={titleColor} paddingX={1}>
+      <Box
+        flexDirection="column"
+        height={props.height}
+        borderStyle="double"
+        borderColor={titleColor}
+        paddingX={1}
+      >
         <Text bold color={titleColor}>
           {request.title}
         </Text>
-        {request.kind === 'multi-host' ? (
+        {multiHost ? (
           <Text color="yellow">This task targets more than the configured confirmation threshold.</Text>
         ) : null}
-        {interaction.mode === 'edit-plan' ? (
-          <>
-            <Text dimColor>Editing plan. Enter adds a line. ↑/↓ lines · ←/→ cursor · Home/End line.</Text>
-            <Box flexDirection="column" borderStyle="single" borderColor="gray" paddingX={1} height={editorHeight}>
-              {draftView?.lines.map((line, index) => (
-                <Text key={`${draftView.startLine + index}-${index}`}>
-                  <Text>{line.before}</Text>
-                  {line.cursor ? <Text color="cyan">▌</Text> : null}
-                  <Text>{line.after}</Text>
-                </Text>
-              ))}
-            </Box>
-          </>
-        ) : (
-          <>
-            <Box flexDirection="column" height={Math.min(18, Math.max(4, props.height - 13))}>
-              <Text>{clip(request.detail, 30)}</Text>
-              {request.options?.length ? (
-                <Text dimColor>
-                  Options: {request.options.map((option, index) => `${index + 1}) ${option}`).join('  ')}
-                </Text>
-              ) : null}
-            </Box>
-            {interaction.mode === 'answer' ? (
-              <Text>
-                <Text color="cyan">answer › </Text>
-                <Text>{interaction.answer}</Text>
-                <Text color="cyan">▌</Text>
-              </Text>
-            ) : null}
-          </>
-        )}
+        {editing ? (
+          <Text dimColor>Editing plan. Enter adds a line. ↑/↓ lines · ←/→ cursor · Home/End line.</Text>
+        ) : null}
+        <Box
+          flexDirection="column"
+          borderStyle="single"
+          borderColor="gray"
+          paddingX={1}
+          height={viewport.rows + 2}
+          overflow="hidden"
+        >
+          {detailView.lines.map((line, index) => (
+            <Text key={`${editing ? 'plan' : 'detail'}-${detailView.startLine + index}-${index}`}>
+              <Text>{line.before}</Text>
+              {line.cursor ? <Text color="cyan">▌</Text> : null}
+              <Text>{line.after}</Text>
+            </Text>
+          ))}
+        </Box>
+        {answer ? (
+          <Text>
+            <Text color="cyan">answer › </Text>
+            <Text>{interaction.answer}</Text>
+            <Text color="cyan">▌</Text>
+          </Text>
+        ) : null}
         <Text dimColor>
-          {interaction.mode === 'edit-plan'
+          {editing
             ? 'Ctrl+S approve · Esc back'
-            : interaction.mode === 'answer'
-              ? 'Enter submit · Esc deny'
+            : answer
+              ? `Enter submit · Esc deny${scrollable ? ' · ↑/↓ scroll' : ''}`
               : request.kind === 'plan'
-                ? 'y approve · e edit · n deny · Esc deny'
+                ? `y approve · e edit · n deny · Esc deny${scrollable ? ' · ↑/↓ scroll' : ''}`
                 : request.kind === 'question'
-                  ? 'Enter submit · Esc deny'
-                  : 'y approve · n deny · Esc deny'}
+                  ? `Enter submit · Esc deny${scrollable ? ' · ↑/↓ scroll' : ''}`
+                  : `y approve · n deny · Esc deny${scrollable ? ' · ↑/↓ scroll' : ''}`}
         </Text>
       </Box>
     );

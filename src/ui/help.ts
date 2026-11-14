@@ -9,7 +9,7 @@ export interface KeyBinding {
 export const KEY_BINDINGS: readonly KeyBinding[] = [
   { keys: 'Tab', description: 'Complete a suggestion, switch prompt/sidebar focus, or move to the next host-form field' },
   { keys: 'Shift+Tab', description: 'Previous field in a host form' },
-  { keys: '↑/↓', description: 'Navigate hosts; prompt history or multiline lines; host-form fields; plan lines' },
+  { keys: '↑/↓', description: 'Navigate hosts; prompt history or multiline lines; host-form fields; plan lines or approval scroll' },
   { keys: '←/→', description: 'Move the prompt, host-form, or plan cursor' },
   { keys: 'Home/End', description: 'Prompt/host-form or plan line start/end; transcript top/bottom in the sidebar' },
   { keys: 'Backspace/Delete', description: 'Delete text before/at the prompt, host-form, or plan cursor' },
@@ -24,7 +24,7 @@ export const KEY_BINDINGS: readonly KeyBinding[] = [
   { keys: 'Ctrl+C', description: 'Stop the running task' },
   { keys: 'Ctrl+O', description: 'Collapse or expand the newest per-host output block' },
   { keys: 'Ctrl+B', description: 'Show or hide the hosts sidebar (ignored during selection mode)' },
-  { keys: 'PgUp/PgDn', description: 'Scroll the transcript by a page' },
+  { keys: 'PgUp/PgDn', description: 'Scroll the transcript or a long approval/plan by a page' },
   { keys: 'Ctrl+Home/End', description: 'Transcript top / follow new output' },
   { keys: 'Ctrl+G', description: 'Toggle mouse capture; hide the sidebar for native text selection' },
   { keys: 'Ctrl+P', description: 'Open this command palette and keys reference' },

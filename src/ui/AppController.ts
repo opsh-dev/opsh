@@ -102,6 +102,8 @@ export type Interaction =
       draft: string;
       /** Cursor position in `draft`, measured in Unicode code points. */
       draftCursor: number;
+      /** First visible wrapped line in the scrollable detail view. */
+      detailScroll: number;
       answer: string;
     }
   | { type: 'confirm'; title: string; detail: string; action: 'delete-host'; host: string }
@@ -1356,6 +1358,7 @@ export class AppController implements Approver, SshSecretPrompts {
         mode: request.kind === 'question' ? 'answer' : 'decide',
         draft,
         draftCursor: textLength(draft),
+        detailScroll: 0,
         answer: '',
       };
       const onAbort = (): void => {
@@ -1476,6 +1479,16 @@ export class AppController implements Approver, SshSecretPrompts {
         draftCursor: cursor + textLength(lines[line] ?? ''),
       },
     });
+  }
+
+  scrollApprovalDetail(delta: number, maxScroll: number): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'approval') return;
+    const detailScroll = Math.max(
+      0,
+      Math.min(Math.max(0, maxScroll), interaction.detailScroll + delta),
+    );
+    this.update({ interaction: { ...interaction, detailScroll } });
   }
 
   setApprovalAnswer(answer: string): void {
