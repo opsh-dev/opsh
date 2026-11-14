@@ -32,7 +32,7 @@ export const APPROVAL_MODES: Record<ApprovalMode, ApprovalModePreset> = {
     profile: 'yolo',
     confirmMultiHost: false,
     planFirst: false,
-    description: 'No approval prompts: run read-only, modifying, and destructive commands, writes, and multi-host targets automatically.',
+    description: 'No approval prompts: run read-only, modifying, and destructive commands, writes, and multi-host targets automatically. Credentials still prompt.',
   },
 };
 

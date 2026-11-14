@@ -39,13 +39,13 @@ Every command is classified before execution. Rules live in `~/.config/opsh/rule
 
 Under `strict`, `balanced`, and `trusted`, `write_file` always requires approval and always shows a diff first. Under `yolo`, writes are auto-approved. Targets above `confirmThreshold` require confirmation before the first step in the prompting profiles. A denied command is remembered in memory for the session, so an identical retry is blocked.
 
-The operator can switch between `strict`, `balanced`, `trusted`, and `yolo` at runtime with `/policy`; the change is session-only and is never available to the model. Switching to `trusted` or `yolo` requires confirmation. Under `strict`, `balanced`, and `trusted`, destructive commands, `write_file`, sudo, and SSH secrets still prompt. Under `yolo`, every approval gate is automatic and sudo/SSH secrets are not prompted. A `read-only` configured profile is a hard lock that `/policy` cannot override. Otherwise, changing the configured default requires editing configuration and restarting.
+The operator can switch between `strict`, `balanced`, `trusted`, and `yolo` at runtime with `/policy`; the change is session-only and is never available to the model. Switching to `trusted` or `yolo` requires confirmation. Under `strict`, `balanced`, and `trusted`, destructive commands, `write_file`, sudo, and SSH secrets still prompt. Under `yolo`, every approval gate is automatic, while sudo and SSH credentials still prompt when authentication needs them. A `read-only` configured profile is a hard lock that `/policy` cannot override. Otherwise, changing the configured default requires editing configuration and restarting.
 
 ### Sudo and SSH secrets
 
 - SSH passwords and key passphrases are prompted hidden, used for the connection attempt, and cached only in process memory.
 - Sudo passwords are prompted hidden, stored only in `InMemorySudo`, and sent over the encrypted SSH channel via stdin. They are not placed in command text, transcripts, audit lines, task files, or model requests.
-- Under `yolo`, credentials are never prompted. Password-auth hosts and sudo commands fail unless authentication is already non-interactive (agent/key auth, `passphraseEnv`, passwordless sudo).
+- Under `yolo`, approval gates are automatic. SSH and sudo credentials still prompt because they cannot be auto-approved; use non-interactive auth and passwordless sudo if you want no credential prompts.
 - `opsh` never writes API keys. Each model entry names an environment variable via `apiKeyEnv`; known providers fall back to `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. The persisted selected-model file contains only the model id.
 - The hosts schema has no password or passphrase fields.
 - Custom and local OpenAI-compatible endpoints may be unauthenticated or use plain HTTP on localhost. The operator is responsible for the endpoint's trustworthiness and network path.

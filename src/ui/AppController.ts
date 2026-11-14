@@ -802,7 +802,7 @@ export class AppController implements Approver, SshSecretPrompts {
       : '';
     const gates =
       current === 'yolo'
-        ? 'No approval prompts. File writes and multi-host targets are automatic. Sudo and SSH secrets are not prompted; use passwordless sudo or non-interactive auth.'
+        ? 'No approval prompts. File writes and multi-host targets are automatic. SSH and sudo credentials still prompt when needed.'
         : 'Write approvals, sudo passwords, and SSH secrets always prompt.';
     this.notice(
       `Approval policy: ${current}${this.state.approvalLocked ? ' (locked)' : ''}\n\n${lines.join('\n')}${lock}\n\n${gates}`,
@@ -832,7 +832,7 @@ export class AppController implements Approver, SshSecretPrompts {
         type: 'confirm',
         title: yolo ? 'Enable yolo approval policy?' : 'Enable trusted approval policy?',
         detail: yolo
-          ? 'Every approval is automatic: destructive commands, file writes, plans, and multi-host targets run without prompts. Sudo and SSH secrets are not prompted; use passwordless sudo or non-interactive auth.'
+          ? 'Every approval is automatic: destructive commands, file writes, plans, and multi-host targets run without prompts. SSH and sudo credentials still prompt when needed.'
           : 'Read-only and modifying commands will run without prompts. Destructive commands, writes, sudo, and SSH secrets still require approval.',
         action: 'set-mode',
         mode: arg,
@@ -1377,11 +1377,6 @@ export class AppController implements Approver, SshSecretPrompts {
 
   async requestSecret(title: string, label: string, host: string, signal?: AbortSignal): Promise<string> {
     if (signal?.aborted) throw new Error('opsh: prompt cancelled');
-    if (this.approvals?.getProfile() === 'yolo') {
-      throw new Error(
-        'opsh: yolo policy does not prompt for credentials. Use non-interactive SSH auth and passwordless sudo.',
-      );
-    }
     return new Promise<string>((resolve, reject) => {
       const publicInteraction: Interaction = { type: 'secret', title, label, host, value: '' };
       const onAbort = (): void => {

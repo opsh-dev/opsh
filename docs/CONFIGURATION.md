@@ -166,7 +166,7 @@ In the TUI, `/policy strict|balanced|trusted|yolo` changes the session approval 
 | `trusted` | `trusted` | off | off |
 | `yolo` | `yolo` | off | off |
 
-Policy changes are operator-only, session-only, and reset on restart. Switching to `trusted` or `yolo` requires confirmation. Under `strict`, `balanced`, and `trusted`, `write_file`, sudo passwords, and SSH secrets always prompt. Under `yolo`, file writes and multi-host targets are automatic, and sudo/SSH secrets are not prompted; use passwordless sudo and non-interactive auth.
+Policy changes are operator-only, session-only, and reset on restart. Switching to `trusted` or `yolo` requires confirmation. Under `strict`, `balanced`, and `trusted`, `write_file`, sudo passwords, and SSH secrets always prompt. Under `yolo`, file writes and multi-host targets are automatic, but SSH and sudo credentials still prompt when needed.
 
 `approval.profile: read-only` is a hard lock: `/policy` cannot leave it. Change the configuration and restart.
 

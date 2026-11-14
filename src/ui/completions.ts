@@ -29,7 +29,7 @@ export function completionChoices(
         { value: 'strict', description: 'ask before every command' },
         { value: 'balanced', description: 'default; ask for changes' },
         { value: 'trusted', description: 'auto-approve; destructive asks' },
-        { value: 'yolo', description: 'no prompts; fully automatic' },
+        { value: 'yolo', description: 'no approval prompts' },
       ],
     },
     '/model': {
