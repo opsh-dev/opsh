@@ -29,6 +29,7 @@ import { KEY_BINDINGS, type PaletteView } from './help.js';
 import {
   backspaceAtCursor,
   clampCursor,
+  cursorLineColumn,
   deleteAtCursor,
   insertTextAtCursor,
   moveCursor,
@@ -99,6 +100,8 @@ export type Interaction =
       request: ApprovalRequest;
       mode: 'decide' | 'edit-plan' | 'answer';
       draft: string;
+      /** Cursor position in `draft`, measured in Unicode code points. */
+      draftCursor: number;
       answer: string;
     }
   | { type: 'confirm'; title: string; detail: string; action: 'delete-host'; host: string }
@@ -1346,11 +1349,13 @@ export class AppController implements Approver, SshSecretPrompts {
   async requestApproval(request: ApprovalRequest, signal?: AbortSignal): Promise<ApprovalDecision> {
     if (signal?.aborted) return { approved: false, source: 'user' };
     return new Promise<ApprovalDecision>((resolve) => {
+      const draft = request.kind === 'plan' ? request.detail : '';
       const publicInteraction: Interaction = {
         type: 'approval',
         request,
         mode: request.kind === 'question' ? 'answer' : 'decide',
-        draft: request.kind === 'plan' ? request.detail : '',
+        draft,
+        draftCursor: textLength(draft),
         answer: '',
       };
       const onAbort = (): void => {
@@ -1401,10 +1406,76 @@ export class AppController implements Approver, SshSecretPrompts {
     }
   }
 
-  setApprovalDraft(draft: string): void {
+  approvalDraftInsert(text: string): void {
     const interaction = this.state.interaction;
     if (!interaction || interaction.type !== 'approval') return;
-    this.update({ interaction: { ...interaction, draft } });
+    const inserted = insertTextAtCursor(interaction.draft, interaction.draftCursor, text);
+    this.update({
+      interaction: { ...interaction, draft: inserted.text, draftCursor: inserted.cursor },
+    });
+  }
+
+  approvalDraftBackspace(): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'approval') return;
+    const updated = backspaceAtCursor(interaction.draft, interaction.draftCursor);
+    this.update({
+      interaction: { ...interaction, draft: updated.text, draftCursor: updated.cursor },
+    });
+  }
+
+  approvalDraftDelete(): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'approval') return;
+    const updated = deleteAtCursor(interaction.draft, interaction.draftCursor);
+    this.update({
+      interaction: { ...interaction, draft: updated.text, draftCursor: updated.cursor },
+    });
+  }
+
+  approvalDraftMoveCursor(delta: number): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'approval') return;
+    this.update({
+      interaction: {
+        ...interaction,
+        draftCursor: moveCursor(interaction.draft, interaction.draftCursor, delta),
+      },
+    });
+  }
+
+  approvalDraftMoveLine(delta: number): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'approval') return;
+    this.update({
+      interaction: {
+        ...interaction,
+        draftCursor: moveCursorLine(interaction.draft, interaction.draftCursor, delta),
+      },
+    });
+  }
+
+  approvalDraftLineStart(): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'approval') return;
+    const { line, lines } = cursorLineColumn(interaction.draft, interaction.draftCursor);
+    let cursor = 0;
+    for (let index = 0; index < line; index++) cursor += textLength(lines[index] ?? '') + 1;
+    this.update({ interaction: { ...interaction, draftCursor: cursor } });
+  }
+
+  approvalDraftLineEnd(): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'approval') return;
+    const { line, lines } = cursorLineColumn(interaction.draft, interaction.draftCursor);
+    let cursor = 0;
+    for (let index = 0; index < line; index++) cursor += textLength(lines[index] ?? '') + 1;
+    this.update({
+      interaction: {
+        ...interaction,
+        draftCursor: cursor + textLength(lines[line] ?? ''),
+      },
+    });
   }
 
   setApprovalAnswer(answer: string): void {

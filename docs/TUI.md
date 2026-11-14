@@ -33,16 +33,16 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | --- | --- |
 | `Tab` | Complete a visible slash suggestion; otherwise switch focus between input and sidebar; next host-form field |
 | `Shift+Tab` | Previous field in a host form |
-| `←` / `→` | Move the prompt or host-form field cursor |
-| `Home` / `End` | Prompt or host-form start / end (transcript top / bottom when the sidebar is focused) |
+| `←` / `→` | Move the prompt, host-form field, or plan cursor |
+| `Home` / `End` | Prompt/host-form or plan line start / end (transcript top / bottom when the sidebar is focused) |
 | `Ctrl+A` / `Ctrl+E` | Prompt start / end |
-| `Backspace` / `Delete` | Delete before / at the prompt or host-form field cursor |
+| `Backspace` / `Delete` | Delete before / at the prompt, host-form field, or plan cursor |
 | `Ctrl+U` | Clear the prompt |
-| `↑` / `↓` | Sidebar navigation; command history or line navigation in the prompt; host-form fields |
+| `↑` / `↓` | Sidebar navigation; command history or line navigation; host-form fields; plan lines |
 | `Space` | Toggle the selected host in the target set |
 | `c` / `x` / `r` | Connect / disconnect / reconnect the selected host |
 | `a` / `e` / `d` | Add / edit / delete the selected host |
-| `Enter` | Send input; save a host form |
+| `Enter` | Send input; save a host form; add a line in the plan editor |
 | `Ctrl+J` | Insert a newline in the prompt (portable) |
 | `Shift+Enter` | Insert a newline on terminals that report modified Enter |
 | `Alt+Enter` | Insert a newline on terminals that send `ESC` + Enter |

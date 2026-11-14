@@ -106,9 +106,16 @@ export function App(props: { controller: AppController }): React.ReactElement {
         if (interaction.mode === 'edit-plan') {
           if (key.escape) controller.setApprovalMode('decide');
           else if (key.ctrl && (input === 's' || input === 'S')) controller.submitApprovalAnswer();
-          else if (isEnter(key, input)) controller.setApprovalDraft(appendText(interaction.draft, '\n'));
-          else if (key.backspace || key.delete) controller.setApprovalDraft(backspaceText(interaction.draft));
-          else if (input && input !== '\r' && input !== '\n' && !key.ctrl && !key.meta) controller.setApprovalDraft(appendText(interaction.draft, input));
+          else if (isEnter(key, input)) controller.approvalDraftInsert('\n');
+          else if (key.upArrow) controller.approvalDraftMoveLine(-1);
+          else if (key.downArrow) controller.approvalDraftMoveLine(1);
+          else if (key.leftArrow) controller.approvalDraftMoveCursor(-1);
+          else if (key.rightArrow) controller.approvalDraftMoveCursor(1);
+          else if (key.home) controller.approvalDraftLineStart();
+          else if (key.end) controller.approvalDraftLineEnd();
+          else if (key.backspace) controller.approvalDraftBackspace();
+          else if (key.delete) controller.approvalDraftDelete();
+          else if (input && input !== '\r' && input !== '\n' && !key.ctrl && !key.meta) controller.approvalDraftInsert(input);
           return;
         }
         if (interaction.mode === 'answer') {

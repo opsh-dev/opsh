@@ -1,7 +1,7 @@
 import React from 'react';
 import { Box, Text } from 'ink';
 import type { HostFormValues, Interaction } from '../AppController.js';
-import { splitAtCursor } from '../input.js';
+import { splitAtCursor, visibleMultilineInput } from '../input.js';
 
 function clip(text: string, maxLines: number): string {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
@@ -30,6 +30,16 @@ export function Modal(props: {
   if (interaction.type === 'approval') {
     const request = interaction.request;
     const titleColor = request.kind === 'plan' ? 'yellow' : request.risk === 'destructive' ? 'red' : 'yellow';
+    const editorHeight = Math.min(16, Math.max(5, props.height - 14));
+    const draftView =
+      interaction.mode === 'edit-plan'
+        ? visibleMultilineInput(
+            interaction.draft,
+            interaction.draftCursor,
+            Math.max(10, props.width - 6),
+            Math.max(1, editorHeight - 2),
+          )
+        : undefined;
     return (
       <Box flexDirection="column" borderStyle="double" borderColor={titleColor} paddingX={1}>
         <Text bold color={titleColor}>
@@ -40,10 +50,15 @@ export function Modal(props: {
         ) : null}
         {interaction.mode === 'edit-plan' ? (
           <>
-            <Text dimColor>Editing plan. Enter adds a line. Ctrl+S approves the edited plan. Esc goes back.</Text>
-            <Box flexDirection="column" borderStyle="single" borderColor="gray" paddingX={1} height={Math.min(16, Math.max(5, props.height - 14))}>
-              <Text>{clip(interaction.draft, 40)}</Text>
-              <Text color="cyan">▌</Text>
+            <Text dimColor>Editing plan. Enter adds a line. ↑/↓ lines · ←/→ cursor · Home/End line.</Text>
+            <Box flexDirection="column" borderStyle="single" borderColor="gray" paddingX={1} height={editorHeight}>
+              {draftView?.lines.map((line, index) => (
+                <Text key={`${draftView.startLine + index}-${index}`}>
+                  <Text>{line.before}</Text>
+                  {line.cursor ? <Text color="cyan">▌</Text> : null}
+                  <Text>{line.after}</Text>
+                </Text>
+              ))}
             </Box>
           </>
         ) : (
@@ -67,7 +82,7 @@ export function Modal(props: {
         )}
         <Text dimColor>
           {interaction.mode === 'edit-plan'
-            ? 'Esc back'
+            ? 'Ctrl+S approve · Esc back'
             : interaction.mode === 'answer'
               ? 'Enter submit · Esc deny'
               : request.kind === 'plan'
