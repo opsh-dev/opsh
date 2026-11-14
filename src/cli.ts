@@ -1,5 +1,8 @@
 #!/usr/bin/env node
 import process from 'node:process';
+import { writeSync } from 'node:fs';
+import { PassThrough } from 'node:stream';
+import { StringDecoder } from 'node:string_decoder';
 import { OPSH_VERSION } from './config/defaults.js';
 import { ensureInitialConfigFiles, loadConfig, loadHostsFile, loadProjectHosts, mergeHosts, saveHostsFile } from './config/loader.js';
 import { importSshConfig } from './config/sshConfig.js';
@@ -235,21 +238,76 @@ async function startTui(): Promise<void> {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
     fail('opsh: the TUI requires an interactive terminal. Try "opsh --help" for non-interactive commands.');
   }
-  const [{ render }, React, { App }, { AppController }] = await Promise.all([
-    import('ink'),
-    import('react'),
-    import('./ui/App.js'),
-    import('./ui/AppController.js'),
-  ]);
+  const [{ render }, React, { App }, { AppController }, { parseWheelEvents, MOUSE_TRACKING_ON, MOUSE_TRACKING_OFF }] =
+    await Promise.all([
+      import('ink'),
+      import('react'),
+      import('./ui/App.js'),
+      import('./ui/AppController.js'),
+      import('./ui/mouse.js'),
+    ]);
   const controller = new AppController();
   try {
     await controller.init();
   } catch (error) {
     fail(`opsh: ${(error as Error).message}`);
   }
-  const instance = render(React.createElement(App, { controller }), { exitOnCtrlC: false });
-  await instance.waitUntilExit();
-  await controller.shutdown();
+
+  // Ink has no mouse API. Feed it through a pass-through stream while also
+  // parsing SGR wheel events, so the mouse wheel scrolls the transcript
+  // instead of the terminal's (unavailable) alternate-screen scrollback.
+  const input = new PassThrough();
+  Object.assign(input, {
+    isTTY: true,
+    setRawMode: (enabled: boolean) => process.stdin.setRawMode(enabled),
+    ref: () => process.stdin.ref(),
+    unref: () => process.stdin.unref(),
+  });
+  const decoder = new StringDecoder('utf8');
+  let mouseCarry = '';
+  const onStdinData = (chunk: Buffer | string): void => {
+    input.write(chunk);
+    const text = typeof chunk === 'string' ? chunk : decoder.write(chunk);
+    const parsed = parseWheelEvents(text, mouseCarry);
+    mouseCarry = parsed.carry;
+    // Parser uses -1 for wheel up; scrollBack grows toward older output.
+    for (const direction of parsed.directions) controller.scrollTranscript(-direction * 3);
+  };
+  const onStdinEnd = (): void => {
+    input.end();
+  };
+  process.stdin.on('data', onStdinData);
+  process.stdin.on('end', onStdinEnd);
+
+  const instance = render(React.createElement(App, { controller }), {
+    stdin: input,
+    exitOnCtrlC: false,
+    // Full-screen UI like vim/htop/opencode. The alternate screen has no
+    // terminal scrollback, so the wheel cannot reveal the shell behind opsh;
+    // transcript scrolling is handled inside the app instead.
+    alternateScreen: true,
+  });
+  process.stdout.write(MOUSE_TRACKING_ON);
+
+  const restoreTerminal = (): void => {
+    try {
+      writeSync(1, MOUSE_TRACKING_OFF);
+    } catch {
+      // The terminal may already be gone during shutdown.
+    }
+  };
+  process.once('exit', restoreTerminal);
+
+  try {
+    await instance.waitUntilExit();
+  } finally {
+    process.off('exit', restoreTerminal);
+    process.stdin.off('data', onStdinData);
+    process.stdin.off('end', onStdinEnd);
+    process.stdin.pause();
+    restoreTerminal();
+    await controller.shutdown();
+  }
 }
 
 async function main(): Promise<void> {

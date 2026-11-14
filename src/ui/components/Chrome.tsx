@@ -13,7 +13,7 @@ export function Header(props: {
 }): React.ReactElement {
   const compact = props.width < 100;
   return (
-    <Box borderStyle="single" borderColor="cyan" paddingX={1} flexDirection="column">
+    <Box borderStyle="single" borderColor="cyan" paddingX={1} flexDirection="column" flexShrink={0}>
       <Box justifyContent="space-between">
         <Text>
           <Text bold color="cyan">
@@ -44,12 +44,13 @@ export function InputBar(props: {
   modelLabel: string;
   running: boolean;
   ctrlCPending: boolean;
+  scrollBack: number;
   usage: { inputTokens: number; outputTokens: number; costUsd: number };
 }): React.ReactElement {
   const available = Math.max(10, props.width - 8);
   const shown = props.input.length > available ? `…${props.input.slice(-available)}` : props.input;
   return (
-    <Box flexDirection="column" borderStyle="round" borderColor={props.focused ? 'cyan' : 'gray'} paddingX={1}>
+    <Box flexDirection="column" borderStyle="round" borderColor={props.focused ? 'cyan' : 'gray'} paddingX={1} flexShrink={0}>
       <Box justifyContent="space-between">
         <Text>
           <Text color="cyan">{props.targetLabel}</Text>
@@ -57,7 +58,8 @@ export function InputBar(props: {
         </Text>
         <Text dimColor>
           {props.running ? <Text color="yellow">task running · /stop</Text> : props.ctrlCPending ? <Text color="yellow">press Ctrl+C again</Text> : null}
-          {!props.running && !props.ctrlCPending && props.width >= 90 ? `tokens ${props.usage.inputTokens + props.usage.outputTokens} · $${props.usage.costUsd.toFixed(4)}` : null}
+          {!props.running && !props.ctrlCPending && props.scrollBack > 0 ? <Text color="yellow">↑ {props.scrollBack} line(s) · End</Text> : null}
+          {!props.running && !props.ctrlCPending && props.scrollBack === 0 && props.width >= 90 ? `tokens ${props.usage.inputTokens + props.usage.outputTokens} · $${props.usage.costUsd.toFixed(4)}` : null}
         </Text>
       </Box>
       <Text>
@@ -66,7 +68,9 @@ export function InputBar(props: {
         {props.focused ? <Text color="cyan">▌</Text> : null}
       </Text>
       <Text dimColor>
-        {props.focused ? 'Enter send · Tab sidebar · Ctrl+P palette · Ctrl+C twice stop · /help' : '↑/↓ hosts · Space target · c/x/r connect · a add · e edit · d delete · Tab input'}
+        {props.focused
+          ? 'Enter send · Tab sidebar · Ctrl+P palette · PgUp/PgDn/wheel scroll · Ctrl+C twice stop'
+          : '↑/↓ hosts · Space target · c/x/r connect · a/e/d edit · PgUp/PgDn/wheel scroll · Tab input'}
       </Text>
     </Box>
   );

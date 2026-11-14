@@ -290,6 +290,8 @@ For multi-host targets, `run_command`/`write_file` are refused until a plan is a
 
 ## TUI keybindings
 
+`opsh` runs in the terminal's alternate screen (like vim, htop, or opencode). The terminal scrollback is not used while it runs, so scrolling cannot reveal the shell behind the UI. Command output is scrolled inside the transcript instead. Mouse reporting is enabled for the wheel; hold `Shift` while dragging if you need the terminal's native text selection.
+
 | Key | Action |
 | --- | --- |
 | `Tab` | switch focus between input and sidebar |
@@ -300,7 +302,9 @@ For multi-host targets, `run_command`/`write_file` are refused until a plan is a
 | `Enter` | send input; save host form |
 | `Ctrl+P` | command palette |
 | `Ctrl+O` | collapse/expand the newest per-host output block |
-| `PgUp` / `PgDn` | scroll transcript |
+| `PgUp` / `PgDn` | scroll transcript by a page (line-based, inside the full-screen UI) |
+| `Mouse wheel` | scroll transcript by 3 lines |
+| `Home` / `End` | jump to the top of the transcript / follow new output |
 | `Ctrl+C` twice | stop the task / exit when idle |
 | `y` / `n` | approve / deny a pending request |
 | `e` | edit a proposed plan |

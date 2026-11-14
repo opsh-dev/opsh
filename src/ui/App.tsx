@@ -25,6 +25,10 @@ export function App(props: { controller: AppController }): React.ReactElement {
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const app = useApp();
   const [size, setSize] = useState({ columns: process.stdout.columns ?? 100, rows: process.stdout.rows ?? 32 });
+  const onMaxScrollBack = React.useCallback(
+    (max: number) => controller.setMaxScrollBack(max),
+    [controller],
+  );
 
   useEffect(() => {
     const onResize = (): void => setSize({ columns: process.stdout.columns ?? 100, rows: process.stdout.rows ?? 32 });
@@ -117,12 +121,21 @@ export function App(props: { controller: AppController }): React.ReactElement {
       controller.toggleLastOutput();
       return;
     }
+    const page = Math.max(1, size.rows - 9);
     if (key.pageUp) {
-      controller.scrollTranscript(-3);
+      controller.scrollTranscript(page);
       return;
     }
     if (key.pageDown) {
-      controller.scrollTranscript(3);
+      controller.scrollTranscript(-page);
+      return;
+    }
+    if (key.home) {
+      controller.scrollTranscript(Number.MAX_SAFE_INTEGER);
+      return;
+    }
+    if (key.end) {
+      controller.scrollTranscript(-Number.MAX_SAFE_INTEGER);
       return;
     }
     if (key.tab) {
@@ -191,10 +204,14 @@ export function App(props: { controller: AppController }): React.ReactElement {
   const sidebarWidth = Math.min(32, Math.max(21, Math.floor(columns * 0.25)));
   const transcriptWidth = Math.max(40, columns - sidebarWidth - 2);
   const connected = state.hosts.filter((host) => host.status === 'connected').length;
-  const bodyHeight = Math.max(8, rows - 7);
+  // Header and InputBar each render a top/bottom border plus two text rows.
+  // Reserve both before sizing the transcript so the prompt cannot be squeezed.
+  const headerHeight = 4;
+  const inputBarHeight = 4;
+  const bodyHeight = Math.max(8, rows - headerHeight - inputBarHeight);
 
   return (
-    <Box flexDirection="column" width={columns} height={rows}>
+    <Box flexDirection="column" width={columns} height={rows} overflow="hidden">
       <Header
         width={columns}
         modelLabel={state.modelLabel}
@@ -204,7 +221,7 @@ export function App(props: { controller: AppController }): React.ReactElement {
         running={state.taskRunning}
         usage={state.usage}
       />
-      <Box flexDirection="row" flexGrow={1}>
+      <Box flexDirection="row" flexGrow={1} flexShrink={1} minHeight={0}>
         <Sidebar
           hosts={state.hosts}
           targetHosts={state.targetHosts}
@@ -213,25 +230,33 @@ export function App(props: { controller: AppController }): React.ReactElement {
           width={sidebarWidth}
           height={bodyHeight}
         />
-        <Box flexDirection="column" flexGrow={1}>
-          {state.palette ? (
-            <Box flexDirection="column" flexGrow={1} borderStyle="round" borderColor="cyan" paddingX={1}>
-              <Text bold color="cyan">
-                Command palette
-              </Text>
-              {PALETTE_COMMANDS.map((entry, index) => (
-                <Text key={entry.command} color={index === state.paletteIndex ? 'cyan' : undefined}>
-                  {index === state.paletteIndex ? '› ' : '  '}
-                  {entry.command.padEnd(14)} <Text dimColor>{entry.description}</Text>
+        <Box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0}>
+          <Box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0} overflow="hidden">
+            {state.palette ? (
+              <Box flexDirection="column" flexGrow={1} borderStyle="round" borderColor="cyan" paddingX={1}>
+                <Text bold color="cyan">
+                  Command palette
                 </Text>
-              ))}
-              <Text dimColor>↑/↓ select · Enter choose · Esc close</Text>
-            </Box>
-          ) : state.interaction ? (
-            <Modal interaction={state.interaction} width={transcriptWidth} height={bodyHeight} />
-          ) : (
-            <Transcript items={state.transcript} width={transcriptWidth} height={bodyHeight} scrollBack={state.scrollBack} />
-          )}
+                {PALETTE_COMMANDS.map((entry, index) => (
+                  <Text key={entry.command} color={index === state.paletteIndex ? 'cyan' : undefined}>
+                    {index === state.paletteIndex ? '› ' : '  '}
+                    {entry.command.padEnd(14)} <Text dimColor>{entry.description}</Text>
+                  </Text>
+                ))}
+                <Text dimColor>↑/↓ select · Enter choose · Esc close</Text>
+              </Box>
+            ) : state.interaction ? (
+              <Modal interaction={state.interaction} width={transcriptWidth} height={bodyHeight} />
+            ) : (
+              <Transcript
+                items={state.transcript}
+                width={transcriptWidth}
+                height={bodyHeight}
+                scrollBack={state.scrollBack}
+                onMaxScrollBack={onMaxScrollBack}
+              />
+            )}
+          </Box>
           <InputBar
             width={transcriptWidth}
             input={state.input}
@@ -240,6 +265,7 @@ export function App(props: { controller: AppController }): React.ReactElement {
             modelLabel={state.modelId || state.modelLabel}
             running={state.taskRunning}
             ctrlCPending={state.ctrlCPending}
+            scrollBack={state.scrollBack}
             usage={state.usage}
           />
         </Box>

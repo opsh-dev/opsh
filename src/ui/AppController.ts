@@ -103,7 +103,10 @@ export interface UIState {
   usage: { inputTokens: number; outputTokens: number; costUsd: number };
   lastAuditPath: string;
   exitRequested: boolean;
+  /** Lines scrolled up from the bottom of the transcript. 0 follows new output. */
   scrollBack: number;
+  /** Maximum line offset reported by the transcript after layout. */
+  maxScrollBack: number;
 }
 
 interface PendingInteraction {
@@ -156,7 +159,7 @@ const HELP_TEXT = `Slash commands:
 
 Keys: Tab focus · ↑/↓ navigate · Space toggle target · c connect · x disconnect · r reconnect
       a add host · e edit host · d delete host · Ctrl+P command palette
-      Ctrl+O collapse/expand newest output · PgUp/PgDn scroll · Ctrl+C twice stop
+      Ctrl+O collapse/expand newest output · PgUp/PgDn or wheel scroll · Home/End top/bottom · Ctrl+C twice stop
       In approvals: y approve · n deny · e edit plan (plan) · Ctrl+S approve edited plan
       Enter submit · Esc cancel modal`;
 
@@ -211,6 +214,7 @@ export class AppController implements Approver, SshSecretPrompts {
       lastAuditPath: '',
       exitRequested: false,
       scrollBack: 0,
+      maxScrollBack: 0,
     };
   }
 
@@ -577,7 +581,7 @@ export class AppController implements Approver, SshSecretPrompts {
           transcript.push(item);
         }
         item.text += event.text;
-        this.update({ transcript, scrollBack: 0 });
+        this.update({ transcript });
         break;
       }
       case 'tool-event':
@@ -609,7 +613,7 @@ export class AppController implements Approver, SshSecretPrompts {
           at: Date.now(),
           status: event.task.status,
         });
-        this.update({ transcript, taskRunning: false, ctrlCPending: false, scrollBack: 0 });
+        this.update({ transcript, taskRunning: false, ctrlCPending: false });
         this.notice(`Task ${event.task.id} saved to ${this.config.audit.path} and ${path.join(tasksDir(), `${event.task.id}.json`)}`, 'info');
         break;
       }
@@ -660,7 +664,7 @@ export class AppController implements Approver, SshSecretPrompts {
             break;
           }
         }
-        this.update({ transcript, scrollBack: 0 });
+        this.update({ transcript });
         break;
       }
       case 'host-complete': {
@@ -1045,8 +1049,22 @@ export class AppController implements Approver, SshSecretPrompts {
     this.update({ input: this.inputHistory[this.historyIndex] ?? '' });
   }
 
+  setMaxScrollBack(max: number): void {
+    const nextMax = Math.max(0, Math.floor(max));
+    const delta = nextMax - this.state.maxScrollBack;
+    // While the user is scrolled up, keep the same content anchored in the
+    // viewport as new output arrives. At the bottom (scrollBack 0) we follow.
+    let scrollBack =
+      this.state.scrollBack > 0 && delta !== 0
+        ? this.state.scrollBack + delta
+        : this.state.scrollBack;
+    scrollBack = Math.max(0, Math.min(nextMax, scrollBack));
+    if (nextMax === this.state.maxScrollBack && scrollBack === this.state.scrollBack) return;
+    this.update({ maxScrollBack: nextMax, scrollBack });
+  }
+
   scrollTranscript(delta: number): void {
-    const max = Math.max(0, this.state.transcript.length - 1);
+    const max = this.state.maxScrollBack;
     this.update({ scrollBack: Math.max(0, Math.min(max, this.state.scrollBack + delta)) });
   }
 
