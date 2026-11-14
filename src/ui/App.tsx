@@ -78,11 +78,15 @@ export function App(props: { controller: AppController }): React.ReactElement {
       const next = !mouseCapture;
       process.stdout.write(next ? MOUSE_TRACKING_ON : MOUSE_TRACKING_OFF);
       setMouseCapture(next);
-      controller.showNotice(
-        next
-          ? 'Mouse capture enabled. The wheel scrolls the transcript again.'
-          : 'Mouse capture disabled. Drag to select text and use your terminal copy shortcut. Press Ctrl+G to restore wheel scrolling.',
-      );
+      if (next) {
+        controller.exitSelectionMode();
+        controller.showNotice('Mouse capture enabled. The wheel scrolls the transcript again.');
+      } else {
+        controller.enterSelectionMode();
+        controller.showNotice(
+          'Mouse capture disabled and sidebar hidden for selection. Drag to select text, then press Ctrl+G to restore.',
+        );
+      }
       return;
     }
 
@@ -155,6 +159,10 @@ export function App(props: { controller: AppController }): React.ReactElement {
     }
     if (key.ctrl && (input === 'o' || input === 'O')) {
       controller.toggleLastOutput();
+      return;
+    }
+    if (key.ctrl && (input === 'b' || input === 'B')) {
+      controller.toggleSidebar();
       return;
     }
     if (selectedSuggestion) {
@@ -293,7 +301,9 @@ export function App(props: { controller: AppController }): React.ReactElement {
 
   const columns = size.columns;
   const rows = size.rows;
-  const sidebarWidth = Math.min(32, Math.max(21, Math.floor(columns * 0.25)));
+  const sidebarWidth = state.sidebarHidden
+    ? 0
+    : Math.min(32, Math.max(21, Math.floor(columns * 0.25)));
   const transcriptWidth = Math.max(40, columns - sidebarWidth - 2);
   const connected = state.hosts.filter((host) => host.status === 'connected').length;
   // Header is a bordered single line. InputBar has a border plus one status
@@ -319,14 +329,16 @@ export function App(props: { controller: AppController }): React.ReactElement {
     <Box flexDirection="column" width={columns} height={rows} overflow="hidden">
       <Header width={columns} connected={connected} total={state.hosts.length} usage={state.usage} />
       <Box flexDirection="row" flexGrow={1} flexShrink={1} minHeight={0}>
-        <Sidebar
-          hosts={state.hosts}
-          targetHosts={state.targetHosts}
-          index={state.sidebarIndex}
-          focused={state.focus === 'sidebar'}
-          width={sidebarWidth}
-          height={bodyHeight}
-        />
+        {state.sidebarHidden ? null : (
+          <Sidebar
+            hosts={state.hosts}
+            targetHosts={state.targetHosts}
+            index={state.sidebarIndex}
+            focused={state.focus === 'sidebar'}
+            width={sidebarWidth}
+            height={bodyHeight}
+          />
+        )}
         <Box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0}>
           <Box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0} overflow="hidden">
             {state.palette ? (

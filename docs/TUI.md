@@ -22,7 +22,8 @@ When you are scrolled up, the prompt shows `↑ N line(s) · End`. New output do
 Mouse reporting is enabled for the wheel. To select and copy text:
 
 - Hold `Shift` while dragging in most terminals. On some macOS terminals, hold `Option`.
-- If modifier-drag does not work, press `Ctrl+G` to release mouse capture, drag to select, and copy with your terminal shortcut. Press `Ctrl+G` again to restore wheel scrolling.
+- If modifier-drag does not work, press `Ctrl+G` to release mouse capture. The sidebar hides automatically while selection mode is active, and is restored when you press `Ctrl+G` again.
+- Native terminal selection spans the whole grid. Hiding the sidebar keeps multi-line selections from including the hosts pane. While selection mode is active, `Ctrl+B` and `/sidebar show` are ignored so the sidebar stays out of the selection area.
 
 The TUI uses the alternate screen, so copy text while `opsh` is running; after exit, the original terminal screen is restored.
 
@@ -47,9 +48,10 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Alt+Enter` | Insert a newline on terminals that send `ESC` + Enter |
 | `Ctrl+P` | Open the command palette |
 | `Ctrl+O` | Collapse or expand the newest per-host output block |
+| `Ctrl+B` | Show or hide the hosts sidebar; ignored during `Ctrl+G` selection mode |
 | `PgUp` / `PgDn` | Scroll transcript by a page |
 | `Ctrl+Home` / `Ctrl+End` | Transcript top / follow new output |
-| `Ctrl+G` | Toggle mouse capture for native text selection |
+| `Ctrl+G` | Toggle mouse capture; hides the sidebar while released |
 | `Ctrl+X` | Clear the prompt |
 | `Ctrl+C` | Stop the running task |
 | `/exit`, `/quit` | Exit opsh |
@@ -79,6 +81,7 @@ Argument completion continues after the command: `/policy ` lists `strict`, `bal
 | `/model [id]` | List models or switch to one |
 | `/policy [name]` | List or switch approval policy: `strict`, `balanced`, `trusted`, `yolo` |
 | `/status` | Show policy, model, target, hosts, and usage |
+| `/sidebar [hide\|show]` | Toggle the hosts sidebar |
 | `/hosts` | List hosts and status |
 | `/connect <host\|all>` | Open SSH sessions |
 | `/disconnect <host\|all>` | Close SSH sessions |

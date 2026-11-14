@@ -102,6 +102,7 @@ export interface UIState {
   targetHosts: string[];
   targetLabel: string;
   focus: 'input' | 'sidebar';
+  sidebarHidden: boolean;
   sidebarIndex: number;
   input: string;
   /** Cursor position in `input`, measured in Unicode code points. */
@@ -145,6 +146,7 @@ export const PALETTE_COMMANDS: Array<{ command: string; description: string; nee
   { command: '/model', description: 'List models or switch with /model <id>', needsArg: true },
   { command: '/policy', description: 'Show or switch approval policy (strict, balanced, trusted, yolo)', needsArg: true },
   { command: '/status', description: 'Show mode, model, target, hosts, and usage' },
+  { command: '/sidebar', description: 'Show or hide the hosts sidebar' },
   { command: '/hosts', description: 'List hosts and import info' },
   { command: '/connect', description: 'Connect a host or all', needsArg: true },
   { command: '/disconnect', description: 'Disconnect a host or all', needsArg: true },
@@ -191,6 +193,7 @@ export class AppController implements Approver, SshSecretPrompts {
   private streamingAssistantId?: string;
   private secretAbortHandler?: () => void;
   private seenHostErrors = new Set<string>();
+  private selectionSidebarState?: { hidden: boolean; focus: 'input' | 'sidebar' };
 
   constructor() {
     this.state = {
@@ -200,6 +203,7 @@ export class AppController implements Approver, SshSecretPrompts {
       targetHosts: [],
       targetLabel: '[target: 0/0 hosts]',
       focus: 'input',
+      sidebarHidden: false,
       sidebarIndex: 0,
       input: '',
       inputCursor: 0,
@@ -883,6 +887,12 @@ export class AppController implements Approver, SshSecretPrompts {
         case '/status':
           this.showStatus();
           return;
+        case '/sidebar':
+          if (!arg) this.toggleSidebar();
+          else if (arg === 'hide' || arg === 'off') this.setSidebarHidden(true);
+          else if (arg === 'show' || arg === 'on') this.setSidebarHidden(false);
+          else this.error('Usage: /sidebar [hide|show]');
+          return;
         case '/connect':
           await this.connectCommand(arg);
           return;
@@ -1105,7 +1115,45 @@ export class AppController implements Approver, SshSecretPrompts {
   }
 
   toggleFocus(): void {
+    if (this.state.sidebarHidden) {
+      this.update({ focus: 'input' });
+      return;
+    }
     this.update({ focus: this.state.focus === 'input' ? 'sidebar' : 'input' });
+  }
+
+  toggleSidebar(): void {
+    this.setSidebarHidden(!this.state.sidebarHidden);
+  }
+
+  setSidebarHidden(hidden: boolean): void {
+    if (!hidden && this.selectionSidebarState) {
+      this.notice('Sidebar stays hidden during selection mode. Press Ctrl+G to restore it.');
+      return;
+    }
+    if (this.state.sidebarHidden === hidden) return;
+    this.update({
+      sidebarHidden: hidden,
+      ...(hidden && this.state.focus === 'sidebar' ? { focus: 'input' as const } : {}),
+    });
+  }
+
+  /** Hide the sidebar for native text selection and remember how it looked. */
+  enterSelectionMode(): void {
+    if (this.selectionSidebarState) return;
+    this.selectionSidebarState = {
+      hidden: this.state.sidebarHidden,
+      focus: this.state.focus,
+    };
+    this.setSidebarHidden(true);
+  }
+
+  /** Restore the sidebar after native text selection ends. */
+  exitSelectionMode(): void {
+    const saved = this.selectionSidebarState;
+    if (!saved) return;
+    this.selectionSidebarState = undefined;
+    this.update({ sidebarHidden: saved.hidden, focus: saved.focus });
   }
 
   sidebarMove(delta: number): void {
