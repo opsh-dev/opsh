@@ -16,15 +16,30 @@ const commands: SlashCommand[] = [
 ];
 
 const argumentsByCommand: ArgumentChoices = {
-  '/policy': [
-    { value: 'strict', description: 'ask before every command' },
-    { value: 'balanced', description: 'default' },
-    { value: 'trusted', description: 'auto-approve; destructive asks' },
-  ],
-  '/model': [
-    { value: 'local', description: 'model' },
-    { value: 'cloud', description: 'model' },
-  ],
+  '/policy': {
+    values: [
+      { value: 'strict', description: 'ask before every command' },
+      { value: 'balanced', description: 'default' },
+      { value: 'trusted', description: 'auto-approve; destructive asks' },
+    ],
+  },
+  '/model': {
+    values: [
+      { value: 'local', description: 'model' },
+      { value: 'cloud', description: 'model' },
+    ],
+  },
+  '/target': {
+    values: [
+      { value: 'all', description: 'all hosts' },
+      { value: 'node1', description: 'host' },
+      { value: 'node2', description: 'host' },
+      { value: 'node3', description: 'host' },
+      { value: 'tag:web', description: 'tag' },
+    ],
+    multiple: true,
+    exclusiveValues: ['all'],
+  },
 };
 
 describe('slash command suggestions', () => {
@@ -101,6 +116,46 @@ describe('slash argument suggestions', () => {
 
   it('offers nothing for commands without choices', () => {
     expect(slashSuggestions(commands, '/run ls', argumentsByCommand)).toEqual([]);
+  });
+
+  it('reopens after a comma and hides values already chosen', () => {
+    expect(
+      slashSuggestions([], '/target node1,', argumentsByCommand).map((entry) => entry.label),
+    ).toEqual(['node2', 'node3', 'tag:web']);
+    expect(
+      slashSuggestions([], '/target node1,node2,', argumentsByCommand).map(
+        (entry) => entry.label,
+      ),
+    ).toEqual(['node3', 'tag:web']);
+  });
+
+  it('inserts a multi-value choice at the current segment', () => {
+    expect(slashSuggestions([], '/target node1,', argumentsByCommand)[0]?.insert).toBe(
+      '/target node1,node2',
+    );
+    expect(slashSuggestions([], '/target node1, n', argumentsByCommand)[0]?.insert).toBe(
+      '/target node1, node2',
+    );
+  });
+
+  it('hides the menu after a complete multi-value selection', () => {
+    expect(slashSuggestions([], '/target node1,node2', argumentsByCommand)).toEqual([]);
+  });
+
+  it('keeps all exclusive', () => {
+    expect(
+      slashSuggestions([], '/target ', argumentsByCommand).map((entry) => entry.label),
+    ).toEqual(['all', 'node1', 'node2', 'node3', 'tag:web']);
+    expect(slashSuggestions([], '/target all,', argumentsByCommand)).toEqual([]);
+    expect(
+      slashSuggestions([], '/target node1,', argumentsByCommand).map((entry) => entry.label),
+    ).not.toContain('all');
+  });
+
+  it('does not suggest inside complex target expressions', () => {
+    expect(
+      slashSuggestions([], '/target tag:web AND NOT tag:staging', argumentsByCommand),
+    ).toEqual([]);
   });
 });
 

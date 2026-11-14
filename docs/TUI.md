@@ -68,7 +68,9 @@ Approval prompts show the exact command and host list. `write_file` always shows
 
 Typing `/` at the start of the prompt shows matching commands. The prompt displays a window of up to eight matches; use `↑`/`↓` to move through the full list, and the `N/M` counter shows your position. `Tab` completes the selected command; commands that take an argument get a trailing space. `Enter` also completes a partial command instead of sending it; once the prompt holds the full command, the menu disappears and `Enter` sends it.
 
-Argument completion continues after the command: `/policy ` lists `strict`, `balanced`, and `trusted`; `/model ` lists configured model ids; `/connect` and `/disconnect` list hosts plus `all`; `/reconnect` lists hosts; and `/target` lists hosts, tags, and groups. Filtering uses the current token, and choosing a value replaces that token. The menu disappears once the command or value is complete, so `Enter` then runs it. Multi-token target expressions stay manual after a space.
+Argument completion continues after the command: `/policy ` lists `strict`, `balanced`, and `trusted`; `/model ` lists configured model ids; `/connect` and `/disconnect` list hosts plus `all`; `/reconnect` lists hosts; and `/target` lists hosts, tags, and groups. Filtering uses the current token, and choosing a value replaces that token. The menu disappears once the command or value is complete, so `Enter` then runs it.
+
+`/target` and `/connect`/`/disconnect` accept comma-separated values. Type a comma after a completed value to reopen the menu; it hides values already chosen in that input. For example, `/target node1,` suggests the remaining hosts, and `/target node1,node2,` narrows further. `all` is exclusive: once chosen, no other values are suggested, and once any other value is chosen, `all` is hidden. Complex target expressions with `AND`, `OR`, or `NOT` stay manual after a space.
 
 | Command | Purpose |
 | --- | --- |

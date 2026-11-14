@@ -12,7 +12,7 @@ describe('argument completion choices', () => {
   const choices = completionChoices(views, ['local', 'cloud']);
 
   it('lists the approval policies', () => {
-    expect(choices['/policy']?.map((choice) => choice.value)).toEqual([
+    expect(choices['/policy']?.values.map((choice) => choice.value)).toEqual([
       'strict',
       'balanced',
       'trusted',
@@ -20,25 +20,25 @@ describe('argument completion choices', () => {
   });
 
   it('lists configured model ids', () => {
-    expect(choices['/model']?.map((choice) => choice.value)).toEqual(['local', 'cloud']);
+    expect(choices['/model']?.values.map((choice) => choice.value)).toEqual(['local', 'cloud']);
   });
 
   it('lists hosts and all for connection commands', () => {
-    expect(choices['/connect']?.map((choice) => choice.value)).toEqual([
+    expect(choices['/connect']?.values.map((choice) => choice.value)).toEqual([
       'all',
       'web-01',
       'db-01',
     ]);
-    expect(choices['/disconnect']?.map((choice) => choice.value)).toEqual([
+    expect(choices['/disconnect']?.values.map((choice) => choice.value)).toEqual([
       'all',
       'web-01',
       'db-01',
     ]);
-    expect(choices['/reconnect']?.map((choice) => choice.value)).toEqual(['web-01', 'db-01']);
+    expect(choices['/reconnect']?.values.map((choice) => choice.value)).toEqual(['web-01', 'db-01']);
   });
 
   it('includes tags and groups for targets', () => {
-    expect(choices['/target']?.map((choice) => choice.value)).toEqual([
+    expect(choices['/target']?.values.map((choice) => choice.value)).toEqual([
       'all',
       'web-01',
       'db-01',
@@ -55,5 +55,11 @@ describe('argument completion choices', () => {
       expect(entry, command).toBeDefined();
       expect(entry?.needsArg, command).toBe(true);
     }
+  });
+
+  it('marks all as exclusive for target and connection commands', () => {
+    expect(choices['/target']?.exclusiveValues).toEqual(['all']);
+    expect(choices['/connect']?.exclusiveValues).toEqual(['all']);
+    expect(choices['/disconnect']?.exclusiveValues).toEqual(['all']);
   });
 });

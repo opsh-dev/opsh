@@ -24,20 +24,28 @@ export function completionChoices(
   ];
 
   return {
-    '/policy': [
-      { value: 'strict', description: 'ask before every command' },
-      { value: 'balanced', description: 'default; ask for changes' },
-      { value: 'trusted', description: 'auto-approve; destructive asks' },
-    ],
-    '/model': modelIds.map((id) => ({ value: id, description: 'model' })),
-    '/connect': hostWithAll,
-    '/disconnect': hostWithAll,
-    '/reconnect': hostChoices,
-    '/target': [
-      { value: 'all', description: 'all hosts' },
-      ...hostChoices,
-      ...tags.map((tag) => ({ value: `tag:${tag}`, description: 'tag' })),
-      ...groups.map((group) => ({ value: `group:${group}`, description: 'group' })),
-    ],
+    '/policy': {
+      values: [
+        { value: 'strict', description: 'ask before every command' },
+        { value: 'balanced', description: 'default; ask for changes' },
+        { value: 'trusted', description: 'auto-approve; destructive asks' },
+      ],
+    },
+    '/model': {
+      values: modelIds.map((id) => ({ value: id, description: 'model' })),
+    },
+    '/connect': { values: hostWithAll, multiple: true, exclusiveValues: ['all'] },
+    '/disconnect': { values: hostWithAll, multiple: true, exclusiveValues: ['all'] },
+    '/reconnect': { values: hostChoices },
+    '/target': {
+      values: [
+        { value: 'all', description: 'all hosts' },
+        ...hostChoices,
+        ...tags.map((tag) => ({ value: `tag:${tag}`, description: 'tag' })),
+        ...groups.map((group) => ({ value: `group:${group}`, description: 'group' })),
+      ],
+      multiple: true,
+      exclusiveValues: ['all'],
+    },
   };
 }
