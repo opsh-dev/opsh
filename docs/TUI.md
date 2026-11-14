@@ -104,7 +104,7 @@ Argument completion continues after the command: `/policy ` lists `strict`, `bal
 | `trusted` | Read-only/modifying auto; destructive asks | No | No |
 | `yolo` | Everything auto; no prompts | No | No |
 
-The status line colors the policy value directly: `strict` green, `balanced` cyan (matching the focused prompt border), `trusted` orange, `yolo` red, and a configured `read-only` lock gray. The focused pane uses the cyan header accent: the prompt border is cyan while the prompt has focus and gray when the sidebar does, and the sidebar border follows the same rule. The target text uses ANSI blue.
+The status line colors the policy value directly: `strict` green, `balanced` cyan (matching the focused prompt border), `trusted` orange, `yolo` a bold white-on-red badge, and a configured `read-only` lock gray. The focused pane uses the cyan header accent: the prompt border is cyan while the prompt has focus and gray when the sidebar does, and the sidebar border follows the same rule. The target text uses ANSI blue.
 
 Switching to `trusted` or `yolo` requires a confirmation. Policy changes are session-only and reset on restart. The active policy is shown in the prompt status line. Under `strict`, `balanced`, and `trusted`, `write_file`, sudo passwords, and SSH secrets still require their own prompts. Under `yolo`, file writes and multi-host targets are automatic, and sudo/SSH secrets are not prompted; use passwordless sudo and non-interactive auth.
 

@@ -74,6 +74,7 @@ export function InputBar(props: {
   const inputView = visibleMultilineInput(props.input, props.cursor, available, props.maxInputLines);
   const suggestionView = suggestionWindow(props.suggestions, props.suggestionIndex, 8);
   const selectedSuggestion = Math.min(props.suggestionIndex, Math.max(0, props.suggestions.length - 1));
+  const yolo = props.approvalMode === 'yolo';
 
   let status = '';
   if (props.suggestions.length > 0) {
@@ -134,7 +135,11 @@ export function InputBar(props: {
           <Text wrap="truncate-end">
             <Text color="blue">{props.targetLabel}</Text>
             <Text dimColor> · </Text>
-            <Text color={modeColor(props.approvalMode)}>
+            <Text
+              color={yolo ? 'white' : modeColor(props.approvalMode)}
+              backgroundColor={yolo ? 'red' : undefined}
+              bold={yolo}
+            >
               {props.approvalMode}
               {props.approvalLocked ? ' (locked)' : ''}
             </Text>
