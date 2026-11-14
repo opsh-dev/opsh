@@ -4,40 +4,54 @@ import { OPSH_VERSION } from '../../config/defaults.js';
 import { visibleMultilineInput } from '../input.js';
 import { suggestionWindow, type SlashCommand } from '../slash.js';
 
+function formatTokens(tokens: number): string {
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
+  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}k`;
+  return String(tokens);
+}
+
 export function Header(props: {
   width: number;
-  modelLabel: string;
-  approvalMode: string;
-  approvalLocked: boolean;
-  targetLabel: string;
   connected: number;
   total: number;
-  running: boolean;
   usage: { inputTokens: number; outputTokens: number; costUsd: number };
 }): React.ReactElement {
-  const compact = props.width < 100;
+  const tokens = props.usage.inputTokens + props.usage.outputTokens;
+  const usage = tokens > 0
+    ? `${formatTokens(tokens)} tok${props.width >= 100 ? ` · $${props.usage.costUsd.toFixed(4)}` : ''}`
+    : '';
   return (
-    <Box borderStyle="single" borderColor="cyan" paddingX={1} flexDirection="column" flexShrink={0}>
-      <Box justifyContent="space-between">
-        <Text>
-          <Text bold color="cyan">
-            opsh
-          </Text>
-          <Text dimColor> v{OPSH_VERSION}</Text>
-          <Text dimColor> · operator shell</Text>
+    <Box
+      borderStyle="single"
+      borderColor="cyan"
+      justifyContent="space-between"
+      paddingX={1}
+      flexShrink={0}
+    >
+      <Text>
+        <Text bold color="cyan">
+          opsh
         </Text>
-        <Text>
-          <Text color="green">{props.connected}</Text>
-          <Text dimColor>/{props.total} connected</Text>
-          {props.running ? <Text color="yellow"> · running</Text> : null}
-        </Text>
-      </Box>
-      <Text dimColor>
-        model {props.modelLabel} · mode {props.approvalMode}{props.approvalLocked ? ' (locked)' : ''} · {props.targetLabel}
-        {!compact ? ` · tokens ${props.usage.inputTokens + props.usage.outputTokens} · $${props.usage.costUsd.toFixed(4)}` : null}
+        <Text dimColor> v{OPSH_VERSION}</Text>
+        <Text dimColor> · operator shell</Text>
+      </Text>
+      <Text>
+        <Text color={props.connected > 0 ? 'green' : 'gray'}>{props.connected}</Text>
+        <Text dimColor>/{props.total} connected</Text>
+        {usage ? <Text dimColor> · {usage}</Text> : null}
       </Text>
     </Box>
   );
+}
+
+const PROMPT_ACCENT = 'cyan';
+
+function modeColor(mode: string): string {
+  if (mode === 'strict') return 'green';
+  if (mode === 'balanced') return PROMPT_ACCENT;
+  if (mode === 'trusted') return 'red';
+  if (mode === 'read-only') return 'gray';
+  return 'white';
 }
 
 export function InputBar(props: {
@@ -48,32 +62,45 @@ export function InputBar(props: {
   focused: boolean;
   targetLabel: string;
   modelLabel: string;
+  approvalMode: string;
+  approvalLocked: boolean;
   running: boolean;
   scrollBack: number;
   suggestions: SlashCommand[];
   suggestionIndex: number;
-  usage: { inputTokens: number; outputTokens: number; costUsd: number };
 }): React.ReactElement {
   const available = Math.max(10, props.width - 8);
   const inputView = visibleMultilineInput(props.input, props.cursor, available, props.maxInputLines);
   const suggestionView = suggestionWindow(props.suggestions, props.suggestionIndex, 8);
   const selectedSuggestion = Math.min(props.suggestionIndex, Math.max(0, props.suggestions.length - 1));
+
+  let status = '';
+  if (props.suggestions.length > 0) {
+    status = `Tab complete · ↑/↓ select${
+      props.suggestions.length > suggestionView.items.length
+        ? ` · ${selectedSuggestion + 1}/${props.suggestions.length}`
+        : ''
+    }`;
+  } else if (props.running) {
+    status = 'running · /stop';
+  } else if (props.scrollBack > 0) {
+    status = `↑ ${props.scrollBack} line(s) · End`;
+  } else if (inputView.totalLines > inputView.lines.length) {
+    status = `lines ${inputView.startLine + 1}-${inputView.endLine}/${inputView.totalLines} · ↑/↓ lines`;
+  } else if (props.focused && inputView.totalLines > 1) {
+    status = '↑/↓ lines · Ctrl+J newline';
+  } else if (props.focused && props.input.length === 0) {
+    status = 'Enter send · /help';
+  }
+
   return (
-    <Box flexDirection="column" borderStyle="round" borderColor={props.focused ? 'cyan' : 'gray'} paddingX={1} flexShrink={0}>
-      <Box justifyContent="space-between">
-        <Text>
-          <Text color="cyan">{props.targetLabel}</Text>
-          <Text dimColor> · model {props.modelLabel}</Text>
-        </Text>
-        <Text dimColor>
-          {inputView.totalLines > inputView.lines.length
-            ? `lines ${inputView.startLine + 1}-${inputView.endLine}/${inputView.totalLines} · `
-            : null}
-          {props.running ? <Text color="yellow">task running · /stop</Text> : null}
-          {!props.running && props.scrollBack > 0 ? <Text color="yellow">↑ {props.scrollBack} line(s) · End</Text> : null}
-          {!props.running && props.scrollBack === 0 && props.width >= 90 ? `tokens ${props.usage.inputTokens + props.usage.outputTokens} · $${props.usage.costUsd.toFixed(4)}` : null}
-        </Text>
-      </Box>
+    <Box
+      flexDirection="column"
+      borderStyle="round"
+      borderColor={PROMPT_ACCENT}
+      paddingX={1}
+      flexShrink={0}
+    >
       {props.suggestions.length > 0 ? (
         <Box flexDirection="column">
           {suggestionView.items.map((entry, offset) => {
@@ -86,12 +113,6 @@ export function InputBar(props: {
               </Text>
             );
           })}
-          <Text dimColor>
-            Tab complete · ↑/↓ select
-            {props.suggestions.length > suggestionView.items.length
-              ? ` · ${selectedSuggestion + 1}/${props.suggestions.length}`
-              : ''}
-          </Text>
         </Box>
       ) : null}
       <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
@@ -107,15 +128,21 @@ export function InputBar(props: {
           );
         })}
       </Box>
-      <Text dimColor>
-        {props.suggestions.length > 0
-          ? 'Tab complete · ↑/↓ select · Enter send · Ctrl+X clear'
-          : props.focused
-            ? inputView.totalLines > 1
-              ? 'Enter send · Ctrl+J newline · ↑/↓ lines · ←/→ edit · Ctrl+X clear · PgUp/PgDn scroll'
-              : 'Enter send · Ctrl+J newline · ←/→ edit · Tab sidebar · Ctrl+X clear · PgUp/PgDn scroll'
-            : '↑/↓ hosts · Space target · c/x/r connect · a/e/d edit · PgUp/PgDn/wheel scroll · Tab input'}
-      </Text>
+      <Box justifyContent="space-between">
+        <Box flexShrink={1} minWidth={0}>
+          <Text wrap="truncate-end">
+            <Text color="blue">{props.targetLabel}</Text>
+            <Text dimColor> · </Text>
+            <Text color={modeColor(props.approvalMode)}>
+              {props.approvalMode}
+              {props.approvalLocked ? ' (locked)' : ''}
+            </Text>
+            <Text dimColor> · model </Text>
+            <Text dimColor>{props.modelLabel}</Text>
+          </Text>
+        </Box>
+        {status ? <Text dimColor>{status}</Text> : null}
+      </Box>
     </Box>
   );
 }

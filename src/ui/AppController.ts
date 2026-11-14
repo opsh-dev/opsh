@@ -141,7 +141,8 @@ export const PALETTE_COMMANDS: Array<{ command: string; description: string; nee
   { command: '/target', description: 'Set target set (name, list, tag:, group:, all)', needsArg: true },
   { command: '/run', description: 'Run a command directly on the target without the LLM', needsArg: true },
   { command: '/model', description: 'List models or switch with /model <id>' },
-  { command: '/mode', description: 'Show or switch approval mode (strict, balanced, trusted)' },
+  { command: '/policy', description: 'Show or switch approval policy (strict, balanced, trusted)' },
+  { command: '/status', description: 'Show mode, model, target, hosts, and usage' },
   { command: '/hosts', description: 'List hosts and import info' },
   { command: '/connect', description: 'Connect a host or all', needsArg: true },
   { command: '/disconnect', description: 'Disconnect a host or all', needsArg: true },
@@ -162,7 +163,8 @@ const HELP_TEXT = `Slash commands:
   /run [opts] <command> run directly on the target without calling the LLM
                         opts: --sudo  --timeout <seconds>
   /model [id]           list configured AI models or switch to one
-  /mode [name]          list or switch approval mode: strict, balanced, trusted
+  /policy [name]        list or switch approval policy: strict, balanced, trusted
+  /status               show mode, model, target, hosts, and usage
   /hosts                list hosts/status; host management keys are in the sidebar
   /connect <host|all>   open SSH session(s)
   /disconnect <host|all>
@@ -441,7 +443,11 @@ export class AppController implements Approver, SshSecretPrompts {
     const controller = new AbortController();
     this.abortController = controller;
     this.addTranscript({ id: `t${++this.transcriptCounter}`, kind: 'user', text: this.redactor.redact(prompt), at: Date.now() });
-    this.update({ taskRunning: true, scrollBack: 0 });
+    this.update({
+      taskRunning: true,
+      scrollBack: 0,
+      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+    });
     this.streamingAssistantId = undefined;
     try {
       const task = await agent.runTask({
@@ -518,7 +524,11 @@ export class AppController implements Approver, SshSecretPrompts {
       text: this.redactor.redact(`/run ${sudo ? '--sudo ' : ''}${command}`),
       at: Date.now(),
     });
-    this.update({ taskRunning: true, scrollBack: 0 });
+    this.update({
+      taskRunning: true,
+      scrollBack: 0,
+      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+    });
     this.streamingAssistantId = undefined;
     try {
       await agent.runDirectCommand({
@@ -790,6 +800,18 @@ export class AppController implements Approver, SshSecretPrompts {
     this.update({ transcript });
   }
 
+  private showStatus(): void {
+    const connected = this.state.hosts.filter((host) => host.status === 'connected').length;
+    const usage = this.state.usage;
+    this.notice(
+      `Status\n  policy: ${this.state.approvalMode}${this.state.approvalLocked ? ' (locked)' : ''}\n  model: ${
+        this.activeModel ? modelDisplay(this.activeModel) : '(no model configured)'
+      }\n  target: ${this.state.targetLabel}\n  hosts: ${connected}/${this.hostConfigs.length} connected\n  tokens: ${
+        usage.inputTokens
+      } in / ${usage.outputTokens} out · $${usage.costUsd.toFixed(4)}`,
+    );
+  }
+
   private showApprovalModes(): void {
     const current = this.state.approvalMode;
     const lines = (Object.keys(APPROVAL_MODES) as ApprovalMode[]).map((mode) => {
@@ -797,10 +819,10 @@ export class AppController implements Approver, SshSecretPrompts {
       return `${mode === current ? '*' : ' '} ${mode.padEnd(9)} ${preset.description}`;
     });
     const lock = this.state.approvalLocked
-      ? '\n\nRead-only lock is active. /mode cannot change it; edit approval.profile and restart.'
+      ? '\n\nRead-only lock is active. /policy cannot change it; edit approval.profile and restart.'
       : '';
     this.notice(
-      `Approval mode: ${current}${this.state.approvalLocked ? ' (locked)' : ''}\n\n${lines.join('\n')}${lock}\n\nWrite approvals, sudo passwords, and SSH secrets always prompt.`,
+      `Approval policy: ${current}${this.state.approvalLocked ? ' (locked)' : ''}\n\n${lines.join('\n')}${lock}\n\nWrite approvals, sudo passwords, and SSH secrets always prompt.`,
     );
   }
 
@@ -810,21 +832,21 @@ export class AppController implements Approver, SshSecretPrompts {
       return;
     }
     if (this.state.taskRunning) {
-      this.error('Cannot change approval mode while a task is running. Stop it with /stop or Ctrl+C first.');
+      this.error('Cannot change approval policy while a task is running. Stop it with /stop or Ctrl+C first.');
       return;
     }
     if (!isApprovalMode(arg)) {
-      this.error(`Unknown approval mode "${arg}". Use /mode to list strict, balanced, and trusted.`);
+      this.error(`Unknown approval policy "${arg}". Use /policy to list strict, balanced, and trusted.`);
       return;
     }
     if (arg === this.state.approvalMode) {
-      this.notice(`Approval mode is already ${arg}.`);
+      this.notice(`Approval policy is already ${arg}.`);
       return;
     }
     if (arg === 'trusted') {
       this.enqueueInteraction({
         type: 'confirm',
-        title: 'Enable trusted approval mode?',
+        title: 'Enable trusted approval policy?',
         detail:
           'Read-only and modifying commands will run without prompts. Destructive commands, writes, sudo, and SSH secrets still require approval.',
         action: 'set-mode',
@@ -842,7 +864,7 @@ export class AppController implements Approver, SshSecretPrompts {
     this.approvals.setProfile(preset.profile);
     this.agent?.setApprovalPolicy(preset.confirmMultiHost, preset.planFirst);
     this.update({ approvalMode: mode });
-    this.notice(`Approval mode: ${mode}. ${preset.description}`, 'success');
+    this.notice(`Approval policy: ${mode}. ${preset.description}`, 'success');
   }
 
   async handleSlash(raw: string): Promise<void> {
@@ -869,9 +891,12 @@ export class AppController implements Approver, SshSecretPrompts {
           if (!arg || arg === 'list') this.showModels();
           else await this.selectModel(arg.startsWith('use ') ? arg.slice(4).trim() : arg);
           return;
-        case '/mode':
+        case '/policy':
           if (!arg || arg === 'list') this.showApprovalModes();
           else this.requestApprovalMode(arg);
+          return;
+        case '/status':
+          this.showStatus();
           return;
         case '/connect':
           await this.connectCommand(arg);

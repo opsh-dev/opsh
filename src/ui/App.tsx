@@ -285,26 +285,20 @@ export function App(props: { controller: AppController }): React.ReactElement {
   const sidebarWidth = Math.min(32, Math.max(21, Math.floor(columns * 0.25)));
   const transcriptWidth = Math.max(40, columns - sidebarWidth - 2);
   const connected = state.hosts.filter((host) => host.status === 'connected').length;
-  // Header and InputBar each render a top/bottom border plus two text rows.
-  // Reserve both before sizing the transcript so the prompt cannot be squeezed.
-  const headerHeight = 4;
-  const inputBarHeight = 4;
+  // Header is a bordered single line. InputBar has a border plus one status
+  // row; input lines and slash suggestions grow inside it.
+  const headerHeight = 3;
+  const inputBarHeight = 3;
   const bodyHeight = Math.max(8, rows - headerHeight - inputBarHeight);
-  const maxInputLines = Math.max(1, Math.min(8, rows - 12 - (suggestions.length > 0 ? 9 : 0)));
+  const maxInputLines = Math.max(1, Math.min(8, rows - 10 - (suggestions.length > 0 ? 8 : 0)));
+  const targetStatus =
+    state.targetExpression === 'all'
+      ? `target all ${state.targetHosts.length}/${state.hosts.length}`
+      : `target ${state.targetHosts.length}/${state.hosts.length} · ${state.targetExpression.length > 24 ? `${state.targetExpression.slice(0, 23)}…` : state.targetExpression}`;
 
   return (
     <Box flexDirection="column" width={columns} height={rows} overflow="hidden">
-      <Header
-        width={columns}
-        modelLabel={state.modelLabel}
-        approvalMode={state.approvalMode}
-        approvalLocked={state.approvalLocked}
-        targetLabel={state.targetLabel}
-        connected={connected}
-        total={state.hosts.length}
-        running={state.taskRunning}
-        usage={state.usage}
-      />
+      <Header width={columns} connected={connected} total={state.hosts.length} usage={state.usage} />
       <Box flexDirection="row" flexGrow={1} flexShrink={1} minHeight={0}>
         <Sidebar
           hosts={state.hosts}
@@ -347,13 +341,14 @@ export function App(props: { controller: AppController }): React.ReactElement {
             cursor={state.inputCursor}
             maxInputLines={maxInputLines}
             focused={state.focus === 'input' && !state.interaction && !state.palette}
-            targetLabel={state.targetLabel}
+            targetLabel={targetStatus}
             modelLabel={state.modelId || state.modelLabel}
+            approvalMode={state.approvalMode}
+            approvalLocked={state.approvalLocked}
             running={state.taskRunning}
             scrollBack={state.scrollBack}
             suggestions={suggestions}
             suggestionIndex={Math.min(slashIndex, Math.max(0, suggestions.length - 1))}
-            usage={state.usage}
           />
         </Box>
       </Box>

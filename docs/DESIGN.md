@@ -79,7 +79,7 @@ The target set is resolved once per task from an expression and copied into the 
 
 `ApprovalManager` is the central policy gate. Auto-approved read-only commands still pass through it. Multi-host confirmation is cached per task and target set. Denied commands are stored in a session-wide set of normalized command strings, so a retry cannot slip through later in the same process.
 
-The operator can switch the session between `strict`, `balanced`, and `trusted` with `/mode`. The mode sets the approval profile plus the target-confirmation and plan-first presets. It is operator-only and session-only. A configured `read-only` profile is a hard lock that `/mode` cannot override. `write_file`, sudo, and SSH secrets remain separate prompts in every mode.
+The operator can switch the session between `strict`, `balanced`, and `trusted` with `/policy`. The policy sets the approval profile plus the target-confirmation and plan-first presets. It is operator-only and session-only. A configured `read-only` profile is a hard lock that `/policy` cannot override. `write_file`, sudo, and SSH secrets remain separate prompts in every policy.
 
 ## Agent protocol
 
@@ -137,7 +137,7 @@ Defaults live in code. `config.yaml` and `./opsh.yaml` are deep-merged, then val
 
 ## TUI rendering
 
-The TUI renders a fixed-height layout: header, sidebar, transcript viewport, and prompt. The transcript is measured with Ink's layout metrics and scrolled with `contentOffsetY`; it clips overflow instead of pushing the prompt off screen. The prompt is a fixed-height region. Mouse wheel events are parsed from SGR sequences because Ink exposes no mouse API; all normal keyboard input is forwarded unchanged.
+The TUI renders a full-height layout: a one-line header, sidebar, transcript viewport, and prompt. The transcript is measured with Ink's layout metrics and scrolled with `contentOffsetY`; it clips overflow instead of pushing the prompt off screen. The prompt has a max-height input window and a single status line showing target, approval policy, and model. Mouse wheel events are parsed from SGR sequences because Ink exposes no mouse API; all normal keyboard input is forwarded unchanged.
 
 ## Testing
 

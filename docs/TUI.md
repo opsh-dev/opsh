@@ -2,6 +2,14 @@
 
 `opsh` runs in the terminal's alternate screen, like vim, htop, or opencode. The shell behind it is preserved but not visible while opsh runs. Command output is scrolled inside the transcript rather than in the terminal's scrollback.
 
+## Layout
+
+- The bordered header shows `opsh`, the version, `operator shell`, the connected-host count, and compact token usage/cost for the current or last task.
+- Usage is hidden while it is zero. Cost is hidden on narrow terminals.
+- The prompt status line below the input shows the target, approval policy, and model.
+- Hints on the right side of that line appear only when relevant: running, scrolled, multiline, or slash completion.
+- `/status` shows the detailed input/output token split and cost.
+
 ## Scrolling
 
 - Mouse wheel: 3 lines per notch.
@@ -65,7 +73,8 @@ Typing `/` at the start of the prompt shows matching commands. The prompt displa
 | `/target <expr>` | Set the target set |
 | `/run [opts] <command>` | Run directly without the LLM |
 | `/model [id]` | List models or switch to one |
-| `/mode [name]` | List or switch approval mode: `strict`, `balanced`, `trusted` |
+| `/policy [name]` | List or switch approval policy: `strict`, `balanced`, `trusted` |
+| `/status` | Show policy, model, target, hosts, and usage |
 | `/hosts` | List hosts and status |
 | `/connect <host\|all>` | Open SSH sessions |
 | `/disconnect <host\|all>` | Close SSH sessions |
@@ -78,19 +87,21 @@ Typing `/` at the start of the prompt shows matching commands. The prompt displa
 | `/help` | List commands and keys |
 | `/quit`, `/exit` | Exit opsh |
 
-## Approval modes
+## Approval policy
 
-`/mode` changes the session approval policy:
+`/policy` changes the session approval policy:
 
-| Mode | Command approvals | Target confirmation | Plan first |
+| Policy | Command approvals | Target confirmation | Plan first |
 | --- | --- | --- | --- |
 | `strict` | Every command asks | Yes | Yes |
 | `balanced` (default) | Read-only auto; modifying/destructive ask | Yes | Yes |
 | `trusted` | Read-only/modifying auto; destructive asks | No | No |
 
-Switching to `trusted` requires a confirmation. Mode changes are session-only and reset on restart. The active mode is shown in the header. `write_file`, sudo passwords, and SSH secrets still require their own prompts in every mode.
+The status line colors the policy value directly: `strict` green, `balanced` cyan (matching the prompt border), `trusted` red, and a configured `read-only` lock gray. The prompt border uses the header border color, and the target text uses ANSI blue.
 
-A configuration with `approval.profile: read-only` is a lock: `/mode` cannot leave it. Edit the configuration and restart to change it.
+Switching to `trusted` requires a confirmation. Policy changes are session-only and reset on restart. The active policy is shown in the prompt status line. `write_file`, sudo passwords, and SSH secrets still require their own prompts in every policy.
+
+A configuration with `approval.profile: read-only` is a lock: `/policy` cannot leave it. Edit the configuration and restart to change it.
 
 ## Targets
 
