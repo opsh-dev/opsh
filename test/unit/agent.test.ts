@@ -119,6 +119,23 @@ const web = host('web-01', { tags: ['web', 'prod'], group: 'eu' });
 const db = host('db-01', { tags: ['db', 'prod'], group: 'eu' });
 
 describe('agent loop', () => {
+  it('passes reasoning effort to model requests', async () => {
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [textResponse('done')],
+    });
+    setupResult.agent.setReasoningEffort('high');
+    const task = await setupResult.agent.runTask({
+      prompt: 'check disk',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+    expect(task.status).toBe('completed');
+    expect(setupResult.provider.requests[0]?.reasoningEffort).toBe('high');
+  });
+
   it('blocks a command on a host outside the target set', async () => {
     const setupResult = await setup({
       hosts: [web, db],

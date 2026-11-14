@@ -1,3 +1,5 @@
+import type { ReasoningEffort } from './effort.js';
+
 export interface LLMTextBlock {
   type: 'text';
   text: string;
@@ -46,6 +48,7 @@ export interface LLMRequest {
   tools: LLMToolDefinition[];
   maxTokens: number;
   temperature?: number;
+  reasoningEffort?: ReasoningEffort;
 }
 
 export type LLMStreamEvent =

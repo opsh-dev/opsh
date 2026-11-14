@@ -133,6 +133,29 @@ The selection is stored in `~/.local/share/opsh/state.json` (mode `0600`) and ov
 
 Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, `llm.baseURL`) are accepted when `llm.models` is empty and appear as a model with id `default`.
 
+## Reasoning effort
+
+Reasoning effort is selected per session in the TUI; no configuration is required:
+
+```text
+/effort
+/effort default
+/effort low
+/effort medium
+/effort high
+```
+
+`default` sends no effort field, so the provider applies its own default. The setting is session-only and resets to `default` when you switch models.
+
+Provider mapping:
+
+| Provider | Request field |
+| --- | --- |
+| `openai`, `openai-compatible` | `reasoning_effort` |
+| `anthropic` | `output_config.effort` |
+
+Not every model supports these fields. An unsupported server may ignore the field or reject the request; switch back to `default` if that happens. Effort increases latency and token usage, which can also increase cost.
+
 ## Compatibility notes
 
 - `baseURL` is the API root, usually ending in `/v1`, not the full `/chat/completions` URL.

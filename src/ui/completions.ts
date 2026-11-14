@@ -35,6 +35,14 @@ export function completionChoices(
     '/model': {
       values: modelIds.map((id) => ({ value: id, description: 'model' })),
     },
+    '/effort': {
+      values: [
+        { value: 'default', description: 'provider default' },
+        { value: 'low', description: 'less reasoning' },
+        { value: 'medium', description: 'balanced reasoning' },
+        { value: 'high', description: 'more reasoning' },
+      ],
+    },
     '/connect': { values: hostWithAll, multiple: true, exclusiveValues: ['all'] },
     '/disconnect': { values: hostWithAll, multiple: true, exclusiveValues: ['all'] },
     '/reconnect': { values: hostChoices },

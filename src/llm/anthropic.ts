@@ -1,5 +1,6 @@
 import { Anthropic } from '@anthropic-ai/sdk';
 import type { LlmModelConfig } from '../config/types.js';
+import { anthropicEffortParams } from './effort.js';
 import type {
   LLMContentBlock,
   LLMMessage,
@@ -66,6 +67,7 @@ export class AnthropicProvider implements LLMProvider {
           messages: messagesToAnthropic(request.messages),
           tools: request.tools as unknown as Anthropic.Tool[],
           ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
+          ...anthropicEffortParams(request.reasoningEffort),
         },
         signal ? { signal } : undefined,
       );

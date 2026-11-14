@@ -4,6 +4,7 @@ import type { HostConfig } from '../config/types.js';
 import type { ApprovalManager } from '../safety/approval.js';
 import type { Redactor } from '../safety/redaction.js';
 import type { LLMContentBlock, LLMMessage, LLMProvider, LLMToolUseBlock } from '../llm/types.js';
+import { toReasoningEffort, type EffortSetting, type ReasoningEffort } from '../llm/effort.js';
 import type { ToolExecutor, ToolResult, ToolStreamEvent } from '../tools/executor.js';
 import { toolResultForModel } from '../tools/executor.js';
 import { TOOL_DEFINITIONS } from '../tools/definitions.js';
@@ -30,6 +31,7 @@ export interface AgentEngineOptions {
   maxToolIterations: number;
   maxTokens: number;
   temperature: number;
+  reasoningEffort?: ReasoningEffort;
   maxTokensPerTask: number;
   maxCostUsd: number;
   inputCostPerMTok: number;
@@ -119,11 +121,13 @@ export class AgentEngine {
   private provider?: LLMProvider;
   private inputCostPerMTok: number;
   private outputCostPerMTok: number;
+  private reasoningEffort?: ReasoningEffort;
 
   constructor(private readonly options: AgentEngineOptions) {
     this.provider = options.provider;
     this.inputCostPerMTok = options.inputCostPerMTok;
     this.outputCostPerMTok = options.outputCostPerMTok;
+    this.reasoningEffort = options.reasoningEffort;
     this.options.executor.setEventHandlers({
       onEvent: (event) => this.toolEvent(event),
       onCommandResult: (result) => {
@@ -148,6 +152,10 @@ export class AgentEngine {
   setApprovalPolicy(confirmMultiHost: boolean, planFirst: boolean): void {
     this.options.confirmMultiHost = confirmMultiHost;
     this.options.planFirst = planFirst;
+  }
+
+  setReasoningEffort(effort: EffortSetting): void {
+    this.reasoningEffort = toReasoningEffort(effort);
   }
 
   hasProvider(): boolean {
@@ -264,6 +272,7 @@ export class AgentEngine {
             tools: TOOL_DEFINITIONS,
             maxTokens: this.options.maxTokens,
             temperature: this.options.temperature,
+            ...(this.reasoningEffort ? { reasoningEffort: this.reasoningEffort } : {}),
           },
           (streamEvent) => {
             if (streamEvent.type === 'text-delta') {

@@ -108,7 +108,24 @@ describe('OpenAI-compatible provider', () => {
     expect(received?.model).toBe('test-model');
     expect(received?.stream).toBe(true);
     expect(received?.max_tokens).toBe(128);
+    expect(received?.reasoning_effort).toBeUndefined();
     expect((received?.tools as unknown[]).length).toBe(1);
+  });
+
+  it('sends reasoning_effort when the request sets one', async () => {
+    let received: Record<string, unknown> | undefined;
+    const baseURL = await startServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => (body += chunk));
+      req.on('end', () => {
+        received = JSON.parse(body) as Record<string, unknown>;
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.end('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+      });
+    });
+    const provider = new OpenAICompatibleProvider(model(baseURL));
+    await provider.stream({ ...request, reasoningEffort: 'high' }, () => undefined);
+    expect(received?.reasoning_effort).toBe('high');
   });
 
   it('does not send an Authorization header to a local endpoint without a key', async () => {

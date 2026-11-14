@@ -1,4 +1,5 @@
 import type { LlmModelConfig } from '../config/types.js';
+import { openAIEffortBody } from './effort.js';
 import type {
   LLMContentBlock,
   LLMMessage,
@@ -153,6 +154,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
       tool_choice: 'auto',
       [this.config.maxTokensField ?? 'max_tokens']: request.maxTokens,
       ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
+      ...openAIEffortBody(request.reasoningEffort),
       stream: true,
       ...(this.config.streamUsage === false ? {} : { stream_options: { include_usage: true } }),
     };

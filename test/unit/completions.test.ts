@@ -50,6 +50,15 @@ describe('argument completion choices', () => {
     ]);
   });
 
+  it('lists reasoning effort choices', () => {
+    expect(choices['/effort']?.values.map((choice) => choice.value)).toEqual([
+      'default',
+      'low',
+      'medium',
+      'high',
+    ]);
+  });
+
   it('marks every command with argument choices as taking an argument', () => {
     for (const command of Object.keys(choices)) {
       const entry = PALETTE_COMMANDS.find((candidate) => candidate.command === command);

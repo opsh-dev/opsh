@@ -6,7 +6,7 @@
 
 - The bordered header shows `opsh`, the version, `operator shell`, the connected-host count, and compact token usage/cost for the current or last task.
 - Usage is hidden while it is zero. Cost is hidden on narrow terminals.
-- The prompt status line below the input shows the target, approval policy, and model.
+- The prompt status line below the input shows the target, approval policy, and model. It adds the reasoning effort when it is not `default`.
 - Hints on the right side of that line appear only when relevant: running, scrolled, multiline, or slash completion.
 - `/status` shows the detailed input/output token split and cost.
 
@@ -74,7 +74,7 @@ Question prompts with options show a selectable list. Use `↑`/`↓` to move, `
 
 Typing `/` at the start of the prompt shows matching commands. The prompt displays a window of up to eight matches; use `↑`/`↓` to move through the full list, and the `N/M` counter shows your position. `Tab` completes the selected command; commands that take an argument get a trailing space. `Enter` also completes a partial command instead of sending it; once the prompt holds the full command, the menu disappears and `Enter` sends it.
 
-Argument completion continues after the command: `/policy ` lists `strict`, `balanced`, `trusted`, and `yolo`; `/model ` lists configured model ids; `/connect` and `/disconnect` list hosts plus `all`; `/reconnect` lists hosts; and `/target` lists hosts, tags, and groups. Filtering uses the current token, and choosing a value replaces that token. The menu disappears once the command or value is complete, so `Enter` then runs it.
+Argument completion continues after the command: `/policy ` lists `strict`, `balanced`, `trusted`, and `yolo`; `/model ` lists configured model ids; `/effort ` lists `default`, `low`, `medium`, and `high`; `/connect` and `/disconnect` list hosts plus `all`; `/reconnect` lists hosts; and `/target` lists hosts, tags, and groups. Filtering uses the current token, and choosing a value replaces that token. The menu disappears once the command or value is complete, so `Enter` then runs it.
 
 `/target` and `/connect`/`/disconnect` accept comma-separated values. Type a comma after a completed value to reopen the menu; it hides values already chosen in that input. For example, `/target node1,` suggests the remaining hosts, and `/target node1,node2,` narrows further. `all` is exclusive: once chosen, no other values are suggested, and once any other value is chosen, `all` is hidden. Complex target expressions with `AND`, `OR`, or `NOT` stay manual after a space.
 
@@ -83,8 +83,9 @@ Argument completion continues after the command: `/policy ` lists `strict`, `bal
 | `/target <expr>` | Set the target set |
 | `/run [opts] <command>` | Run directly without the LLM |
 | `/model [id]` | List models or switch to one |
+| `/effort [level]` | Set reasoning effort: `default`, `low`, `medium`, `high` |
 | `/policy [name]` | List or switch approval policy: `strict`, `balanced`, `trusted`, `yolo` |
-| `/status` | Show policy, model, target, hosts, and usage |
+| `/status` | Show policy, model, effort, target, hosts, and usage |
 | `/sidebar [hide\|show]` | Toggle the hosts sidebar |
 | `/hosts` | List hosts and status |
 | `/connect <host\|all>` | Open SSH sessions |

@@ -63,6 +63,7 @@ export function InputBar(props: {
   focused: boolean;
   targetLabel: string;
   modelLabel: string;
+  effort: string;
   approvalMode: string;
   approvalLocked: boolean;
   running: boolean;
@@ -143,8 +144,14 @@ export function InputBar(props: {
               {props.approvalMode}
               {props.approvalLocked ? ' (locked)' : ''}
             </Text>
-            <Text dimColor> · model </Text>
+            <Text dimColor> · </Text>
             <Text dimColor>{props.modelLabel}</Text>
+            {props.effort !== 'default' ? (
+              <>
+                <Text dimColor> · </Text>
+                <Text color="yellow">{props.effort}</Text>
+              </>
+            ) : null}
           </Text>
         </Box>
         {status ? <Text dimColor>{status}</Text> : null}

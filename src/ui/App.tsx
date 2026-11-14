@@ -475,6 +475,7 @@ export function App(props: { controller: AppController }): React.ReactElement {
             focused={state.focus === 'input' && !state.interaction && !state.palette}
             targetLabel={targetStatus}
             modelLabel={state.modelId || state.modelLabel}
+            effort={state.effort}
             approvalMode={state.approvalMode}
             approvalLocked={state.approvalLocked}
             running={state.taskRunning}

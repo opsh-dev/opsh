@@ -26,6 +26,7 @@ import {
 import { loadState, saveState } from '../config/state.js';
 import { resolveTarget, targetCountLabel } from '../core/target.js';
 import { KEY_BINDINGS, type PaletteView } from './help.js';
+import { EFFORT_SETTINGS, isEffortSetting, toReasoningEffort, type EffortSetting } from '../llm/effort.js';
 import {
   backspaceAtCursor,
   clampCursor,
@@ -138,6 +139,7 @@ export interface UIState {
   inputCursor: number;
   modelId: string;
   modelLabel: string;
+  effort: EffortSetting;
   transcript: TranscriptItem[];
   interaction?: Interaction;
   palette: boolean;
@@ -173,6 +175,7 @@ export const PALETTE_COMMANDS: Array<{ command: string; description: string; nee
   { command: '/target', description: 'Set target set (name, list, tag:, group:, all)', needsArg: true },
   { command: '/run', description: 'Run a command directly on the target without the LLM', needsArg: true },
   { command: '/model', description: 'List models or switch with /model <id>', needsArg: true },
+  { command: '/effort', description: 'Set reasoning effort (default, low, medium, high)', needsArg: true },
   { command: '/policy', description: 'Show or switch approval policy (strict, balanced, trusted, yolo)', needsArg: true },
   { command: '/status', description: 'Show mode, model, target, hosts, and usage' },
   { command: '/sidebar', description: 'Show or hide the hosts sidebar' },
@@ -238,6 +241,7 @@ export class AppController implements Approver, SshSecretPrompts {
       inputCursor: 0,
       modelId: '',
       modelLabel: '(no model configured)',
+      effort: 'default',
       transcript: [],
       palette: false,
       paletteView: 'commands',
@@ -593,6 +597,9 @@ export class AppController implements Approver, SshSecretPrompts {
       maxToolIterations: this.config.app.maxToolIterations,
       maxTokens: this.config.llm.maxTokens,
       temperature: this.config.llm.temperature,
+      ...(toReasoningEffort(this.state.effort)
+        ? { reasoningEffort: toReasoningEffort(this.state.effort)! }
+        : {}),
       maxTokensPerTask: this.config.llm.maxTokensPerTask,
       maxCostUsd: this.config.llm.maxCostUsd,
       inputCostPerMTok: modelPricing(this.activeModel, this.config.llm).inputPerMTok,
@@ -818,9 +825,45 @@ export class AppController implements Approver, SshSecretPrompts {
     this.notice(
       `Status\n  policy: ${this.state.approvalMode}${this.state.approvalLocked ? ' (locked)' : ''}\n  model: ${
         this.activeModel ? modelDisplay(this.activeModel) : '(no model configured)'
-      }\n  target: ${this.state.targetLabel}\n  hosts: ${connected}/${this.hostConfigs.length} connected\n  tokens: ${
+      }\n  effort: ${this.state.effort}\n  target: ${this.state.targetLabel}\n  hosts: ${connected}/${this.hostConfigs.length} connected\n  tokens: ${
         usage.inputTokens
       } in / ${usage.outputTokens} out · $${usage.costUsd.toFixed(4)}`,
+    );
+  }
+
+  private showEffort(): void {
+    const current = this.state.effort;
+    const lines = EFFORT_SETTINGS.map((level) => {
+      const description =
+        level === 'default'
+          ? 'provider default; send no effort field'
+          : level === 'low'
+            ? 'faster, less reasoning'
+            : level === 'medium'
+              ? 'balanced reasoning'
+              : 'more reasoning, slower';
+      return `${level === current ? '*' : ' '} ${level.padEnd(8)} ${description}`;
+    });
+    this.notice(
+      `Reasoning effort: ${current}\n\n${lines.join('\n')}\n\nSession-only. Switching models resets it to default.`,
+    );
+  }
+
+  setEffort(value: string): void {
+    const effort = value.toLowerCase();
+    if (!isEffortSetting(effort)) {
+      this.error(`Unknown effort "${value}". Use /effort default, low, medium, or high.`);
+      return;
+    }
+    if (this.state.taskRunning) {
+      this.error('Cannot change reasoning effort while a task is running. Stop it with /stop or Ctrl+C first.');
+      return;
+    }
+    this.update({ effort });
+    this.agent?.setReasoningEffort(effort);
+    this.notice(
+      `Reasoning effort: ${effort}${effort === 'default' ? ' (provider default)' : ''}.`,
+      'success',
     );
   }
 
@@ -908,6 +951,10 @@ export class AppController implements Approver, SshSecretPrompts {
         case '/model':
           if (!arg || arg === 'list') this.showModels();
           else await this.selectModel(arg.startsWith('use ') ? arg.slice(4).trim() : arg);
+          return;
+        case '/effort':
+          if (!arg || arg === 'list') this.showEffort();
+          else this.setEffort(arg);
           return;
         case '/policy':
           if (!arg || arg === 'list') this.showApprovalModes();
@@ -1050,7 +1097,8 @@ export class AppController implements Approver, SshSecretPrompts {
     else this.agent?.clearProvider();
     const pricing = modelPricing(model, this.config.llm);
     this.agent?.setPricing(pricing.inputPerMTok, pricing.outputPerMTok);
-    this.update({ modelId: model.id, modelLabel: modelDisplay(model) });
+    this.agent?.setReasoningEffort('default');
+    this.update({ modelId: model.id, modelLabel: modelDisplay(model), effort: 'default' });
     try {
       await saveState({ activeModel: model.id });
     } catch (error) {
