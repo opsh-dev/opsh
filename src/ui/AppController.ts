@@ -26,6 +26,7 @@ import {
 import { loadState, saveState } from '../config/state.js';
 import { resolveTarget, targetCountLabel } from '../core/target.js';
 import { KEY_BINDINGS, type PaletteView } from './help.js';
+import { formatDuration, formatStatus, statusTone } from './format.js';
 import { EFFORT_SETTINGS, isEffortSetting, toReasoningEffort, type EffortSetting } from '../llm/effort.js';
 import {
   backspaceAtCursor,
@@ -41,6 +42,7 @@ import type {
   ApprovalDecision,
   ApprovalRequest,
   Approver,
+  AuditEntry,
   ConnectionStatus,
   HostView,
   TaskRecord,
@@ -69,6 +71,15 @@ export type TranscriptItem =
       skippedReason?: string;
     }
   | { id: string; kind: 'summary'; text: string; at: number; status: string }
+  | {
+      id: string;
+      kind: 'report';
+      title: string;
+      text: string;
+      at: number;
+      tone?: 'info' | 'warn' | 'error' | 'success';
+      footer?: string;
+    }
   | { id: string; kind: 'audit'; text: string; at: number };
 
 export interface HostFormValues {
@@ -283,6 +294,24 @@ export class AppController implements Approver, SshSecretPrompts {
 
   private notice(text: string, tone: 'info' | 'warn' | 'error' | 'success' = 'info'): void {
     this.addTranscript({ id: `t${++this.transcriptCounter}`, kind: 'notice', text, at: Date.now(), tone });
+  }
+
+  /** Add a titled, bordered report for structured command output. */
+  private report(
+    title: string,
+    text: string,
+    tone: 'info' | 'warn' | 'error' | 'success' = 'info',
+    footer?: string,
+  ): void {
+    this.addTranscript({
+      id: `t${++this.transcriptCounter}`,
+      kind: 'report',
+      title,
+      text,
+      at: Date.now(),
+      tone,
+      ...(footer ? { footer } : {}),
+    });
   }
 
   private error(text: string): void {
@@ -822,13 +851,19 @@ export class AppController implements Approver, SshSecretPrompts {
   private showStatus(): void {
     const connected = this.state.hosts.filter((host) => host.status === 'connected').length;
     const usage = this.state.usage;
-    this.notice(
-      `Status\n  policy: ${this.state.approvalMode}${this.state.approvalLocked ? ' (locked)' : ''}\n  model: ${
-        this.activeModel ? modelDisplay(this.activeModel) : '(no model configured)'
-      }\n  effort: ${this.state.effort}\n  target: ${this.state.targetLabel}\n  hosts: ${connected}/${this.hostConfigs.length} connected\n  tokens: ${
-        usage.inputTokens
-      } in / ${usage.outputTokens} out · $${usage.costUsd.toFixed(4)}`,
-    );
+    const rows: Array<[string, string]> = [
+      ['policy', `${this.state.approvalMode}${this.state.approvalLocked ? ' (locked)' : ''}`],
+      ['model', this.activeModel ? modelDisplay(this.activeModel) : '(no model configured)'],
+      ['effort', this.state.effort],
+      [
+        'target',
+        `${this.state.targetExpression} (${this.state.targetHosts.length}/${this.hostConfigs.length} hosts)`,
+      ],
+      ['hosts', `${connected}/${this.hostConfigs.length} connected`],
+      ['tokens', `${usage.inputTokens} in / ${usage.outputTokens} out · $${usage.costUsd.toFixed(4)}`],
+    ];
+    const width = Math.max(...rows.map(([label]) => label.length));
+    this.report('Status', rows.map(([label, value]) => `${label.padEnd(width)}  ${value}`).join('\n'));
   }
 
   private showEffort(): void {
@@ -844,8 +879,11 @@ export class AppController implements Approver, SshSecretPrompts {
               : 'more reasoning, slower';
       return `${level === current ? '*' : ' '} ${level.padEnd(8)} ${description}`;
     });
-    this.notice(
-      `Reasoning effort: ${current}\n\n${lines.join('\n')}\n\nSession-only. Switching models resets it to default.`,
+    this.report(
+      `Reasoning effort · ${current}`,
+      lines.join('\n'),
+      'info',
+      'Session-only. Switching models resets it to default.',
     );
   }
 
@@ -874,14 +912,17 @@ export class AppController implements Approver, SshSecretPrompts {
       return `${mode === current ? '*' : ' '} ${mode.padEnd(9)} ${preset.description}`;
     });
     const lock = this.state.approvalLocked
-      ? '\n\nRead-only lock is active. /policy cannot change it; edit approval.profile and restart.'
+      ? 'Read-only lock is active. /policy cannot change it; edit approval.profile and restart.'
       : '';
     const gates =
       current === 'yolo'
         ? 'No approval prompts. File writes and multi-host targets are automatic. SSH and sudo credentials still prompt when needed.'
         : 'Write approvals, sudo passwords, and SSH secrets always prompt.';
-    this.notice(
-      `Approval policy: ${current}${this.state.approvalLocked ? ' (locked)' : ''}\n\n${lines.join('\n')}${lock}\n\n${gates}`,
+    this.report(
+      `Approval policy · ${current}${this.state.approvalLocked ? ' (locked)' : ''}`,
+      lines.join('\n'),
+      'info',
+      [gates, lock].filter(Boolean).join(' '),
     );
   }
 
@@ -980,7 +1021,16 @@ export class AppController implements Approver, SshSecretPrompts {
           return;
         case '/plan': {
           const plan = [...this.state.transcript].reverse().find((item) => item.kind === 'plan');
-          this.notice(plan ? `${plan.text}\n[${plan.status}]` : 'No plan for this session yet.');
+          if (plan) {
+            this.report(
+              'Plan',
+              plan.text,
+              statusTone(plan.status),
+              `Status: ${formatStatus(plan.status)}`,
+            );
+          } else {
+            this.notice('No plan for this session yet.');
+          }
           return;
         }
         case '/approve':
@@ -1036,15 +1086,32 @@ export class AppController implements Approver, SshSecretPrompts {
       this.notice('No hosts configured. Add one with "a" in the sidebar or run "opsh hosts import".', 'warn');
       return;
     }
-    const lines = this.manager.list().map((view) => {
+    const views = this.manager.list();
+    const nameWidth = Math.max(4, ...views.map((view) => view.host.name.length));
+    const statusWidth = Math.max(6, ...views.map((view) => formatStatus(view.status).length));
+    const endpointWidth = Math.max(
+      8,
+      ...views.map(
+        (view) => `${view.host.user}@${view.host.address}:${view.host.port}`.length,
+      ),
+    );
+    const header = `  ${'NAME'.padEnd(nameWidth)}  ${'STATUS'.padEnd(statusWidth)}  ${'ENDPOINT'.padEnd(endpointWidth)}  TAGS / GROUP`;
+    const lines = views.map((view) => {
       const selected = this.state.targetHosts.includes(view.host.name) ? '*' : ' ';
-      const tags = view.host.tags.length ? ` tags=${view.host.tags.join(',')}` : '';
-      const group = view.host.group ? ` group=${view.host.group}` : '';
-      return `[${selected}] ${view.host.name.padEnd(16)} ${view.status.padEnd(14)} ${view.host.user}@${view.host.address}:${view.host.port}${tags}${group}${
-        view.error ? ` — ${view.error}` : ''
-      }`;
+      const endpoint = `${view.host.user}@${view.host.address}:${view.host.port}`;
+      const extras = [
+        ...view.host.tags.map((tag) => `tag=${tag}`),
+        ...(view.host.group ? [`group=${view.host.group}`] : []),
+      ].join(' ');
+      const error = view.error ? `  ! ${view.error}` : '';
+      return `${selected} ${view.host.name.padEnd(nameWidth)}  ${formatStatus(view.status).padEnd(statusWidth)}  ${endpoint.padEnd(endpointWidth)}  ${extras}${error}`;
     });
-    this.notice(lines.join('\n'));
+    this.report(
+      'Hosts',
+      [header, ...lines].join('\n'),
+      'info',
+      `${this.state.targetHosts.length}/${this.hostConfigs.length} targeted · Space toggles · a/e/d edit`,
+    );
   }
 
   private showModels(): void {
@@ -1056,15 +1123,19 @@ export class AppController implements Approver, SshSecretPrompts {
       );
       return;
     }
+    const idWidth = Math.max(2, ...models.map((model) => model.id.length));
+    const providerWidth = Math.max(8, ...models.map((model) => model.provider.length));
+    const modelWidth = Math.max(5, ...models.map((model) => model.model.length));
+    const header = `  ${'ID'.padEnd(idWidth)}  ${'PROVIDER'.padEnd(providerWidth)}  ${'MODEL'.padEnd(modelWidth)}  KEY`;
     const lines = models.map((model) => {
       const active = model.id === this.activeModel?.id ? '*' : ' ';
       const keyEnv = modelApiKeyEnv(model);
-      const keyState = keyEnv ? (process.env[keyEnv] ? 'key=set' : `key=MISSING(${keyEnv})`) : 'key=none';
-      return `[${active}] ${model.id.padEnd(16)} ${model.provider.padEnd(18)} ${model.model}  ${keyState}${
+      const keyState = keyEnv ? (process.env[keyEnv] ? 'set' : `missing (${keyEnv})`) : 'none';
+      return `${active} ${model.id.padEnd(idWidth)}  ${model.provider.padEnd(providerWidth)}  ${model.model.padEnd(modelWidth)}  ${keyState}${
         model.baseURL ? `  ${model.baseURL}` : ''
       }`;
     });
-    this.notice(`Configured models:\n${lines.join('\n')}\n\nSwitch with /model <id>.`);
+    this.report('Models', [header, ...lines].join('\n'), 'info', 'Switch with /model <id>.');
   }
 
   private async selectModel(id: string): Promise<void> {
@@ -1157,12 +1228,46 @@ export class AppController implements Approver, SshSecretPrompts {
       return;
     }
     const tail = lines.slice(-15);
-    this.addTranscript({
-      id: `t${++this.transcriptCounter}`,
-      kind: 'audit',
-      text: tail.length ? tail.join('\n') : `Audit log is empty: ${this.config.audit.path}`,
-      at: Date.now(),
+    if (tail.length === 0) {
+      this.notice(`Audit log is empty: ${this.config.audit.path}`);
+      return;
+    }
+
+    const entries: AuditEntry[] = [];
+    for (const line of tail) {
+      try {
+        const parsed: unknown = JSON.parse(line);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('audit entry is not an object');
+        }
+        entries.push(parsed as AuditEntry);
+      } catch {
+        this.addTranscript({
+          id: `t${++this.transcriptCounter}`,
+          kind: 'audit',
+          text: tail.join('\n'),
+          at: Date.now(),
+        });
+        return;
+      }
+    }
+
+    const timeOf = (entry: AuditEntry): string => String(entry.ts ?? '').slice(11, 19) || String(entry.ts ?? '?');
+    const hostWidth = Math.max(4, ...entries.map((entry) => String(entry.host ?? '?').length));
+    const riskWidth = Math.max(6, ...entries.map((entry) => formatStatus(entry.risk ?? 'unknown').length));
+    const byWidth = Math.max(2, ...entries.map((entry) => String(entry.approvalSource ?? '?').length));
+    const header = `${'TIME'.padEnd(8)}  ${'HOST'.padEnd(hostWidth)}  ${'RISK'.padEnd(riskWidth)}  ${'BY'.padEnd(byWidth)}  ${'EXIT'.padEnd(7)}  DURATION  COMMAND`;
+    const rows = entries.map((entry) => {
+      const exit =
+        entry.timedOut ? 'timeout' : entry.exitCode === null || entry.exitCode === undefined ? '—' : String(entry.exitCode);
+      return `${timeOf(entry).padEnd(8)}  ${String(entry.host ?? '?').padEnd(hostWidth)}  ${formatStatus(entry.risk ?? 'unknown').padEnd(riskWidth)}  ${String(entry.approvalSource ?? '?').padEnd(byWidth)}  ${exit.padEnd(7)}  ${formatDuration(entry.durationMs ?? 0).padEnd(8)}  ${entry.command ?? ''}`;
     });
+    this.report(
+      'Audit log',
+      [header, ...rows].join('\n'),
+      'info',
+      `${entries.length} most recent entries · ${this.config.audit.path}`,
+    );
   }
 
   cancelTask(): void {

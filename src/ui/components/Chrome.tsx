@@ -36,8 +36,9 @@ export function Header(props: {
         <Text dimColor> · operator shell</Text>
       </Text>
       <Text>
-        <Text color={props.connected > 0 ? 'green' : 'gray'}>{props.connected}</Text>
-        <Text dimColor>/{props.total} connected</Text>
+        <Text dimColor>hosts </Text>
+        <Text color={props.connected > 0 ? 'green' : 'gray'}>{props.connected}/{props.total}</Text>
+        <Text dimColor> connected</Text>
         {usage ? <Text dimColor> · {usage}</Text> : null}
       </Text>
     </Box>
@@ -75,26 +76,39 @@ export function InputBar(props: {
   const inputView = visibleMultilineInput(props.input, props.cursor, available, props.maxInputLines);
   const suggestionView = suggestionWindow(props.suggestions, props.suggestionIndex, 8);
   const selectedSuggestion = Math.min(props.suggestionIndex, Math.max(0, props.suggestions.length - 1));
+  const labelWidth = Math.min(
+    18,
+    Math.max(0, ...suggestionView.items.map((entry) => entry.label.length)),
+  );
   const yolo = props.approvalMode === 'yolo';
 
   let status = '';
+  let compactStatus = '';
   if (props.suggestions.length > 0) {
-    status = `Tab complete · ↑/↓ select${
+    const counter =
       props.suggestions.length > suggestionView.items.length
         ? ` · ${selectedSuggestion + 1}/${props.suggestions.length}`
-        : ''
-    }`;
+        : '';
+    status = `Tab/Enter complete · ↑/↓ move${counter}`;
+    compactStatus = `Tab/Enter · ↑/↓${counter}`;
   } else if (props.running) {
-    status = 'running · /stop';
+    status = 'running · /stop or Ctrl+C to cancel';
+    compactStatus = 'running · /stop';
   } else if (props.scrollBack > 0) {
-    status = `↑ ${props.scrollBack} line(s) · End`;
+    status = `scrolled ↑ ${props.scrollBack} line(s) · Ctrl+End to follow`;
+    compactStatus = `↑ ${props.scrollBack} lines · Ctrl+End`;
   } else if (inputView.totalLines > inputView.lines.length) {
     status = `lines ${inputView.startLine + 1}-${inputView.endLine}/${inputView.totalLines} · ↑/↓ lines`;
+    compactStatus = `lines ${inputView.startLine + 1}-${inputView.endLine}/${inputView.totalLines} · ↑/↓`;
   } else if (props.focused && inputView.totalLines > 1) {
     status = '↑/↓ lines · Ctrl+J newline';
+    compactStatus = '↑/↓ lines · Ctrl+J';
   } else if (props.focused && props.input.length === 0) {
-    status = 'Enter send · /help';
+    status = 'Enter send · /help for commands';
+    compactStatus = 'Enter send · /help';
   }
+  const statusWidth = Math.max(14, Math.floor((props.width - 4) * 0.42));
+  const shownStatus = status.length <= statusWidth ? status : compactStatus;
 
   return (
     <Box
@@ -109,9 +123,13 @@ export function InputBar(props: {
           {suggestionView.items.map((entry, offset) => {
             const index = suggestionView.start + offset;
             return (
-              <Text key={`${entry.kind}-${entry.label}`} color={index === selectedSuggestion ? 'cyan' : undefined}>
+              <Text
+                key={`${entry.kind}-${entry.label}`}
+                color={index === selectedSuggestion ? 'cyan' : undefined}
+                wrap="truncate-end"
+              >
                 {index === selectedSuggestion ? '› ' : '  '}
-                <Text bold>{entry.label.padEnd(14)}</Text>
+                <Text bold>{entry.label.padEnd(labelWidth)}</Text>
                 <Text dimColor> {entry.description}</Text>
               </Text>
             );
@@ -132,10 +150,10 @@ export function InputBar(props: {
         })}
       </Box>
       <Box justifyContent="space-between">
-        <Box flexShrink={1} minWidth={0}>
+        <Box flexGrow={1} flexShrink={1} minWidth={0} marginRight={1}>
           <Text wrap="truncate-end">
             <Text color="blue">{props.targetLabel}</Text>
-            <Text dimColor> · </Text>
+            <Text dimColor> · policy </Text>
             <Text
               color={yolo ? 'white' : modeColor(props.approvalMode)}
               backgroundColor={yolo ? 'red' : undefined}
@@ -148,13 +166,19 @@ export function InputBar(props: {
             <Text dimColor>{props.modelLabel}</Text>
             {props.effort !== 'default' ? (
               <>
-                <Text dimColor> · </Text>
+                <Text dimColor> · effort </Text>
                 <Text color="yellow">{props.effort}</Text>
               </>
             ) : null}
           </Text>
         </Box>
-        {status ? <Text dimColor>{status}</Text> : null}
+        {shownStatus ? (
+          <Box flexShrink={0} width={Math.min(shownStatus.length, statusWidth)}>
+            <Text dimColor wrap="truncate-end">
+              {shownStatus}
+            </Text>
+          </Box>
+        ) : null}
       </Box>
     </Box>
   );

@@ -12,6 +12,9 @@ import { completionChoices } from './completions.js';
 import { KEY_BINDINGS } from './help.js';
 import { MOUSE_TRACKING_OFF, MOUSE_TRACKING_ON } from './mouse.js';
 
+const PALETTE_COMMAND_WIDTH = Math.max(...PALETTE_COMMANDS.map((entry) => entry.command.length));
+const PALETTE_KEY_WIDTH = Math.max(...KEY_BINDINGS.map((entry) => entry.keys.length));
+
 function appendText(text: string, input: string): string {
   return text + input.replace(/\r/g, '\n');
 }
@@ -437,21 +440,25 @@ export function App(props: { controller: AppController }): React.ReactElement {
                   ? paletteCommands.items.map((entry, offset) => {
                       const index = paletteCommands.start + offset;
                       return (
-                        <Text key={entry.command} color={index === state.paletteIndex ? 'cyan' : undefined}>
+                        <Text
+                          key={entry.command}
+                          color={index === state.paletteIndex ? 'cyan' : undefined}
+                          wrap="truncate-end"
+                        >
                           {index === state.paletteIndex ? '› ' : '  '}
-                          {entry.command.padEnd(14)} <Text dimColor>{entry.description}</Text>
+                          {entry.command.padEnd(PALETTE_COMMAND_WIDTH)} <Text dimColor>{entry.description}</Text>
                         </Text>
                       );
                     })
                   : paletteKeys.items.map((entry) => (
-                      <Text key={entry.keys}>
-                        <Text color="cyan">{entry.keys.padEnd(16)}</Text>
-                        <Text dimColor>{entry.description}</Text>
+                      <Text key={entry.keys} wrap="truncate-end">
+                        <Text color="cyan">{entry.keys.padEnd(PALETTE_KEY_WIDTH)}</Text>
+                        <Text dimColor> {entry.description}</Text>
                       </Text>
                     ))}
                 <Text dimColor>
                   {state.paletteView === 'commands'
-                    ? `↑/↓ select · Enter choose · Tab keys · Esc close${paletteCounter}`
+                    ? `↑/↓ select · Enter insert · Tab keys · Esc close${paletteCounter}`
                     : `↑/↓ scroll · Tab commands · Esc close${paletteCounter}`}
                 </Text>
               </Box>

@@ -1,0 +1,31 @@
+import { describe, expect, it } from 'vitest';
+import { countLabel, formatDuration, formatStatus, statusTone } from '../../src/ui/format.js';
+
+describe('TUI formatting', () => {
+  it('formats durations for humans', () => {
+    expect(formatDuration(0)).toBe('0ms');
+    expect(formatDuration(320)).toBe('320ms');
+    expect(formatDuration(1250)).toBe('1.3s');
+    expect(formatDuration(12_000)).toBe('12s');
+    expect(formatDuration(65_000)).toBe('1m 05s');
+    expect(formatDuration(3_725_000)).toBe('1h 02m');
+  });
+
+  it('formats status labels', () => {
+    expect(formatStatus('ok')).toBe('OK');
+    expect(formatStatus('awaiting-approval')).toBe('Awaiting approval');
+    expect(formatStatus('auth-failed')).toBe('Auth failed');
+  });
+
+  it('maps statuses to tones', () => {
+    expect(statusTone('ok')).toBe('success');
+    expect(statusTone('running')).toBe('warn');
+    expect(statusTone('skipped')).toBe('info');
+    expect(statusTone('failed')).toBe('error');
+  });
+
+  it('pluralizes counts', () => {
+    expect(countLabel(1, 'line')).toBe('1 line');
+    expect(countLabel(2, 'line')).toBe('2 lines');
+  });
+});

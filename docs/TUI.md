@@ -4,11 +4,19 @@
 
 ## Layout
 
-- The bordered header shows `opsh`, the version, `operator shell`, the connected-host count, and compact token usage/cost for the current or last task.
+- The bordered header shows `opsh`, the version, `operator shell`, `hosts N/M connected`, and compact token usage/cost for the current or last task.
 - Usage is hidden while it is zero. Cost is hidden on narrow terminals.
-- The prompt status line below the input shows the target, approval policy, and model. It adds the reasoning effort when it is not `default`.
+- The prompt status line below the input shows the target, `policy`, model, and, when set, `effort`.
 - Hints on the right side of that line appear only when relevant: running, scrolled, multiline, or slash completion.
 - `/status` shows the detailed input/output token split and cost.
+
+## Transcript
+
+- Prompts, replies, tool calls, plans, reports, and per-host output are stacked as separate blocks with an indented body, so wrapped text stays visually attached to its label.
+- Assistant replies, plans, and summaries get light Markdown styling: headings, bullets, quotes, rules, inline code, emphasis, and fenced code blocks. Raw prompts are shown verbatim.
+- Tool calls show the tool name, a colored risk badge (`read-only`, `modifying`, `destructive`), and the command or path.
+- Structured command output (`/status`, `/hosts`, `/model`, `/policy`, `/effort`, `/plan`, `/audit`) appears in a titled, bordered report with aligned columns.
+- Long plans are clipped in the transcript; the full text remains in the task history file.
 
 ## Scrolling
 
@@ -17,7 +25,7 @@
 - `Ctrl+Home` / `Ctrl+End`: top of the transcript / follow new output.
 - `Home` / `End` also scroll the transcript when the sidebar is focused.
 
-When you are scrolled up, the prompt shows `↑ N line(s) · End`. New output does not move the content you are reading; at the bottom, the transcript follows new output automatically.
+When you are scrolled up, the prompt shows `scrolled ↑ N line(s) · Ctrl+End to follow`. New output does not move the content you are reading; at the bottom, the transcript follows new output automatically.
 
 Mouse reporting is enabled for the wheel. To select and copy text:
 
@@ -66,13 +74,15 @@ A multiline prompt shows at most eight input lines (fewer on short terminals). I
 
 Approval prompts show the exact command and host list. `write_file` always shows a diff and requires approval.
 
-Approval modals fill the available height. Long lines wrap, and long details or plans scroll with `↑`/`↓`, `PgUp`/`PgDn`, or `Home`/`End`. In plan edit mode, the text wraps and the view follows the cursor.
+Approval modals fill the available height. Long lines wrap, and long details or plans scroll with `↑`/`↓`, `PgUp`/`PgDn`, or `Home`/`End`; the footer shows the visible line range. In plan edit mode, the text wraps and the view follows the cursor.
 
 Question prompts with options show a selectable list. Use `↑`/`↓` to move, `Enter` to choose, or select **Type your own answer** to type a custom response. In custom mode, `Enter` submits and `Esc` returns to the list.
 
 ## Slash commands
 
 Typing `/` at the start of the prompt shows matching commands. The prompt displays a window of up to eight matches; use `↑`/`↓` to move through the full list, and the `N/M` counter shows your position. `Tab` completes the selected command; commands that take an argument get a trailing space. `Enter` also completes a partial command instead of sending it; once the prompt holds the full command, the menu disappears and `Enter` sends it.
+
+Command reports use aligned columns and a bordered panel. `/status` groups the active policy, model, effort, target, host count, and token usage; `/hosts` aligns host name, status, endpoint, tags, and group; `/model` aligns id, provider, model, key state, and base URL; `/policy` and `/effort` mark the active choice with `*`; `/audit` shows time, host, risk, approval source, exit status, duration, and command. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines.
 
 Argument completion continues after the command: `/policy ` lists `strict`, `balanced`, `trusted`, and `yolo`; `/model ` lists configured model ids; `/effort ` lists `default`, `low`, `medium`, and `high`; `/connect` and `/disconnect` list hosts plus `all`; `/reconnect` lists hosts; and `/target` lists hosts, tags, and groups. Filtering uses the current token, and choosing a value replaces that token. The menu disappears once the command or value is complete, so `Enter` then runs it.
 
@@ -156,6 +166,9 @@ Options must come before the command:
 Each host result is a block:
 
 - `Ctrl+O` collapses or expands the newest block.
-- The block header shows the command, host, status, and duration.
+- The header shows host, status (`exit 0`, exit code, timeout, skipped, or blocked), duration, and hidden-line count when collapsed.
+- The command is shown on its own `$` line. stdout and, when both are present, a `stderr` label make the two streams easy to distinguish.
 - Long stdout/stderr is clipped in the TUI; the full redacted output is stored in the task history file.
 - The transcript is line-scrollable, including within one long command output.
+
+The hosts sidebar shows group headings, connection-status glyphs, a `▪` mark for targeted hosts, and `… more hosts` when the list is taller than the pane. Its footer uses shorter labels on narrow terminals.

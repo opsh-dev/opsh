@@ -1,0 +1,41 @@
+export type Tone = 'info' | 'warn' | 'error' | 'success';
+
+const STATUS_LABELS: Record<string, string> = {
+  ok: 'OK',
+  'auth-failed': 'Auth failed',
+  'read-only': 'Read only',
+};
+
+/** Turn a machine status such as `awaiting-approval` into readable text. */
+export function formatStatus(status: string): string {
+  const known = STATUS_LABELS[status];
+  if (known) return known;
+  const words = status.replace(/[-_]+/g, ' ').trim();
+  if (!words) return 'Unknown';
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** Map a status to the transcript tone used for its badge. */
+export function statusTone(status: string): Tone {
+  if (status === 'ok' || status === 'approved' || status === 'completed') return 'success';
+  if (status === 'running' || status === 'pending' || status === 'draft') return 'warn';
+  if (status === 'skipped' || status === 'blocked' || status === 'cancelled') return 'info';
+  return 'error';
+}
+
+/** Human-readable elapsed time for a command result. */
+export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '0ms';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const seconds = ms / 1000;
+  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)}s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.round(seconds % 60);
+  if (minutes < 60) return `${minutes}m ${String(rest).padStart(2, '0')}s`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours}h ${String(minutes % 60).padStart(2, '0')}m`;
+}
+
+export function countLabel(count: number, singular: string, plural = `${singular}s`): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}

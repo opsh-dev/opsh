@@ -4,11 +4,12 @@ import type { HostFormValues, Interaction } from '../AppController.js';
 import { splitAtCursor } from '../input.js';
 import { approvalViewport, approvalWindow, approvalDetailText, answerChoiceRows } from '../approvalView.js';
 import { suggestionWindow } from '../slash.js';
+import { countLabel } from '../format.js';
 
 function clip(text: string, maxLines: number): string {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   if (lines.length <= maxLines) return lines.join('\n');
-  return `${lines.slice(0, maxLines).join('\n')}\n… ${lines.length - maxLines} more line(s)`;
+  return `${lines.slice(0, maxLines).join('\n')}\n… ${countLabel(lines.length - maxLines, 'more line')}`;
 }
 
 const FORM_FIELDS: Array<{ key: keyof HostFormValues; label: string }> = [
@@ -16,12 +17,14 @@ const FORM_FIELDS: Array<{ key: keyof HostFormValues; label: string }> = [
   { key: 'address', label: 'address' },
   { key: 'port', label: 'port' },
   { key: 'user', label: 'user' },
-  { key: 'auth', label: 'auth (agent|key|password|keyboard-interactive)' },
-  { key: 'keyPath', label: 'keyPath (for key auth)' },
-  { key: 'tags', label: 'tags (comma separated)' },
+  { key: 'auth', label: 'auth' },
+  { key: 'keyPath', label: 'key path' },
+  { key: 'tags', label: 'tags' },
   { key: 'group', label: 'group' },
-  { key: 'proxyJump', label: 'proxyJump' },
+  { key: 'proxyJump', label: 'proxy jump' },
 ];
+
+const FORM_LABEL_WIDTH = Math.max(...FORM_FIELDS.map((field) => field.label.length));
 
 export function Modal(props: {
   interaction: Interaction;
@@ -45,6 +48,9 @@ export function Modal(props: {
       editing ? { cursor: interaction.draftCursor } : { top: interaction.detailScroll },
     );
     const scrollable = detailView.totalLines > viewport.rows;
+    const position = scrollable
+      ? ` · lines ${detailView.startLine + 1}-${detailView.endLine}/${detailView.totalLines}`
+      : '';
     const choices = answerSelecting ? [...options, 'Type your own answer'] : [];
     const choiceView = answerSelecting
       ? suggestionWindow(choices, interaction.answerIndex, answerRows)
@@ -110,16 +116,16 @@ export function Modal(props: {
         ) : null}
         <Text dimColor>
           {editing
-            ? 'Ctrl+S approve · Esc back'
+            ? `Ctrl+S approve · Esc back${position}`
             : answerSelecting
-              ? `↑/↓ select · Enter choose · Esc deny${scrollable ? ' · PgUp/PgDn scroll' : ''}`
+              ? `↑/↓ select · Enter choose · Esc deny${scrollable ? ` · PgUp/PgDn scroll${position}` : ''}`
               : answer
-                ? `Enter submit · Esc ${options.length > 0 ? 'back' : 'deny'}${scrollable ? ' · ↑/↓ scroll' : ''}`
+                ? `Enter submit · Esc ${options.length > 0 ? 'back' : 'deny'}${scrollable ? ` · ↑/↓ scroll${position}` : ''}`
                 : request.kind === 'plan'
-                  ? `y approve · e edit · n deny · Esc deny${scrollable ? ' · ↑/↓ scroll' : ''}`
+                  ? `y approve · e edit · n deny · Esc deny${scrollable ? ` · ↑/↓ scroll${position}` : ''}`
                   : request.kind === 'question'
-                    ? `Enter submit · Esc deny${scrollable ? ' · ↑/↓ scroll' : ''}`
-                    : `y approve · n deny · Esc deny${scrollable ? ' · ↑/↓ scroll' : ''}`}
+                    ? `Enter submit · Esc deny${scrollable ? ` · ↑/↓ scroll${position}` : ''}`
+                    : `y approve · n deny · Esc deny${scrollable ? ` · ↑/↓ scroll${position}` : ''}`}
         </Text>
       </Box>
     );
@@ -162,7 +168,10 @@ export function Modal(props: {
         const view = active ? splitAtCursor(value, interaction.cursor) : undefined;
         return (
           <Text key={field.key}>
-            <Text color={active ? 'cyan' : undefined}>{active ? '› ' : '  '}{field.label}: </Text>
+            <Text color={active ? 'cyan' : undefined}>
+              {active ? '› ' : '  '}
+              {field.label.padEnd(FORM_LABEL_WIDTH)}:{' '}
+            </Text>
             <Text>{view ? view.before : value}</Text>
             {view ? <Text color="cyan">▌</Text> : null}
             {view ? <Text>{view.after}</Text> : null}
@@ -170,6 +179,7 @@ export function Modal(props: {
         );
       })}
       <Text dimColor>↑/↓ or Tab/Shift+Tab field · ←/→ cursor · Home/End · Enter save · Esc cancel</Text>
+      <Text dimColor>auth: agent, key, password, or keyboard-interactive · tags: comma separated</Text>
       <Text dimColor>Passwords are never stored here.</Text>
     </Box>
   );
