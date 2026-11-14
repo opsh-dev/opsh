@@ -5,6 +5,7 @@ import { Header, InputBar } from './components/Chrome.js';
 import { Sidebar } from './components/Sidebar.js';
 import { Transcript } from './components/Transcript.js';
 import { Modal } from './components/Modal.js';
+import { textLength } from './input.js';
 
 function appendText(text: string, input: string): string {
   return text + input.replace(/\r/g, '\n');
@@ -130,11 +131,11 @@ export function App(props: { controller: AppController }): React.ReactElement {
       controller.scrollTranscript(-page);
       return;
     }
-    if (key.home) {
+    if (key.home && key.ctrl) {
       controller.scrollTranscript(Number.MAX_SAFE_INTEGER);
       return;
     }
-    if (key.end) {
+    if (key.end && key.ctrl) {
       controller.scrollTranscript(-Number.MAX_SAFE_INTEGER);
       return;
     }
@@ -153,6 +154,8 @@ export function App(props: { controller: AppController }): React.ReactElement {
       else if (input === 'a') controller.openHostForm('add');
       else if (input === 'e') controller.openHostForm('edit');
       else if (input === 'd') controller.requestDeleteHost();
+      else if (key.home) controller.scrollTranscript(Number.MAX_SAFE_INTEGER);
+      else if (key.end) controller.scrollTranscript(-Number.MAX_SAFE_INTEGER);
       else if (key.escape) controller.setFocus('input');
       return;
     }
@@ -162,16 +165,45 @@ export function App(props: { controller: AppController }): React.ReactElement {
       return;
     }
     if (/[\r\n]$/.test(input)) {
-      controller.setInput((state.input + input).replace(/[\r\n]+$/, ''));
+      const text = input.replace(/[\r\n]+$/, '');
+      if (text) controller.insertInput(text);
       controller.submitInput();
       return;
     }
-    if (key.backspace || key.delete) {
-      controller.setInput(backspaceText(state.input));
+    if (key.backspace) {
+      controller.backspaceInput();
       return;
     }
-    if (key.ctrl && input === 'u') {
+    if (key.delete) {
+      controller.deleteInput();
+      return;
+    }
+    if (key.ctrl && (input === 'u' || input === 'U')) {
       controller.setInput('');
+      return;
+    }
+    if (key.ctrl && (input === 'a' || input === 'A')) {
+      controller.setInputCursor(0);
+      return;
+    }
+    if (key.ctrl && (input === 'e' || input === 'E')) {
+      controller.setInputCursor(textLength(state.input));
+      return;
+    }
+    if (key.home) {
+      controller.setInputCursor(0);
+      return;
+    }
+    if (key.end) {
+      controller.setInputCursor(textLength(state.input));
+      return;
+    }
+    if (key.leftArrow) {
+      controller.moveInputCursor(-1);
+      return;
+    }
+    if (key.rightArrow) {
+      controller.moveInputCursor(1);
       return;
     }
     if (key.upArrow) {
@@ -183,7 +215,7 @@ export function App(props: { controller: AppController }): React.ReactElement {
       return;
     }
     if (input && input !== '\r' && input !== '\n' && !key.ctrl && !key.meta) {
-      controller.setInput(appendText(state.input, input));
+      controller.insertInput(input.replace(/\r/g, '\n'));
     }
   });
 
@@ -260,6 +292,7 @@ export function App(props: { controller: AppController }): React.ReactElement {
           <InputBar
             width={transcriptWidth}
             input={state.input}
+            cursor={state.inputCursor}
             focused={state.focus === 'input' && !state.interaction && !state.palette}
             targetLabel={state.targetLabel}
             modelLabel={state.modelId || state.modelLabel}

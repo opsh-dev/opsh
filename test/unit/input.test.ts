@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest';
+import {
+  backspaceAtCursor,
+  clampCursor,
+  deleteAtCursor,
+  insertTextAtCursor,
+  moveCursor,
+  visibleInput,
+} from '../../src/ui/input.js';
+
+describe('text input editing', () => {
+  it('inserts at the cursor instead of only appending', () => {
+    expect(insertTextAtCursor('hello', 2, 'XX')).toEqual({ text: 'heXXllo', cursor: 4 });
+    expect(insertTextAtCursor('hello', 0, '>')).toEqual({ text: '>hello', cursor: 1 });
+    expect(insertTextAtCursor('hello', 5, '!')).toEqual({ text: 'hello!', cursor: 6 });
+  });
+
+  it('edits by Unicode code point', () => {
+    expect(insertTextAtCursor('a😀b', 2, 'X')).toEqual({ text: 'a😀Xb', cursor: 3 });
+    expect(backspaceAtCursor('a😀b', 2)).toEqual({ text: 'ab', cursor: 1 });
+    expect(deleteAtCursor('a😀b', 1)).toEqual({ text: 'ab', cursor: 1 });
+  });
+
+  it('backspaces before the cursor and deletes at the cursor', () => {
+    expect(backspaceAtCursor('hello', 3)).toEqual({ text: 'helo', cursor: 2 });
+    expect(backspaceAtCursor('hello', 0)).toEqual({ text: 'hello', cursor: 0 });
+    expect(deleteAtCursor('hello', 2)).toEqual({ text: 'helo', cursor: 2 });
+    expect(deleteAtCursor('hello', 5)).toEqual({ text: 'hello', cursor: 5 });
+  });
+
+  it('clamps cursor movement to the text', () => {
+    expect(clampCursor('hello', 99)).toBe(5);
+    expect(clampCursor('hello', -2)).toBe(0);
+    expect(moveCursor('hello', 2, 1)).toBe(3);
+    expect(moveCursor('hello', 2, -9)).toBe(0);
+  });
+});
+
+describe('visible prompt window', () => {
+  it('shows the whole input when it fits', () => {
+    expect(visibleInput('hello', 2, 20)).toEqual({ before: 'he', after: 'llo' });
+  });
+
+  it('keeps the cursor visible with ellipses on both sides', () => {
+    expect(visibleInput('abcdef', 3, 4)).toEqual({ before: '…c', after: 'd…' });
+  });
+
+  it('does not hide the beginning when the cursor is at the start', () => {
+    expect(visibleInput('abcdef', 0, 4)).toEqual({ before: '', after: 'ab…' });
+  });
+
+  it('does not hide the end when the cursor is at the end', () => {
+    expect(visibleInput('abcdef', 6, 4)).toEqual({ before: '…ef', after: '' });
+  });
+});

@@ -6,8 +6,8 @@
 
 - Mouse wheel: 3 lines per notch.
 - `PgUp` / `PgDn`: one page.
-- `Home`: top of the transcript.
-- `End`: bottom and follow new output.
+- `Ctrl+Home` / `Ctrl+End`: top of the transcript / follow new output.
+- `Home` / `End` also scroll the transcript when the sidebar is focused.
 
 When you are scrolled up, the prompt shows `↑ N line(s) · End`. New output does not move the content you are reading; at the bottom, the transcript follows new output automatically.
 
@@ -19,6 +19,11 @@ Mouse reporting is enabled for the wheel. Hold `Shift` while dragging to use the
 | --- | --- |
 | `Tab` | Switch focus between input and sidebar |
 | `Shift+Tab` | Previous field in a host form |
+| `←` / `→` | Move the prompt cursor |
+| `Home` / `End` | Prompt start / end (transcript top / bottom when the sidebar is focused) |
+| `Ctrl+A` / `Ctrl+E` | Prompt start / end |
+| `Backspace` / `Delete` | Delete before / at the prompt cursor |
+| `Ctrl+U` | Clear the prompt |
 | `↑` / `↓` | Sidebar navigation, or command history in the input |
 | `Space` | Toggle the selected host in the target set |
 | `c` / `x` / `r` | Connect / disconnect / reconnect the selected host |
@@ -27,7 +32,7 @@ Mouse reporting is enabled for the wheel. Hold `Shift` while dragging to use the
 | `Ctrl+P` | Command palette |
 | `Ctrl+O` | Collapse or expand the newest per-host output block |
 | `PgUp` / `PgDn` | Scroll transcript by a page |
-| `Home` / `End` | Transcript top / follow new output |
+| `Ctrl+Home` / `Ctrl+End` | Transcript top / follow new output |
 | `Ctrl+C` twice | Stop the running task; exit when idle |
 | `y` / `n` | Approve / deny a pending request |
 | `e` | Edit a proposed plan |

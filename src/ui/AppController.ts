@@ -24,6 +24,7 @@ import {
 } from '../llm/registry.js';
 import { loadState, saveState } from '../config/state.js';
 import { resolveTarget, targetCountLabel } from '../core/target.js';
+import { backspaceAtCursor, clampCursor, deleteAtCursor, insertTextAtCursor, moveCursor, textLength } from './input.js';
 import type {
   ApprovalDecision,
   ApprovalRequest,
@@ -92,6 +93,8 @@ export interface UIState {
   focus: 'input' | 'sidebar';
   sidebarIndex: number;
   input: string;
+  /** Cursor position in `input`, measured in Unicode code points. */
+  inputCursor: number;
   modelId: string;
   modelLabel: string;
   transcript: TranscriptItem[];
@@ -159,7 +162,8 @@ const HELP_TEXT = `Slash commands:
 
 Keys: Tab focus · ↑/↓ navigate · Space toggle target · c connect · x disconnect · r reconnect
       a add host · e edit host · d delete host · Ctrl+P command palette
-      Ctrl+O collapse/expand newest output · PgUp/PgDn or wheel scroll · Home/End top/bottom · Ctrl+C twice stop
+      ←/→ move prompt cursor · Home/End prompt start/end · Ctrl+A/Ctrl+E prompt start/end
+      Ctrl+O collapse/expand newest output · PgUp/PgDn or wheel scroll · Ctrl+Home/Ctrl+End transcript top/bottom
       In approvals: y approve · n deny · e edit plan (plan) · Ctrl+S approve edited plan
       Enter submit · Esc cancel modal`;
 
@@ -203,6 +207,7 @@ export class AppController implements Approver, SshSecretPrompts {
       focus: 'input',
       sidebarIndex: 0,
       input: '',
+      inputCursor: 0,
       modelId: '',
       modelLabel: '(no model configured)',
       transcript: [],
@@ -1029,8 +1034,31 @@ export class AppController implements Approver, SshSecretPrompts {
     return this.hostConfigs[this.state.sidebarIndex]?.name;
   }
 
-  setInput(input: string): void {
-    this.update({ input });
+  setInput(input: string, cursor = textLength(input)): void {
+    this.update({ input, inputCursor: clampCursor(input, cursor) });
+  }
+
+  setInputCursor(cursor: number): void {
+    this.update({ inputCursor: clampCursor(this.state.input, cursor) });
+  }
+
+  moveInputCursor(delta: number): void {
+    this.update({ inputCursor: moveCursor(this.state.input, this.state.inputCursor, delta) });
+  }
+
+  insertInput(text: string): void {
+    const next = insertTextAtCursor(this.state.input, this.state.inputCursor, text);
+    this.update({ input: next.text, inputCursor: next.cursor });
+  }
+
+  backspaceInput(): void {
+    const next = backspaceAtCursor(this.state.input, this.state.inputCursor);
+    this.update({ input: next.text, inputCursor: next.cursor });
+  }
+
+  deleteInput(): void {
+    const next = deleteAtCursor(this.state.input, this.state.inputCursor);
+    this.update({ input: next.text, inputCursor: next.cursor });
   }
 
   submitInput(): void {
@@ -1038,7 +1066,7 @@ export class AppController implements Approver, SshSecretPrompts {
     if (!input.trim()) return;
     this.inputHistory.push(input);
     this.historyIndex = -1;
-    this.update({ input: '', scrollBack: 0 });
+    this.update({ input: '', inputCursor: 0, scrollBack: 0 });
     void this.runPrompt(input);
   }
 
@@ -1046,7 +1074,7 @@ export class AppController implements Approver, SshSecretPrompts {
     if (!this.inputHistory.length) return;
     if (this.historyIndex === -1) this.historyIndex = this.inputHistory.length;
     this.historyIndex = Math.max(0, Math.min(this.inputHistory.length - 1, this.historyIndex + delta));
-    this.update({ input: this.inputHistory[this.historyIndex] ?? '' });
+    this.setInput(this.inputHistory[this.historyIndex] ?? '');
   }
 
   setMaxScrollBack(max: number): void {
@@ -1100,7 +1128,8 @@ export class AppController implements Approver, SshSecretPrompts {
   choosePalette(): void {
     const entry = PALETTE_COMMANDS[this.state.paletteIndex];
     if (!entry) return;
-    this.update({ palette: false, focus: 'input', input: entry.needsArg ? `${entry.command} ` : entry.command });
+    const input = entry.needsArg ? `${entry.command} ` : entry.command;
+    this.update({ palette: false, focus: 'input', input, inputCursor: textLength(input) });
     if (!entry.needsArg) {
       this.submitInput();
     }

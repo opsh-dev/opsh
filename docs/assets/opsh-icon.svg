@@ -1,54 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="opsh-icon-title opsh-icon-desc">
-  <title id="opsh-icon-title">opsh</title>
-  <desc id="opsh-icon-desc">A terminal prompt connected to remote hosts.</desc>
-
-  <defs>
-    <linearGradient id="bg" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#0b1220"/>
-      <stop offset="1" stop-color="#14243d"/>
-    </linearGradient>
-    <linearGradient id="terminal" x1="24" y1="34" x2="86" y2="94" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#0f1d31"/>
-      <stop offset="1" stop-color="#0a1524"/>
-    </linearGradient>
-    <linearGradient id="accent" x1="30" y1="54" x2="72" y2="80" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#5eead4"/>
-      <stop offset="1" stop-color="#22d3ee"/>
-    </linearGradient>
-    <linearGradient id="host" x1="96" y1="36" x2="112" y2="92" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#4ade80"/>
-      <stop offset="1" stop-color="#16a34a"/>
-    </linearGradient>
-    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
-      <feGaussianBlur stdDeviation="2.2" result="blur"/>
-      <feMerge>
-        <feMergeNode in="blur"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
-  </defs>
-
-  <rect x="4" y="4" width="120" height="120" rx="26" fill="url(#bg)" stroke="#24425f" stroke-width="2"/>
-
-  <!-- terminal window -->
-  <rect x="18" y="28" width="72" height="72" rx="11" fill="url(#terminal)" stroke="#2b6f86" stroke-width="3"/>
-  <path d="M22 44h64" stroke="#1c3b53" stroke-width="2"/>
-  <circle cx="29" cy="36" r="2.6" fill="#f87171"/>
-  <circle cx="38" cy="36" r="2.6" fill="#fbbf24"/>
-  <circle cx="47" cy="36" r="2.6" fill="#34d399"/>
-
-  <!-- prompt -->
-  <path d="M31 58l11 9-11 9" fill="none" stroke="url(#accent)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow)"/>
-  <path d="M49 76h17" stroke="#e2e8f0" stroke-width="5.5" stroke-linecap="round"/>
-  <path d="M64 58h12" stroke="#64748b" stroke-width="4" stroke-linecap="round"/>
-  <path d="M64 67h8" stroke="#475569" stroke-width="4" stroke-linecap="round"/>
-
-  <!-- remote hosts -->
-  <path d="M90 44h6M90 64h6M90 84h6" stroke="#1f6f50" stroke-width="3" stroke-linecap="round"/>
-  <circle cx="104" cy="44" r="7" fill="url(#host)" stroke="#0b1220" stroke-width="2"/>
-  <circle cx="104" cy="64" r="7" fill="url(#host)" stroke="#0b1220" stroke-width="2"/>
-  <circle cx="104" cy="84" r="7" fill="url(#host)" stroke="#0b1220" stroke-width="2"/>
-  <circle cx="104" cy="44" r="2" fill="#dcfce7"/>
-  <circle cx="104" cy="64" r="2" fill="#dcfce7"/>
-  <circle cx="104" cy="84" r="2" fill="#dcfce7"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 112" width="112" height="112" role="img" aria-labelledby="opsh-title">
+  <title id="opsh-title">opsh</title>
+  <rect width="112" height="112" rx="22" fill="#111827"/>
+  <path d="M26 36 L44 52 L26 68" fill="none" stroke="#f9fafb" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M52 68 H72" stroke="#f9fafb" stroke-width="8" stroke-linecap="round"/>
+  <circle cx="26" cy="86" r="4.5" fill="#f9fafb"/>
+  <circle cx="44" cy="86" r="4.5" fill="#f9fafb"/>
+  <circle cx="62" cy="86" r="4.5" fill="#f9fafb"/>
+  <circle cx="80" cy="86" r="4.5" fill="#f9fafb" opacity="0.4"/>
 </svg>

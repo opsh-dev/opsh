@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 112" width="112" height="112" role="img" aria-labelledby="opsh-title">
+  <title id="opsh-title">opsh</title>
+  <rect width="112" height="112" rx="22" fill="#111827"/>
+  <!-- Operator prompt -->
+  <path d="M24 28 L40 40 L24 52" fill="none" stroke="#f9fafb" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M48 52 H66" stroke="#f9fafb" stroke-width="7" stroke-linecap="round"/>
+  <!-- Fan-out from one prompt to parallel host shells -->
+  <path d="M57 62 V68 M26 68 H88 M26 68 V76 M57 68 V76 M88 68 V76" fill="none" stroke="#f9fafb" stroke-width="3" stroke-linecap="round" opacity="0.6"/>
+  <circle cx="26" cy="86" r="5" fill="#f9fafb"/>
+  <circle cx="57" cy="86" r="5" fill="#f9fafb"/>
+  <circle cx="88" cy="86" r="5" fill="#f9fafb" opacity="0.4"/>
+</svg>

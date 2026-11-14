@@ -1,6 +1,7 @@
 import React from 'react';
 import { Box, Text } from 'ink';
 import { OPSH_VERSION } from '../../config/defaults.js';
+import { visibleInput } from '../input.js';
 
 export function Header(props: {
   width: number;
@@ -39,6 +40,7 @@ export function Header(props: {
 export function InputBar(props: {
   width: number;
   input: string;
+  cursor: number;
   focused: boolean;
   targetLabel: string;
   modelLabel: string;
@@ -48,7 +50,7 @@ export function InputBar(props: {
   usage: { inputTokens: number; outputTokens: number; costUsd: number };
 }): React.ReactElement {
   const available = Math.max(10, props.width - 8);
-  const shown = props.input.length > available ? `…${props.input.slice(-available)}` : props.input;
+  const shown = visibleInput(props.input, props.cursor, available);
   return (
     <Box flexDirection="column" borderStyle="round" borderColor={props.focused ? 'cyan' : 'gray'} paddingX={1} flexShrink={0}>
       <Box justifyContent="space-between">
@@ -64,12 +66,13 @@ export function InputBar(props: {
       </Box>
       <Text>
         <Text color={props.focused ? 'cyan' : 'gray'}>{props.focused ? '❯ ' : '  '}</Text>
-        <Text>{shown}</Text>
+        <Text>{shown.before}</Text>
         {props.focused ? <Text color="cyan">▌</Text> : null}
+        <Text>{shown.after}</Text>
       </Text>
       <Text dimColor>
         {props.focused
-          ? 'Enter send · Tab sidebar · Ctrl+P palette · PgUp/PgDn/wheel scroll · Ctrl+C twice stop'
+          ? 'Enter send · ←/→ edit · Tab sidebar · Ctrl+P palette · PgUp/PgDn scroll · Ctrl+C twice stop'
           : '↑/↓ hosts · Space target · c/x/r connect · a/e/d edit · PgUp/PgDn/wheel scroll · Tab input'}
       </Text>
     </Box>
