@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   backspaceAtCursor,
   clampCursor,
+  cursorLineColumn,
   deleteAtCursor,
   insertTextAtCursor,
   moveCursor,
+  moveCursorLine,
   splitAtCursor,
   visibleInput,
+  visibleMultilineInput,
 } from '../../src/ui/input.js';
 
 describe('text input editing', () => {
@@ -39,6 +42,37 @@ describe('text input editing', () => {
     expect(clampCursor('hello', -2)).toBe(0);
     expect(moveCursor('hello', 2, 1)).toBe(3);
     expect(moveCursor('hello', 2, -9)).toBe(0);
+  });
+
+  it('finds the cursor line and moves vertically', () => {
+    expect(cursorLineColumn('ab\ncd', 4)).toEqual({ lines: ['ab', 'cd'], line: 1, column: 1 });
+    expect(moveCursorLine('ab\ncd', 1, 1)).toBe(4);
+    expect(moveCursorLine('ab\ncd', 4, -1)).toBe(1);
+    expect(moveCursorLine('abcdef\nx', 6, 1)).toBe(8);
+  });
+});
+
+describe('multiline prompt window', () => {
+  it('keeps the cursor line visible in a max-height window', () => {
+    const view = visibleMultilineInput('1\n2\n3\n4\n5', 8, 10, 3);
+    expect(view.startLine).toBe(2);
+    expect(view.endLine).toBe(5);
+    expect(view.totalLines).toBe(5);
+    expect(view.cursorLine).toBe(4);
+    expect(view.lines.map((line) => line.cursor)).toEqual([false, false, true]);
+    expect(view.lines[2]?.after).toBe('5');
+  });
+
+  it('starts at the top when the cursor is near the top', () => {
+    const view = visibleMultilineInput('1\n2\n3\n4\n5', 0, 10, 3);
+    expect(view.startLine).toBe(0);
+    expect(view.endLine).toBe(3);
+  });
+
+  it('renders a single-line input as one row', () => {
+    const view = visibleMultilineInput('hello', 2, 20, 8);
+    expect(view.totalLines).toBe(1);
+    expect(view.lines).toEqual([{ before: 'he', after: 'llo', cursor: true }]);
   });
 });
 

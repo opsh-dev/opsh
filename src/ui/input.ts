@@ -56,6 +56,83 @@ export function moveCursor(text: string, cursor: number, delta: number): number 
   return clampCursor(text, cursor + delta);
 }
 
+export interface CursorLineColumn {
+  lines: string[];
+  line: number;
+  column: number;
+}
+
+export function cursorLineColumn(text: string, cursor: number): CursorLineColumn {
+  const chars = Array.from(text);
+  const at = clampCursor(text, cursor);
+  const lines = text.split('\n');
+  let line = 0;
+  let column = 0;
+  for (let i = 0; i < at; i++) {
+    if (chars[i] === '\n') {
+      line++;
+      column = 0;
+    } else {
+      column++;
+    }
+  }
+  return { lines, line, column };
+}
+
+export function moveCursorLine(text: string, cursor: number, delta: number): number {
+  const { lines, line, column } = cursorLineColumn(text, cursor);
+  const targetLine = Math.max(0, Math.min(lines.length - 1, line + delta));
+  if (targetLine === line) return clampCursor(text, cursor);
+
+  let offset = 0;
+  for (let i = 0; i < targetLine; i++) offset += Array.from(lines[i] ?? '').length + 1;
+  return offset + Math.min(column, Array.from(lines[targetLine] ?? '').length);
+}
+
+export interface VisibleInputLine {
+  before: string;
+  after: string;
+  cursor: boolean;
+}
+
+export interface VisibleMultilineInput {
+  lines: VisibleInputLine[];
+  startLine: number;
+  endLine: number;
+  totalLines: number;
+  cursorLine: number;
+}
+
+/** Build a max-height window of input lines, keeping the cursor line visible. */
+export function visibleMultilineInput(
+  text: string,
+  cursor: number,
+  width: number,
+  maxLines: number,
+): VisibleMultilineInput {
+  const { lines, line: cursorLine, column } = cursorLineColumn(text, cursor);
+  const totalLines = lines.length;
+  const size = Math.max(1, Math.min(Math.max(1, Math.trunc(maxLines)), totalLines));
+  const startLine = Math.max(0, Math.min(cursorLine - Math.floor(size / 2), totalLines - size));
+  const endLine = startLine + size;
+  const visible: VisibleInputLine[] = [];
+
+  for (let i = startLine; i < endLine; i++) {
+    const lineText = lines[i] ?? '';
+    const isCursorLine = i === cursorLine;
+    const shown = visibleInput(lineText, isCursorLine ? column : 0, width);
+    visible.push({ ...shown, cursor: isCursorLine });
+  }
+
+  return {
+    lines: visible,
+    startLine,
+    endLine,
+    totalLines,
+    cursorLine,
+  };
+}
+
 /**
  * Return the portion of a single-line input that fits in `width` cells.
  * The window follows the cursor and uses an ellipsis on either truncated side.

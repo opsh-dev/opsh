@@ -29,7 +29,7 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Ctrl+A` / `Ctrl+E` | Prompt start / end |
 | `Backspace` / `Delete` | Delete before / at the prompt cursor |
 | `Ctrl+U` | Clear the prompt |
-| `↑` / `↓` | Sidebar navigation, or command history in the input |
+| `↑` / `↓` | Sidebar navigation; command history in a single-line prompt; line navigation in a multiline prompt |
 | `Space` | Toggle the selected host in the target set |
 | `c` / `x` / `r` | Connect / disconnect / reconnect the selected host |
 | `a` / `e` / `d` | Add / edit / delete the selected host |
@@ -51,6 +51,8 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Esc` | Cancel a modal or leave the sidebar |
 
 Use `Ctrl+J` to insert a newline. `Shift+Enter` only works when the terminal reports a distinct modified Enter sequence (for example Kitty, WezTerm, foot, or Ghostty via the Kitty keyboard protocol). If the terminal sends the same byte for Enter and Shift+Enter, Shift+Enter behaves like Enter; use Ctrl+J instead. `Alt+Enter` works in terminals that send `ESC` + Enter.
+
+A multiline prompt shows at most eight input lines (fewer on short terminals). It scrolls to keep the cursor line visible and shows a `lines X-Y/Z` counter when lines are hidden. Use `↑`/`↓` to move between input lines.
 
 Approval prompts show the exact command and host list. `write_file` always shows a diff and requires approval.
 

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Box, Text } from 'ink';
 import { OPSH_VERSION } from '../../config/defaults.js';
-import { splitAtCursor, visibleInput } from '../input.js';
+import { visibleMultilineInput } from '../input.js';
 import { suggestionWindow, type SlashCommand } from '../slash.js';
 
 export function Header(props: {
@@ -42,6 +42,7 @@ export function InputBar(props: {
   width: number;
   input: string;
   cursor: number;
+  maxInputLines: number;
   focused: boolean;
   targetLabel: string;
   modelLabel: string;
@@ -52,9 +53,7 @@ export function InputBar(props: {
   usage: { inputTokens: number; outputTokens: number; costUsd: number };
 }): React.ReactElement {
   const available = Math.max(10, props.width - 8);
-  const shown = props.input.includes('\n')
-    ? splitAtCursor(props.input, props.cursor)
-    : visibleInput(props.input, props.cursor, available);
+  const inputView = visibleMultilineInput(props.input, props.cursor, available, props.maxInputLines);
   const suggestionView = suggestionWindow(props.suggestions, props.suggestionIndex, 8);
   const selectedSuggestion = Math.min(props.suggestionIndex, Math.max(0, props.suggestions.length - 1));
   return (
@@ -65,6 +64,9 @@ export function InputBar(props: {
           <Text dimColor> · model {props.modelLabel}</Text>
         </Text>
         <Text dimColor>
+          {inputView.totalLines > inputView.lines.length
+            ? `lines ${inputView.startLine + 1}-${inputView.endLine}/${inputView.totalLines} · `
+            : null}
           {props.running ? <Text color="yellow">task running · /stop</Text> : null}
           {!props.running && props.scrollBack > 0 ? <Text color="yellow">↑ {props.scrollBack} line(s) · End</Text> : null}
           {!props.running && props.scrollBack === 0 && props.width >= 90 ? `tokens ${props.usage.inputTokens + props.usage.outputTokens} · $${props.usage.costUsd.toFixed(4)}` : null}
@@ -90,21 +92,26 @@ export function InputBar(props: {
           </Text>
         </Box>
       ) : null}
-      <Box flexDirection="row">
-        <Text color={props.focused ? 'cyan' : 'gray'}>{props.focused ? '❯ ' : '  '}</Text>
-        <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
-          <Text>
-            <Text>{shown.before}</Text>
-            {props.focused ? <Text color="cyan">▌</Text> : null}
-            <Text>{shown.after}</Text>
-          </Text>
-        </Box>
+      <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+        {inputView.lines.map((line, index) => {
+          const prefix = index === 0 ? (inputView.startLine === 0 ? '❯ ' : '… ') : '  ';
+          return (
+            <Box key={`${inputView.startLine + index}-${index}`} flexDirection="row">
+              <Text color={props.focused ? 'cyan' : 'gray'}>{prefix}</Text>
+              <Text>{line.before}</Text>
+              {props.focused && line.cursor ? <Text color="cyan">▌</Text> : null}
+              <Text>{line.after}</Text>
+            </Box>
+          );
+        })}
       </Box>
       <Text dimColor>
         {props.suggestions.length > 0
           ? 'Tab complete · ↑/↓ select · Enter send · Ctrl+X clear'
           : props.focused
-            ? 'Enter send · Ctrl+J newline · ←/→ edit · Tab sidebar · Ctrl+X clear · PgUp/PgDn scroll'
+            ? inputView.totalLines > 1
+              ? 'Enter send · Ctrl+J newline · ↑/↓ lines · ←/→ edit · Ctrl+X clear · PgUp/PgDn scroll'
+              : 'Enter send · Ctrl+J newline · ←/→ edit · Tab sidebar · Ctrl+X clear · PgUp/PgDn scroll'
             : '↑/↓ hosts · Space target · c/x/r connect · a/e/d edit · PgUp/PgDn/wheel scroll · Tab input'}
       </Text>
     </Box>

@@ -254,11 +254,13 @@ export function App(props: { controller: AppController }): React.ReactElement {
       return;
     }
     if (key.upArrow) {
-      controller.history(-1);
+      if (state.input.includes('\n')) controller.moveInputCursorLine(-1);
+      else controller.history(-1);
       return;
     }
     if (key.downArrow) {
-      controller.history(1);
+      if (state.input.includes('\n')) controller.moveInputCursorLine(1);
+      else controller.history(1);
       return;
     }
     if (input && input !== '\r' && input !== '\n' && !key.ctrl && !key.meta) {
@@ -288,6 +290,7 @@ export function App(props: { controller: AppController }): React.ReactElement {
   const headerHeight = 4;
   const inputBarHeight = 4;
   const bodyHeight = Math.max(8, rows - headerHeight - inputBarHeight);
+  const maxInputLines = Math.max(1, Math.min(8, rows - 12 - (suggestions.length > 0 ? 9 : 0)));
 
   return (
     <Box flexDirection="column" width={columns} height={rows} overflow="hidden">
@@ -340,6 +343,7 @@ export function App(props: { controller: AppController }): React.ReactElement {
             width={transcriptWidth}
             input={state.input}
             cursor={state.inputCursor}
+            maxInputLines={maxInputLines}
             focused={state.focus === 'input' && !state.interaction && !state.palette}
             targetLabel={state.targetLabel}
             modelLabel={state.modelId || state.modelLabel}

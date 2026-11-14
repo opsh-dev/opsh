@@ -24,7 +24,15 @@ import {
 } from '../llm/registry.js';
 import { loadState, saveState } from '../config/state.js';
 import { resolveTarget, targetCountLabel } from '../core/target.js';
-import { backspaceAtCursor, clampCursor, deleteAtCursor, insertTextAtCursor, moveCursor, textLength } from './input.js';
+import {
+  backspaceAtCursor,
+  clampCursor,
+  deleteAtCursor,
+  insertTextAtCursor,
+  moveCursor,
+  moveCursorLine,
+  textLength,
+} from './input.js';
 import type {
   ApprovalDecision,
   ApprovalRequest,
@@ -163,7 +171,8 @@ const HELP_TEXT = `Slash commands:
 
 Keys: Tab focus · ↑/↓ navigate · Space toggle target · c connect · x disconnect · r reconnect
       a add host · e edit host · d delete host · Ctrl+P command palette
-      ←/→ move prompt cursor · Home/End prompt start/end · Ctrl+A/Ctrl+E prompt start/end
+      ←/→ move prompt cursor · ↑/↓ history (single-line) or lines (multi-line)
+      Home/End prompt start/end · Ctrl+A/Ctrl+E prompt start/end
       Type / for command suggestions · Tab complete · ↑/↓ select
       Ctrl+X clear prompt · Ctrl+C stop the running task
       Ctrl+O collapse/expand newest output · PgUp/PgDn or wheel scroll · Ctrl+Home/Ctrl+End transcript top/bottom
@@ -1045,6 +1054,10 @@ export class AppController implements Approver, SshSecretPrompts {
 
   moveInputCursor(delta: number): void {
     this.update({ inputCursor: moveCursor(this.state.input, this.state.inputCursor, delta) });
+  }
+
+  moveInputCursorLine(delta: number): void {
+    this.update({ inputCursor: moveCursorLine(this.state.input, this.state.inputCursor, delta) });
   }
 
   insertInput(text: string): void {

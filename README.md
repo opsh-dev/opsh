@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/opsh-icon.svg" width="112" height="112" alt="opsh icon">
+  <img src="docs/assets/opsh-icon2.svg" width="112" height="112" alt="opsh icon">
 </p>
 
 <h1 align="center">opsh</h1>
