@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { wrappedLineCount, wrappedTextWindow } from '../../src/ui/input.js';
-import { approvalViewport } from '../../src/ui/approvalView.js';
+import { approvalViewport, answerChoiceRows } from '../../src/ui/approvalView.js';
 
 describe('wrapped text windows', () => {
   it('hard-wraps long lines', () => {
@@ -48,10 +48,18 @@ describe('wrapped text windows', () => {
 });
 
 describe('approval viewport', () => {
-  it('accounts for the edit hint, multi-host warning, and answer row', () => {
+  it('accounts for the edit hint, multi-host warning, and answer rows', () => {
     expect(approvalViewport(80, 30, { editing: false })).toEqual({ width: 72, rows: 24 });
     expect(approvalViewport(80, 30, { editing: true })).toEqual({ width: 72, rows: 23 });
     expect(approvalViewport(80, 30, { multiHost: true })).toEqual({ width: 72, rows: 23 });
-    expect(approvalViewport(80, 30, { answer: true })).toEqual({ width: 72, rows: 23 });
+    expect(approvalViewport(80, 30, { answerRows: 1 })).toEqual({ width: 72, rows: 23 });
+    expect(approvalViewport(80, 30, { answerRows: 4 })).toEqual({ width: 72, rows: 20 });
+  });
+
+  it('caps the answer chooser at eight rows', () => {
+    expect(answerChoiceRows(0, true)).toBe(1);
+    expect(answerChoiceRows(2, false)).toBe(3);
+    expect(answerChoiceRows(10, false)).toBe(8);
+    expect(answerChoiceRows(10, true)).toBe(1);
   });
 });

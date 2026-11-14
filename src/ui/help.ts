@@ -9,7 +9,7 @@ export interface KeyBinding {
 export const KEY_BINDINGS: readonly KeyBinding[] = [
   { keys: 'Tab', description: 'Complete a suggestion, switch prompt/sidebar focus, or move to the next host-form field' },
   { keys: 'Shift+Tab', description: 'Previous field in a host form' },
-  { keys: '↑/↓', description: 'Navigate hosts; prompt history or multiline lines; host-form fields; plan lines or approval scroll' },
+  { keys: '↑/↓', description: 'Navigate hosts; prompt history or lines; host-form fields; answer choices; plan lines or approval scroll' },
   { keys: '←/→', description: 'Move the prompt, host-form, or plan cursor' },
   { keys: 'Home/End', description: 'Prompt/host-form or plan line start/end; transcript top/bottom in the sidebar' },
   { keys: 'Backspace/Delete', description: 'Delete text before/at the prompt, host-form, or plan cursor' },
@@ -18,7 +18,7 @@ export const KEY_BINDINGS: readonly KeyBinding[] = [
   { keys: 'Space', description: 'Toggle the selected host in the target set' },
   { keys: 'c / x / r', description: 'Connect / disconnect / reconnect the selected host' },
   { keys: 'a / e / d', description: 'Add / edit / delete the selected host' },
-  { keys: 'Enter', description: 'Send input; save a host form; add a line in the plan editor' },
+  { keys: 'Enter', description: 'Send input; save a host form; choose an answer; add a line in the plan editor' },
   { keys: 'Ctrl+J', description: 'Insert a newline (Shift+Enter on supported terminals)' },
   { keys: 'Ctrl+X / Ctrl+U', description: 'Clear the prompt' },
   { keys: 'Ctrl+C', description: 'Stop the running task' },

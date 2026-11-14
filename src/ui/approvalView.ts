@@ -15,14 +15,20 @@ export interface ApprovalViewport {
 export function approvalViewport(
   modalWidth: number,
   modalHeight: number,
-  options: { editing?: boolean; multiHost?: boolean; answer?: boolean } = {},
+  options: { editing?: boolean; multiHost?: boolean; answerRows?: number } = {},
 ): ApprovalViewport {
   const extraRows =
-    (options.editing ? 1 : 0) + (options.multiHost ? 1 : 0) + (options.answer ? 1 : 0);
+    (options.editing ? 1 : 0) + (options.multiHost ? 1 : 0) + (options.answerRows ?? 0);
   return {
     width: Math.max(10, modalWidth - 8),
     rows: Math.max(1, modalHeight - 6 - extraRows),
   };
+}
+
+/** Rows reserved for the answer chooser or custom-answer input. */
+export function answerChoiceRows(optionCount: number, custom: boolean): number {
+  if (optionCount === 0 || custom) return 1;
+  return Math.min(optionCount + 1, 8);
 }
 
 /** Build the wrapped detail window for the decide, answer, or edit view. */
@@ -34,10 +40,7 @@ export function approvalWindow(
   return wrappedTextWindow(text, viewport.width, viewport.rows, options);
 }
 
-/** Text shown in the scrollable detail area, including question options. */
+/** Text shown in the scrollable detail area. */
 export function approvalDetailText(request: ApprovalRequest): string {
-  if (!request.options?.length) return request.detail;
-  return `${request.detail}\n\nOptions: ${request.options
-    .map((option, index) => `${index + 1}) ${option}`)
-    .join('  ')}`;
+  return request.detail;
 }

@@ -2,7 +2,8 @@ import React from 'react';
 import { Box, Text } from 'ink';
 import type { HostFormValues, Interaction } from '../AppController.js';
 import { splitAtCursor } from '../input.js';
-import { approvalViewport, approvalWindow, approvalDetailText } from '../approvalView.js';
+import { approvalViewport, approvalWindow, approvalDetailText, answerChoiceRows } from '../approvalView.js';
+import { suggestionWindow } from '../slash.js';
 
 function clip(text: string, maxLines: number): string {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
@@ -34,13 +35,20 @@ export function Modal(props: {
     const editing = interaction.mode === 'edit-plan';
     const multiHost = request.kind === 'multi-host';
     const answer = interaction.mode === 'answer';
-    const viewport = approvalViewport(props.width, props.height, { editing, multiHost, answer });
+    const options = request.options ?? [];
+    const answerSelecting = answer && !interaction.answerCustom && options.length > 0;
+    const answerRows = answer ? answerChoiceRows(options.length, interaction.answerCustom) : 0;
+    const viewport = approvalViewport(props.width, props.height, { editing, multiHost, answerRows });
     const detailView = approvalWindow(
       editing ? interaction.draft : approvalDetailText(request),
       viewport,
       editing ? { cursor: interaction.draftCursor } : { top: interaction.detailScroll },
     );
     const scrollable = detailView.totalLines > viewport.rows;
+    const choices = answerSelecting ? [...options, 'Type your own answer'] : [];
+    const choiceView = answerSelecting
+      ? suggestionWindow(choices, interaction.answerIndex, answerRows)
+      : undefined;
     return (
       <Box
         flexDirection="column"
@@ -74,7 +82,26 @@ export function Modal(props: {
             </Text>
           ))}
         </Box>
-        {answer ? (
+        {answerSelecting && choiceView ? (
+          <Box flexDirection="column" height={answerRows}>
+            {choiceView.items.map((choice, offset) => {
+              const index = choiceView.start + offset;
+              const selected = index === interaction.answerIndex;
+              const custom = index === options.length;
+              return (
+                <Text
+                  key={`answer-${index}`}
+                  color={selected ? 'cyan' : undefined}
+                  dimColor={!selected && custom}
+                  wrap="truncate-end"
+                >
+                  {selected ? '› ' : '  '}
+                  {choice}
+                </Text>
+              );
+            })}
+          </Box>
+        ) : answer ? (
           <Text>
             <Text color="cyan">answer › </Text>
             <Text>{interaction.answer}</Text>
@@ -84,13 +111,15 @@ export function Modal(props: {
         <Text dimColor>
           {editing
             ? 'Ctrl+S approve · Esc back'
-            : answer
-              ? `Enter submit · Esc deny${scrollable ? ' · ↑/↓ scroll' : ''}`
-              : request.kind === 'plan'
-                ? `y approve · e edit · n deny · Esc deny${scrollable ? ' · ↑/↓ scroll' : ''}`
-                : request.kind === 'question'
-                  ? `Enter submit · Esc deny${scrollable ? ' · ↑/↓ scroll' : ''}`
-                  : `y approve · n deny · Esc deny${scrollable ? ' · ↑/↓ scroll' : ''}`}
+            : answerSelecting
+              ? `↑/↓ select · Enter choose · Esc deny${scrollable ? ' · PgUp/PgDn scroll' : ''}`
+              : answer
+                ? `Enter submit · Esc ${options.length > 0 ? 'back' : 'deny'}${scrollable ? ' · ↑/↓ scroll' : ''}`
+                : request.kind === 'plan'
+                  ? `y approve · e edit · n deny · Esc deny${scrollable ? ' · ↑/↓ scroll' : ''}`
+                  : request.kind === 'question'
+                    ? `Enter submit · Esc deny${scrollable ? ' · ↑/↓ scroll' : ''}`
+                    : `y approve · n deny · Esc deny${scrollable ? ' · ↑/↓ scroll' : ''}`}
         </Text>
       </Box>
     );

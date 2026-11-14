@@ -6,7 +6,7 @@ import { Sidebar } from './components/Sidebar.js';
 import { Transcript } from './components/Transcript.js';
 import { Modal } from './components/Modal.js';
 import { textLength, wrappedLineCount } from './input.js';
-import { approvalViewport, approvalDetailText } from './approvalView.js';
+import { approvalViewport, approvalDetailText, answerChoiceRows } from './approvalView.js';
 import { slashSuggestions, suggestionWindow } from './slash.js';
 import { completionChoices } from './completions.js';
 import { KEY_BINDINGS } from './help.js';
@@ -115,10 +115,17 @@ export function App(props: { controller: AppController }): React.ReactElement {
     const interaction = state.interaction;
     if (interaction) {
       if (interaction.type === 'approval') {
-        if (interaction.mode !== 'edit-plan') {
+        const answerOptions = interaction.request.options?.length ?? 0;
+        const answerSelecting =
+          interaction.mode === 'answer' && !interaction.answerCustom && answerOptions > 0;
+        if (interaction.mode !== 'edit-plan' && !answerSelecting) {
+          const answerRows =
+            interaction.mode === 'answer'
+              ? answerChoiceRows(answerOptions, interaction.answerCustom)
+              : 0;
           const viewport = approvalViewport(transcriptWidth, bodyHeight, {
             multiHost: interaction.request.kind === 'multi-host',
-            answer: interaction.mode === 'answer',
+            answerRows,
           });
           const detailText = approvalDetailText(interaction.request);
           const maxScroll = Math.max(
@@ -166,8 +173,29 @@ export function App(props: { controller: AppController }): React.ReactElement {
           return;
         }
         if (interaction.mode === 'answer') {
-          if (key.escape) controller.respondApproval(false);
-          else if (isEnter(key, input)) controller.submitApprovalAnswer();
+          const options = interaction.request.options ?? [];
+          if (!interaction.answerCustom && options.length > 0) {
+            if (key.escape) controller.respondApproval(false);
+            else if (key.upArrow) controller.answerMove(-1);
+            else if (key.downArrow) controller.answerMove(1);
+            else if (isEnter(key, input)) controller.chooseAnswer();
+            else if (key.pageUp || key.pageDown) {
+              const viewport = approvalViewport(transcriptWidth, bodyHeight, {
+                answerRows: answerChoiceRows(options.length, false),
+              });
+              const detailText = approvalDetailText(interaction.request);
+              const maxScroll = Math.max(
+                0,
+                wrappedLineCount(detailText, viewport.width) - viewport.rows,
+              );
+              controller.scrollApprovalDetail(key.pageUp ? -viewport.rows : viewport.rows, maxScroll);
+            }
+            return;
+          }
+          if (key.escape) {
+            if (options.length > 0) controller.backToAnswerChoices();
+            else controller.respondApproval(false);
+          } else if (isEnter(key, input)) controller.submitApprovalAnswer();
           else if (key.backspace || key.delete) controller.setApprovalAnswer(backspaceText(interaction.answer));
           else if (input && input !== '\r' && input !== '\n' && !key.ctrl && !key.meta) controller.setApprovalAnswer(appendText(interaction.answer, input));
           return;

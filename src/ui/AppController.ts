@@ -104,6 +104,10 @@ export type Interaction =
       draftCursor: number;
       /** First visible wrapped line in the scrollable detail view. */
       detailScroll: number;
+      /** Selected answer option. The final index is the custom-answer entry. */
+      answerIndex: number;
+      /** True when the operator is typing a custom answer instead of choosing an option. */
+      answerCustom: boolean;
       answer: string;
     }
   | { type: 'confirm'; title: string; detail: string; action: 'delete-host'; host: string }
@@ -1359,6 +1363,8 @@ export class AppController implements Approver, SshSecretPrompts {
         draft,
         draftCursor: textLength(draft),
         detailScroll: 0,
+        answerIndex: 0,
+        answerCustom: request.kind === 'question' && (request.options?.length ?? 0) === 0,
         answer: '',
       };
       const onAbort = (): void => {
@@ -1405,8 +1411,41 @@ export class AppController implements Approver, SshSecretPrompts {
     if (interaction.mode === 'edit-plan') {
       this.finishInteraction({ approved: true, editedText: interaction.draft });
     } else if (interaction.mode === 'answer') {
+      if (interaction.answerCustom && !interaction.answer.trim()) return;
       this.finishInteraction({ approved: true, answer: interaction.answer });
     }
+  }
+
+  answerMove(delta: number): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'approval' || interaction.mode !== 'answer') return;
+    const total = (interaction.request.options?.length ?? 0) + 1;
+    if (total <= 1) return;
+    const answerIndex = (interaction.answerIndex + delta + total) % total;
+    this.update({ interaction: { ...interaction, answerIndex } });
+  }
+
+  chooseAnswer(): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'approval' || interaction.mode !== 'answer') return;
+    const options = interaction.request.options ?? [];
+    if (options.length === 0) return;
+    const answer = options[interaction.answerIndex];
+    if (answer !== undefined) {
+      this.finishInteraction({ approved: true, answer });
+      return;
+    }
+    this.update({ interaction: { ...interaction, answerCustom: true, answer: '' } });
+  }
+
+  backToAnswerChoices(): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'approval' || interaction.mode !== 'answer') return;
+    if ((interaction.request.options?.length ?? 0) === 0) {
+      this.finishInteraction({ approved: false });
+      return;
+    }
+    this.update({ interaction: { ...interaction, answerCustom: false, answer: '' } });
   }
 
   approvalDraftInsert(text: string): void {

@@ -38,11 +38,11 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Ctrl+A` / `Ctrl+E` | Prompt start / end |
 | `Backspace` / `Delete` | Delete before / at the prompt, host-form field, or plan cursor |
 | `Ctrl+U` | Clear the prompt |
-| `↑` / `↓` | Sidebar navigation; command history or line navigation; host-form fields; plan lines or approval scroll |
+| `↑` / `↓` | Sidebar navigation; command history or line navigation; host-form fields; answer choices; plan lines or approval scroll |
 | `Space` | Toggle the selected host in the target set |
 | `c` / `x` / `r` | Connect / disconnect / reconnect the selected host |
 | `a` / `e` / `d` | Add / edit / delete the selected host |
-| `Enter` | Send input; save a host form; add a line in the plan editor |
+| `Enter` | Send input; save a host form; choose an answer; add a line in the plan editor |
 | `Ctrl+J` | Insert a newline in the prompt (portable) |
 | `Shift+Enter` | Insert a newline on terminals that report modified Enter |
 | `Alt+Enter` | Insert a newline on terminals that send `ESC` + Enter |
@@ -67,6 +67,8 @@ A multiline prompt shows at most eight input lines (fewer on short terminals). I
 Approval prompts show the exact command and host list. `write_file` always shows a diff and requires approval.
 
 Approval modals fill the available height. Long lines wrap, and long details or plans scroll with `↑`/`↓`, `PgUp`/`PgDn`, or `Home`/`End`. In plan edit mode, the text wraps and the view follows the cursor.
+
+Question prompts with options show a selectable list. Use `↑`/`↓` to move, `Enter` to choose, or select **Type your own answer** to type a custom response. In custom mode, `Enter` submits and `Esc` returns to the list.
 
 ## Slash commands
 
