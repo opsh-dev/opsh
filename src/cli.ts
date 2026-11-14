@@ -286,6 +286,9 @@ async function startTui(): Promise<void> {
     // terminal scrollback, so the wheel cannot reveal the shell behind opsh;
     // transcript scrolling is handled inside the app instead.
     alternateScreen: true,
+    // Lets supporting terminals distinguish Shift+Enter from Enter. The TUI
+    // also accepts Ctrl+J and Alt+Enter as portable newline fallbacks.
+    kittyKeyboard: { mode: 'auto' },
   });
   process.stdout.write(MOUSE_TRACKING_ON);
 

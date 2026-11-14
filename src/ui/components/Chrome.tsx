@@ -1,7 +1,7 @@
 import React from 'react';
 import { Box, Text } from 'ink';
 import { OPSH_VERSION } from '../../config/defaults.js';
-import { visibleInput } from '../input.js';
+import { splitAtCursor, visibleInput } from '../input.js';
 
 export function Header(props: {
   width: number;
@@ -50,7 +50,9 @@ export function InputBar(props: {
   usage: { inputTokens: number; outputTokens: number; costUsd: number };
 }): React.ReactElement {
   const available = Math.max(10, props.width - 8);
-  const shown = visibleInput(props.input, props.cursor, available);
+  const shown = props.input.includes('\n')
+    ? splitAtCursor(props.input, props.cursor)
+    : visibleInput(props.input, props.cursor, available);
   return (
     <Box flexDirection="column" borderStyle="round" borderColor={props.focused ? 'cyan' : 'gray'} paddingX={1} flexShrink={0}>
       <Box justifyContent="space-between">
@@ -64,15 +66,19 @@ export function InputBar(props: {
           {!props.running && !props.ctrlCPending && props.scrollBack === 0 && props.width >= 90 ? `tokens ${props.usage.inputTokens + props.usage.outputTokens} · $${props.usage.costUsd.toFixed(4)}` : null}
         </Text>
       </Box>
-      <Text>
+      <Box flexDirection="row">
         <Text color={props.focused ? 'cyan' : 'gray'}>{props.focused ? '❯ ' : '  '}</Text>
-        <Text>{shown.before}</Text>
-        {props.focused ? <Text color="cyan">▌</Text> : null}
-        <Text>{shown.after}</Text>
-      </Text>
+        <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+          <Text>
+            <Text>{shown.before}</Text>
+            {props.focused ? <Text color="cyan">▌</Text> : null}
+            <Text>{shown.after}</Text>
+          </Text>
+        </Box>
+      </Box>
       <Text dimColor>
         {props.focused
-          ? 'Enter send · ←/→ edit · Tab sidebar · Ctrl+P palette · PgUp/PgDn scroll · Ctrl+C twice stop'
+          ? 'Enter send · Shift+Enter newline · ←/→ edit · Tab sidebar · PgUp/PgDn scroll · Ctrl+C twice stop'
           : '↑/↓ hosts · Space target · c/x/r connect · a/e/d edit · PgUp/PgDn/wheel scroll · Tab input'}
       </Text>
     </Box>

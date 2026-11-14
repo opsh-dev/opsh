@@ -165,7 +165,7 @@ Keys: Tab focus · ↑/↓ navigate · Space toggle target · c connect · x dis
       ←/→ move prompt cursor · Home/End prompt start/end · Ctrl+A/Ctrl+E prompt start/end
       Ctrl+O collapse/expand newest output · PgUp/PgDn or wheel scroll · Ctrl+Home/Ctrl+End transcript top/bottom
       In approvals: y approve · n deny · e edit plan (plan) · Ctrl+S approve edited plan
-      Enter submit · Esc cancel modal`;
+      Enter submit · Shift+Enter newline (Ctrl+J or Alt+Enter also work) · Esc cancel modal`;
 
 export class AppController implements Approver, SshSecretPrompts {
   private state: UIState;

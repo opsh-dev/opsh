@@ -29,6 +29,8 @@ Mouse reporting is enabled for the wheel. Hold `Shift` while dragging to use the
 | `c` / `x` / `r` | Connect / disconnect / reconnect the selected host |
 | `a` / `e` / `d` | Add / edit / delete the selected host |
 | `Enter` | Send input; save a host form |
+| `Shift+Enter` | Insert a newline in the prompt |
+| `Ctrl+J` / `Alt+Enter` | Insert a newline on terminals that do not distinguish modified Enter |
 | `Ctrl+P` | Command palette |
 | `Ctrl+O` | Collapse or expand the newest per-host output block |
 | `PgUp` / `PgDn` | Scroll transcript by a page |
@@ -38,6 +40,8 @@ Mouse reporting is enabled for the wheel. Hold `Shift` while dragging to use the
 | `e` | Edit a proposed plan |
 | `Ctrl+S` | Approve an inline-edited plan |
 | `Esc` | Cancel a modal or leave the sidebar |
+
+`Shift+Enter` requires a terminal that reports modified Enter (for example Kitty, WezTerm, foot, or Ghostty via the Kitty keyboard protocol). If your terminal sends the same byte for Enter and Shift+Enter, use `Ctrl+J` or `Alt+Enter` to insert a newline instead.
 
 Approval prompts show the exact command and host list. `write_file` always shows a diff and requires approval.
 

@@ -160,14 +160,17 @@ export function App(props: { controller: AppController }): React.ReactElement {
       return;
     }
 
+    if (key.return && (key.shift || key.meta)) {
+      controller.insertInput('\n');
+      return;
+    }
     if (key.return) {
       controller.submitInput();
       return;
     }
-    if (/[\r\n]$/.test(input)) {
-      const text = input.replace(/[\r\n]+$/, '');
-      if (text) controller.insertInput(text);
-      controller.submitInput();
+    if (input === '\n' || input.includes('\n')) {
+      // Ctrl+J and pasted multiline text insert a newline instead of submitting.
+      controller.insertInput(input.replace(/\r/g, '\n'));
       return;
     }
     if (key.backspace) {

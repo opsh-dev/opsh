@@ -5,6 +5,7 @@ import {
   deleteAtCursor,
   insertTextAtCursor,
   moveCursor,
+  splitAtCursor,
   visibleInput,
 } from '../../src/ui/input.js';
 
@@ -19,6 +20,11 @@ describe('text input editing', () => {
     expect(insertTextAtCursor('a😀b', 2, 'X')).toEqual({ text: 'a😀Xb', cursor: 3 });
     expect(backspaceAtCursor('a😀b', 2)).toEqual({ text: 'ab', cursor: 1 });
     expect(deleteAtCursor('a😀b', 1)).toEqual({ text: 'ab', cursor: 1 });
+  });
+
+  it('inserts newlines and splits text around the cursor', () => {
+    expect(insertTextAtCursor('hello', 5, '\nworld')).toEqual({ text: 'hello\nworld', cursor: 11 });
+    expect(splitAtCursor('ab\ncd', 3)).toEqual({ before: 'ab\n', after: 'cd' });
   });
 
   it('backspaces before the cursor and deletes at the cursor', () => {

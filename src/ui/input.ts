@@ -19,6 +19,15 @@ export function clampCursor(text: string, cursor: number): number {
   return Math.max(0, Math.min(textLength(text), value));
 }
 
+export function splitAtCursor(text: string, cursor: number): VisibleInput {
+  const chars = Array.from(text);
+  const at = clampCursor(text, cursor);
+  return {
+    before: chars.slice(0, at).join(''),
+    after: chars.slice(at).join(''),
+  };
+}
+
 export function insertTextAtCursor(text: string, cursor: number, insertion: string): TextInputState {
   const chars = Array.from(text);
   const at = clampCursor(text, cursor);
