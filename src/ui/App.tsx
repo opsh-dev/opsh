@@ -6,6 +6,8 @@ import { Sidebar } from './components/Sidebar.js';
 import { Transcript } from './components/Transcript.js';
 import { Modal } from './components/Modal.js';
 import { textLength } from './input.js';
+import { slashSuggestions } from './slash.js';
+import { MOUSE_TRACKING_OFF, MOUSE_TRACKING_ON } from './mouse.js';
 
 function appendText(text: string, input: string): string {
   return text + input.replace(/\r/g, '\n');
@@ -30,6 +32,17 @@ export function App(props: { controller: AppController }): React.ReactElement {
     (max: number) => controller.setMaxScrollBack(max),
     [controller],
   );
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [mouseCapture, setMouseCapture] = useState(true);
+  const suggestions =
+    state.focus === 'input' && !state.palette && !state.interaction
+      ? slashSuggestions(PALETTE_COMMANDS, state.input)
+      : [];
+  const selectedSuggestion = suggestions[Math.min(slashIndex, suggestions.length - 1)];
+
+  useEffect(() => {
+    setSlashIndex(0);
+  }, [state.input]);
 
   useEffect(() => {
     const onResize = (): void => setSize({ columns: process.stdout.columns ?? 100, rows: process.stdout.rows ?? 32 });
@@ -49,6 +62,21 @@ export function App(props: { controller: AppController }): React.ReactElement {
 
     if (key.ctrl && (input === 'c' || input === 'C')) {
       controller.ctrlC();
+      return;
+    }
+    if (key.ctrl && (input === 'x' || input === 'X')) {
+      controller.setInput('');
+      return;
+    }
+    if (key.ctrl && (input === 'g' || input === 'G')) {
+      const next = !mouseCapture;
+      process.stdout.write(next ? MOUSE_TRACKING_ON : MOUSE_TRACKING_OFF);
+      setMouseCapture(next);
+      controller.showNotice(
+        next
+          ? 'Mouse capture enabled. The wheel scrolls the transcript again.'
+          : 'Mouse capture disabled. Drag to select text and use your terminal copy shortcut. Press Ctrl+G to restore wheel scrolling.',
+      );
       return;
     }
 
@@ -121,6 +149,22 @@ export function App(props: { controller: AppController }): React.ReactElement {
     if (key.ctrl && (input === 'o' || input === 'O')) {
       controller.toggleLastOutput();
       return;
+    }
+    if (selectedSuggestion) {
+      if (key.tab) {
+        controller.setInput(
+          selectedSuggestion.needsArg ? `${selectedSuggestion.command} ` : selectedSuggestion.command,
+        );
+        return;
+      }
+      if (key.upArrow) {
+        setSlashIndex((index) => (index + suggestions.length - 1) % suggestions.length);
+        return;
+      }
+      if (key.downArrow) {
+        setSlashIndex((index) => (index + 1) % suggestions.length);
+        return;
+      }
     }
     const page = Math.max(1, size.rows - 9);
     if (key.pageUp) {
@@ -300,8 +344,9 @@ export function App(props: { controller: AppController }): React.ReactElement {
             targetLabel={state.targetLabel}
             modelLabel={state.modelId || state.modelLabel}
             running={state.taskRunning}
-            ctrlCPending={state.ctrlCPending}
             scrollBack={state.scrollBack}
+            suggestions={suggestions}
+            suggestionIndex={Math.min(slashIndex, Math.max(0, suggestions.length - 1))}
             usage={state.usage}
           />
         </Box>

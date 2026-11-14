@@ -11,13 +11,18 @@
 
 When you are scrolled up, the prompt shows `↑ N line(s) · End`. New output does not move the content you are reading; at the bottom, the transcript follows new output automatically.
 
-Mouse reporting is enabled for the wheel. Hold `Shift` while dragging to use the terminal's native text selection.
+Mouse reporting is enabled for the wheel. To select and copy text:
+
+- Hold `Shift` while dragging in most terminals. On some macOS terminals, hold `Option`.
+- If modifier-drag does not work, press `Ctrl+G` to release mouse capture, drag to select, and copy with your terminal shortcut. Press `Ctrl+G` again to restore wheel scrolling.
+
+The TUI uses the alternate screen, so copy text while `opsh` is running; after exit, the original terminal screen is restored.
 
 ## Keys
 
 | Key | Action |
 | --- | --- |
-| `Tab` | Switch focus between input and sidebar |
+| `Tab` | Complete a visible slash suggestion; otherwise switch focus between input and sidebar |
 | `Shift+Tab` | Previous field in a host form |
 | `←` / `→` | Move the prompt cursor |
 | `Home` / `End` | Prompt start / end (transcript top / bottom when the sidebar is focused) |
@@ -29,23 +34,29 @@ Mouse reporting is enabled for the wheel. Hold `Shift` while dragging to use the
 | `c` / `x` / `r` | Connect / disconnect / reconnect the selected host |
 | `a` / `e` / `d` | Add / edit / delete the selected host |
 | `Enter` | Send input; save a host form |
-| `Shift+Enter` | Insert a newline in the prompt |
-| `Ctrl+J` / `Alt+Enter` | Insert a newline on terminals that do not distinguish modified Enter |
+| `Ctrl+J` | Insert a newline in the prompt (portable) |
+| `Shift+Enter` | Insert a newline on terminals that report modified Enter |
+| `Alt+Enter` | Insert a newline on terminals that send `ESC` + Enter |
 | `Ctrl+P` | Command palette |
 | `Ctrl+O` | Collapse or expand the newest per-host output block |
 | `PgUp` / `PgDn` | Scroll transcript by a page |
 | `Ctrl+Home` / `Ctrl+End` | Transcript top / follow new output |
-| `Ctrl+C` twice | Stop the running task; exit when idle |
+| `Ctrl+G` | Toggle mouse capture for native text selection |
+| `Ctrl+X` | Clear the prompt |
+| `Ctrl+C` | Stop the running task |
+| `/exit`, `/quit` | Exit opsh |
 | `y` / `n` | Approve / deny a pending request |
 | `e` | Edit a proposed plan |
 | `Ctrl+S` | Approve an inline-edited plan |
 | `Esc` | Cancel a modal or leave the sidebar |
 
-`Shift+Enter` requires a terminal that reports modified Enter (for example Kitty, WezTerm, foot, or Ghostty via the Kitty keyboard protocol). If your terminal sends the same byte for Enter and Shift+Enter, use `Ctrl+J` or `Alt+Enter` to insert a newline instead.
+Use `Ctrl+J` to insert a newline. `Shift+Enter` only works when the terminal reports a distinct modified Enter sequence (for example Kitty, WezTerm, foot, or Ghostty via the Kitty keyboard protocol). If the terminal sends the same byte for Enter and Shift+Enter, Shift+Enter behaves like Enter; use Ctrl+J instead. `Alt+Enter` works in terminals that send `ESC` + Enter.
 
 Approval prompts show the exact command and host list. `write_file` always shows a diff and requires approval.
 
 ## Slash commands
+
+Typing `/` at the start of the prompt shows matching commands. The prompt displays a window of up to eight matches; use `↑`/`↓` to move through the full list, and the `N/M` counter shows your position. `Tab` completes the selected command; commands that take an argument get a trailing space. Suggestions disappear once you type a space or argument. `Enter` still sends the prompt.
 
 | Command | Purpose |
 | --- | --- |

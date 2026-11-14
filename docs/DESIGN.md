@@ -88,7 +88,7 @@ The target set is resolved once per task from an expression and copied into the 
 5. Execute one tool call at a time; a call may fan out across hosts in parallel (`app.concurrency`, default 10).
 6. Send truncated tool results with omission notes back to the model. Full redacted results stay in `TaskRecord`.
 7. End on `summarize` or a plain final assistant message.
-8. Check iteration, token, and cost caps every turn. `/stop` and two `Ctrl+C` presses abort streams and remote commands.
+8. Check iteration, token, and cost caps every turn. `/stop` and `Ctrl+C` abort streams and remote commands.
 
 ## Command path
 

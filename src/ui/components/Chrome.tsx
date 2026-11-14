@@ -2,6 +2,7 @@ import React from 'react';
 import { Box, Text } from 'ink';
 import { OPSH_VERSION } from '../../config/defaults.js';
 import { splitAtCursor, visibleInput } from '../input.js';
+import { suggestionWindow, type SlashCommand } from '../slash.js';
 
 export function Header(props: {
   width: number;
@@ -45,14 +46,17 @@ export function InputBar(props: {
   targetLabel: string;
   modelLabel: string;
   running: boolean;
-  ctrlCPending: boolean;
   scrollBack: number;
+  suggestions: SlashCommand[];
+  suggestionIndex: number;
   usage: { inputTokens: number; outputTokens: number; costUsd: number };
 }): React.ReactElement {
   const available = Math.max(10, props.width - 8);
   const shown = props.input.includes('\n')
     ? splitAtCursor(props.input, props.cursor)
     : visibleInput(props.input, props.cursor, available);
+  const suggestionView = suggestionWindow(props.suggestions, props.suggestionIndex, 8);
+  const selectedSuggestion = Math.min(props.suggestionIndex, Math.max(0, props.suggestions.length - 1));
   return (
     <Box flexDirection="column" borderStyle="round" borderColor={props.focused ? 'cyan' : 'gray'} paddingX={1} flexShrink={0}>
       <Box justifyContent="space-between">
@@ -61,11 +65,31 @@ export function InputBar(props: {
           <Text dimColor> · model {props.modelLabel}</Text>
         </Text>
         <Text dimColor>
-          {props.running ? <Text color="yellow">task running · /stop</Text> : props.ctrlCPending ? <Text color="yellow">press Ctrl+C again</Text> : null}
-          {!props.running && !props.ctrlCPending && props.scrollBack > 0 ? <Text color="yellow">↑ {props.scrollBack} line(s) · End</Text> : null}
-          {!props.running && !props.ctrlCPending && props.scrollBack === 0 && props.width >= 90 ? `tokens ${props.usage.inputTokens + props.usage.outputTokens} · $${props.usage.costUsd.toFixed(4)}` : null}
+          {props.running ? <Text color="yellow">task running · /stop</Text> : null}
+          {!props.running && props.scrollBack > 0 ? <Text color="yellow">↑ {props.scrollBack} line(s) · End</Text> : null}
+          {!props.running && props.scrollBack === 0 && props.width >= 90 ? `tokens ${props.usage.inputTokens + props.usage.outputTokens} · $${props.usage.costUsd.toFixed(4)}` : null}
         </Text>
       </Box>
+      {props.suggestions.length > 0 ? (
+        <Box flexDirection="column">
+          {suggestionView.items.map((entry, offset) => {
+            const index = suggestionView.start + offset;
+            return (
+              <Text key={entry.command} color={index === selectedSuggestion ? 'cyan' : undefined}>
+                {index === selectedSuggestion ? '› ' : '  '}
+                <Text bold>{entry.command.padEnd(14)}</Text>
+                <Text dimColor> {entry.description}</Text>
+              </Text>
+            );
+          })}
+          <Text dimColor>
+            Tab complete · ↑/↓ select
+            {props.suggestions.length > suggestionView.items.length
+              ? ` · ${selectedSuggestion + 1}/${props.suggestions.length}`
+              : ''}
+          </Text>
+        </Box>
+      ) : null}
       <Box flexDirection="row">
         <Text color={props.focused ? 'cyan' : 'gray'}>{props.focused ? '❯ ' : '  '}</Text>
         <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
@@ -77,9 +101,11 @@ export function InputBar(props: {
         </Box>
       </Box>
       <Text dimColor>
-        {props.focused
-          ? 'Enter send · Shift+Enter newline · ←/→ edit · Tab sidebar · PgUp/PgDn scroll · Ctrl+C twice stop'
-          : '↑/↓ hosts · Space target · c/x/r connect · a/e/d edit · PgUp/PgDn/wheel scroll · Tab input'}
+        {props.suggestions.length > 0
+          ? 'Tab complete · ↑/↓ select · Enter send · Ctrl+X clear'
+          : props.focused
+            ? 'Enter send · Ctrl+J newline · ←/→ edit · Tab sidebar · Ctrl+X clear · PgUp/PgDn scroll'
+            : '↑/↓ hosts · Space target · c/x/r connect · a/e/d edit · PgUp/PgDn/wheel scroll · Tab input'}
       </Text>
     </Box>
   );

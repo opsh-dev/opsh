@@ -102,7 +102,6 @@ export interface UIState {
   palette: boolean;
   paletteIndex: number;
   taskRunning: boolean;
-  ctrlCPending: boolean;
   usage: { inputTokens: number; outputTokens: number; costUsd: number };
   lastAuditPath: string;
   exitRequested: boolean;
@@ -142,6 +141,7 @@ export const PALETTE_COMMANDS: Array<{ command: string; description: string; nee
   { command: '/clear', description: 'Clear the transcript' },
   { command: '/help', description: 'List slash commands and keys' },
   { command: '/quit', description: 'Exit opsh' },
+  { command: '/exit', description: 'Exit opsh (alias for /quit)' },
 ];
 
 const HELP_TEXT = `Slash commands:
@@ -159,13 +159,17 @@ const HELP_TEXT = `Slash commands:
   /stop                 cancel task and in-flight commands
   /clear                clear transcript
   /help                 this help
+  /quit | /exit         exit opsh
 
 Keys: Tab focus · ↑/↓ navigate · Space toggle target · c connect · x disconnect · r reconnect
       a add host · e edit host · d delete host · Ctrl+P command palette
       ←/→ move prompt cursor · Home/End prompt start/end · Ctrl+A/Ctrl+E prompt start/end
+      Type / for command suggestions · Tab complete · ↑/↓ select
+      Ctrl+X clear prompt · Ctrl+C stop the running task
       Ctrl+O collapse/expand newest output · PgUp/PgDn or wheel scroll · Ctrl+Home/Ctrl+End transcript top/bottom
+      Ctrl+G toggle mouse capture for native text selection
       In approvals: y approve · n deny · e edit plan (plan) · Ctrl+S approve edited plan
-      Enter submit · Shift+Enter newline (Ctrl+J or Alt+Enter also work) · Esc cancel modal`;
+      Enter submit · Ctrl+J newline (Shift+Enter on supported terminals) · Esc cancel modal`;
 
 export class AppController implements Approver, SshSecretPrompts {
   private state: UIState;
@@ -214,7 +218,6 @@ export class AppController implements Approver, SshSecretPrompts {
       palette: false,
       paletteIndex: 0,
       taskRunning: false,
-      ctrlCPending: false,
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
       lastAuditPath: '',
       exitRequested: false,
@@ -229,6 +232,10 @@ export class AppController implements Approver, SshSecretPrompts {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   };
+
+  showNotice(text: string, tone: 'info' | 'warn' | 'error' | 'success' = 'info'): void {
+    this.notice(text, tone);
+  }
 
   private update(patch: Partial<UIState>): void {
     this.state = { ...this.state, ...patch };
@@ -395,7 +402,7 @@ export class AppController implements Approver, SshSecretPrompts {
       return;
     }
     if (this.state.taskRunning) {
-      this.error('A task is already running. Use /stop or Ctrl+C twice first.');
+      this.error('A task is already running. Use /stop or Ctrl+C first.');
       return;
     }
     const target = this.state.targetHosts;
@@ -414,7 +421,7 @@ export class AppController implements Approver, SshSecretPrompts {
     const controller = new AbortController();
     this.abortController = controller;
     this.addTranscript({ id: `t${++this.transcriptCounter}`, kind: 'user', text: this.redactor.redact(prompt), at: Date.now() });
-    this.update({ taskRunning: true, ctrlCPending: false, scrollBack: 0 });
+    this.update({ taskRunning: true, scrollBack: 0 });
     this.streamingAssistantId = undefined;
     try {
       const task = await agent.runTask({
@@ -428,7 +435,7 @@ export class AppController implements Approver, SshSecretPrompts {
     } catch (error) {
       this.error(this.redactor.redact((error as Error).message));
     } finally {
-      this.update({ taskRunning: false, ctrlCPending: false });
+      this.update({ taskRunning: false });
       this.abortController = undefined;
     }
   }
@@ -445,7 +452,7 @@ export class AppController implements Approver, SshSecretPrompts {
 
   private async runDirect(raw: string): Promise<void> {
     if (this.state.taskRunning) {
-      this.error('A task is already running. Use /stop or Ctrl+C twice first.');
+      this.error('A task is already running. Use /stop or Ctrl+C first.');
       return;
     }
     let rest = raw.trim();
@@ -491,7 +498,7 @@ export class AppController implements Approver, SshSecretPrompts {
       text: this.redactor.redact(`/run ${sudo ? '--sudo ' : ''}${command}`),
       at: Date.now(),
     });
-    this.update({ taskRunning: true, ctrlCPending: false, scrollBack: 0 });
+    this.update({ taskRunning: true, scrollBack: 0 });
     this.streamingAssistantId = undefined;
     try {
       await agent.runDirectCommand({
@@ -507,7 +514,7 @@ export class AppController implements Approver, SshSecretPrompts {
     } catch (error) {
       this.error(this.redactor.redact((error as Error).message));
     } finally {
-      this.update({ taskRunning: false, ctrlCPending: false });
+      this.update({ taskRunning: false });
       this.abortController = undefined;
     }
   }
@@ -618,7 +625,7 @@ export class AppController implements Approver, SshSecretPrompts {
           at: Date.now(),
           status: event.task.status,
         });
-        this.update({ transcript, taskRunning: false, ctrlCPending: false });
+        this.update({ transcript, taskRunning: false });
         this.notice(`Task ${event.task.id} saved to ${this.config.audit.path} and ${path.join(tasksDir(), `${event.task.id}.json`)}`, 'info');
         break;
       }
@@ -979,20 +986,14 @@ export class AppController implements Approver, SshSecretPrompts {
     this.abortController?.abort();
     this.respondApproval(false);
     this.notice('Cancelling task and killing remote commands…', 'warn');
-    this.update({ ctrlCPending: false });
   }
 
   ctrlC(): void {
-    if (this.state.ctrlCPending) {
-      if (this.state.taskRunning) this.cancelTask();
-      else this.requestExit();
+    if (this.state.taskRunning) {
+      this.cancelTask();
       return;
     }
-    this.update({ ctrlCPending: true });
-    this.notice(this.state.taskRunning ? 'Press Ctrl+C again to stop the task.' : 'Press Ctrl+C again to exit opsh.', 'warn');
-    setTimeout(() => {
-      if (this.state.ctrlCPending) this.update({ ctrlCPending: false });
-    }, 2500).unref?.();
+    this.notice('No task is running. Use /exit to quit, or Ctrl+X to clear the prompt.');
   }
 
   requestExit(): void {

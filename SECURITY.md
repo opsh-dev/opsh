@@ -68,7 +68,7 @@ Commands run in a new remote session/process group and print their remote PID. O
 
 ### Kill switch
 
-`Ctrl+C` twice or `/stop` aborts the provider request, denies pending interactions, aborts in-flight command promises, and triggers the remote kill path. The task is marked cancelled.
+`Ctrl+C` or `/stop` aborts the provider request, denies pending interactions, aborts in-flight command promises, and triggers the remote kill path. The task is marked cancelled. `Ctrl+C` never exits the TUI; use `/exit` or `/quit`.
 
 ### Host key verification
 
