@@ -7,11 +7,12 @@ export interface KeyBinding {
 
 /** In-app shortcut reference shown by the Keys view of the command palette. */
 export const KEY_BINDINGS: readonly KeyBinding[] = [
-  { keys: 'Tab', description: 'Complete a suggestion, or switch focus between prompt and sidebar' },
+  { keys: 'Tab', description: 'Complete a suggestion, switch prompt/sidebar focus, or move to the next host-form field' },
   { keys: 'Shift+Tab', description: 'Previous field in a host form' },
-  { keys: '↑/↓', description: 'Navigate hosts; prompt history or multiline lines' },
-  { keys: '←/→', description: 'Move the prompt cursor' },
-  { keys: 'Home/End', description: 'Prompt start/end; transcript top/bottom in the sidebar' },
+  { keys: '↑/↓', description: 'Navigate hosts; prompt history or multiline lines; host-form fields' },
+  { keys: '←/→', description: 'Move the prompt or host-form field cursor' },
+  { keys: 'Home/End', description: 'Prompt or host-form start/end; transcript top/bottom in the sidebar' },
+  { keys: 'Backspace/Delete', description: 'Delete text before/at the prompt or host-form cursor' },
   { keys: 'Ctrl+A / Ctrl+E', description: 'Prompt start / end' },
   { keys: '/', description: 'Show slash command and argument suggestions' },
   { keys: 'Space', description: 'Toggle the selected host in the target set' },

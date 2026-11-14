@@ -140,14 +140,20 @@ export function App(props: { controller: AppController }): React.ReactElement {
       if (interaction.type === 'host-form') {
         if (key.escape) controller.cancelInteraction();
         else if (key.tab) controller.hostFormNext(key.shift ? -1 : 1);
+        else if (key.upArrow) controller.hostFormNext(-1);
+        else if (key.downArrow) controller.hostFormNext(1);
         else if (isEnter(key, input)) {
           const values = interaction.values;
           controller.cancelInteraction();
           controller.saveHostForm(interaction.mode, interaction.originalName, values);
-        } else if (key.backspace || key.delete) {
-          controller.updateHostFormField(interaction.fieldIndex, backspaceText(interaction.values[fieldKey(interaction.fieldIndex)]));
-        } else if (input && input !== '\r' && input !== '\n' && !key.ctrl && !key.meta) {
-          controller.updateHostFormField(interaction.fieldIndex, appendText(interaction.values[fieldKey(interaction.fieldIndex)], input));
+        } else if (key.leftArrow) controller.hostFormMoveCursor(-1);
+        else if (key.rightArrow) controller.hostFormMoveCursor(1);
+        else if (key.home) controller.hostFormSetCursor(0);
+        else if (key.end) controller.hostFormSetCursor(Number.MAX_SAFE_INTEGER);
+        else if (key.backspace) controller.hostFormBackspace();
+        else if (key.delete) controller.hostFormDelete();
+        else if (input && input !== '\r' && input !== '\n' && !key.ctrl && !key.meta) {
+          controller.hostFormInsert(input);
         }
         return;
       }
@@ -409,10 +415,4 @@ export function App(props: { controller: AppController }): React.ReactElement {
       </Box>
     </Box>
   );
-}
-
-type FieldKey = keyof import('./AppController.js').HostFormValues;
-const FORM_KEYS: FieldKey[] = ['name', 'address', 'port', 'user', 'auth', 'keyPath', 'tags', 'group', 'proxyJump'];
-function fieldKey(index: number): FieldKey {
-  return FORM_KEYS[index] ?? 'name';
 }

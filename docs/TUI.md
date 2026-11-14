@@ -31,14 +31,14 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 
 | Key | Action |
 | --- | --- |
-| `Tab` | Complete a visible slash suggestion; otherwise switch focus between input and sidebar |
+| `Tab` | Complete a visible slash suggestion; otherwise switch focus between input and sidebar; next host-form field |
 | `Shift+Tab` | Previous field in a host form |
-| `←` / `→` | Move the prompt cursor |
-| `Home` / `End` | Prompt start / end (transcript top / bottom when the sidebar is focused) |
+| `←` / `→` | Move the prompt or host-form field cursor |
+| `Home` / `End` | Prompt or host-form start / end (transcript top / bottom when the sidebar is focused) |
 | `Ctrl+A` / `Ctrl+E` | Prompt start / end |
-| `Backspace` / `Delete` | Delete before / at the prompt cursor |
+| `Backspace` / `Delete` | Delete before / at the prompt or host-form field cursor |
 | `Ctrl+U` | Clear the prompt |
-| `↑` / `↓` | Sidebar navigation; command history in a single-line prompt; line navigation in a multiline prompt |
+| `↑` / `↓` | Sidebar navigation; command history or line navigation in the prompt; host-form fields |
 | `Space` | Toggle the selected host in the target set |
 | `c` / `x` / `r` | Connect / disconnect / reconnect the selected host |
 | `a` / `e` / `d` | Add / edit / delete the selected host |

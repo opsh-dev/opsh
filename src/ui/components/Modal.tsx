@@ -1,6 +1,7 @@
 import React from 'react';
 import { Box, Text } from 'ink';
 import type { HostFormValues, Interaction } from '../AppController.js';
+import { splitAtCursor } from '../input.js';
 
 function clip(text: string, maxLines: number): string {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
@@ -113,15 +114,18 @@ export function Modal(props: {
       {FORM_FIELDS.map((field, index) => {
         const value = interaction.values[field.key];
         const active = index === interaction.fieldIndex;
+        const view = active ? splitAtCursor(value, interaction.cursor) : undefined;
         return (
           <Text key={field.key}>
             <Text color={active ? 'cyan' : undefined}>{active ? '› ' : '  '}{field.label}: </Text>
-            <Text>{value}</Text>
-            {active ? <Text color="cyan">▌</Text> : null}
+            <Text>{view ? view.before : value}</Text>
+            {view ? <Text color="cyan">▌</Text> : null}
+            {view ? <Text>{view.after}</Text> : null}
           </Text>
         );
       })}
-      <Text dimColor>Tab/Shift+Tab field · Enter save · Esc cancel. Passwords are never stored here.</Text>
+      <Text dimColor>↑/↓ or Tab/Shift+Tab field · ←/→ cursor · Home/End · Enter save · Esc cancel</Text>
+      <Text dimColor>Passwords are never stored here.</Text>
     </Box>
   );
 }

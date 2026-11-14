@@ -81,6 +81,18 @@ export interface HostFormValues {
   proxyJump: string;
 }
 
+const HOST_FORM_KEYS: Array<keyof HostFormValues> = [
+  'name',
+  'address',
+  'port',
+  'user',
+  'auth',
+  'keyPath',
+  'tags',
+  'group',
+  'proxyJump',
+];
+
 export type Interaction =
   | {
       type: 'approval';
@@ -92,7 +104,15 @@ export type Interaction =
   | { type: 'confirm'; title: string; detail: string; action: 'delete-host'; host: string }
   | { type: 'confirm'; title: string; detail: string; action: 'set-mode'; mode: ApprovalMode }
   | { type: 'secret'; title: string; label: string; host: string; value: string }
-  | { type: 'host-form'; mode: 'add' | 'edit'; originalName?: string; values: HostFormValues; fieldIndex: number };
+  | {
+      type: 'host-form';
+      mode: 'add' | 'edit';
+      originalName?: string;
+      values: HostFormValues;
+      fieldIndex: number;
+      /** Cursor position in the active field, measured in Unicode code points. */
+      cursor: number;
+    };
 
 export interface UIState {
   ready: boolean;
@@ -1477,6 +1497,7 @@ export class AppController implements Approver, SshSecretPrompts {
       ...(existing ? { originalName: existing.name } : {}),
       values,
       fieldIndex: 0,
+      cursor: textLength(values.name),
     });
   }
 
@@ -1486,20 +1507,82 @@ export class AppController implements Approver, SshSecretPrompts {
     });
   }
 
-  updateHostFormField(fieldIndex: number, value: string): void {
-    const interaction = this.state.interaction;
-    if (!interaction || interaction.type !== 'host-form') return;
-    const keys: Array<keyof HostFormValues> = ['name', 'address', 'port', 'user', 'auth', 'keyPath', 'tags', 'group', 'proxyJump'];
-    const key = keys[fieldIndex];
-    if (!key) return;
-    this.update({ interaction: { ...interaction, values: { ...interaction.values, [key]: value } } });
-  }
-
   hostFormNext(delta: number): void {
     const interaction = this.state.interaction;
     if (!interaction || interaction.type !== 'host-form') return;
+    const fieldIndex = Math.max(0, Math.min(HOST_FORM_KEYS.length - 1, interaction.fieldIndex + delta));
+    const key = HOST_FORM_KEYS[fieldIndex];
+    const value = key ? interaction.values[key] : '';
     this.update({
-      interaction: { ...interaction, fieldIndex: Math.max(0, Math.min(8, interaction.fieldIndex + delta)) },
+      interaction: { ...interaction, fieldIndex, cursor: textLength(value) },
+    });
+  }
+
+  hostFormInsert(text: string): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'host-form') return;
+    const key = HOST_FORM_KEYS[interaction.fieldIndex];
+    if (!key) return;
+    const inserted = insertTextAtCursor(interaction.values[key], interaction.cursor, text.replace(/\r?\n/g, ' '));
+    this.update({
+      interaction: {
+        ...interaction,
+        values: { ...interaction.values, [key]: inserted.text },
+        cursor: inserted.cursor,
+      },
+    });
+  }
+
+  hostFormBackspace(): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'host-form') return;
+    const key = HOST_FORM_KEYS[interaction.fieldIndex];
+    if (!key) return;
+    const updated = backspaceAtCursor(interaction.values[key], interaction.cursor);
+    this.update({
+      interaction: {
+        ...interaction,
+        values: { ...interaction.values, [key]: updated.text },
+        cursor: updated.cursor,
+      },
+    });
+  }
+
+  hostFormDelete(): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'host-form') return;
+    const key = HOST_FORM_KEYS[interaction.fieldIndex];
+    if (!key) return;
+    const updated = deleteAtCursor(interaction.values[key], interaction.cursor);
+    this.update({
+      interaction: {
+        ...interaction,
+        values: { ...interaction.values, [key]: updated.text },
+        cursor: updated.cursor,
+      },
+    });
+  }
+
+  hostFormMoveCursor(delta: number): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'host-form') return;
+    const key = HOST_FORM_KEYS[interaction.fieldIndex];
+    if (!key) return;
+    this.update({
+      interaction: {
+        ...interaction,
+        cursor: moveCursor(interaction.values[key], interaction.cursor, delta),
+      },
+    });
+  }
+
+  hostFormSetCursor(position: number): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'host-form') return;
+    const key = HOST_FORM_KEYS[interaction.fieldIndex];
+    if (!key) return;
+    this.update({
+      interaction: { ...interaction, cursor: clampCursor(interaction.values[key], position) },
     });
   }
 
