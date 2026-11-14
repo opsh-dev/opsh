@@ -4,8 +4,7 @@ import { OPSH_VERSION } from '../../config/defaults.js';
 
 export function Header(props: {
   width: number;
-  model: string;
-  provider: string;
+  modelLabel: string;
   targetLabel: string;
   connected: number;
   total: number;
@@ -30,7 +29,7 @@ export function Header(props: {
         </Text>
       </Box>
       <Text dimColor>
-        model {props.provider}/{props.model} · {props.targetLabel}
+        model {props.modelLabel} · {props.targetLabel}
         {!compact ? ` · tokens ${props.usage.inputTokens + props.usage.outputTokens} · $${props.usage.costUsd.toFixed(4)}` : null}
       </Text>
     </Box>
@@ -42,7 +41,7 @@ export function InputBar(props: {
   input: string;
   focused: boolean;
   targetLabel: string;
-  model: string;
+  modelLabel: string;
   running: boolean;
   ctrlCPending: boolean;
   usage: { inputTokens: number; outputTokens: number; costUsd: number };
@@ -54,11 +53,11 @@ export function InputBar(props: {
       <Box justifyContent="space-between">
         <Text>
           <Text color="cyan">{props.targetLabel}</Text>
-          <Text dimColor> · model {props.model}</Text>
+          <Text dimColor> · model {props.modelLabel}</Text>
         </Text>
         <Text dimColor>
           {props.running ? <Text color="yellow">task running · /stop</Text> : props.ctrlCPending ? <Text color="yellow">press Ctrl+C again</Text> : null}
-          {!props.running && !props.ctrlCPending ? `tokens ${props.usage.inputTokens + props.usage.outputTokens} · $${props.usage.costUsd.toFixed(4)}` : null}
+          {!props.running && !props.ctrlCPending && props.width >= 90 ? `tokens ${props.usage.inputTokens + props.usage.outputTokens} · $${props.usage.costUsd.toFixed(4)}` : null}
         </Text>
       </Box>
       <Text>

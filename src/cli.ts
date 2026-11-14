@@ -3,7 +3,9 @@ import process from 'node:process';
 import { OPSH_VERSION } from './config/defaults.js';
 import { ensureInitialConfigFiles, loadConfig, loadHostsFile, loadProjectHosts, mergeHosts, saveHostsFile } from './config/loader.js';
 import { importSshConfig } from './config/sshConfig.js';
-import { configDir, hostsPath, rulesDir, auditPath } from './config/paths.js';
+import { configDir, hostsPath, rulesDir, auditPath, statePath } from './config/paths.js';
+import { loadState, saveState } from './config/state.js';
+import { availableModels, findModel, modelApiKeyEnv, modelDisplay, pickInitialModel } from './llm/registry.js';
 import { tailAuditFile } from './safety/audit.js';
 import type { AuthMethod, HostConfig } from './config/types.js';
 
@@ -15,6 +17,8 @@ Usage:
   opsh hosts list              list configured hosts and status
   opsh hosts add [options]     add or replace a host in hosts.yaml
   opsh hosts remove <name>     remove a host
+  opsh models list             list configured AI models and active selection
+  opsh models use <id>         persist the selected model id
   opsh audit tail [--follow] [--json]   show the append-only audit log
   opsh config init             create config, hosts, and default rule files
   opsh config validate         validate config and print paths
@@ -145,6 +149,41 @@ async function cmdHostsList(): Promise<void> {
   if (loaded.projectFile) process.stdout.write(`opsh: project overrides active from ${loaded.projectFile}\n`);
 }
 
+async function cmdModels(args: string[]): Promise<void> {
+  await ensureInitialConfigFiles();
+  const loaded = await loadConfig({ initialize: false });
+  const state = await loadState();
+  const models = availableModels(loaded.config.llm);
+  const active = pickInitialModel(loaded.config.llm, state.activeModel);
+  if (args[0] === 'use') {
+    const id = args[1];
+    if (!id) fail('opsh: usage: opsh models use <id>');
+    if (!findModel(loaded.config.llm, id)) {
+      fail(`opsh: no configured model with id "${id}". Run "opsh models list".`);
+    }
+    await saveState({ activeModel: id });
+    process.stdout.write(`opsh: active model set to "${id}" (${statePath()})\n`);
+    return;
+  }
+  if (args[0] !== undefined && args[0] !== 'list') {
+    fail('opsh: usage: opsh models [list|use <id>]');
+  }
+  if (models.length === 0) {
+    process.stdout.write(
+      `opsh: no models configured. Add llm.models entries to ${configDir()}/config.yaml (see README.md).\n`,
+    );
+    return;
+  }
+  for (const model of models) {
+    const keyEnv = modelApiKeyEnv(model);
+    const keyState = keyEnv ? (process.env[keyEnv] ? 'key=set' : `key=MISSING(${keyEnv})`) : 'key=none';
+    process.stdout.write(
+      `${model.id === active?.id ? '*' : ' '} ${model.id.padEnd(18)} ${model.provider.padEnd(18)} ${model.model.padEnd(28)} ${keyState}${model.baseURL ? `  ${model.baseURL}` : ''}\n`,
+    );
+  }
+  process.stdout.write(`opsh: active model: ${modelDisplay(active)}\n`);
+}
+
 async function cmdAudit(args: string[]): Promise<void> {
   await ensureInitialConfigFiles();
   if (args[0] !== 'tail') fail('opsh: usage: opsh audit tail [--follow] [--json]');
@@ -181,8 +220,10 @@ async function cmdConfig(args: string[]): Promise<void> {
     const loaded = await loadConfig();
     await loadHostsFile();
     await loadProjectHosts();
+    const state = await loadState();
+    const active = pickInitialModel(loaded.config.llm, state.activeModel);
     process.stdout.write(
-      `opsh: configuration valid\n  config: ${loaded.configFile}\n${loaded.projectFile ? `  project: ${loaded.projectFile}\n` : ''}  model: ${loaded.config.llm.provider}/${loaded.config.llm.model || '(not configured)'}\n  hosts: ${hostsPath()}\n  rules: ${rulesDir()}\n`,
+      `opsh: configuration valid\n  config: ${loaded.configFile}\n${loaded.projectFile ? `  project: ${loaded.projectFile}\n` : ''}  models: ${availableModels(loaded.config.llm).length}\n  active: ${modelDisplay(active)}\n  hosts: ${hostsPath()}\n  rules: ${rulesDir()}\n`,
     );
     for (const warning of loaded.warnings) process.stdout.write(`  warning: ${warning}\n`);
     return;
@@ -249,6 +290,9 @@ async function main(): Promise<void> {
           fail(`opsh: unknown hosts subcommand "${rest[0]}". See "opsh --help".`);
       }
       break;
+    case 'models':
+      await cmdModels(rest);
+      return;
     case 'audit':
       await cmdAudit(rest);
       return;

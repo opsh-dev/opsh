@@ -41,11 +41,29 @@ export interface AppConfig {
   redactionPatterns: string[];
 }
 
+export type LlmProviderKind = 'anthropic' | 'openai' | 'openai-compatible';
+
+export interface LlmModelConfig {
+  id: string;
+  label?: string;
+  provider: LlmProviderKind;
+  model: string;
+  apiKeyEnv?: string;
+  baseURL?: string;
+  streamUsage?: boolean;
+  maxTokensField?: 'max_tokens' | 'max_completion_tokens';
+  inputCostPerMTok?: number;
+  outputCostPerMTok?: number;
+}
+
 export interface LlmConfig {
-  provider: 'anthropic';
+  /** Legacy single-model fields are still accepted and form a "default" model when models is empty. */
+  provider: LlmProviderKind;
   model: string;
   apiKeyEnv: string;
   baseURL?: string;
+  active?: string;
+  models: LlmModelConfig[];
   maxTokens: number;
   maxTokensPerTask: number;
   maxCostUsd: number;

@@ -7,13 +7,13 @@
 - **TypeScript on Node.js 20+.** The ecosystem has mature SSH, streaming, and TUI libraries, and a single language keeps the engine testable with Vitest.
 - **`ssh2` (pure JS).** Chosen over shelling out to `ssh`. It provides explicit host-key verification, multiple concurrent channels per connection, jump-host forwarding, keepalives, keyboard-interactive prompts, and programmatic timeouts. It avoids parsing OpenSSH's stderr and terminal prompts.
 - **Ink (React for CLIs).** The transcript, sidebar, approvals, and inline plan editor are stateful components. Rendering lives in `src/ui/`; `src/core/` imports no UI modules.
-- **Anthropic SDK behind `LLMProvider`.** Model name, endpoint, token/cost caps, and API-key environment variable are configuration. The provider interface supports streaming text events and tool calls. `MockLLMProvider` is used by the agent-loop tests.
+- **`LLMProvider` implementations for Anthropic, OpenAI, and OpenAI-compatible/local endpoints.** A model registry (`llm/registry.ts`) resolves configured model ids, API-key environment variables, base URLs, and the active selection. The OpenAI-compatible provider covers Ollama, LM Studio, llama.cpp, vLLM, and similar services. Streaming text and tool calls are supported. `MockLLMProvider` is used by agent-loop tests. API keys are never persisted; only the selected model id is saved in `state.json`.
 
 ## Layers
 
 ```
 CLI (src/cli.ts)
-  ├─ subcommands: hosts import/list/add/remove, audit tail, config validate
+  ├─ subcommands: hosts import/list/add/remove, models list/use, audit tail, config validate
   └─ TUI (src/ui/App.tsx, AppController.ts)
         │
         ├─ core/agent.ts        agent loop, plan gate, caps, history
@@ -21,7 +21,7 @@ CLI (src/cli.ts)
         ├─ tools/executor.ts    target enforcement, parallel execution, tool results
         ├─ safety/              classifier, approvals, redaction, audit, sudo memory
         ├─ ssh/manager.ts       connection state machine, reconnect, sessions
-        └─ llm/                 provider interface + Anthropic implementation
+        └─ llm/                 provider interface, registry, Anthropic + OpenAI-compatible providers
 ```
 
 `ToolExecutor` is the only path from the agent to the remote side. `ConnectionManager` is the only path to SSH. The UI can call connection commands, but it cannot execute arbitrary commands without going through the safety gate.
@@ -43,6 +43,10 @@ disconnected -> connecting -> connected
 Each status update is emitted by `ConnectionManager` and rendered in the sidebar. Reconnect attempts increment `attempt`; auth failures and host-key mismatches are not retried blindly. A disconnect always increments a generation counter so stale reconnect timers cannot resurrect a manually closed session.
 
 Credentials live in memory maps inside the manager (SSH password/passphrase) and `InMemorySudo` (sudo). They are cleared on shutdown and never serialized.
+
+### Models
+
+`llm.models` is a list of `{ id, provider, model, apiKeyEnv?, baseURL?, streamUsage?, maxTokensField?, inputCostPerMTok?, outputCostPerMTok? }` entries. The registry falls back to legacy single-model fields when the list is empty. `llm.active` is the configuration default; `/model <id>` or `opsh models use <id>` persists an override in `data/state.json`. Switching only swaps the provider object; task history and target state are unchanged. API keys are resolved per model at provider construction and never written to disk. Local OpenAI-compatible endpoints may omit `apiKeyEnv`.
 
 ### Task
 

@@ -47,8 +47,9 @@ Authentication uses your existing `ssh-agent` or key files. `opsh` never stores 
 | `~/.config/opsh/rules/*.yaml` | editable command risk rules |
 | `~/.local/share/opsh/audit.jsonl` | append-only command audit log |
 | `~/.local/share/opsh/tasks/<task_id>.json` | redacted task history and full command output |
+| `~/.local/share/opsh/state.json` | persisted UI state such as the selected model id |
 
-`$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` are respected. On first run, concrete hosts are imported from `~/.ssh/config`. Set `llm.model` in `~/.config/opsh/config.yaml` before asking opsh to run an LLM task; model names are deliberately configuration-driven, not hard-coded. Re-run imports any time:
+`$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` are respected. On first run, concrete hosts are imported from `~/.ssh/config`. Add models under `llm.models` in `~/.config/opsh/config.yaml`, then select one with `/model <id>` or `opsh models use <id>`. Model names are deliberately configuration-driven, not hard-coded. Re-run imports any time:
 
 ```bash
 opsh hosts import           # add missing hosts
@@ -73,9 +74,27 @@ Project-local `hosts:` entries are merged over `hosts.yaml` by host name (projec
 
 ```yaml
 llm:
-  provider: anthropic
-  model: <your-model-name>
-  apiKeyEnv: OPSH_ANTHROPIC_API_KEY
+  active: local                  # model id; /model switches and persists a selection
+  models:
+    - id: claude
+      provider: anthropic
+      model: <anthropic-model-name>
+      apiKeyEnv: OPSH_ANTHROPIC_API_KEY
+
+    - id: openai
+      provider: openai
+      model: <openai-model-name>
+      apiKeyEnv: OPSH_OPENAI_API_KEY
+
+    - id: local
+      provider: openai-compatible
+      model: <served-model-name>
+      baseURL: http://127.0.0.1:11434/v1
+      # apiKeyEnv: OPSH_LOCAL_API_KEY   # omit when the server has no auth
+      streamUsage: false
+      inputCostPerMTok: 0
+      outputCostPerMTok: 0
+
   maxTokens: 4096
   maxTokensPerTask: 200000
   maxCostUsd: 2
@@ -115,7 +134,63 @@ audit:
   path: ~/.local/share/opsh/audit.jsonl
 ```
 
-The model name is not hard-coded by the provider. Set `llm.model` (or point the project config at another value) for the model available to your account. `OPSH_ANTHROPIC_API_KEY` is preferred; `ANTHROPIC_API_KEY` is accepted as a fallback.
+The active model is selected by `llm.active`, then overridden by the persisted selection in `state.json`. In the TUI, `/model` lists models and `/model <id>` switches. From a shell, `opsh models list` and `opsh models use <id>` do the same. Model names are never hard-coded. Legacy single-model configs using `llm.provider`, `llm.model`, and `llm.apiKeyEnv` are still accepted and treated as a model with id `default`.
+
+### Adding AI models
+
+All models live under `llm.models`. Each entry has a unique `id`, a `provider`, and the provider's served `model` name.
+
+**Known providers**
+
+- `anthropic` — uses the Anthropic Messages API. `apiKeyEnv` defaults to `ANTHROPIC_API_KEY`.
+- `openai` — uses the OpenAI Chat Completions API. `apiKeyEnv` defaults to `OPENAI_API_KEY`.
+
+API keys are read from environment variables only. `opsh` never writes a key to `config.yaml`, `state.json`, task history, or logs. If a key is missing, `opsh models list` shows `key=MISSING(...)` and selecting the model still works, but an LLM task will fail with a clear message.
+
+```bash
+export OPSH_ANTHROPIC_API_KEY=...
+export OPSH_OPENAI_API_KEY=...
+```
+
+**Custom or local inference**
+
+Use `provider: openai-compatible` with a `baseURL` pointing at any server that implements OpenAI-style `/chat/completions` with streaming and tool calls. This works with Ollama, LM Studio, llama.cpp server, vLLM, LocalAI, and similar services.
+
+```yaml
+llm:
+  models:
+    - id: ollama-qwen
+      provider: openai-compatible
+      model: qwen2.5-coder:14b
+      baseURL: http://127.0.0.1:11434/v1
+      streamUsage: false
+```
+
+- `apiKeyEnv` is optional. Omit it for a local server with no authentication.
+- `streamUsage: false` avoids sending `stream_options` to servers that reject it; token usage is then approximated from text length for the task caps.
+- `maxTokensField: max_completion_tokens` is available for OpenAI reasoning models or compatible servers that reject `max_tokens`.
+- Per-model `inputCostPerMTok` and `outputCostPerMTok` override the global pricing for task cost caps. Set them to `0` for local inference.
+- The local model must support OpenAI-style tool/function calls. Without tool support it can chat but cannot run remote commands through the agent. Use `/run` for deterministic execution independent of the model.
+- `baseURL` should be the API root, usually ending in `/v1`, not the full `/chat/completions` URL.
+
+Add a model, then select it:
+
+```bash
+opsh models list
+opsh models use ollama-qwen
+opsh config validate
+```
+
+Inside the TUI:
+
+```text
+/model
+/model ollama-qwen
+```
+
+The selected id is saved to `~/.local/share/opsh/state.json` (mode `0600`). Secrets are never saved there. Restart the TUI after editing model entries in `config.yaml`; selection can change at runtime with `/model`.
+
+See [docs/MODELS.md](docs/MODELS.md) for Ollama, LM Studio, vLLM examples and troubleshooting.
 
 ## Hosts file format
 
@@ -232,7 +307,7 @@ For multi-host targets, `run_command`/`write_file` are refused until a plan is a
 | `Ctrl+S` | approve an inline-edited plan |
 | `Esc` | cancel a modal |
 
-Slash commands: `/target`, `/run`, `/hosts`, `/connect`, `/disconnect`, `/reconnect`, `/plan`, `/approve`, `/deny`, `/audit`, `/stop`, `/clear`, `/help`, `/quit`.
+Slash commands: `/target`, `/run`, `/model`, `/hosts`, `/connect`, `/disconnect`, `/reconnect`, `/plan`, `/approve`, `/deny`, `/audit`, `/stop`, `/clear`, `/help`, `/quit`.
 
 ## Direct commands (no LLM)
 
@@ -244,7 +319,7 @@ Use `/run` when you already know the command you want and do not want to invoke 
 /run --sudo tail -n 100 /var/log/syslog
 ```
 
-The command runs on the current target set. It still goes through the same target containment, multi-host confirmation, risk classification, approval policy, sudo prompt, timeout/remote-kill, secret redaction, audit log, and task-history path as a model-initiated command. `/run` never calls the LLM, so it works even when `llm.model` or the API key is not configured.
+The command runs on the current target set. It still goes through the same target containment, multi-host confirmation, risk classification, approval policy, sudo prompt, timeout/remote-kill, secret redaction, audit log, and task-history path as a model-initiated command. `/run` never calls the LLM, so it works even when no model or API key is configured.
 
 Options must come before the command:
 

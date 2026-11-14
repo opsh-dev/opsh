@@ -197,8 +197,7 @@ export function App(props: { controller: AppController }): React.ReactElement {
     <Box flexDirection="column" width={columns} height={rows}>
       <Header
         width={columns}
-        model={state.model}
-        provider={state.provider}
+        modelLabel={state.modelLabel}
         targetLabel={state.targetLabel}
         connected={connected}
         total={state.hosts.length}
@@ -238,7 +237,7 @@ export function App(props: { controller: AppController }): React.ReactElement {
             input={state.input}
             focused={state.focus === 'input' && !state.interaction && !state.palette}
             targetLabel={state.targetLabel}
-            model={state.model}
+            modelLabel={state.modelId || state.modelLabel}
             running={state.taskRunning}
             ctrlCPending={state.ctrlCPending}
             usage={state.usage}

@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { HostConfig, OpshConfig } from '../config/types.js';
+import type { HostConfig, LlmModelConfig, OpshConfig } from '../config/types.js';
 import { loadConfig, mergeHosts, loadHostsFile, loadProjectHosts, saveHostsFile, loadRiskRules } from '../config/loader.js';
 import { importSshConfig } from '../config/sshConfig.js';
 import { configDir, rulesDir, tasksDir } from '../config/paths.js';
@@ -12,8 +12,17 @@ import { AuditLog, tailAuditFile } from '../safety/audit.js';
 import { InMemorySudo } from '../safety/sudo.js';
 import { ToolExecutor, type ToolHostResult, type ToolStreamEvent } from '../tools/executor.js';
 import { AgentEngine, type AgentEvent } from '../core/agent.js';
-import { AnthropicProvider } from '../llm/anthropic.js';
 import type { LLMProvider } from '../llm/types.js';
+import {
+  availableModels,
+  createProvider,
+  findModel,
+  modelApiKeyEnv,
+  modelDisplay,
+  modelPricing,
+  pickInitialModel,
+} from '../llm/registry.js';
+import { loadState, saveState } from '../config/state.js';
 import { resolveTarget, targetCountLabel } from '../core/target.js';
 import type {
   ApprovalDecision,
@@ -83,8 +92,8 @@ export interface UIState {
   focus: 'input' | 'sidebar';
   sidebarIndex: number;
   input: string;
-  model: string;
-  provider: string;
+  modelId: string;
+  modelLabel: string;
   transcript: TranscriptItem[];
   interaction?: Interaction;
   palette: boolean;
@@ -114,6 +123,7 @@ interface InteractionResult {
 export const PALETTE_COMMANDS: Array<{ command: string; description: string; needsArg?: boolean }> = [
   { command: '/target', description: 'Set target set (name, list, tag:, group:, all)', needsArg: true },
   { command: '/run', description: 'Run a command directly on the target without the LLM', needsArg: true },
+  { command: '/model', description: 'List models or switch with /model <id>' },
   { command: '/hosts', description: 'List hosts and import info' },
   { command: '/connect', description: 'Connect a host or all', needsArg: true },
   { command: '/disconnect', description: 'Disconnect a host or all', needsArg: true },
@@ -132,6 +142,7 @@ const HELP_TEXT = `Slash commands:
   /target <expr>        single host, comma list, tag:web AND NOT tag:staging, group:eu, all
   /run [opts] <command> run directly on the target without calling the LLM
                         opts: --sudo  --timeout <seconds>
+  /model [id]           list configured AI models or switch to one
   /hosts                list hosts/status; host management keys are in the sidebar
   /connect <host|all>   open SSH session(s)
   /disconnect <host|all>
@@ -165,6 +176,7 @@ export class AppController implements Approver, SshSecretPrompts {
   private executor!: ToolExecutor;
   private agent?: AgentEngine;
   private provider?: LLMProvider;
+  private activeModel?: LlmModelConfig;
   private hostConfigs: HostConfig[] = [];
   private projectHostNames = new Set<string>();
   private interactions: PendingInteraction[] = [];
@@ -188,8 +200,8 @@ export class AppController implements Approver, SshSecretPrompts {
       focus: 'input',
       sidebarIndex: 0,
       input: '',
-      model: '',
-      provider: 'anthropic',
+      modelId: '',
+      modelLabel: '(no model configured)',
       transcript: [],
       palette: false,
       paletteIndex: 0,
@@ -282,22 +294,25 @@ export class AppController implements Approver, SshSecretPrompts {
         }
       });
       this.manager.on('hosts', () => this.syncHosts());
+      const savedState = await loadState();
+      this.activeModel = pickInitialModel(this.config.llm, savedState.activeModel);
       const target = resolveTarget('all', this.hostConfigs);
       this.update({
         ready: true,
         hosts: this.manager.list(),
-        model: this.config.llm.model || '(not configured)',
-        provider: this.config.llm.provider,
+        modelId: this.activeModel?.id ?? '',
+        modelLabel: modelDisplay(this.activeModel),
         targetExpression: 'all',
         targetHosts: target.hosts.map((host) => host.name),
         targetLabel: targetCountLabel('all', target.hosts.length, this.hostConfigs.length),
         lastAuditPath: this.config.audit.path,
       });
       if (this.warnings.length) for (const warning of this.warnings) this.notice(warning, 'warn');
-      this.notice(`opsh ready. ${this.hostConfigs.length} host(s) configured. API key env: ${this.config.llm.apiKeyEnv}.`, 'success');
-      if (!process.env[this.config.llm.apiKeyEnv] && !(this.config.llm.apiKeyEnv !== 'ANTHROPIC_API_KEY' && process.env.ANTHROPIC_API_KEY)) {
+      this.notice(`opsh ready. ${this.hostConfigs.length} host(s) configured. Active model: ${modelDisplay(this.activeModel)}.`, 'success');
+      const keyEnv = modelApiKeyEnv(this.activeModel);
+      if (this.activeModel && keyEnv && !process.env[keyEnv]) {
         this.notice(
-          `No API key in ${this.config.llm.apiKeyEnv}. Host management works; tasks need an API key in the environment.`,
+          `No API key in ${keyEnv} for model "${this.activeModel.id}". Host management and /run work; LLM tasks need this environment variable.`,
           'warn',
         );
       }
@@ -492,9 +507,10 @@ export class AppController implements Approver, SshSecretPrompts {
     if (this.agent) return this.agent;
     if (!this.config) throw new Error('opsh is not initialized');
     try {
-      this.provider = new AnthropicProvider(this.config.llm);
+      this.provider = this.activeModel ? createProvider(this.activeModel) : undefined;
       this.providerError = undefined;
     } catch (error) {
+      this.provider = undefined;
       this.providerError = error as Error;
     }
     this.agent = new AgentEngine({
@@ -509,8 +525,8 @@ export class AppController implements Approver, SshSecretPrompts {
       temperature: this.config.llm.temperature,
       maxTokensPerTask: this.config.llm.maxTokensPerTask,
       maxCostUsd: this.config.llm.maxCostUsd,
-      inputCostPerMTok: this.config.llm.inputCostPerMTok,
-      outputCostPerMTok: this.config.llm.outputCostPerMTok,
+      inputCostPerMTok: modelPricing(this.activeModel, this.config.llm).inputPerMTok,
+      outputCostPerMTok: modelPricing(this.activeModel, this.config.llm).outputPerMTok,
       confirmThreshold: this.config.app.confirmThreshold,
       confirmMultiHost: this.config.approval.confirmMultiHost,
       planFirst: this.config.approval.planFirst,
@@ -523,8 +539,11 @@ export class AppController implements Approver, SshSecretPrompts {
 
   private requireProvider(agent: AgentEngine): void {
     if (this.provider && agent.hasProvider()) return;
+    if (!this.activeModel) {
+      throw new Error('opsh: no AI model is selected. Add llm.models entries in config.yaml, then use /model <id>.');
+    }
     try {
-      this.provider = new AnthropicProvider(this.config.llm);
+      this.provider = createProvider(this.activeModel);
       this.providerError = undefined;
       agent.setProvider(this.provider);
     } catch (error) {
@@ -744,6 +763,10 @@ export class AppController implements Approver, SshSecretPrompts {
         case '/hosts':
           this.showHosts();
           return;
+        case '/model':
+          if (!arg || arg === 'list') this.showModels();
+          else await this.selectModel(arg.startsWith('use ') ? arg.slice(4).trim() : arg);
+          return;
         case '/connect':
           await this.connectCommand(arg);
           return;
@@ -820,6 +843,69 @@ export class AppController implements Approver, SshSecretPrompts {
       }`;
     });
     this.notice(lines.join('\n'));
+  }
+
+  private showModels(): void {
+    const models = availableModels(this.config.llm);
+    if (models.length === 0) {
+      this.notice(
+        'No models configured. Add entries under llm.models in ~/.config/opsh/config.yaml (Anthropic, OpenAI, or an OpenAI-compatible local endpoint).',
+        'warn',
+      );
+      return;
+    }
+    const lines = models.map((model) => {
+      const active = model.id === this.activeModel?.id ? '*' : ' ';
+      const keyEnv = modelApiKeyEnv(model);
+      const keyState = keyEnv ? (process.env[keyEnv] ? 'key=set' : `key=MISSING(${keyEnv})`) : 'key=none';
+      return `[${active}] ${model.id.padEnd(16)} ${model.provider.padEnd(18)} ${model.model}  ${keyState}${
+        model.baseURL ? `  ${model.baseURL}` : ''
+      }`;
+    });
+    this.notice(`Configured models:\n${lines.join('\n')}\n\nSwitch with /model <id>.`);
+  }
+
+  private async selectModel(id: string): Promise<void> {
+    if (this.state.taskRunning) {
+      this.error('Cannot switch models while a task is running.');
+      return;
+    }
+    const model = findModel(this.config.llm, id);
+    if (!model) {
+      this.error(`Unknown model "${id}". Use /model to list configured models.`);
+      return;
+    }
+    let provider: LLMProvider | undefined;
+    let providerWarning: string | undefined;
+    try {
+      provider = createProvider(model);
+    } catch (error) {
+      const message = (error as Error).message;
+      if (/API key/i.test(message)) {
+        providerWarning = message;
+      } else {
+        this.error(message);
+        return;
+      }
+    }
+    this.activeModel = model;
+    this.provider = provider;
+    this.providerError = providerWarning ? new Error(providerWarning) : undefined;
+    if (provider) this.agent?.setProvider(provider);
+    else this.agent?.clearProvider();
+    const pricing = modelPricing(model, this.config.llm);
+    this.agent?.setPricing(pricing.inputPerMTok, pricing.outputPerMTok);
+    this.update({ modelId: model.id, modelLabel: modelDisplay(model) });
+    try {
+      await saveState({ activeModel: model.id });
+    } catch (error) {
+      this.notice(`Model selected for this session, but could not persist selection: ${(error as Error).message}`, 'warn');
+    }
+    if (providerWarning) {
+      this.notice(`Active model: ${modelDisplay(model)}. ${providerWarning}`, 'warn');
+    } else {
+      this.notice(`Active model: ${modelDisplay(model)}`, 'success');
+    }
   }
 
   private async connectCommand(arg: string): Promise<void> {

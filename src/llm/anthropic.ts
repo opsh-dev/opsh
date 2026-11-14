@@ -1,5 +1,5 @@
 import { Anthropic } from '@anthropic-ai/sdk';
-import type { LlmConfig } from '../config/types.js';
+import type { LlmModelConfig } from '../config/types.js';
 import type {
   LLMContentBlock,
   LLMMessage,
@@ -32,21 +32,18 @@ function messagesToAnthropic(messages: LLMMessage[]): Anthropic.MessageParam[] {
 }
 
 export class AnthropicProvider implements LLMProvider {
-  readonly name = 'anthropic';
+  readonly name: string;
   readonly model: string;
   private readonly client: Anthropic;
 
-  constructor(private readonly config: LlmConfig) {
+  constructor(private readonly config: LlmModelConfig) {
+    this.name = config.provider;
     this.model = config.model;
-    if (!this.model) {
-      throw new Error(
-        'opsh: no LLM model configured. Set llm.model in config.yaml (or a project opsh.yaml); model names are configuration-driven.',
-      );
-    }
-    const apiKey = process.env[config.apiKeyEnv] ?? (config.apiKeyEnv !== 'ANTHROPIC_API_KEY' ? process.env.ANTHROPIC_API_KEY : undefined);
+    const env = config.apiKeyEnv ?? 'ANTHROPIC_API_KEY';
+    const apiKey = process.env[env] ?? (env !== 'ANTHROPIC_API_KEY' ? process.env.ANTHROPIC_API_KEY : undefined);
     if (!apiKey) {
       throw new Error(
-        `opsh: no Anthropic API key found. Set ${config.apiKeyEnv} (or ANTHROPIC_API_KEY) in the environment. opsh never writes API keys to disk.`,
+        `opsh: model "${config.id}" needs an Anthropic API key in environment variable ${env} (or ANTHROPIC_API_KEY). opsh never writes API keys to disk.`,
       );
     }
     this.client = new Anthropic({

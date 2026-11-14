@@ -47,6 +47,10 @@ export function tasksDir(): string {
   return path.join(dataDir(), 'tasks');
 }
 
+export function statePath(): string {
+  return path.join(dataDir(), 'state.json');
+}
+
 export function projectConfigPath(cwd = process.cwd()): string {
   return path.join(cwd, 'opsh.yaml');
 }

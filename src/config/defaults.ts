@@ -36,6 +36,8 @@ export const DEFAULT_CONFIG: OpshConfig = {
     provider: 'anthropic',
     model: '',
     apiKeyEnv: 'OPSH_ANTHROPIC_API_KEY',
+    models: [],
+    active: '',
     maxTokens: 4096,
     maxTokensPerTask: 200_000,
     maxCostUsd: 2,
@@ -276,11 +278,28 @@ export const CONFIG_TEMPLATE = `# opsh configuration. Environment variables are 
 # This file is merged with ./opsh.yaml from the current directory (project wins).
 
 llm:
-  provider: anthropic
-  # All model names are configuration-driven. Set this to a model available to you.
-  model: ""
-  # opsh reads the key from this environment variable and never writes it to disk.
-  apiKeyEnv: OPSH_ANTHROPIC_API_KEY
+  # Select the default model id. /model <id> in the TUI switches at runtime
+  # and persists the selection under ~/.local/share/opsh/state.json.
+  active: ""
+  # Add known-provider and custom/local models here. API keys are NEVER stored
+  # in this file; apiKeyEnv names an environment variable instead.
+  models: []
+  #  - id: claude
+  #    provider: anthropic
+  #    model: <model-name>
+  #    apiKeyEnv: OPSH_ANTHROPIC_API_KEY
+  #  - id: openai
+  #    provider: openai
+  #    model: <model-name>
+  #    apiKeyEnv: OPSH_OPENAI_API_KEY
+  #  - id: local
+  #    provider: openai-compatible
+  #    model: <served-model-name>
+  #    baseURL: http://127.0.0.1:11434/v1
+  #    apiKeyEnv: OPSH_LOCAL_API_KEY   # omit for servers with no auth
+  #    streamUsage: false
+  #    inputCostPerMTok: 0
+  #    outputCostPerMTok: 0
   maxTokens: 4096
   maxTokensPerTask: 200000
   maxCostUsd: 2

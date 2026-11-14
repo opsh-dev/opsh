@@ -30,14 +30,31 @@ const authSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('keyboard-interactive') }).strict(),
 ]);
 
+const llmModelSchema = z
+  .object({
+    id: z.string().min(1).regex(/^[A-Za-z0-9._-]+$/, 'use only letters, numbers, dot, underscore, or dash'),
+    label: z.string().min(1).optional(),
+    provider: z.enum(['anthropic', 'openai', 'openai-compatible']),
+    model: z.string().min(1),
+    apiKeyEnv: z.string().min(1).optional(),
+    baseURL: z.string().url().optional(),
+    streamUsage: z.boolean().optional(),
+    maxTokensField: z.enum(['max_tokens', 'max_completion_tokens']).optional(),
+    inputCostPerMTok: z.number().nonnegative().optional(),
+    outputCostPerMTok: z.number().nonnegative().optional(),
+  })
+  .strict();
+
 const configSchema = z
   .object({
     llm: z
       .object({
-        provider: z.literal('anthropic'),
+        provider: z.enum(['anthropic', 'openai', 'openai-compatible']),
         model: z.string(),
         apiKeyEnv: z.string().min(1),
         baseURL: z.string().url().optional(),
+        active: z.string().optional(),
+        models: z.array(llmModelSchema),
         maxTokens: z.number().int().positive(),
         maxTokensPerTask: z.number().int().positive(),
         maxCostUsd: z.number().nonnegative(),
@@ -240,10 +257,20 @@ export async function loadConfig(options: { cwd?: string; initialize?: boolean }
   if (!parsed.success) throw formatZodError(parsed.error, projectRaw !== undefined ? `${userFile} + ${projectFile}` : userFile);
 
   const config = resolveConfigPaths(parsed.data as OpshConfig, userFile);
-  if (!config.llm.model) {
+  const modelIds = new Set<string>();
+  for (const model of config.llm.models) {
+    if (modelIds.has(model.id)) {
+      throw new UserError(`opsh: invalid config in ${userFile}: duplicate llm.models id "${model.id}"`);
+    }
+    modelIds.add(model.id);
+  }
+  const modelCount = config.llm.models.length || (config.llm.model ? 1 : 0);
+  if (modelCount === 0) {
     warnings.push(
-      `opsh: llm.model is not set in ${userFile}${projectRaw !== undefined ? ` or ${projectFile}` : ''}. Host management works, but LLM tasks require a model name.`,
+      `opsh: no AI models are configured in ${userFile}${projectRaw !== undefined ? ` or ${projectFile}` : ''}. Host management and /run work, but LLM tasks need an entry under llm.models.`,
     );
+  } else if (config.llm.active && !modelIds.has(config.llm.active) && config.llm.models.length > 0) {
+    warnings.push(`opsh: llm.active "${config.llm.active}" does not match any configured model id.`);
   }
   return { config, configFile: userFile, projectFile: projectRaw !== undefined ? projectFile : undefined, warnings };
 }
@@ -357,5 +384,5 @@ export async function loadRiskRules(): Promise<RiskRule[]> {
 }
 
 export function configSummary(config: OpshConfig): string {
-  return `${config.llm.provider}/${config.llm.model}`;
+  return `${config.llm.provider}/${config.llm.model || '(no model)'}`;
 }

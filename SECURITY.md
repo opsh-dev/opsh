@@ -45,7 +45,8 @@ The agent cannot disable or edit the approval profile. The only way to change po
 
 - SSH passwords and key passphrases are prompted hidden, used for the connection attempt, and cached only in process memory. They are never written to disk.
 - Sudo passwords are prompted hidden, stored only in `InMemorySudo`, and sent over the encrypted SSH channel via stdin. They are not put in command text, transcripts, audit lines, or model requests.
-- `opsh` never writes API keys. It reads the configured environment variable or `ANTHROPIC_API_KEY`.
+- `opsh` never writes API keys. Each model entry names an environment variable via `apiKeyEnv`; known providers fall back to `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. The persisted selected-model file contains only the model id.
+- Custom/local OpenAI-compatible endpoints may be unauthenticated and may use plain HTTP on localhost. The operator is responsible for the endpoint's trustworthiness and network path. Prefer TLS and an `apiKeyEnv` for anything beyond a local machine.
 - The hosts schema has no password/passphrase fields.
 
 ### Redaction
@@ -93,9 +94,10 @@ Every executed command is appended to `~/.local/share/opsh/audit.jsonl` as JSON 
 9. **Audit integrity.** The audit log is append-only by convention, not cryptographically signed, fsynced per line, or protected against a local attacker with write access. Rotate it externally if needed.
 10. **Task history and transcripts.** Full redacted outputs are stored in task JSON files. They may contain sensitive infrastructure details that are not recognized as secrets.
 11. **Terminal output.** Remote output is displayed as text, but `opsh` does not sanitize every possible terminal control sequence. Use a modern terminal and avoid running commands that emit hostile escape sequences.
-12. **Only Anthropic is implemented.** The provider abstraction is ready for others, but no other provider has been security-reviewed.
-13. **Denylist lifetime.** A denied command is remembered for the current process only. Restarting `opsh` clears it. This is deliberate so policy is always operator-controlled.
-14. **No OS sandbox.** Commands run with the remote user's (or sudo's) full privileges. `opsh` does not use containers, seccomp, or least-privilege wrappers on the remote side.
+12. **Provider support.** Anthropic, OpenAI, and OpenAI-compatible endpoints are implemented. Other APIs (for example native Gemini, Bedrock, or vendor-specific local protocols) need a new `LLMProvider` implementation and should be security-reviewed.
+13. **Local inference trust.** A custom model server sees the same prompts, host metadata, command text, and redacted output as a hosted provider. If it is remote or untrusted, it can log or leak that data. Tool-call behavior and safety still depend on the model; opsh's target/approval gates remain enforced.
+14. **Denylist lifetime.** A denied command is remembered for the current process only. Restarting `opsh` clears it. This is deliberate so policy is always operator-controlled.
+15. **No OS sandbox.** Commands run with the remote user's (or sudo's) full privileges. `opsh` does not use containers, seccomp, or least-privilege wrappers on the remote side.
 
 ## Reporting
 

@@ -117,9 +117,13 @@ export class AgentEngine {
   private currentTask?: TaskRecord;
   private currentOnEvent?: (event: AgentEvent) => void;
   private provider?: LLMProvider;
+  private inputCostPerMTok: number;
+  private outputCostPerMTok: number;
 
   constructor(private readonly options: AgentEngineOptions) {
     this.provider = options.provider;
+    this.inputCostPerMTok = options.inputCostPerMTok;
+    this.outputCostPerMTok = options.outputCostPerMTok;
     this.options.executor.setEventHandlers({
       onEvent: (event) => this.toolEvent(event),
       onCommandResult: (result) => {
@@ -130,6 +134,15 @@ export class AgentEngine {
 
   setProvider(provider: LLMProvider): void {
     this.provider = provider;
+  }
+
+  clearProvider(): void {
+    this.provider = undefined;
+  }
+
+  setPricing(inputPerMTok: number, outputPerMTok: number): void {
+    this.inputCostPerMTok = inputPerMTok;
+    this.outputCostPerMTok = outputPerMTok;
   }
 
   hasProvider(): boolean {
@@ -150,7 +163,7 @@ export class AgentEngine {
     const provider = this.provider;
     if (!provider) {
       throw new UserError(
-        'opsh: no LLM provider is configured. Set llm.model and the provider API key, or use /run for a direct command.',
+        'opsh: no LLM provider is configured. Add a model under llm.models and select it with /model, or use /run for a direct command.',
       );
     }
     const onEvent = run.onEvent;
@@ -260,8 +273,8 @@ export class AgentEngine {
         task.usage.inputTokens += response.usage.inputTokens;
         task.usage.outputTokens += response.usage.outputTokens;
         task.usage.costUsd =
-          (task.usage.inputTokens / 1_000_000) * this.options.inputCostPerMTok +
-          (task.usage.outputTokens / 1_000_000) * this.options.outputCostPerMTok;
+          (task.usage.inputTokens / 1_000_000) * this.inputCostPerMTok +
+          (task.usage.outputTokens / 1_000_000) * this.outputCostPerMTok;
         this.emit({
           type: 'usage',
           inputTokens: task.usage.inputTokens,
