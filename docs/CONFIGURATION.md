@@ -156,6 +156,18 @@ Approval profiles:
 
 `write_file` always requires approval, regardless of profile.
 
+In the TUI, `/mode strict|balanced|trusted` changes the session approval policy. The mode presets also control multi-host confirmation and plan-first behavior:
+
+| Mode | Profile | Multi-host confirmation | Plan first |
+| --- | --- | --- | --- |
+| `strict` | `strict` | on | on |
+| `balanced` | `balanced` | on | on |
+| `trusted` | `trusted` | off | off |
+
+Mode changes are operator-only, session-only, and reset on restart. Switching to `trusted` requires confirmation. `write_file`, sudo passwords, and SSH secrets always prompt.
+
+`approval.profile: read-only` is a hard lock: `/mode` cannot leave it. Change the configuration and restart.
+
 ## `audit`
 
 | Key | Default | Meaning |

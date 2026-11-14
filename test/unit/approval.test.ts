@@ -71,6 +71,14 @@ describe('approval policy', () => {
     expect(approver.requests).toHaveLength(1);
   });
 
+  it('supports changing the profile at runtime', async () => {
+    const { approvals, approver } = manager({ profile: 'strict' });
+    expect((await approvals.approveCommand('t', 'df -h', 'read-only', ['web-01'])).source).toBe('user');
+    approvals.setProfile('trusted');
+    expect(approvals.getProfile()).toBe('trusted');
+    expect((await approvals.approveCommand('t', 'systemctl restart nginx', 'modifying', ['web-01'])).source).toBe('auto');
+  });
+
   it('remembers denied commands for the rest of the session', async () => {
     const { approvals, approver } = manager({}, () => ({ approved: false, source: 'user' }));
     const first = await approvals.approveCommand('t1', 'rm -rf /tmp/x', 'destructive', ['web-01']);

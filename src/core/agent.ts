@@ -145,6 +145,11 @@ export class AgentEngine {
     this.outputCostPerMTok = outputPerMTok;
   }
 
+  setApprovalPolicy(confirmMultiHost: boolean, planFirst: boolean): void {
+    this.options.confirmMultiHost = confirmMultiHost;
+    this.options.planFirst = planFirst;
+  }
+
   hasProvider(): boolean {
     return this.provider !== undefined;
   }

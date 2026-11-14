@@ -38,7 +38,7 @@ Every command is classified before execution. Rules live in `~/.config/opsh/rule
 
 `write_file` always requires approval and always shows a diff first. Targets above `confirmThreshold` require confirmation before the first step. A denied command is remembered in memory for the session, so an identical retry is blocked.
 
-The agent cannot edit the approval profile or disable approvals. Changing policy requires editing configuration and restarting.
+The operator can switch between `strict`, `balanced`, and `trusted` at runtime with `/mode`; the change is session-only and is never available to the model. Switching to `trusted` requires confirmation, and destructive commands, `write_file`, sudo, and SSH secrets still prompt. A `read-only` configured profile is a hard lock that `/mode` cannot override. Otherwise, changing the configured default requires editing configuration and restarting.
 
 ### Sudo and SSH secrets
 

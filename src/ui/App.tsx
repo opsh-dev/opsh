@@ -297,6 +297,8 @@ export function App(props: { controller: AppController }): React.ReactElement {
       <Header
         width={columns}
         modelLabel={state.modelLabel}
+        approvalMode={state.approvalMode}
+        approvalLocked={state.approvalLocked}
         targetLabel={state.targetLabel}
         connected={connected}
         total={state.hosts.length}

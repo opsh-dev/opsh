@@ -65,6 +65,7 @@ Typing `/` at the start of the prompt shows matching commands. The prompt displa
 | `/target <expr>` | Set the target set |
 | `/run [opts] <command>` | Run directly without the LLM |
 | `/model [id]` | List models or switch to one |
+| `/mode [name]` | List or switch approval mode: `strict`, `balanced`, `trusted` |
 | `/hosts` | List hosts and status |
 | `/connect <host\|all>` | Open SSH sessions |
 | `/disconnect <host\|all>` | Close SSH sessions |
@@ -76,6 +77,20 @@ Typing `/` at the start of the prompt shows matching commands. The prompt displa
 | `/clear` | Clear the transcript |
 | `/help` | List commands and keys |
 | `/quit`, `/exit` | Exit opsh |
+
+## Approval modes
+
+`/mode` changes the session approval policy:
+
+| Mode | Command approvals | Target confirmation | Plan first |
+| --- | --- | --- | --- |
+| `strict` | Every command asks | Yes | Yes |
+| `balanced` (default) | Read-only auto; modifying/destructive ask | Yes | Yes |
+| `trusted` | Read-only/modifying auto; destructive asks | No | No |
+
+Switching to `trusted` requires a confirmation. Mode changes are session-only and reset on restart. The active mode is shown in the header. `write_file`, sudo passwords, and SSH secrets still require their own prompts in every mode.
+
+A configuration with `approval.profile: read-only` is a lock: `/mode` cannot leave it. Edit the configuration and restart to change it.
 
 ## Targets
 

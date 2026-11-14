@@ -7,6 +7,8 @@ import { suggestionWindow, type SlashCommand } from '../slash.js';
 export function Header(props: {
   width: number;
   modelLabel: string;
+  approvalMode: string;
+  approvalLocked: boolean;
   targetLabel: string;
   connected: number;
   total: number;
@@ -31,7 +33,7 @@ export function Header(props: {
         </Text>
       </Box>
       <Text dimColor>
-        model {props.modelLabel} · {props.targetLabel}
+        model {props.modelLabel} · mode {props.approvalMode}{props.approvalLocked ? ' (locked)' : ''} · {props.targetLabel}
         {!compact ? ` · tokens ${props.usage.inputTokens + props.usage.outputTokens} · $${props.usage.costUsd.toFixed(4)}` : null}
       </Text>
     </Box>

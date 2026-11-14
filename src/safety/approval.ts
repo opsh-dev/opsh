@@ -1,4 +1,4 @@
-import type { ApprovalConfig, RiskLevel } from '../config/types.js';
+import type { ApprovalConfig, ApprovalProfile, RiskLevel } from '../config/types.js';
 import { UserError } from '../util/misc.js';
 import type { ApprovalDecision, ApprovalRequest, Approver } from '../core/types.js';
 import { Redactor } from './redaction.js';
@@ -37,18 +37,28 @@ export class ApprovalManager {
   readonly config: ApprovalConfig;
   private readonly redactor: Redactor;
   private approver?: Approver;
+  private profile: ApprovalProfile;
   private readonly deniedCommands = new Set<string>();
   private readonly confirmedTargets = new Map<string, boolean>();
   private requestCounter = 0;
 
   constructor(options: ApprovalManagerOptions) {
     this.config = options.config;
+    this.profile = options.config.profile;
     this.redactor = options.redactor;
     this.approver = options.approver;
   }
 
   setApprover(approver: Approver): void {
     this.approver = approver;
+  }
+
+  setProfile(profile: ApprovalProfile): void {
+    this.profile = profile;
+  }
+
+  getProfile(): ApprovalProfile {
+    return this.profile;
   }
 
   resetTask(taskId: string): void {
@@ -70,9 +80,9 @@ export class ApprovalManager {
   }
 
   needsApproval(risk: RiskLevel): boolean {
-    if (this.config.profile === 'read-only') return risk !== 'read-only';
-    if (this.config.profile === 'strict') return true;
-    if (this.config.profile === 'trusted') return risk === 'destructive';
+    if (this.profile === 'read-only') return risk !== 'read-only';
+    if (this.profile === 'strict') return true;
+    if (this.profile === 'trusted') return risk === 'destructive';
     return risk !== 'read-only' || !this.config.autoApproveReadOnly;
   }
 
@@ -134,7 +144,7 @@ export class ApprovalManager {
         reason: 'This command was denied earlier in this session and will not be run again.',
       };
     }
-    if (this.config.profile === 'read-only' && risk !== 'read-only') {
+    if (this.profile === 'read-only' && risk !== 'read-only') {
       return {
         approved: false,
         source: 'policy',

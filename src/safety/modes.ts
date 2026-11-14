@@ -1,0 +1,35 @@
+import type { ApprovalProfile } from '../config/types.js';
+
+export type ApprovalMode = 'strict' | 'balanced' | 'trusted';
+
+export interface ApprovalModePreset {
+  profile: ApprovalProfile;
+  confirmMultiHost: boolean;
+  planFirst: boolean;
+  description: string;
+}
+
+export const APPROVAL_MODES: Record<ApprovalMode, ApprovalModePreset> = {
+  strict: {
+    profile: 'strict',
+    confirmMultiHost: true,
+    planFirst: true,
+    description: 'Ask before every command; confirm multi-host targets and require a plan.',
+  },
+  balanced: {
+    profile: 'balanced',
+    confirmMultiHost: true,
+    planFirst: true,
+    description: 'Auto-approve read-only commands; ask for modifications; confirm targets and require a plan.',
+  },
+  trusted: {
+    profile: 'trusted',
+    confirmMultiHost: false,
+    planFirst: false,
+    description: 'Auto-approve read-only and modifying commands; still ask for destructive commands.',
+  },
+};
+
+export function isApprovalMode(value: string): value is ApprovalMode {
+  return value in APPROVAL_MODES;
+}
