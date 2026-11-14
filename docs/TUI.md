@@ -45,7 +45,7 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Ctrl+J` | Insert a newline in the prompt (portable) |
 | `Shift+Enter` | Insert a newline on terminals that report modified Enter |
 | `Alt+Enter` | Insert a newline on terminals that send `ESC` + Enter |
-| `Ctrl+P` | Command palette |
+| `Ctrl+P` | Open the command palette |
 | `Ctrl+O` | Collapse or expand the newest per-host output block |
 | `PgUp` / `PgDn` | Scroll transcript by a page |
 | `Ctrl+Home` / `Ctrl+End` | Transcript top / follow new output |
@@ -66,7 +66,7 @@ Approval prompts show the exact command and host list. `write_file` always shows
 
 ## Slash commands
 
-Typing `/` at the start of the prompt shows matching commands. The prompt displays a window of up to eight matches; use `↑`/`↓` to move through the full list, and the `N/M` counter shows your position. `Tab` completes the selected command; commands that take an argument get a trailing space. Suggestions disappear once you type a space or argument. `Enter` still sends the prompt.
+Typing `/` at the start of the prompt shows matching commands. The prompt displays a window of up to eight matches; use `↑`/`↓` to move through the full list, and the `N/M` counter shows your position. `Tab` completes the selected command; commands that take an argument get a trailing space. `Enter` also completes a partial command instead of sending it; once the prompt holds the full command, `Enter` sends it. Suggestions disappear once you type a space or argument.
 
 | Command | Purpose |
 | --- | --- |
@@ -84,8 +84,10 @@ Typing `/` at the start of the prompt shows matching commands. The prompt displa
 | `/audit` | Show recent audit entries |
 | `/stop` | Cancel the task and in-flight commands |
 | `/clear` | Clear the transcript |
-| `/help` | List commands and keys |
+| `/help` | Open the command palette and keys reference |
 | `/quit`, `/exit` | Exit opsh |
+
+`Ctrl+P` and `/help` open the same overlay. It has two views: **Commands** lets you pick a slash command, and **Keys** is the in-app shortcut reference. Use `Tab`, `←`, or `→` to switch views, `↑`/`↓` to move or scroll, `Enter` to insert the selected command into the prompt, and `Esc` to close. Commands that take an argument get a trailing space. Nothing executes from the palette; review the prompt and press `Enter` again to run it. Selecting `/help` in the Commands view jumps to the Keys view.
 
 ## Approval policy
 

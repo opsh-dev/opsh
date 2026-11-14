@@ -1,0 +1,32 @@
+export type PaletteView = 'commands' | 'keys';
+
+export interface KeyBinding {
+  keys: string;
+  description: string;
+}
+
+/** In-app shortcut reference shown by the Keys view of the command palette. */
+export const KEY_BINDINGS: readonly KeyBinding[] = [
+  { keys: 'Tab', description: 'Complete a suggestion, or switch focus between prompt and sidebar' },
+  { keys: 'Shift+Tab', description: 'Previous field in a host form' },
+  { keys: '↑/↓', description: 'Navigate hosts; prompt history or multiline lines' },
+  { keys: '←/→', description: 'Move the prompt cursor' },
+  { keys: 'Home/End', description: 'Prompt start/end; transcript top/bottom in the sidebar' },
+  { keys: 'Ctrl+A / Ctrl+E', description: 'Prompt start / end' },
+  { keys: '/', description: 'Show slash command suggestions' },
+  { keys: 'Space', description: 'Toggle the selected host in the target set' },
+  { keys: 'c / x / r', description: 'Connect / disconnect / reconnect the selected host' },
+  { keys: 'a / e / d', description: 'Add / edit / delete the selected host' },
+  { keys: 'Enter', description: 'Send input or save a host form' },
+  { keys: 'Ctrl+J', description: 'Insert a newline (Shift+Enter on supported terminals)' },
+  { keys: 'Ctrl+X / Ctrl+U', description: 'Clear the prompt' },
+  { keys: 'Ctrl+C', description: 'Stop the running task' },
+  { keys: 'Ctrl+O', description: 'Collapse or expand the newest per-host output block' },
+  { keys: 'PgUp/PgDn', description: 'Scroll the transcript by a page' },
+  { keys: 'Ctrl+Home/End', description: 'Transcript top / follow new output' },
+  { keys: 'Ctrl+G', description: 'Toggle mouse capture for native text selection' },
+  { keys: 'Ctrl+P', description: 'Open this command palette and keys reference' },
+  { keys: 'y / n / e', description: 'Approve / deny / edit a pending request' },
+  { keys: 'Ctrl+S', description: 'Approve an inline-edited plan' },
+  { keys: 'Esc', description: 'Cancel a modal or leave the sidebar' },
+];

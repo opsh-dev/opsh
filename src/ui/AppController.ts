@@ -25,6 +25,7 @@ import {
 } from '../llm/registry.js';
 import { loadState, saveState } from '../config/state.js';
 import { resolveTarget, targetCountLabel } from '../core/target.js';
+import { KEY_BINDINGS, type PaletteView } from './help.js';
 import {
   backspaceAtCursor,
   clampCursor,
@@ -110,6 +111,7 @@ export interface UIState {
   transcript: TranscriptItem[];
   interaction?: Interaction;
   palette: boolean;
+  paletteView: PaletteView;
   paletteIndex: number;
   taskRunning: boolean;
   approvalMode: ApprovalProfile;
@@ -153,40 +155,11 @@ export const PALETTE_COMMANDS: Array<{ command: string; description: string; nee
   { command: '/audit', description: 'Show recent audit log entries' },
   { command: '/stop', description: 'Cancel the running task and commands' },
   { command: '/clear', description: 'Clear the transcript' },
-  { command: '/help', description: 'List slash commands and keys' },
+  { command: '/help', description: 'Open the command palette and keys reference' },
   { command: '/quit', description: 'Exit opsh' },
   { command: '/exit', description: 'Exit opsh (alias for /quit)' },
 ];
 
-const HELP_TEXT = `Slash commands:
-  /target <expr>        single host, comma list, tag:web AND NOT tag:staging, group:eu, all
-  /run [opts] <command> run directly on the target without calling the LLM
-                        opts: --sudo  --timeout <seconds>
-  /model [id]           list configured AI models or switch to one
-  /policy [name]        list or switch approval policy: strict, balanced, trusted
-  /status               show mode, model, target, hosts, and usage
-  /hosts                list hosts/status; host management keys are in the sidebar
-  /connect <host|all>   open SSH session(s)
-  /disconnect <host|all>
-  /reconnect <host>
-  /plan                 show the current plan
-  /approve | /deny      answer the pending approval
-  /audit                show recent audit entries
-  /stop                 cancel task and in-flight commands
-  /clear                clear transcript
-  /help                 this help
-  /quit | /exit         exit opsh
-
-Keys: Tab focus · ↑/↓ navigate · Space toggle target · c connect · x disconnect · r reconnect
-      a add host · e edit host · d delete host · Ctrl+P command palette
-      ←/→ move prompt cursor · ↑/↓ history (single-line) or lines (multi-line)
-      Home/End prompt start/end · Ctrl+A/Ctrl+E prompt start/end
-      Type / for command suggestions · Tab complete · ↑/↓ select
-      Ctrl+X clear prompt · Ctrl+C stop the running task
-      Ctrl+O collapse/expand newest output · PgUp/PgDn or wheel scroll · Ctrl+Home/Ctrl+End transcript top/bottom
-      Ctrl+G toggle mouse capture for native text selection
-      In approvals: y approve · n deny · e edit plan (plan) · Ctrl+S approve edited plan
-      Enter submit · Ctrl+J newline (Shift+Enter on supported terminals) · Esc cancel modal`;
 
 export class AppController implements Approver, SshSecretPrompts {
   private state: UIState;
@@ -234,6 +207,7 @@ export class AppController implements Approver, SshSecretPrompts {
       modelLabel: '(no model configured)',
       transcript: [],
       palette: false,
+      paletteView: 'commands',
       paletteIndex: 0,
       taskRunning: false,
       approvalMode: 'balanced',
@@ -929,7 +903,7 @@ export class AppController implements Approver, SshSecretPrompts {
           this.notice('Transcript cleared. The audit log and task history are unaffected.');
           return;
         case '/help':
-          this.notice(HELP_TEXT);
+          this.openPalette();
           return;
         case '/quit':
         case '/exit':
@@ -1229,30 +1203,44 @@ export class AppController implements Approver, SshSecretPrompts {
     this.notice('No command output blocks to collapse.');
   }
 
-  openPalette(): void {
-    this.update({ palette: true, paletteIndex: 0 });
+  openPalette(view: PaletteView = 'commands'): void {
+    this.update({ palette: true, paletteView: view, paletteIndex: 0 });
   }
 
   closePalette(): void {
     this.update({ palette: false });
   }
 
+  togglePaletteView(): void {
+    const view: PaletteView = this.state.paletteView === 'commands' ? 'keys' : 'commands';
+    this.update({ palette: true, paletteView: view, paletteIndex: 0 });
+  }
+
   paletteMove(delta: number): void {
-    const max = PALETTE_COMMANDS.length - 1;
+    const length =
+      this.state.paletteView === 'commands' ? PALETTE_COMMANDS.length : KEY_BINDINGS.length;
+    const max = length - 1;
     let index = this.state.paletteIndex + delta;
-    if (index < 0) index = max;
-    if (index > max) index = 0;
+    if (this.state.paletteView === 'keys') {
+      index = Math.max(0, Math.min(max, index));
+    } else {
+      if (index < 0) index = max;
+      if (index > max) index = 0;
+    }
     this.update({ paletteIndex: index });
   }
 
   choosePalette(): void {
+    if (this.state.paletteView !== 'commands') return;
     const entry = PALETTE_COMMANDS[this.state.paletteIndex];
     if (!entry) return;
+    // Selecting /help keeps the overlay open and jumps to the shortcut reference.
+    if (entry.command === '/help') {
+      this.update({ paletteView: 'keys', paletteIndex: 0 });
+      return;
+    }
     const input = entry.needsArg ? `${entry.command} ` : entry.command;
     this.update({ palette: false, focus: 'input', input, inputCursor: textLength(input) });
-    if (!entry.needsArg) {
-      this.submitInput();
-    }
   }
 
   // Approval / interaction queue -------------------------------------------------

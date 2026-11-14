@@ -6,7 +6,8 @@ import { Sidebar } from './components/Sidebar.js';
 import { Transcript } from './components/Transcript.js';
 import { Modal } from './components/Modal.js';
 import { textLength } from './input.js';
-import { slashSuggestions } from './slash.js';
+import { slashSuggestions, suggestionWindow } from './slash.js';
+import { KEY_BINDINGS } from './help.js';
 import { MOUSE_TRACKING_OFF, MOUSE_TRACKING_ON } from './mouse.js';
 
 function appendText(text: string, input: string): string {
@@ -21,6 +22,10 @@ function backspaceText(text: string): string {
 
 function isEnter(key: { return: boolean }, input: string): boolean {
   return key.return || input === '\r' || input === '\n';
+}
+
+function completionText(entry: { command: string; needsArg?: boolean }): string {
+  return entry.needsArg ? `${entry.command} ` : entry.command;
 }
 
 export function App(props: { controller: AppController }): React.ReactElement {
@@ -83,6 +88,7 @@ export function App(props: { controller: AppController }): React.ReactElement {
     // Palette takes precedence.
     if (state.palette) {
       if (key.escape || (key.ctrl && input === 'p')) controller.closePalette();
+      else if (key.tab || key.leftArrow || key.rightArrow) controller.togglePaletteView();
       else if (key.upArrow) controller.paletteMove(-1);
       else if (key.downArrow) controller.paletteMove(1);
       else if (isEnter(key, input)) controller.choosePalette();
@@ -151,10 +157,10 @@ export function App(props: { controller: AppController }): React.ReactElement {
       return;
     }
     if (selectedSuggestion) {
-      if (key.tab) {
-        controller.setInput(
-          selectedSuggestion.needsArg ? `${selectedSuggestion.command} ` : selectedSuggestion.command,
-        );
+      // Enter completes a partial command instead of sending it. Press Enter
+      // again once the prompt holds the full command to run it.
+      if (key.tab || (key.return && state.input !== selectedSuggestion.command)) {
+        controller.setInput(completionText(selectedSuggestion));
         return;
       }
       if (key.upArrow) {
@@ -291,6 +297,14 @@ export function App(props: { controller: AppController }): React.ReactElement {
   const inputBarHeight = 3;
   const bodyHeight = Math.max(8, rows - headerHeight - inputBarHeight);
   const maxInputLines = Math.max(1, Math.min(8, rows - 10 - (suggestions.length > 0 ? 8 : 0)));
+  const paletteRows = Math.max(1, bodyHeight - 4);
+  const paletteCommands = suggestionWindow(PALETTE_COMMANDS, state.paletteIndex, paletteRows);
+  const paletteKeys = suggestionWindow(KEY_BINDINGS, state.paletteIndex, paletteRows);
+  const paletteTotal = state.paletteView === 'commands' ? PALETTE_COMMANDS.length : KEY_BINDINGS.length;
+  const paletteVisible =
+    state.paletteView === 'commands' ? paletteCommands.items.length : paletteKeys.items.length;
+  const paletteCounter =
+    paletteTotal > paletteVisible ? ` · ${state.paletteIndex + 1}/${paletteTotal}` : '';
   const targetStatus =
     state.targetExpression === 'all'
       ? `target all ${state.targetHosts.length}/${state.hosts.length}`
@@ -312,16 +326,40 @@ export function App(props: { controller: AppController }): React.ReactElement {
           <Box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0} overflow="hidden">
             {state.palette ? (
               <Box flexDirection="column" flexGrow={1} borderStyle="round" borderColor="cyan" paddingX={1}>
-                <Text bold color="cyan">
-                  Command palette
-                </Text>
-                {PALETTE_COMMANDS.map((entry, index) => (
-                  <Text key={entry.command} color={index === state.paletteIndex ? 'cyan' : undefined}>
-                    {index === state.paletteIndex ? '› ' : '  '}
-                    {entry.command.padEnd(14)} <Text dimColor>{entry.description}</Text>
+                <Text>
+                  <Text bold color="cyan">
+                    Command palette
                   </Text>
-                ))}
-                <Text dimColor>↑/↓ select · Enter choose · Esc close</Text>
+                  <Text dimColor>  </Text>
+                  <Text bold color={state.paletteView === 'commands' ? 'cyan' : 'gray'}>
+                    Commands
+                  </Text>
+                  <Text dimColor> · </Text>
+                  <Text bold color={state.paletteView === 'keys' ? 'cyan' : 'gray'}>
+                    Keys
+                  </Text>
+                </Text>
+                {state.paletteView === 'commands'
+                  ? paletteCommands.items.map((entry, offset) => {
+                      const index = paletteCommands.start + offset;
+                      return (
+                        <Text key={entry.command} color={index === state.paletteIndex ? 'cyan' : undefined}>
+                          {index === state.paletteIndex ? '› ' : '  '}
+                          {entry.command.padEnd(14)} <Text dimColor>{entry.description}</Text>
+                        </Text>
+                      );
+                    })
+                  : paletteKeys.items.map((entry) => (
+                      <Text key={entry.keys}>
+                        <Text color="cyan">{entry.keys.padEnd(16)}</Text>
+                        <Text dimColor>{entry.description}</Text>
+                      </Text>
+                    ))}
+                <Text dimColor>
+                  {state.paletteView === 'commands'
+                    ? `↑/↓ select · Enter choose · Tab keys · Esc close${paletteCounter}`
+                    : `↑/↓ scroll · Tab commands · Esc close${paletteCounter}`}
+                </Text>
               </Box>
             ) : state.interaction ? (
               <Modal interaction={state.interaction} width={transcriptWidth} height={bodyHeight} />
