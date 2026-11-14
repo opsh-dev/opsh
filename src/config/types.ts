@@ -1,6 +1,6 @@
 export type RiskLevel = 'read-only' | 'modifying' | 'destructive';
 
-export type ApprovalProfile = 'balanced' | 'strict' | 'read-only' | 'trusted';
+export type ApprovalProfile = 'balanced' | 'strict' | 'read-only' | 'trusted' | 'yolo';
 
 export type HostKeyPolicy = 'strict' | 'accept-new';
 

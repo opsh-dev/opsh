@@ -68,7 +68,7 @@ Approval prompts show the exact command and host list. `write_file` always shows
 
 Typing `/` at the start of the prompt shows matching commands. The prompt displays a window of up to eight matches; use `↑`/`↓` to move through the full list, and the `N/M` counter shows your position. `Tab` completes the selected command; commands that take an argument get a trailing space. `Enter` also completes a partial command instead of sending it; once the prompt holds the full command, the menu disappears and `Enter` sends it.
 
-Argument completion continues after the command: `/policy ` lists `strict`, `balanced`, and `trusted`; `/model ` lists configured model ids; `/connect` and `/disconnect` list hosts plus `all`; `/reconnect` lists hosts; and `/target` lists hosts, tags, and groups. Filtering uses the current token, and choosing a value replaces that token. The menu disappears once the command or value is complete, so `Enter` then runs it.
+Argument completion continues after the command: `/policy ` lists `strict`, `balanced`, `trusted`, and `yolo`; `/model ` lists configured model ids; `/connect` and `/disconnect` list hosts plus `all`; `/reconnect` lists hosts; and `/target` lists hosts, tags, and groups. Filtering uses the current token, and choosing a value replaces that token. The menu disappears once the command or value is complete, so `Enter` then runs it.
 
 `/target` and `/connect`/`/disconnect` accept comma-separated values. Type a comma after a completed value to reopen the menu; it hides values already chosen in that input. For example, `/target node1,` suggests the remaining hosts, and `/target node1,node2,` narrows further. `all` is exclusive: once chosen, no other values are suggested, and once any other value is chosen, `all` is hidden. Complex target expressions with `AND`, `OR`, or `NOT` stay manual after a space.
 
@@ -77,7 +77,7 @@ Argument completion continues after the command: `/policy ` lists `strict`, `bal
 | `/target <expr>` | Set the target set |
 | `/run [opts] <command>` | Run directly without the LLM |
 | `/model [id]` | List models or switch to one |
-| `/policy [name]` | List or switch approval policy: `strict`, `balanced`, `trusted` |
+| `/policy [name]` | List or switch approval policy: `strict`, `balanced`, `trusted`, `yolo` |
 | `/status` | Show policy, model, target, hosts, and usage |
 | `/hosts` | List hosts and status |
 | `/connect <host\|all>` | Open SSH sessions |
@@ -102,10 +102,11 @@ Argument completion continues after the command: `/policy ` lists `strict`, `bal
 | `strict` | Every command asks | Yes | Yes |
 | `balanced` (default) | Read-only auto; modifying/destructive ask | Yes | Yes |
 | `trusted` | Read-only/modifying auto; destructive asks | No | No |
+| `yolo` | Everything auto; no prompts | No | No |
 
-The status line colors the policy value directly: `strict` green, `balanced` cyan (matching the focused prompt border), `trusted` red, and a configured `read-only` lock gray. The focused pane uses the cyan header accent: the prompt border is cyan while the prompt has focus and gray when the sidebar does, and the sidebar border follows the same rule. The target text uses ANSI blue.
+The status line colors the policy value directly: `strict` green, `balanced` cyan (matching the focused prompt border), `trusted` orange, `yolo` red, and a configured `read-only` lock gray. The focused pane uses the cyan header accent: the prompt border is cyan while the prompt has focus and gray when the sidebar does, and the sidebar border follows the same rule. The target text uses ANSI blue.
 
-Switching to `trusted` requires a confirmation. Policy changes are session-only and reset on restart. The active policy is shown in the prompt status line. `write_file`, sudo passwords, and SSH secrets still require their own prompts in every policy.
+Switching to `trusted` or `yolo` requires a confirmation. Policy changes are session-only and reset on restart. The active policy is shown in the prompt status line. Under `strict`, `balanced`, and `trusted`, `write_file`, sudo passwords, and SSH secrets still require their own prompts. Under `yolo`, file writes and multi-host targets are automatic, and sudo/SSH secrets are not prompted; use passwordless sudo and non-interactive auth.
 
 A configuration with `approval.profile: read-only` is a lock: `/policy` cannot leave it. Edit the configuration and restart to change it.
 

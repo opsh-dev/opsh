@@ -9,7 +9,7 @@
 Describe an operational task, choose the hosts it may touch, review the plan, and watch commands run over SSH with per-host output.
 
 > [!WARNING]
-> `opsh` executes real commands with the remote user's privileges. Review every plan and approval. It is not a shell sandbox. Read [SECURITY.md](SECURITY.md) before using it on production hosts.
+> `opsh` executes real commands with the remote user's privileges. Review every plan and approval. The `yolo` policy removes approval prompts entirely; use it only in disposable or tightly scoped environments. `opsh` is not a shell sandbox. Read [SECURITY.md](SECURITY.md) before using it on production hosts.
 
 ## Quick start
 

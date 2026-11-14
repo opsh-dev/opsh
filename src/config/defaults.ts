@@ -331,7 +331,7 @@ ssh:
   connectTimeoutMs: 15000
 
 approval:
-  profile: balanced          # balanced | strict | read-only | trusted
+  profile: balanced          # balanced | strict | read-only | trusted | yolo
   autoApproveReadOnly: true
   confirmMultiHost: true
   planFirst: true

@@ -140,7 +140,7 @@ Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, and op
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `profile` | `balanced` | `balanced`, `strict`, `read-only`, or `trusted`. |
+| `profile` | `balanced` | `balanced`, `strict`, `read-only`, `trusted`, or `yolo`. |
 | `autoApproveReadOnly` | `true` | Skip prompts for read-only commands when the profile allows it. |
 | `confirmMultiHost` | `true` | Ask before running on a target set above `confirmThreshold`. |
 | `planFirst` | `true` | Require an approved plan before `run_command`/`write_file` on multi-host targets. |
@@ -152,19 +152,21 @@ Approval profiles:
 | `balanced` | auto | ask | ask |
 | `strict` | ask | ask | ask |
 | `trusted` | auto | auto | ask |
+| `yolo` | auto | auto | auto |
 | `read-only` | auto | block | block |
 
-`write_file` always requires approval, regardless of profile.
+Under `strict`, `balanced`, and `trusted`, `write_file` always requires approval, regardless of profile. Under `yolo`, writes are automatic.
 
-In the TUI, `/policy strict|balanced|trusted` changes the session approval policy. The policy presets also control multi-host confirmation and plan-first behavior:
+In the TUI, `/policy strict|balanced|trusted|yolo` changes the session approval policy. The policy presets also control multi-host confirmation and plan-first behavior:
 
 | Policy | Profile | Multi-host confirmation | Plan first |
 | --- | --- | --- | --- |
 | `strict` | `strict` | on | on |
 | `balanced` | `balanced` | on | on |
 | `trusted` | `trusted` | off | off |
+| `yolo` | `yolo` | off | off |
 
-Policy changes are operator-only, session-only, and reset on restart. Switching to `trusted` requires confirmation. `write_file`, sudo passwords, and SSH secrets always prompt.
+Policy changes are operator-only, session-only, and reset on restart. Switching to `trusted` or `yolo` requires confirmation. Under `strict`, `balanced`, and `trusted`, `write_file`, sudo passwords, and SSH secrets always prompt. Under `yolo`, file writes and multi-host targets are automatic, and sudo/SSH secrets are not prompted; use passwordless sudo and non-interactive auth.
 
 `approval.profile: read-only` is a hard lock: `/policy` cannot leave it. Change the configuration and restart.
 

@@ -49,7 +49,8 @@ const PROMPT_ACCENT = 'cyan';
 function modeColor(mode: string): string {
   if (mode === 'strict') return 'green';
   if (mode === 'balanced') return PROMPT_ACCENT;
-  if (mode === 'trusted') return 'red';
+  if (mode === 'trusted') return '#FF8700';
+  if (mode === 'yolo') return 'red';
   if (mode === 'read-only') return 'gray';
   return 'white';
 }

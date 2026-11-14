@@ -94,7 +94,7 @@ const configSchema = z
       .strict(),
     approval: z
       .object({
-        profile: z.enum(['balanced', 'strict', 'read-only', 'trusted']),
+        profile: z.enum(['balanced', 'strict', 'read-only', 'trusted', 'yolo']),
         autoApproveReadOnly: z.boolean(),
         confirmMultiHost: z.boolean(),
         planFirst: z.boolean(),

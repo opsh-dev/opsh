@@ -79,7 +79,7 @@ The target set is resolved once per task from an expression and copied into the 
 
 `ApprovalManager` is the central policy gate. Auto-approved read-only commands still pass through it. Multi-host confirmation is cached per task and target set. Denied commands are stored in a session-wide set of normalized command strings, so a retry cannot slip through later in the same process.
 
-The operator can switch the session between `strict`, `balanced`, and `trusted` with `/policy`. The policy sets the approval profile plus the target-confirmation and plan-first presets. It is operator-only and session-only. A configured `read-only` profile is a hard lock that `/policy` cannot override. `write_file`, sudo, and SSH secrets remain separate prompts in every policy.
+The operator can switch the session between `strict`, `balanced`, `trusted`, and `yolo` with `/policy`. The policy sets the approval profile plus the target-confirmation and plan-first presets. It is operator-only and session-only. A configured `read-only` profile is a hard lock that `/policy` cannot override. Under the prompting policies, `write_file`, sudo, and SSH secrets remain separate prompts. Under `yolo`, all approval gates are automatic and secret prompts are refused, so non-interactive auth and passwordless sudo are required.
 
 ## Agent protocol
 

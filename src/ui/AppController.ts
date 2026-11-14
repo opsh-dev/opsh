@@ -143,7 +143,7 @@ export const PALETTE_COMMANDS: Array<{ command: string; description: string; nee
   { command: '/target', description: 'Set target set (name, list, tag:, group:, all)', needsArg: true },
   { command: '/run', description: 'Run a command directly on the target without the LLM', needsArg: true },
   { command: '/model', description: 'List models or switch with /model <id>', needsArg: true },
-  { command: '/policy', description: 'Show or switch approval policy (strict, balanced, trusted)', needsArg: true },
+  { command: '/policy', description: 'Show or switch approval policy (strict, balanced, trusted, yolo)', needsArg: true },
   { command: '/status', description: 'Show mode, model, target, hosts, and usage' },
   { command: '/hosts', description: 'List hosts and import info' },
   { command: '/connect', description: 'Connect a host or all', needsArg: true },
@@ -529,6 +529,7 @@ export class AppController implements Approver, SshSecretPrompts {
 
   private approvalPolicy(): { confirmMultiHost: boolean; planFirst: boolean } {
     const mode = this.state.approvalMode;
+    if (mode === 'yolo') return { confirmMultiHost: false, planFirst: false };
     if (this.modePresetActive && mode !== 'read-only' && isApprovalMode(mode)) {
       const preset = APPROVAL_MODES[mode];
       return { confirmMultiHost: preset.confirmMultiHost, planFirst: preset.planFirst };
@@ -799,8 +800,12 @@ export class AppController implements Approver, SshSecretPrompts {
     const lock = this.state.approvalLocked
       ? '\n\nRead-only lock is active. /policy cannot change it; edit approval.profile and restart.'
       : '';
+    const gates =
+      current === 'yolo'
+        ? 'No approval prompts. File writes and multi-host targets are automatic. Sudo and SSH secrets are not prompted; use passwordless sudo or non-interactive auth.'
+        : 'Write approvals, sudo passwords, and SSH secrets always prompt.';
     this.notice(
-      `Approval policy: ${current}${this.state.approvalLocked ? ' (locked)' : ''}\n\n${lines.join('\n')}${lock}\n\nWrite approvals, sudo passwords, and SSH secrets always prompt.`,
+      `Approval policy: ${current}${this.state.approvalLocked ? ' (locked)' : ''}\n\n${lines.join('\n')}${lock}\n\n${gates}`,
     );
   }
 
@@ -814,21 +819,23 @@ export class AppController implements Approver, SshSecretPrompts {
       return;
     }
     if (!isApprovalMode(arg)) {
-      this.error(`Unknown approval policy "${arg}". Use /policy to list strict, balanced, and trusted.`);
+      this.error(`Unknown approval policy "${arg}". Use /policy to list strict, balanced, trusted, and yolo.`);
       return;
     }
     if (arg === this.state.approvalMode) {
       this.notice(`Approval policy is already ${arg}.`);
       return;
     }
-    if (arg === 'trusted') {
+    if (arg === 'trusted' || arg === 'yolo') {
+      const yolo = arg === 'yolo';
       this.enqueueInteraction({
         type: 'confirm',
-        title: 'Enable trusted approval policy?',
-        detail:
-          'Read-only and modifying commands will run without prompts. Destructive commands, writes, sudo, and SSH secrets still require approval.',
+        title: yolo ? 'Enable yolo approval policy?' : 'Enable trusted approval policy?',
+        detail: yolo
+          ? 'Every approval is automatic: destructive commands, file writes, plans, and multi-host targets run without prompts. Sudo and SSH secrets are not prompted; use passwordless sudo or non-interactive auth.'
+          : 'Read-only and modifying commands will run without prompts. Destructive commands, writes, sudo, and SSH secrets still require approval.',
         action: 'set-mode',
-        mode: 'trusted',
+        mode: arg,
       });
       return;
     }
@@ -1370,6 +1377,11 @@ export class AppController implements Approver, SshSecretPrompts {
 
   async requestSecret(title: string, label: string, host: string, signal?: AbortSignal): Promise<string> {
     if (signal?.aborted) throw new Error('opsh: prompt cancelled');
+    if (this.approvals?.getProfile() === 'yolo') {
+      throw new Error(
+        'opsh: yolo policy does not prompt for credentials. Use non-interactive SSH auth and passwordless sudo.',
+      );
+    }
     return new Promise<string>((resolve, reject) => {
       const publicInteraction: Interaction = { type: 'secret', title, label, host, value: '' };
       const onAbort = (): void => {

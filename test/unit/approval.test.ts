@@ -71,6 +71,36 @@ describe('approval policy', () => {
     expect(approver.requests).toHaveLength(1);
   });
 
+  it('never asks in yolo mode', async () => {
+    const { approvals, approver } = manager({ profile: 'yolo' });
+    for (const risk of ['read-only', 'modifying', 'destructive'] as const) {
+      const result = await approvals.approveCommand('t', 'rm -rf /tmp/x', risk, ['web-01']);
+      expect(result).toEqual({ approved: true, source: 'auto' });
+    }
+    expect(approver.requests).toHaveLength(0);
+  });
+
+  it('auto-approves writes, plans, targets, and questions in yolo mode', async () => {
+    const { approvals, approver } = manager({ profile: 'yolo' });
+    expect(await approvals.approveWrite('t', 'web-01', '/tmp/x', 'diff')).toMatchObject({
+      approved: true,
+      source: 'auto',
+    });
+    expect(await approvals.approvePlan('t', '1. do it')).toMatchObject({
+      approved: true,
+      source: 'auto',
+    });
+    expect(
+      await approvals.confirmTargetSet('t', ['web-01', 'web-02'], 'tag:web'),
+    ).toMatchObject({ approved: true, source: 'auto' });
+    expect(await approvals.askUser('Proceed?', ['web-01'], ['yes', 'no'])).toMatchObject({
+      approved: true,
+      source: 'auto',
+      answer: 'yes',
+    });
+    expect(approver.requests).toHaveLength(0);
+  });
+
   it('supports changing the profile at runtime', async () => {
     const { approvals, approver } = manager({ profile: 'strict' });
     expect((await approvals.approveCommand('t', 'df -h', 'read-only', ['web-01'])).source).toBe('user');

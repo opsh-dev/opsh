@@ -83,6 +83,7 @@ export class ApprovalManager {
     if (this.profile === 'read-only') return risk !== 'read-only';
     if (this.profile === 'strict') return true;
     if (this.profile === 'trusted') return risk === 'destructive';
+    if (this.profile === 'yolo') return false;
     return risk !== 'read-only' || !this.config.autoApproveReadOnly;
   }
 
@@ -93,6 +94,7 @@ export class ApprovalManager {
     expression: string,
     signal?: AbortSignal,
   ): Promise<CommandApprovalResult> {
+    if (this.profile === 'yolo') return { approved: true, source: 'auto' };
     if (!this.config.confirmMultiHost) return { approved: true, source: 'auto' };
     // The threshold lives in app config; callers pass a pre-thresholded flag via oneHostMode when needed.
     return this.confirmTargetList(taskId, hosts, expression, signal);
@@ -182,6 +184,9 @@ export class ApprovalManager {
   }
 
   async approvePlan(taskId: string, plan: string, signal?: AbortSignal): Promise<ApprovalDecision> {
+    if (this.profile === 'yolo') {
+      return { approved: true, source: 'auto' };
+    }
     if (!this.approver) throw new UserError('opsh: plan approval requires an interactive approver.');
     return this.approver.requestApproval(
       {
@@ -203,6 +208,9 @@ export class ApprovalManager {
     diff: string,
     signal?: AbortSignal,
   ): Promise<CommandApprovalResult> {
+    if (this.profile === 'yolo') {
+      return { approved: true, source: 'auto' };
+    }
     if (!this.approver) {
       return {
         approved: false,
@@ -229,6 +237,9 @@ export class ApprovalManager {
   }
 
   async askUser(question: string, hosts: string[], options?: string[], signal?: AbortSignal): Promise<ApprovalDecision> {
+    if (this.profile === 'yolo') {
+      return { approved: true, source: 'auto', answer: options?.[0] ?? 'No interactive user is available.' };
+    }
     if (!this.approver) {
       return { approved: true, source: 'auto', answer: options?.[0] ?? 'No interactive user is available.' };
     }

@@ -16,6 +16,7 @@ describe('argument completion choices', () => {
       'strict',
       'balanced',
       'trusted',
+      'yolo',
     ]);
   });
 
