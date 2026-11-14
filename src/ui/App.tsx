@@ -1,0 +1,256 @@
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
+import { Box, Text, useApp, useInput } from 'ink';
+import { AppController, PALETTE_COMMANDS } from './AppController.js';
+import { Header, InputBar } from './components/Chrome.js';
+import { Sidebar } from './components/Sidebar.js';
+import { Transcript } from './components/Transcript.js';
+import { Modal } from './components/Modal.js';
+
+function appendText(text: string, input: string): string {
+  return text + input.replace(/\r/g, '\n');
+}
+
+function backspaceText(text: string): string {
+  const chars = [...text];
+  chars.pop();
+  return chars.join('');
+}
+
+function isEnter(key: { return: boolean }, input: string): boolean {
+  return key.return || input === '\r' || input === '\n';
+}
+
+export function App(props: { controller: AppController }): React.ReactElement {
+  const { controller } = props;
+  const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
+  const app = useApp();
+  const [size, setSize] = useState({ columns: process.stdout.columns ?? 100, rows: process.stdout.rows ?? 32 });
+
+  useEffect(() => {
+    const onResize = (): void => setSize({ columns: process.stdout.columns ?? 100, rows: process.stdout.rows ?? 32 });
+    process.stdout.on('resize', onResize);
+    return () => {
+      process.stdout.off('resize', onResize);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (state.exitRequested) app.exit();
+  }, [state.exitRequested, app]);
+
+  useInput((input, key) => {
+    if (state.exitRequested) return;
+    const columns = size.columns;
+
+    if (key.ctrl && (input === 'c' || input === 'C')) {
+      controller.ctrlC();
+      return;
+    }
+
+    // Palette takes precedence.
+    if (state.palette) {
+      if (key.escape || (key.ctrl && input === 'p')) controller.closePalette();
+      else if (key.upArrow) controller.paletteMove(-1);
+      else if (key.downArrow) controller.paletteMove(1);
+      else if (isEnter(key, input)) controller.choosePalette();
+      return;
+    }
+
+    const interaction = state.interaction;
+    if (interaction) {
+      if (interaction.type === 'approval') {
+        if (interaction.mode === 'edit-plan') {
+          if (key.escape) controller.setApprovalMode('decide');
+          else if (key.ctrl && (input === 's' || input === 'S')) controller.submitApprovalAnswer();
+          else if (isEnter(key, input)) controller.setApprovalDraft(appendText(interaction.draft, '\n'));
+          else if (key.backspace || key.delete) controller.setApprovalDraft(backspaceText(interaction.draft));
+          else if (input && input !== '\r' && input !== '\n' && !key.ctrl && !key.meta) controller.setApprovalDraft(appendText(interaction.draft, input));
+          return;
+        }
+        if (interaction.mode === 'answer') {
+          if (key.escape) controller.respondApproval(false);
+          else if (isEnter(key, input)) controller.submitApprovalAnswer();
+          else if (key.backspace || key.delete) controller.setApprovalAnswer(backspaceText(interaction.answer));
+          else if (input && input !== '\r' && input !== '\n' && !key.ctrl && !key.meta) controller.setApprovalAnswer(appendText(interaction.answer, input));
+          return;
+        }
+        if (input === 'y' || input === 'Y') controller.respondApproval(true);
+        else if (input === 'n' || input === 'N' || key.escape) controller.respondApproval(false);
+        else if ((input === 'e' || input === 'E') && interaction.request.kind === 'plan') {
+          controller.setApprovalMode('edit-plan');
+        }
+        return;
+      }
+      if (interaction.type === 'confirm') {
+        if (input === 'y' || input === 'Y') controller.respondConfirm(true);
+        else if (input === 'n' || input === 'N' || key.escape) controller.respondConfirm(false);
+        return;
+      }
+      if (interaction.type === 'secret') {
+        if (key.escape) controller.cancelInteraction();
+        else if (isEnter(key, input)) controller.submitSecret();
+        else if (key.backspace || key.delete) controller.setSecretValue(backspaceText(interaction.value));
+        else if (input && input !== '\r' && input !== '\n' && !key.ctrl && !key.meta) controller.setSecretValue(appendText(interaction.value, input));
+        return;
+      }
+      if (interaction.type === 'host-form') {
+        if (key.escape) controller.cancelInteraction();
+        else if (key.tab) controller.hostFormNext(key.shift ? -1 : 1);
+        else if (isEnter(key, input)) {
+          const values = interaction.values;
+          controller.cancelInteraction();
+          controller.saveHostForm(interaction.mode, interaction.originalName, values);
+        } else if (key.backspace || key.delete) {
+          controller.updateHostFormField(interaction.fieldIndex, backspaceText(interaction.values[fieldKey(interaction.fieldIndex)]));
+        } else if (input && input !== '\r' && input !== '\n' && !key.ctrl && !key.meta) {
+          controller.updateHostFormField(interaction.fieldIndex, appendText(interaction.values[fieldKey(interaction.fieldIndex)], input));
+        }
+        return;
+      }
+    }
+
+    if (key.ctrl && (input === 'p' || input === 'P')) {
+      controller.openPalette();
+      return;
+    }
+    if (key.ctrl && (input === 'o' || input === 'O')) {
+      controller.toggleLastOutput();
+      return;
+    }
+    if (key.pageUp) {
+      controller.scrollTranscript(-3);
+      return;
+    }
+    if (key.pageDown) {
+      controller.scrollTranscript(3);
+      return;
+    }
+    if (key.tab) {
+      controller.toggleFocus();
+      return;
+    }
+
+    if (state.focus === 'sidebar') {
+      if (key.upArrow) controller.sidebarMove(-1);
+      else if (key.downArrow) controller.sidebarMove(1);
+      else if (input === ' ') controller.toggleSidebarTarget();
+      else if (input === 'c') void controller.connectSelected();
+      else if (input === 'x') void controller.disconnectSelected();
+      else if (input === 'r') void controller.reconnectSelected();
+      else if (input === 'a') controller.openHostForm('add');
+      else if (input === 'e') controller.openHostForm('edit');
+      else if (input === 'd') controller.requestDeleteHost();
+      else if (key.escape) controller.setFocus('input');
+      return;
+    }
+
+    if (key.return) {
+      controller.submitInput();
+      return;
+    }
+    if (/[\r\n]$/.test(input)) {
+      controller.setInput((state.input + input).replace(/[\r\n]+$/, ''));
+      controller.submitInput();
+      return;
+    }
+    if (key.backspace || key.delete) {
+      controller.setInput(backspaceText(state.input));
+      return;
+    }
+    if (key.ctrl && input === 'u') {
+      controller.setInput('');
+      return;
+    }
+    if (key.upArrow) {
+      controller.history(-1);
+      return;
+    }
+    if (key.downArrow) {
+      controller.history(1);
+      return;
+    }
+    if (input && input !== '\r' && input !== '\n' && !key.ctrl && !key.meta) {
+      controller.setInput(appendText(state.input, input));
+    }
+  });
+
+  if (state.startupError) {
+    return (
+      <Box flexDirection="column" padding={1}>
+        <Text bold color="red">
+          opsh could not start
+        </Text>
+        <Text>{state.startupError}</Text>
+        <Text dimColor>Run "opsh --help" for usage. Config: ~/.config/opsh/config.yaml</Text>
+      </Box>
+    );
+  }
+
+  const columns = size.columns;
+  const rows = size.rows;
+  const sidebarWidth = Math.min(32, Math.max(21, Math.floor(columns * 0.25)));
+  const transcriptWidth = Math.max(40, columns - sidebarWidth - 2);
+  const connected = state.hosts.filter((host) => host.status === 'connected').length;
+  const bodyHeight = Math.max(8, rows - 7);
+
+  return (
+    <Box flexDirection="column" width={columns} height={rows}>
+      <Header
+        width={columns}
+        model={state.model}
+        provider={state.provider}
+        targetLabel={state.targetLabel}
+        connected={connected}
+        total={state.hosts.length}
+        running={state.taskRunning}
+        usage={state.usage}
+      />
+      <Box flexDirection="row" flexGrow={1}>
+        <Sidebar
+          hosts={state.hosts}
+          targetHosts={state.targetHosts}
+          index={state.sidebarIndex}
+          focused={state.focus === 'sidebar'}
+          width={sidebarWidth}
+          height={bodyHeight}
+        />
+        <Box flexDirection="column" flexGrow={1}>
+          {state.palette ? (
+            <Box flexDirection="column" flexGrow={1} borderStyle="round" borderColor="cyan" paddingX={1}>
+              <Text bold color="cyan">
+                Command palette
+              </Text>
+              {PALETTE_COMMANDS.map((entry, index) => (
+                <Text key={entry.command} color={index === state.paletteIndex ? 'cyan' : undefined}>
+                  {index === state.paletteIndex ? '› ' : '  '}
+                  {entry.command.padEnd(14)} <Text dimColor>{entry.description}</Text>
+                </Text>
+              ))}
+              <Text dimColor>↑/↓ select · Enter choose · Esc close</Text>
+            </Box>
+          ) : state.interaction ? (
+            <Modal interaction={state.interaction} width={transcriptWidth} height={bodyHeight} />
+          ) : (
+            <Transcript items={state.transcript} width={transcriptWidth} height={bodyHeight} scrollBack={state.scrollBack} />
+          )}
+          <InputBar
+            width={transcriptWidth}
+            input={state.input}
+            focused={state.focus === 'input' && !state.interaction && !state.palette}
+            targetLabel={state.targetLabel}
+            model={state.model}
+            running={state.taskRunning}
+            ctrlCPending={state.ctrlCPending}
+            usage={state.usage}
+          />
+        </Box>
+      </Box>
+    </Box>
+  );
+}
+
+type FieldKey = keyof import('./AppController.js').HostFormValues;
+const FORM_KEYS: FieldKey[] = ['name', 'address', 'port', 'user', 'auth', 'keyPath', 'tags', 'group', 'proxyJump'];
+function fieldKey(index: number): FieldKey {
+  return FORM_KEYS[index] ?? 'name';
+}

@@ -1,0 +1,60 @@
+import os from 'node:os';
+import path from 'node:path';
+
+export function homeDir(): string {
+  return process.env.HOME || os.homedir();
+}
+
+export function xdgConfigHome(): string {
+  return process.env.XDG_CONFIG_HOME || path.join(homeDir(), '.config');
+}
+
+export function xdgDataHome(): string {
+  return process.env.XDG_DATA_HOME || path.join(homeDir(), '.local', 'share');
+}
+
+export function configDir(): string {
+  return path.join(xdgConfigHome(), 'opsh');
+}
+
+export function dataDir(): string {
+  return path.join(xdgDataHome(), 'opsh');
+}
+
+export function expandHome(input: string): string {
+  if (input === '~') return homeDir();
+  if (input.startsWith('~/')) return path.join(homeDir(), input.slice(2));
+  return input;
+}
+
+export function configPath(): string {
+  return path.join(configDir(), 'config.yaml');
+}
+
+export function hostsPath(): string {
+  return path.join(configDir(), 'hosts.yaml');
+}
+
+export function rulesDir(): string {
+  return path.join(configDir(), 'rules');
+}
+
+export function auditPath(): string {
+  return path.join(dataDir(), 'audit.jsonl');
+}
+
+export function tasksDir(): string {
+  return path.join(dataDir(), 'tasks');
+}
+
+export function projectConfigPath(cwd = process.cwd()): string {
+  return path.join(cwd, 'opsh.yaml');
+}
+
+export function sshConfigPath(): string {
+  return path.join(homeDir(), '.ssh', 'config');
+}
+
+export function defaultKnownHostsPath(): string {
+  return path.join(homeDir(), '.ssh', 'known_hosts');
+}

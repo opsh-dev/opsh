@@ -1,0 +1,472 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import { EventEmitter } from 'node:events';
+import ssh2 from 'ssh2';
+import type { Client as SshClient, ClientChannel, ConnectConfig } from 'ssh2';
+const { Client, utils } = ssh2;
+import type { HostConfig, SshConfig } from '../config/types.js';
+import { expandHome } from '../config/paths.js';
+import type { ExecOptions, ExecResult } from '../core/types.js';
+import { KnownHosts, keyTypeFromBlob, hostKeyErrorMessage, type HostKeyVerification } from './knownHosts.js';
+
+export class SshAuthError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SshAuthError';
+  }
+}
+
+export class SshHostKeyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SshHostKeyError';
+  }
+}
+
+export interface SshSecretPrompts {
+  password(host: string, label: string, signal?: AbortSignal): Promise<string>;
+  passphrase(host: string, keyPath: string, signal?: AbortSignal): Promise<string>;
+}
+
+interface ProxyTarget {
+  host: HostConfig;
+  via?: string;
+}
+
+function isEncryptedKeyError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /passphrase|encrypted/i.test(message);
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+export class SshConnection {
+  private client?: SshClient;
+  private connected = false;
+  private jumpClients: SshClient[] = [];
+  private lastHostKey?: HostKeyVerification;
+  readonly events = new EventEmitter();
+
+  constructor(
+    readonly host: HostConfig,
+    private readonly sshConfig: SshConfig,
+    private readonly hostMap: Map<string, HostConfig>,
+    private readonly prompts: SshSecretPrompts,
+    private readonly knownHosts: KnownHosts,
+  ) {}
+
+  get isConnected(): boolean {
+    return this.connected;
+  }
+
+  async connect(signal?: AbortSignal): Promise<void> {
+    if (this.connected && this.client) return;
+    await this.close();
+    const proxies = this.resolveProxyChain();
+    let sock: any;
+    for (const [index, proxy] of proxies.entries()) {
+      const jumpClient = this.makeClient();
+      await this.connectClient(jumpClient, proxy.host, sock, signal);
+      this.jumpClients.push(jumpClient);
+      const next = proxies[index + 1]?.host ?? this.host;
+      sock = await new Promise((resolve, reject) => {
+        jumpClient.forwardOut('127.0.0.1', 0, next.address, next.port, (error, stream) => {
+          if (error) reject(error);
+          else resolve(stream);
+        });
+      });
+    }
+
+    const client = this.makeClient();
+    await this.connectClient(client, this.host, sock, signal);
+    this.client = client;
+    this.connected = true;
+    client.on('close', () => {
+      this.connected = false;
+      this.events.emit('close');
+    });
+  }
+
+  private resolveProxyChain(): ProxyTarget[] {
+    if (!this.host.proxyJump) return [];
+    const chain: ProxyTarget[] = [];
+    for (const raw of this.host.proxyJump.split(',').map((item) => item.trim()).filter(Boolean)) {
+      const known = this.hostMap.get(raw);
+      if (known) {
+        chain.push({ host: known });
+        continue;
+      }
+      // Support user@address:port syntax for jump hosts not present in hosts.yaml.
+      const userMatch = /^([^@]+)@(.+)$/.exec(raw);
+      const user = userMatch ? userMatch[1]! : os.userInfo().username;
+      const rest = userMatch ? userMatch[2]! : raw;
+      const [address, portText] = rest.split(':');
+      chain.push({
+        host: {
+          name: raw,
+          address: address!,
+          port: Number(portText ?? '22') || 22,
+          user,
+          auth: { type: 'agent' },
+          tags: [],
+        },
+      });
+    }
+    return chain;
+  }
+
+  private makeClient(): SshClient {
+    return new Client();
+  }
+
+  private async connectClient(
+    client: SshClient,
+    target: HostConfig,
+    sock: any,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const config: ConnectConfig = {
+      host: target.address,
+      port: target.port,
+      username: target.user,
+      readyTimeout: this.sshConfig.connectTimeoutMs,
+      keepaliveInterval: this.sshConfig.keepaliveIntervalMs,
+      keepaliveCountMax: this.sshConfig.keepaliveCountMax,
+      ...(sock ? { sock } : {}),
+      hostVerifier: (key: Buffer, callback: (valid: boolean) => void) => {
+        void this.knownHosts
+          .verify(target.address, target.port, key)
+          .then(async (verification) => {
+            this.lastHostKey = verification;
+            if (verification.status === 'match') return callback(true);
+            if (verification.status === 'unknown' && this.sshConfig.hostKeyPolicy === 'accept-new') {
+              await this.knownHosts.trust(target.address, target.port, key, keyTypeFromBlob(key));
+              return callback(true);
+            }
+            callback(false);
+          })
+          .catch(() => callback(false));
+      },
+    };
+
+    if (target.auth.type === 'agent') {
+      if (!process.env.SSH_AUTH_SOCK) {
+        throw new SshAuthError(
+          `opsh: ${target.name} uses ssh-agent but SSH_AUTH_SOCK is not set. Start an agent or configure a key in hosts.yaml.`,
+        );
+      }
+      config.agent = process.env.SSH_AUTH_SOCK;
+    } else if (target.auth.type === 'key') {
+      const keyPath = expandHome(target.auth.keyPath);
+      let key: Buffer;
+      try {
+        key = await fs.readFile(keyPath);
+      } catch {
+        throw new SshAuthError(`opsh: cannot read private key ${keyPath} for ${target.name}`);
+      }
+      config.privateKey = key;
+      if (target.auth.passphraseEnv && process.env[target.auth.passphraseEnv]) {
+        config.passphrase = process.env[target.auth.passphraseEnv];
+      } else {
+        const parsed = utils.parseKey(key);
+        if (parsed instanceof Error && isEncryptedKeyError(parsed)) {
+          config.passphrase = await this.prompts.passphrase(target.name, keyPath, signal);
+        }
+      }
+    } else if (target.auth.type === 'password') {
+      config.password = await this.prompts.password(target.name, 'SSH password', signal);
+    } else {
+      config.tryKeyboard = true;
+      config.password = await this.prompts.password(target.name, 'SSH password', signal);
+    }
+
+    if (target.auth.type !== 'password' && target.auth.type !== 'keyboard-interactive') {
+      config.tryKeyboard = true;
+    }
+
+    const password = config.password;
+    if (target.auth.type === 'keyboard-interactive') {
+      config.tryKeyboard = true;
+      client.on('keyboard-interactive', (_name, _instructions, _lang, prompts, finish) => {
+        finish(prompts.map(() => password ?? ''));
+      });
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const finish = (error?: Error): void => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (error) reject(error);
+        else resolve();
+      };
+      const onReady = (): void => finish();
+      const onError = (error: Error & { level?: string }): void => {
+        const hostKeyFailure = this.lastHostKey && this.lastHostKey.status !== 'match';
+        if (hostKeyFailure) {
+          finish(new SshHostKeyError(hostKeyErrorMessage(this.lastHostKey!)));
+          return;
+        }
+        if (error.level === 'client-authentication' || /authentication methods failed|authentication failed/i.test(error.message)) {
+          finish(new SshAuthError(`opsh: authentication failed for ${target.name} (${target.user}@${target.address}:${target.port}).`));
+          return;
+        }
+        finish(error);
+      };
+      const onAbort = (): void => finish(new Error('opsh: connection cancelled'));
+      const cleanup = (): void => {
+        client.removeListener('ready', onReady);
+        client.removeListener('error', onError);
+        signal?.removeEventListener('abort', onAbort);
+      };
+      client.once('ready', onReady);
+      client.on('error', onError);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      try {
+        client.connect(config);
+      } catch (error) {
+        finish(error as Error);
+      }
+    });
+  }
+
+  async exec(command: string, options: ExecOptions): Promise<ExecResult> {
+    if (!this.client || !this.connected) throw new Error(`opsh: ${this.host.name} is not connected`);
+    const started = Date.now();
+    const timeoutMs = options.timeoutMs;
+    let timedOut = false;
+    let remoteKilled = false;
+    let stdout = '';
+    let stderr = '';
+    let markerPid: number | undefined;
+    let markerConsumed = false;
+    let preamble = '';
+    let exitCode: number | null = null;
+    let signal: string | undefined;
+
+    const encodedCommand = shellQuote(command);
+    const wrapper = `setsid sh -c 'printf "__OPSH_PID__=%s\\n" "$$"; exec sh -c "$1"' sh ${encodedCommand}`;
+    const remote = options.sudoPassword ? `sudo -S -p '' ${wrapper}` : wrapper;
+
+    return new Promise<ExecResult>((resolve, reject) => {
+      let done = false;
+      let stream: ClientChannel | undefined;
+      let timer: NodeJS.Timeout | undefined;
+      let killTimer: NodeJS.Timeout | undefined;
+
+      const finalize = (error?: Error): void => {
+        if (done) return;
+        done = true;
+        if (timer) clearTimeout(timer);
+        if (killTimer) clearTimeout(killTimer);
+        options.signal?.removeEventListener('abort', onAbort);
+        const result: ExecResult = {
+          exitCode,
+          ...(signal ? { signal } : {}),
+          stdout,
+          stderr,
+          timedOut,
+          remoteKilled,
+          durationMs: Date.now() - started,
+        };
+        if (error) reject(error);
+        else resolve(result);
+      };
+
+      const killRemote = (): void => {
+        if (!markerPid || !this.client || !this.connected) return;
+        remoteKilled = true;
+        const killedPid = markerPid;
+        this.client.exec(
+          `kill -TERM -- -${killedPid} 2>/dev/null || kill -TERM ${killedPid} 2>/dev/null; sleep 0.3; kill -KILL -- -${killedPid} 2>/dev/null || kill -KILL ${killedPid} 2>/dev/null`,
+          (error, killStream) => {
+            if (error) return;
+            killStream.on('close', () => undefined);
+            killStream.resume();
+          },
+        );
+      };
+
+      const onTimeout = (): void => {
+        timedOut = true;
+        killRemote();
+        // Give the remote kill a moment to close the channel, then force local cleanup.
+        killTimer = setTimeout(() => {
+          stream?.close();
+          finalize();
+        }, 1500);
+      };
+
+      const onAbort = (): void => {
+        timedOut = true;
+        killRemote();
+        stream?.close();
+        finalize();
+      };
+
+      const client = this.client!;
+      client.exec(remote, (error, channel) => {
+        if (error) {
+          finalize(error);
+          return;
+        }
+        stream = channel;
+        options.signal?.addEventListener('abort', onAbort, { once: true });
+        timer = setTimeout(onTimeout, timeoutMs);
+        if (options.sudoPassword) {
+          channel.write(`${options.sudoPassword}\n`);
+        }
+        channel.end();
+        channel.on('data', (chunk: Buffer) => {
+          let text = chunk.toString('utf8');
+          if (!markerConsumed) {
+            const combined = preamble + text;
+            const newline = combined.indexOf('\n');
+            if (newline < 0) {
+              preamble = combined;
+              return;
+            }
+            const firstLine = combined.slice(0, newline);
+            const match = /^__OPSH_PID__=(\d+)/.exec(firstLine);
+            if (match) {
+              markerPid = Number(match[1]);
+              text = combined.slice(newline + 1);
+            } else {
+              text = combined;
+            }
+            preamble = '';
+            markerConsumed = true;
+          }
+          if (text) {
+            stdout += text;
+            options.onStdout?.(text);
+          }
+        });
+        channel.stderr.on('data', (chunk: Buffer) => {
+          const text = chunk.toString('utf8');
+          stderr += text;
+          options.onStderr?.(text);
+        });
+        channel.on('exit', (code: number | null, receivedSignal?: string) => {
+          exitCode = code;
+          signal = receivedSignal;
+        });
+        channel.on('close', () => {
+          finalize();
+        });
+        channel.on('error', (streamError: Error) => {
+          finalize(streamError);
+        });
+      });
+    });
+  }
+
+  async readFile(path: string, maxBytes: number, timeoutMs = 30_000): Promise<{ content: string; truncated: boolean; size: number }> {
+    if (!this.client || !this.connected) throw new Error(`opsh: ${this.host.name} is not connected`);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`opsh: read_file timed out on ${this.host.name}`)), timeoutMs);
+      this.client!.sftp((error, sftp) => {
+        if (error) {
+          clearTimeout(timer);
+          reject(error);
+          return;
+        }
+        sftp.open(path, 'r', (openError, handle) => {
+          if (openError) {
+            clearTimeout(timer);
+            sftp.end();
+            reject(openError);
+            return;
+          }
+          sftp.fstat(handle, (statError, stats) => {
+            if (statError) {
+              clearTimeout(timer);
+              sftp.close(handle, () => sftp.end());
+              reject(statError);
+              return;
+            }
+            const size = Number(stats.size);
+            const length = Math.min(size, maxBytes);
+            const buffer = Buffer.alloc(length);
+            const done = (content: string): void => {
+              clearTimeout(timer);
+              sftp.close(handle, () => sftp.end());
+              resolve({ content, truncated: size > length, size });
+            };
+            if (length === 0) return done('');
+            sftp.read(handle, buffer, 0, length, 0, (readError, bytesRead) => {
+              if (readError) {
+                clearTimeout(timer);
+                sftp.close(handle, () => sftp.end());
+                reject(readError);
+                return;
+              }
+              done(buffer.subarray(0, bytesRead).toString('utf8'));
+            });
+          });
+        });
+      });
+    });
+  }
+
+  async writeFile(path: string, content: string, mode = 0o644, timeoutMs = 30_000): Promise<void> {
+    if (!this.client || !this.connected) throw new Error(`opsh: ${this.host.name} is not connected`);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`opsh: write_file timed out on ${this.host.name}`)), timeoutMs);
+      this.client!.sftp((error, sftp) => {
+        if (error) {
+          clearTimeout(timer);
+          reject(error);
+          return;
+        }
+        const data = Buffer.from(content, 'utf8');
+        sftp.writeFile(path, data, { mode }, (writeError) => {
+          if (writeError) {
+            clearTimeout(timer);
+            sftp.end();
+            reject(writeError);
+            return;
+          }
+          sftp.chmod(path, mode, (chmodError) => {
+            clearTimeout(timer);
+            sftp.end();
+            if (chmodError) reject(chmodError);
+            else resolve();
+          });
+        });
+      });
+    });
+  }
+
+  async close(): Promise<void> {
+    const client = this.client;
+    this.client = undefined;
+    this.connected = false;
+    for (const jump of this.jumpClients) {
+      try {
+        jump.end();
+      } catch {
+        // Ignore close errors.
+      }
+    }
+    this.jumpClients = [];
+    if (client) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 1000);
+        client.once('close', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+        try {
+          client.end();
+        } catch {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+    }
+  }
+}

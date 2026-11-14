@@ -1,0 +1,310 @@
+import { EventEmitter } from 'node:events';
+import type { AppConfig, HostConfig, SshConfig } from '../config/types.js';
+import type { ConnectionStatus, ExecOptions, ExecResult, HostView } from '../core/types.js';
+import { KnownHosts } from './knownHosts.js';
+import { SshAuthError, SshConnection, SshHostKeyError, type SshSecretPrompts } from './connection.js';
+
+export function reconnectDelay(attempt: number, initialDelayMs: number, maxDelayMs: number): number {
+  const safeAttempt = Math.max(1, Math.floor(attempt));
+  return Math.min(maxDelayMs, initialDelayMs * 2 ** (safeAttempt - 1));
+}
+
+interface Managed {
+  connection?: SshConnection;
+  status: ConnectionStatus;
+  attempt: number;
+  error?: string;
+  lastConnectedAt?: number;
+  timer?: NodeJS.Timeout;
+  generation: number;
+  desired: boolean;
+  connecting?: Promise<void>;
+  closeHandler?: () => void;
+}
+
+export interface ConnectionManagerOptions {
+  hosts: HostConfig[];
+  app: AppConfig;
+  ssh: SshConfig;
+  prompts: SshSecretPrompts;
+  knownHosts?: KnownHosts;
+}
+
+export class ConnectionManager extends EventEmitter {
+  private readonly hostMap: Map<string, HostConfig>;
+  private readonly managed = new Map<string, Managed>();
+  private readonly knownHosts: KnownHosts;
+  private shuttingDown = false;
+  private readonly passwordCache = new Map<string, string>();
+  private readonly passphraseCache = new Map<string, string>();
+
+  constructor(private readonly options: ConnectionManagerOptions) {
+    super();
+    this.hostMap = new Map(options.hosts.map((host) => [host.name, host]));
+    this.knownHosts = options.knownHosts ?? new KnownHosts(options.ssh.knownHostsFile, options.ssh.hostKeyPolicy);
+    for (const host of options.hosts) {
+      this.managed.set(host.name, {
+        status: 'disconnected',
+        attempt: 0,
+        generation: 0,
+        desired: false,
+      });
+    }
+  }
+
+  get hosts(): HostConfig[] {
+    return [...this.hostMap.values()];
+  }
+
+  getHost(name: string): HostConfig | undefined {
+    return this.hostMap.get(name);
+  }
+
+  addHost(host: HostConfig): void {
+    this.hostMap.set(host.name, host);
+    if (!this.managed.has(host.name)) {
+      this.managed.set(host.name, { status: 'disconnected', attempt: 0, generation: 0, desired: false });
+    }
+    this.emit('hosts', this.list());
+  }
+
+  removeHost(name: string): void {
+    void this.disconnect(name);
+    this.hostMap.delete(name);
+    this.managed.delete(name);
+    this.emit('hosts', this.list());
+  }
+
+  status(name: string): ConnectionStatus {
+    return this.managed.get(name)?.status ?? 'disconnected';
+  }
+
+  error(name: string): string | undefined {
+    return this.managed.get(name)?.error;
+  }
+
+  attempt(name: string): number {
+    return this.managed.get(name)?.attempt ?? 0;
+  }
+
+  list(): HostView[] {
+    return [...this.hostMap.values()].map((host) => {
+      const managed = this.managed.get(host.name)!;
+      return {
+        host,
+        status: managed.status,
+        attempt: managed.attempt,
+        ...(managed.error ? { error: managed.error } : {}),
+        ...(managed.lastConnectedAt ? { lastConnectedAt: managed.lastConnectedAt } : {}),
+      };
+    });
+  }
+
+  connectedHosts(): string[] {
+    return this.hosts.filter((host) => this.status(host.name) === 'connected').map((host) => host.name);
+  }
+
+  private setStatus(name: string, status: ConnectionStatus, patch: Partial<Managed> = {}): void {
+    const managed = this.managed.get(name);
+    if (!managed) return;
+    Object.assign(managed, patch, { status });
+    if (status === 'connected') managed.error = patch.error;
+    this.emit('status', this.list().find((view) => view.host.name === name));
+  }
+
+  private readonly prompts: SshSecretPrompts = {
+    password: async (host, label, signal) => {
+      const cached = this.passwordCache.get(host);
+      if (cached) return cached;
+      const password = await this.options.prompts.password(host, label, signal);
+      this.passwordCache.set(host, password);
+      return password;
+    },
+    passphrase: async (host, keyPath, signal) => {
+      const key = `${host}:${keyPath}`;
+      const cached = this.passphraseCache.get(key);
+      if (cached) return cached;
+      const passphrase = await this.options.prompts.passphrase(host, keyPath, signal);
+      this.passphraseCache.set(key, passphrase);
+      return passphrase;
+    },
+  };
+
+  private clearCredentialCaches(name: string): void {
+    this.passwordCache.delete(name);
+    for (const key of this.passphraseCache.keys()) {
+      if (key.startsWith(`${name}:`)) this.passphraseCache.delete(key);
+    }
+  }
+
+  async connectAllEager(): Promise<void> {
+    if (this.options.app.connectMode !== 'eager') return;
+    await Promise.allSettled(
+      this.options.hosts.map((host) => {
+        if ((host.connect ?? this.options.app.connectMode) === 'eager') return this.connect(host.name);
+        return Promise.resolve();
+      }),
+    );
+  }
+
+  async connect(name: string): Promise<void> {
+    const managed = this.managed.get(name);
+    if (!managed) throw new Error(`opsh: unknown host "${name}"`);
+    if (managed.status === 'connected' && managed.connection?.isConnected) return;
+    if (managed.connecting) return managed.connecting;
+    managed.desired = true;
+    managed.attempt = 0;
+    managed.generation++;
+    this.clearTimer(managed);
+    managed.connecting = this.connectFresh(name, managed.generation, false).finally(() => {
+      managed.connecting = undefined;
+    });
+    return managed.connecting;
+  }
+
+  private async connectFresh(name: string, generation: number, reconnecting: boolean): Promise<void> {
+    const managed = this.managed.get(name);
+    const host = this.hostMap.get(name);
+    if (!managed || !host) return;
+    if (managed.generation !== generation) return;
+    this.setStatus(name, reconnecting ? 'reconnecting' : 'connecting', {
+      error: undefined,
+      attempt: reconnecting ? managed.attempt : 0,
+    });
+    try {
+      if (managed.closeHandler) {
+        managed.connection?.events.removeListener('close', managed.closeHandler);
+        managed.closeHandler = undefined;
+      }
+      await managed.connection?.close();
+      const connection = new SshConnection(host, this.options.ssh, this.hostMap, this.prompts, this.knownHosts);
+      managed.connection = connection;
+      managed.closeHandler = () => {
+        if (this.shuttingDown || !managed.desired || managed.generation !== generation) return;
+        if (managed.status === 'connected') {
+          this.scheduleReconnect(name, generation);
+        }
+      };
+      connection.events.once('close', managed.closeHandler);
+      await connection.connect();
+      if (managed.generation !== generation) {
+        await connection.close();
+        return;
+      }
+      managed.attempt = 0;
+      managed.lastConnectedAt = Date.now();
+      this.setStatus(name, 'connected', { error: undefined, lastConnectedAt: managed.lastConnectedAt });
+    } catch (error) {
+      if (managed.generation !== generation) return;
+      const message = error instanceof Error ? error.message : String(error);
+      if (error instanceof SshAuthError) {
+        managed.desired = false;
+        this.clearCredentialCaches(name);
+        this.setStatus(name, 'auth-failed', { error: message });
+        return;
+      }
+      if (error instanceof SshHostKeyError) {
+        managed.desired = false;
+        this.setStatus(name, 'error', { error: message });
+        return;
+      }
+      if (/prompt cancelled|connection cancelled/i.test(message)) {
+        managed.desired = false;
+        this.clearCredentialCaches(name);
+        this.setStatus(name, 'error', { error: message });
+        return;
+      }
+      managed.error = message;
+      if (managed.desired && this.options.app.reconnect.enabled) {
+        this.scheduleReconnect(name, generation);
+      } else {
+        this.setStatus(name, 'error', { error: message });
+      }
+      throw error;
+    }
+  }
+
+  private scheduleReconnect(name: string, generation: number): void {
+    const managed = this.managed.get(name);
+    if (!managed || managed.generation !== generation || this.shuttingDown) return;
+    if (managed.attempt >= this.options.app.reconnect.maxAttempts) {
+      managed.desired = false;
+      this.setStatus(name, 'disconnected', { error: managed.error ?? 'Reconnect attempts exhausted.' });
+      return;
+    }
+    managed.attempt++;
+    const delay = reconnectDelay(managed.attempt, this.options.app.reconnect.initialDelayMs, this.options.app.reconnect.maxDelayMs);
+    this.setStatus(name, 'reconnecting', { error: managed.error, attempt: managed.attempt });
+    this.clearTimer(managed);
+    managed.timer = setTimeout(() => {
+      if (managed.generation !== generation || this.shuttingDown || !managed.desired) return;
+      managed.connecting = this.connectFresh(name, generation, true)
+        .catch(() => undefined)
+        .finally(() => {
+          managed.connecting = undefined;
+        });
+    }, delay);
+    managed.timer.unref?.();
+  }
+
+  private clearTimer(managed: Managed): void {
+    if (managed.timer) clearTimeout(managed.timer);
+    managed.timer = undefined;
+  }
+
+  async disconnect(name: string): Promise<void> {
+    const managed = this.managed.get(name);
+    if (!managed) return;
+    managed.desired = false;
+    managed.generation++;
+    this.clearTimer(managed);
+    const connection = managed.connection;
+    managed.connection = undefined;
+    if (managed.closeHandler) {
+      connection?.events.removeListener('close', managed.closeHandler);
+      managed.closeHandler = undefined;
+    }
+    await connection?.close();
+    this.setStatus(name, 'disconnected', { error: undefined, attempt: 0 });
+  }
+
+  async disconnectAll(): Promise<void> {
+    await Promise.all(this.hosts.map((host) => this.disconnect(host.name)));
+  }
+
+  async reconnect(name: string): Promise<void> {
+    await this.disconnect(name);
+    await this.connect(name);
+  }
+
+  connection(name: string): SshConnection | undefined {
+    const managed = this.managed.get(name);
+    if (!managed?.connection?.isConnected) return undefined;
+    return managed.connection;
+  }
+
+  async exec(name: string, command: string, options: ExecOptions): Promise<ExecResult> {
+    const connection = this.connection(name);
+    if (!connection) throw new Error(`opsh: ${name} is not connected (${this.status(name)})`);
+    return connection.exec(command, options);
+  }
+
+  async readFile(name: string, path: string, maxBytes: number, timeoutMs?: number): Promise<{ content: string; truncated: boolean; size: number }> {
+    const connection = this.connection(name);
+    if (!connection) throw new Error(`opsh: ${name} is not connected (${this.status(name)})`);
+    return connection.readFile(path, maxBytes, timeoutMs);
+  }
+
+  async writeFile(name: string, path: string, content: string, mode?: number, timeoutMs?: number): Promise<void> {
+    const connection = this.connection(name);
+    if (!connection) throw new Error(`opsh: ${name} is not connected (${this.status(name)})`);
+    return connection.writeFile(path, content, mode, timeoutMs);
+  }
+
+  async shutdown(): Promise<void> {
+    this.shuttingDown = true;
+    await this.disconnectAll();
+    this.passwordCache.clear();
+    this.passphraseCache.clear();
+  }
+}

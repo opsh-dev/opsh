@@ -1,0 +1,74 @@
+import React from 'react';
+import { Box, Text } from 'ink';
+import { OPSH_VERSION } from '../../config/defaults.js';
+
+export function Header(props: {
+  width: number;
+  model: string;
+  provider: string;
+  targetLabel: string;
+  connected: number;
+  total: number;
+  running: boolean;
+  usage: { inputTokens: number; outputTokens: number; costUsd: number };
+}): React.ReactElement {
+  const compact = props.width < 100;
+  return (
+    <Box borderStyle="single" borderColor="cyan" paddingX={1} flexDirection="column">
+      <Box justifyContent="space-between">
+        <Text>
+          <Text bold color="cyan">
+            opsh
+          </Text>
+          <Text dimColor> v{OPSH_VERSION}</Text>
+          <Text dimColor> · operator shell</Text>
+        </Text>
+        <Text>
+          <Text color="green">{props.connected}</Text>
+          <Text dimColor>/{props.total} connected</Text>
+          {props.running ? <Text color="yellow"> · running</Text> : null}
+        </Text>
+      </Box>
+      <Text dimColor>
+        model {props.provider}/{props.model} · {props.targetLabel}
+        {!compact ? ` · tokens ${props.usage.inputTokens + props.usage.outputTokens} · $${props.usage.costUsd.toFixed(4)}` : null}
+      </Text>
+    </Box>
+  );
+}
+
+export function InputBar(props: {
+  width: number;
+  input: string;
+  focused: boolean;
+  targetLabel: string;
+  model: string;
+  running: boolean;
+  ctrlCPending: boolean;
+  usage: { inputTokens: number; outputTokens: number; costUsd: number };
+}): React.ReactElement {
+  const available = Math.max(10, props.width - 8);
+  const shown = props.input.length > available ? `…${props.input.slice(-available)}` : props.input;
+  return (
+    <Box flexDirection="column" borderStyle="round" borderColor={props.focused ? 'cyan' : 'gray'} paddingX={1}>
+      <Box justifyContent="space-between">
+        <Text>
+          <Text color="cyan">{props.targetLabel}</Text>
+          <Text dimColor> · model {props.model}</Text>
+        </Text>
+        <Text dimColor>
+          {props.running ? <Text color="yellow">task running · /stop</Text> : props.ctrlCPending ? <Text color="yellow">press Ctrl+C again</Text> : null}
+          {!props.running && !props.ctrlCPending ? `tokens ${props.usage.inputTokens + props.usage.outputTokens} · $${props.usage.costUsd.toFixed(4)}` : null}
+        </Text>
+      </Box>
+      <Text>
+        <Text color={props.focused ? 'cyan' : 'gray'}>{props.focused ? '❯ ' : '  '}</Text>
+        <Text>{shown}</Text>
+        {props.focused ? <Text color="cyan">▌</Text> : null}
+      </Text>
+      <Text dimColor>
+        {props.focused ? 'Enter send · Tab sidebar · Ctrl+P palette · Ctrl+C twice stop · /help' : '↑/↓ hosts · Space target · c/x/r connect · a add · e edit · d delete · Tab input'}
+      </Text>
+    </Box>
+  );
+}

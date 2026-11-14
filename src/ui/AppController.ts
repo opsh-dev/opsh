@@ -1,0 +1,1374 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type { HostConfig, OpshConfig } from '../config/types.js';
+import { loadConfig, mergeHosts, loadHostsFile, loadProjectHosts, saveHostsFile, loadRiskRules } from '../config/loader.js';
+import { importSshConfig } from '../config/sshConfig.js';
+import { configDir, rulesDir, tasksDir } from '../config/paths.js';
+import { ConnectionManager } from '../ssh/manager.js';
+import { RiskClassifier } from '../safety/risk.js';
+import { Redactor } from '../safety/redaction.js';
+import { ApprovalManager, type ApprovalManagerOptions } from '../safety/approval.js';
+import { AuditLog, tailAuditFile } from '../safety/audit.js';
+import { InMemorySudo } from '../safety/sudo.js';
+import { ToolExecutor, type ToolHostResult, type ToolStreamEvent } from '../tools/executor.js';
+import { AgentEngine, type AgentEvent } from '../core/agent.js';
+import { AnthropicProvider } from '../llm/anthropic.js';
+import type { LLMProvider } from '../llm/types.js';
+import { resolveTarget, targetCountLabel } from '../core/target.js';
+import type {
+  ApprovalDecision,
+  ApprovalRequest,
+  Approver,
+  ConnectionStatus,
+  HostView,
+  TaskRecord,
+} from '../core/types.js';
+import type { SshSecretPrompts } from '../ssh/connection.js';
+import { newTaskId, UserError } from '../util/misc.js';
+
+export type TranscriptItem =
+  | { id: string; kind: 'user'; text: string; at: number }
+  | { id: string; kind: 'assistant'; text: string; at: number; streaming?: boolean; taskId?: string }
+  | { id: string; kind: 'notice'; text: string; at: number; tone?: 'info' | 'warn' | 'error' | 'success' }
+  | { id: string; kind: 'tool'; text: string; at: number; risk?: string; tool?: string }
+  | { id: string; kind: 'plan'; text: string; at: number; status: string }
+  | {
+      id: string;
+      kind: 'host-output';
+      at: number;
+      host: string;
+      command: string;
+      stdout: string;
+      stderr: string;
+      status: 'running' | 'ok' | 'failed' | 'timeout' | 'skipped' | 'blocked';
+      exitCode: number | null;
+      durationMs: number;
+      collapsed: boolean;
+      skippedReason?: string;
+    }
+  | { id: string; kind: 'summary'; text: string; at: number; status: string }
+  | { id: string; kind: 'audit'; text: string; at: number };
+
+export interface HostFormValues {
+  name: string;
+  address: string;
+  port: string;
+  user: string;
+  auth: string;
+  keyPath: string;
+  tags: string;
+  group: string;
+  proxyJump: string;
+}
+
+export type Interaction =
+  | {
+      type: 'approval';
+      request: ApprovalRequest;
+      mode: 'decide' | 'edit-plan' | 'answer';
+      draft: string;
+      answer: string;
+    }
+  | { type: 'confirm'; title: string; detail: string; action: 'delete-host'; host: string }
+  | { type: 'secret'; title: string; label: string; host: string; value: string }
+  | { type: 'host-form'; mode: 'add' | 'edit'; originalName?: string; values: HostFormValues; fieldIndex: number };
+
+export interface UIState {
+  ready: boolean;
+  startupError?: string;
+  hosts: HostView[];
+  targetExpression: string;
+  targetHosts: string[];
+  targetLabel: string;
+  focus: 'input' | 'sidebar';
+  sidebarIndex: number;
+  input: string;
+  model: string;
+  provider: string;
+  transcript: TranscriptItem[];
+  interaction?: Interaction;
+  palette: boolean;
+  paletteIndex: number;
+  taskRunning: boolean;
+  ctrlCPending: boolean;
+  usage: { inputTokens: number; outputTokens: number; costUsd: number };
+  lastAuditPath: string;
+  exitRequested: boolean;
+  scrollBack: number;
+}
+
+interface PendingInteraction {
+  public: Interaction;
+  resolve: (result: InteractionResult) => void;
+}
+
+interface InteractionResult {
+  approved?: boolean;
+  editedText?: string;
+  answer?: string;
+  secret?: string;
+  form?: HostFormValues;
+  originalName?: string;
+}
+
+export const PALETTE_COMMANDS: Array<{ command: string; description: string; needsArg?: boolean }> = [
+  { command: '/target', description: 'Set target set (name, list, tag:, group:, all)', needsArg: true },
+  { command: '/run', description: 'Run a command directly on the target without the LLM', needsArg: true },
+  { command: '/hosts', description: 'List hosts and import info' },
+  { command: '/connect', description: 'Connect a host or all', needsArg: true },
+  { command: '/disconnect', description: 'Disconnect a host or all', needsArg: true },
+  { command: '/reconnect', description: 'Reconnect a host', needsArg: true },
+  { command: '/plan', description: 'Show the current plan' },
+  { command: '/approve', description: 'Approve the pending request' },
+  { command: '/deny', description: 'Deny the pending request' },
+  { command: '/audit', description: 'Show recent audit log entries' },
+  { command: '/stop', description: 'Cancel the running task and commands' },
+  { command: '/clear', description: 'Clear the transcript' },
+  { command: '/help', description: 'List slash commands and keys' },
+  { command: '/quit', description: 'Exit opsh' },
+];
+
+const HELP_TEXT = `Slash commands:
+  /target <expr>        single host, comma list, tag:web AND NOT tag:staging, group:eu, all
+  /run [opts] <command> run directly on the target without calling the LLM
+                        opts: --sudo  --timeout <seconds>
+  /hosts                list hosts/status; host management keys are in the sidebar
+  /connect <host|all>   open SSH session(s)
+  /disconnect <host|all>
+  /reconnect <host>
+  /plan                 show the current plan
+  /approve | /deny      answer the pending approval
+  /audit                show recent audit entries
+  /stop                 cancel task and in-flight commands
+  /clear                clear transcript
+  /help                 this help
+
+Keys: Tab focus · ↑/↓ navigate · Space toggle target · c connect · x disconnect · r reconnect
+      a add host · e edit host · d delete host · Ctrl+P command palette
+      Ctrl+O collapse/expand newest output · PgUp/PgDn scroll · Ctrl+C twice stop
+      In approvals: y approve · n deny · e edit plan (plan) · Ctrl+S approve edited plan
+      Enter submit · Esc cancel modal`;
+
+export class AppController implements Approver, SshSecretPrompts {
+  private state: UIState;
+  private listeners = new Set<() => void>();
+  private config!: OpshConfig;
+  private configFile = '';
+  private projectFile?: string;
+  private warnings: string[] = [];
+  private manager!: ConnectionManager;
+  private redactor!: Redactor;
+  private approvals!: ApprovalManager;
+  private audit!: AuditLog;
+  private classifier!: RiskClassifier;
+  private sudo!: InMemorySudo;
+  private executor!: ToolExecutor;
+  private agent?: AgentEngine;
+  private provider?: LLMProvider;
+  private hostConfigs: HostConfig[] = [];
+  private projectHostNames = new Set<string>();
+  private interactions: PendingInteraction[] = [];
+  private activeInteraction?: PendingInteraction;
+  private abortController?: AbortController;
+  private currentTask?: TaskRecord;
+  private transcriptCounter = 0;
+  private inputHistory: string[] = [];
+  private historyIndex = -1;
+  private streamingAssistantId?: string;
+  private secretAbortHandler?: () => void;
+  private seenHostErrors = new Set<string>();
+
+  constructor() {
+    this.state = {
+      ready: false,
+      hosts: [],
+      targetExpression: 'all',
+      targetHosts: [],
+      targetLabel: '[target: 0/0 hosts]',
+      focus: 'input',
+      sidebarIndex: 0,
+      input: '',
+      model: '',
+      provider: 'anthropic',
+      transcript: [],
+      palette: false,
+      paletteIndex: 0,
+      taskRunning: false,
+      ctrlCPending: false,
+      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+      lastAuditPath: '',
+      exitRequested: false,
+      scrollBack: 0,
+    };
+  }
+
+  getSnapshot = (): UIState => this.state;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  private update(patch: Partial<UIState>): void {
+    this.state = { ...this.state, ...patch };
+    for (const listener of this.listeners) listener();
+  }
+
+  private addTranscript(item: TranscriptItem): void {
+    this.update({ transcript: [...this.state.transcript, item] });
+  }
+
+  private notice(text: string, tone: 'info' | 'warn' | 'error' | 'success' = 'info'): void {
+    this.addTranscript({ id: `t${++this.transcriptCounter}`, kind: 'notice', text, at: Date.now(), tone });
+  }
+
+  private error(text: string): void {
+    this.notice(text, 'error');
+  }
+
+  async init(): Promise<void> {
+    try {
+      const loaded = await loadConfig();
+      this.config = loaded.config;
+      this.configFile = loaded.configFile;
+      this.projectFile = loaded.projectFile;
+      this.warnings = loaded.warnings;
+      const userHostsFile = await loadHostsFile();
+      const projectHosts = await loadProjectHosts();
+      this.projectHostNames = new Set(projectHosts.map((host) => host.name));
+      await this.autoImportHosts([...userHostsFile.hosts, ...projectHosts]);
+      const latest = await loadHostsFile();
+      this.hostConfigs = mergeHosts(latest.hosts, projectHosts);
+      const rules = await loadRiskRules();
+      this.redactor = new Redactor(this.config.app.redactionPatterns);
+      this.classifier = new RiskClassifier(rules);
+      this.audit = new AuditLog(this.config.audit, this.redactor);
+      this.approvals = new ApprovalManager({
+        config: this.config.approval,
+        redactor: this.redactor,
+        approver: this,
+      } satisfies ApprovalManagerOptions);
+      this.sudo = new InMemorySudo((host, signal) => this.requestSecret('sudo password', `Password for sudo on ${host}:`, host, signal));
+      this.manager = new ConnectionManager({
+        hosts: this.hostConfigs,
+        app: this.config.app,
+        ssh: this.config.ssh,
+        prompts: this,
+      });
+      this.executor = new ToolExecutor({
+        sessions: this.manager,
+        classifier: this.classifier,
+        approvals: this.approvals,
+        audit: this.audit,
+        redactor: this.redactor,
+        sudo: this.sudo,
+        config: {
+          concurrency: this.config.app.concurrency,
+          maxOutputBytes: this.config.app.maxOutputBytes,
+          commandTimeoutMs: this.config.app.commandTimeoutMs,
+          failFast: this.config.app.failFast,
+        },
+        hosts: this.hostConfigs,
+      });
+      this.manager.on('status', (view?: HostView) => {
+        this.syncHosts();
+        if (!view) return;
+        if ((view.status === 'error' || view.status === 'auth-failed') && view.error) {
+          const key = `${view.host.name}:${view.error}`;
+          if (!this.seenHostErrors.has(key)) {
+            this.seenHostErrors.add(key);
+            this.error(`${view.host.name}: ${view.error}`);
+          }
+        }
+      });
+      this.manager.on('hosts', () => this.syncHosts());
+      const target = resolveTarget('all', this.hostConfigs);
+      this.update({
+        ready: true,
+        hosts: this.manager.list(),
+        model: this.config.llm.model || '(not configured)',
+        provider: this.config.llm.provider,
+        targetExpression: 'all',
+        targetHosts: target.hosts.map((host) => host.name),
+        targetLabel: targetCountLabel('all', target.hosts.length, this.hostConfigs.length),
+        lastAuditPath: this.config.audit.path,
+      });
+      if (this.warnings.length) for (const warning of this.warnings) this.notice(warning, 'warn');
+      this.notice(`opsh ready. ${this.hostConfigs.length} host(s) configured. API key env: ${this.config.llm.apiKeyEnv}.`, 'success');
+      if (!process.env[this.config.llm.apiKeyEnv] && !(this.config.llm.apiKeyEnv !== 'ANTHROPIC_API_KEY' && process.env.ANTHROPIC_API_KEY)) {
+        this.notice(
+          `No API key in ${this.config.llm.apiKeyEnv}. Host management works; tasks need an API key in the environment.`,
+          'warn',
+        );
+      }
+      if (this.projectFile) this.notice(`Project config merged: ${this.projectFile}`, 'info');
+      this.manager
+        .connectAllEager()
+        .catch((error) => this.error(`Eager connect: ${(error as Error).message}`));
+    } catch (error) {
+      this.update({ ready: false, startupError: (error as Error).message });
+      throw error;
+    }
+  }
+
+  private async autoImportHosts(existing: HostConfig[]): Promise<void> {
+    if (existing.length > 0) return;
+    const marker = path.join(configDir(), '.hosts-imported');
+    try {
+      await fs.access(marker);
+      return;
+    } catch {
+      // Not imported yet.
+    }
+    const imported = await importSshConfig();
+    if (imported.hosts.length > 0) {
+      await saveHostsFile(imported.hosts);
+      this.notice(`Imported ${imported.hosts.length} host(s) from ~/.ssh/config.`, 'success');
+      if (imported.skipped.length) this.notice(`Skipped wildcard SSH config entries: ${imported.skipped.join(', ')}`, 'info');
+    }
+    await fs.writeFile(marker, new Date().toISOString(), { mode: 0o600 });
+  }
+
+  private syncHosts(): void {
+    this.update({ hosts: this.manager.list() });
+  }
+
+  password(host: string, label: string, signal?: AbortSignal): Promise<string> {
+    return this.requestSecret('SSH authentication', `${label} for ${host}:`, host, signal);
+  }
+
+  passphrase(host: string, keyPath: string, signal?: AbortSignal): Promise<string> {
+    return this.requestSecret('SSH key passphrase', `Passphrase for ${keyPath} (${host}):`, host, signal);
+  }
+
+  async hostImport(): Promise<void> {
+    const imported = await importSshConfig();
+    if (!imported.hosts.length) {
+      this.notice('No concrete hosts found in ~/.ssh/config.', 'warn');
+      return;
+    }
+    const byName = new Map(this.hostConfigs.map((host) => [host.name, host]));
+    const added: HostConfig[] = [];
+    for (const host of imported.hosts) {
+      if (!byName.has(host.name)) {
+        byName.set(host.name, host);
+        added.push(host);
+      }
+    }
+    this.hostConfigs.splice(0, this.hostConfigs.length, ...byName.values());
+    await saveHostsFile(this.hostConfigs);
+    for (const host of added) this.manager.addHost(host);
+    this.syncHosts();
+    this.recomputeTarget();
+    this.notice(`Imported ${imported.hosts.length} host(s) from ~/.ssh/config (${added.length} new, existing names preserved).`, 'success');
+  }
+
+  async runPrompt(raw: string): Promise<void> {
+    const prompt = raw.trim();
+    if (!prompt) return;
+    if (prompt.startsWith('/')) {
+      await this.handleSlash(prompt);
+      return;
+    }
+    if (this.state.taskRunning) {
+      this.error('A task is already running. Use /stop or Ctrl+C twice first.');
+      return;
+    }
+    const target = this.state.targetHosts;
+    if (target.length === 0) {
+      this.error('Target set is empty. Use /target or select hosts in the sidebar.');
+      return;
+    }
+    let agent: AgentEngine;
+    try {
+      agent = await this.ensureAgent();
+      this.requireProvider(agent);
+    } catch (error) {
+      this.error((error as Error).message);
+      return;
+    }
+    const controller = new AbortController();
+    this.abortController = controller;
+    this.addTranscript({ id: `t${++this.transcriptCounter}`, kind: 'user', text: this.redactor.redact(prompt), at: Date.now() });
+    this.update({ taskRunning: true, ctrlCPending: false, scrollBack: 0 });
+    this.streamingAssistantId = undefined;
+    try {
+      const task = await agent.runTask({
+        prompt,
+        targetExpression: this.state.targetExpression,
+        targetHosts: target,
+        signal: controller.signal,
+        onEvent: (event) => this.handleAgentEvent(event),
+      });
+      this.currentTask = task;
+    } catch (error) {
+      this.error(this.redactor.redact((error as Error).message));
+    } finally {
+      this.update({ taskRunning: false, ctrlCPending: false });
+      this.abortController = undefined;
+    }
+  }
+
+  private async prepareTargetHosts(hosts: string[], signal: AbortSignal): Promise<void> {
+    if (this.config.app.connectMode !== 'lazy' || signal.aborted) return;
+    const pending = hosts.filter((name) => this.manager.status(name) === 'disconnected');
+    if (pending.length === 0) return;
+    this.notice(`Lazy connect: opening ${pending.length} disconnected target host(s)…`);
+    await Promise.allSettled(pending.map((name) => this.manager.connect(name)));
+  }
+
+  private providerError?: Error;
+
+  private async runDirect(raw: string): Promise<void> {
+    if (this.state.taskRunning) {
+      this.error('A task is already running. Use /stop or Ctrl+C twice first.');
+      return;
+    }
+    let rest = raw.trim();
+    let sudo = false;
+    let timeout: number | undefined;
+    for (;;) {
+      const flag = /^--(sudo|timeout)(?:\s+(\S+))?(?:\s+|$)/.exec(rest);
+      if (!flag) break;
+      if (flag[1] === 'sudo') {
+        sudo = true;
+        rest = rest.slice(flag[0].length);
+        continue;
+      }
+      const seconds = Number(flag[2]);
+      if (!Number.isFinite(seconds) || seconds <= 0) {
+        this.error('opsh: /run --timeout requires a positive number of seconds.');
+        return;
+      }
+      timeout = seconds;
+      rest = rest.slice(flag[0].length);
+    }
+    const command = rest.trim();
+    if (!command) {
+      this.error('Usage: /run [--sudo] [--timeout seconds] <command>');
+      return;
+    }
+    if (this.state.targetHosts.length === 0) {
+      this.error('Target set is empty. Use /target or select hosts in the sidebar.');
+      return;
+    }
+    let agent: AgentEngine;
+    try {
+      agent = await this.ensureAgent();
+    } catch (error) {
+      this.error((error as Error).message);
+      return;
+    }
+    const controller = new AbortController();
+    this.abortController = controller;
+    this.addTranscript({
+      id: `t${++this.transcriptCounter}`,
+      kind: 'user',
+      text: this.redactor.redact(`/run ${sudo ? '--sudo ' : ''}${command}`),
+      at: Date.now(),
+    });
+    this.update({ taskRunning: true, ctrlCPending: false, scrollBack: 0 });
+    this.streamingAssistantId = undefined;
+    try {
+      await agent.runDirectCommand({
+        command,
+        prompt: `/run ${command}`,
+        targetExpression: this.state.targetExpression,
+        targetHosts: this.state.targetHosts,
+        ...(sudo ? { sudo: true } : {}),
+        ...(timeout ? { timeout } : {}),
+        signal: controller.signal,
+        onEvent: (event) => this.handleAgentEvent(event),
+      });
+    } catch (error) {
+      this.error(this.redactor.redact((error as Error).message));
+    } finally {
+      this.update({ taskRunning: false, ctrlCPending: false });
+      this.abortController = undefined;
+    }
+  }
+
+  private async ensureAgent(): Promise<AgentEngine> {
+    if (this.agent) return this.agent;
+    if (!this.config) throw new Error('opsh is not initialized');
+    try {
+      this.provider = new AnthropicProvider(this.config.llm);
+      this.providerError = undefined;
+    } catch (error) {
+      this.providerError = error as Error;
+    }
+    this.agent = new AgentEngine({
+      ...(this.provider ? { provider: this.provider } : {}),
+      executor: this.executor,
+      approvals: this.approvals,
+      redactor: this.redactor,
+      hosts: this.hostConfigs,
+      getStatus: (host) => this.manager.status(host),
+      maxToolIterations: this.config.app.maxToolIterations,
+      maxTokens: this.config.llm.maxTokens,
+      temperature: this.config.llm.temperature,
+      maxTokensPerTask: this.config.llm.maxTokensPerTask,
+      maxCostUsd: this.config.llm.maxCostUsd,
+      inputCostPerMTok: this.config.llm.inputCostPerMTok,
+      outputCostPerMTok: this.config.llm.outputCostPerMTok,
+      confirmThreshold: this.config.app.confirmThreshold,
+      confirmMultiHost: this.config.approval.confirmMultiHost,
+      planFirst: this.config.approval.planFirst,
+      prepareHosts: (hosts, signal) => this.prepareTargetHosts(hosts, signal),
+      tasksDir: tasksDir(),
+      onEvent: (event) => this.handleAgentEvent(event),
+    });
+    return this.agent;
+  }
+
+  private requireProvider(agent: AgentEngine): void {
+    if (this.provider && agent.hasProvider()) return;
+    try {
+      this.provider = new AnthropicProvider(this.config.llm);
+      this.providerError = undefined;
+      agent.setProvider(this.provider);
+    } catch (error) {
+      this.providerError = error as Error;
+      throw error;
+    }
+  }
+
+  private handleAgentEvent(event: AgentEvent): void {
+    switch (event.type) {
+      case 'task-start': {
+        this.currentTask = event.task;
+        this.streamingAssistantId = undefined;
+        break;
+      }
+      case 'assistant-text': {
+        const transcript = [...this.state.transcript];
+        let item = this.streamingAssistantId
+          ? transcript.find((entry) => entry.id === this.streamingAssistantId)
+          : undefined;
+        if (!item || item.kind !== 'assistant') {
+          item = {
+            id: `t${++this.transcriptCounter}`,
+            kind: 'assistant',
+            text: '',
+            at: Date.now(),
+            streaming: true,
+            taskId: this.currentTask?.id,
+          };
+          this.streamingAssistantId = item.id;
+          transcript.push(item);
+        }
+        item.text += event.text;
+        this.update({ transcript, scrollBack: 0 });
+        break;
+      }
+      case 'tool-event':
+        this.handleToolEvent(event.event);
+        break;
+      case 'plan':
+        this.upsertPlan(event.plan.text, event.plan.status);
+        break;
+      case 'usage':
+        this.update({
+          usage: { inputTokens: event.inputTokens, outputTokens: event.outputTokens, costUsd: event.costUsd },
+        });
+        break;
+      case 'notice':
+        this.notice(event.message);
+        break;
+      case 'error':
+        this.error(event.message);
+        break;
+      case 'task-end': {
+        const transcript = this.state.transcript.map((item) =>
+          item.kind === 'assistant' && item.streaming ? { ...item, streaming: false } : item,
+        );
+        if (event.task.plan) this.upsertPlan(event.task.plan.text, event.task.plan.status);
+        transcript.push({
+          id: `t${++this.transcriptCounter}`,
+          kind: 'summary',
+          text: event.task.summary ?? '(no summary)',
+          at: Date.now(),
+          status: event.task.status,
+        });
+        this.update({ transcript, taskRunning: false, ctrlCPending: false, scrollBack: 0 });
+        this.notice(`Task ${event.task.id} saved to ${this.config.audit.path} and ${path.join(tasksDir(), `${event.task.id}.json`)}`, 'info');
+        break;
+      }
+    }
+  }
+
+  private handleToolEvent(event: ToolStreamEvent): void {
+    switch (event.type) {
+      case 'tool-start': {
+        const risk = /^(read-only|modifying|destructive):/.exec(event.summary)?.[1];
+        this.addTranscript({
+          id: `t${++this.transcriptCounter}`,
+          kind: 'tool',
+          text: event.summary,
+          at: Date.now(),
+          ...(risk ? { risk } : {}),
+          tool: event.name,
+        });
+        break;
+      }
+      case 'host-start': {
+        this.addTranscript({
+          id: `t${++this.transcriptCounter}`,
+          kind: 'host-output',
+          at: Date.now(),
+          host: event.host,
+          command: event.command ?? event.name,
+          stdout: '',
+          stderr: '',
+          status: 'running',
+          exitCode: null,
+          durationMs: 0,
+          collapsed: false,
+        });
+        break;
+      }
+      case 'host-data': {
+        const transcript = [...this.state.transcript];
+        for (let i = transcript.length - 1; i >= 0; i--) {
+          const item = transcript[i]!;
+          if (item.kind === 'host-output' && item.host === event.host && item.status === 'running') {
+            const updated = {
+              ...item,
+              stdout: event.stream === 'stdout' ? item.stdout + event.chunk : item.stdout,
+              stderr: event.stream === 'stderr' ? item.stderr + event.chunk : item.stderr,
+            };
+            transcript[i] = updated;
+            break;
+          }
+        }
+        this.update({ transcript, scrollBack: 0 });
+        break;
+      }
+      case 'host-complete': {
+        const transcript = [...this.state.transcript];
+        let matched = false;
+        for (let i = transcript.length - 1; i >= 0; i--) {
+          const item = transcript[i]!;
+          if (item.kind === 'host-output' && item.host === event.result.host && item.status === 'running') {
+            const status: 'ok' | 'failed' | 'timeout' | 'skipped' = event.result.skipped
+              ? 'skipped'
+              : event.result.timedOut
+                ? 'timeout'
+                : event.result.exitCode === 0
+                  ? 'ok'
+                  : 'failed';
+            transcript[i] = {
+              ...item,
+              status,
+              exitCode: event.result.exitCode,
+              durationMs: event.result.durationMs,
+              stdout: event.result.stdout || item.stdout,
+              stderr: event.result.stderr || item.stderr,
+              ...(event.result.skipReason ? { skippedReason: event.result.skipReason } : {}),
+              ...(!event.result.skipped && event.result.exitCode !== null
+                ? { exitCode: event.result.exitCode }
+                : {}),
+            };
+            matched = true;
+            break;
+          }
+        }
+        if (!matched) {
+          const status = event.result.skipped
+            ? 'skipped'
+            : event.result.timedOut
+              ? 'timeout'
+              : event.result.exitCode === 0
+                ? 'ok'
+                : 'failed';
+          transcript.push({
+            id: `t${++this.transcriptCounter}`,
+            kind: 'host-output',
+            at: Date.now(),
+            host: event.result.host,
+            command: event.result.command,
+            stdout: event.result.stdout,
+            stderr: event.result.stderr,
+            status,
+            exitCode: event.result.exitCode,
+            durationMs: event.result.durationMs,
+            collapsed: false,
+            ...(event.result.skipReason ? { skippedReason: event.result.skipReason } : {}),
+          });
+        }
+        this.update({ transcript });
+        break;
+      }
+      case 'blocked':
+        this.error(`Blocked ${event.name}: ${event.reason}`);
+        break;
+      case 'tool-result':
+        if (event.result.results.length > 1 || !event.result.ok) {
+          this.notice(`${event.result.tool}: ${event.result.summary}`, event.result.ok ? 'info' : 'warn');
+        }
+        break;
+      case 'plan':
+        this.upsertPlan(event.plan.text, event.plan.status);
+        break;
+    }
+  }
+
+  private upsertPlan(text: string, status: string): void {
+    const transcript = [...this.state.transcript];
+    const index = transcript.findIndex((item) => item.kind === 'plan' && item.text === text);
+    if (index >= 0) {
+      transcript[index] = { ...(transcript[index] as Extract<TranscriptItem, { kind: 'plan' }>), status };
+    } else {
+      transcript.push({ id: `t${++this.transcriptCounter}`, kind: 'plan', text, at: Date.now(), status });
+    }
+    this.update({ transcript });
+  }
+
+  async handleSlash(raw: string): Promise<void> {
+    const trimmed = raw.trim();
+    const match = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(trimmed);
+    const command = match?.[1] ? `/${match[1]}` : trimmed;
+    const arg = (match?.[2] ?? '').trim();
+    try {
+      switch (command) {
+        case '/run':
+          await this.runDirect(arg);
+          return;
+        case '/target':
+          if (!arg) {
+            this.notice(`Current target: ${this.state.targetExpression} (${this.state.targetHosts.length} hosts)`);
+            return;
+          }
+          this.applyTarget(arg);
+          return;
+        case '/hosts':
+          this.showHosts();
+          return;
+        case '/connect':
+          await this.connectCommand(arg);
+          return;
+        case '/disconnect':
+          await this.disconnectCommand(arg);
+          return;
+        case '/reconnect':
+          await this.reconnectCommand(arg);
+          return;
+        case '/plan': {
+          const plan = [...this.state.transcript].reverse().find((item) => item.kind === 'plan');
+          this.notice(plan ? `${plan.text}\n[${plan.status}]` : 'No plan for this session yet.');
+          return;
+        }
+        case '/approve':
+          this.respondApproval(true);
+          return;
+        case '/deny':
+          this.respondApproval(false);
+          return;
+        case '/audit':
+          await this.showAudit();
+          return;
+        case '/stop':
+          this.cancelTask();
+          return;
+        case '/clear':
+          this.update({ transcript: [] });
+          this.notice('Transcript cleared. The audit log and task history are unaffected.');
+          return;
+        case '/help':
+          this.notice(HELP_TEXT);
+          return;
+        case '/quit':
+        case '/exit':
+          this.requestExit();
+          return;
+        default:
+          this.error(`Unknown command ${command}. Use /help.`);
+      }
+    } catch (error) {
+      this.error((error as Error).message);
+    }
+  }
+
+  private applyTarget(expression: string): void {
+    const resolved = resolveTarget(expression, this.hostConfigs);
+    if (resolved.missingTerms.length) {
+      this.notice(`No match for: ${resolved.missingTerms.join(', ')}`, 'warn');
+    }
+    if (resolved.hosts.length === 0) {
+      this.error(`Target "${expression}" resolved to zero hosts.`);
+      return;
+    }
+    this.update({
+      targetExpression: resolved.expression,
+      targetHosts: resolved.hosts.map((host) => host.name),
+      targetLabel: targetCountLabel(resolved.expression, resolved.hosts.length, this.hostConfigs.length),
+    });
+    this.notice(`Target set: ${resolved.expression} → ${resolved.hosts.length}/${this.hostConfigs.length} hosts`, 'success');
+  }
+
+  private showHosts(): void {
+    if (this.hostConfigs.length === 0) {
+      this.notice('No hosts configured. Add one with "a" in the sidebar or run "opsh hosts import".', 'warn');
+      return;
+    }
+    const lines = this.manager.list().map((view) => {
+      const selected = this.state.targetHosts.includes(view.host.name) ? '*' : ' ';
+      const tags = view.host.tags.length ? ` tags=${view.host.tags.join(',')}` : '';
+      const group = view.host.group ? ` group=${view.host.group}` : '';
+      return `[${selected}] ${view.host.name.padEnd(16)} ${view.status.padEnd(14)} ${view.host.user}@${view.host.address}:${view.host.port}${tags}${group}${
+        view.error ? ` — ${view.error}` : ''
+      }`;
+    });
+    this.notice(lines.join('\n'));
+  }
+
+  private async connectCommand(arg: string): Promise<void> {
+    const names = arg === 'all' || !arg ? this.hostConfigs.map((host) => host.name) : arg.split(/[\s,]+/).filter(Boolean);
+    for (const name of names) {
+      if (!this.manager.getHost(name)) {
+        this.error(`Unknown host ${name}`);
+        continue;
+      }
+      this.notice(`Connecting ${name}…`);
+      try {
+        await this.manager.connect(name);
+        if (this.manager.status(name) === 'connected') this.notice(`${name} connected.`, 'success');
+        else this.error(`${name}: ${this.manager.error(name) ?? this.manager.status(name)}`);
+      } catch (error) {
+        this.error(`${name}: ${(error as Error).message}`);
+      }
+    }
+  }
+
+  private async disconnectCommand(arg: string): Promise<void> {
+    const names = arg === 'all' || !arg ? this.hostConfigs.map((host) => host.name) : arg.split(/[\s,]+/).filter(Boolean);
+    for (const name of names) await this.manager.disconnect(name);
+    this.notice(`Disconnected ${names.join(', ')}`);
+  }
+
+  private async reconnectCommand(arg: string): Promise<void> {
+    if (!arg) {
+      this.error('Usage: /reconnect <host>');
+      return;
+    }
+    try {
+      await this.manager.reconnect(arg);
+      this.notice(`Reconnected ${arg}`, 'success');
+    } catch (error) {
+      this.error(`${arg}: ${(error as Error).message}`);
+    }
+  }
+
+  async showAudit(): Promise<void> {
+    const lines: string[] = [];
+    try {
+      for await (const line of tailAuditFile(this.config.audit.path, false)) lines.push(line);
+    } catch (error) {
+      this.error(`Could not read audit log: ${(error as Error).message}`);
+      return;
+    }
+    const tail = lines.slice(-15);
+    this.addTranscript({
+      id: `t${++this.transcriptCounter}`,
+      kind: 'audit',
+      text: tail.length ? tail.join('\n') : `Audit log is empty: ${this.config.audit.path}`,
+      at: Date.now(),
+    });
+  }
+
+  cancelTask(): void {
+    if (!this.state.taskRunning) {
+      this.notice('No task is running.');
+      return;
+    }
+    this.abortController?.abort();
+    this.respondApproval(false);
+    this.notice('Cancelling task and killing remote commands…', 'warn');
+    this.update({ ctrlCPending: false });
+  }
+
+  ctrlC(): void {
+    if (this.state.ctrlCPending) {
+      if (this.state.taskRunning) this.cancelTask();
+      else this.requestExit();
+      return;
+    }
+    this.update({ ctrlCPending: true });
+    this.notice(this.state.taskRunning ? 'Press Ctrl+C again to stop the task.' : 'Press Ctrl+C again to exit opsh.', 'warn');
+    setTimeout(() => {
+      if (this.state.ctrlCPending) this.update({ ctrlCPending: false });
+    }, 2500).unref?.();
+  }
+
+  requestExit(): void {
+    this.update({ exitRequested: true });
+  }
+
+  setFocus(focus: 'input' | 'sidebar'): void {
+    this.update({ focus });
+  }
+
+  toggleFocus(): void {
+    this.update({ focus: this.state.focus === 'input' ? 'sidebar' : 'input' });
+  }
+
+  sidebarMove(delta: number): void {
+    if (this.hostConfigs.length === 0) return;
+    const max = this.hostConfigs.length - 1;
+    let index = this.state.sidebarIndex + delta;
+    if (index < 0) index = max;
+    if (index > max) index = 0;
+    this.update({ sidebarIndex: index });
+  }
+
+  toggleSidebarTarget(): void {
+    const host = this.hostConfigs[this.state.sidebarIndex];
+    if (!host) return;
+    const selected = new Set(this.state.targetHosts);
+    if (selected.has(host.name)) selected.delete(host.name);
+    else selected.add(host.name);
+    const names = [...selected];
+    this.update({
+      targetExpression: 'manual',
+      targetHosts: names,
+      targetLabel: targetCountLabel('manual', names.length, this.hostConfigs.length),
+    });
+  }
+
+  selectedHostName(): string | undefined {
+    return this.hostConfigs[this.state.sidebarIndex]?.name;
+  }
+
+  setInput(input: string): void {
+    this.update({ input });
+  }
+
+  submitInput(): void {
+    const input = this.state.input;
+    if (!input.trim()) return;
+    this.inputHistory.push(input);
+    this.historyIndex = -1;
+    this.update({ input: '', scrollBack: 0 });
+    void this.runPrompt(input);
+  }
+
+  history(delta: number): void {
+    if (!this.inputHistory.length) return;
+    if (this.historyIndex === -1) this.historyIndex = this.inputHistory.length;
+    this.historyIndex = Math.max(0, Math.min(this.inputHistory.length - 1, this.historyIndex + delta));
+    this.update({ input: this.inputHistory[this.historyIndex] ?? '' });
+  }
+
+  scrollTranscript(delta: number): void {
+    const max = Math.max(0, this.state.transcript.length - 1);
+    this.update({ scrollBack: Math.max(0, Math.min(max, this.state.scrollBack + delta)) });
+  }
+
+  toggleLastOutput(): void {
+    const transcript = [...this.state.transcript];
+    for (let i = transcript.length - 1; i >= 0; i--) {
+      const item = transcript[i]!;
+      if (item.kind === 'host-output') {
+        transcript[i] = { ...item, collapsed: !item.collapsed };
+        this.update({ transcript });
+        return;
+      }
+    }
+    this.notice('No command output blocks to collapse.');
+  }
+
+  openPalette(): void {
+    this.update({ palette: true, paletteIndex: 0 });
+  }
+
+  closePalette(): void {
+    this.update({ palette: false });
+  }
+
+  paletteMove(delta: number): void {
+    const max = PALETTE_COMMANDS.length - 1;
+    let index = this.state.paletteIndex + delta;
+    if (index < 0) index = max;
+    if (index > max) index = 0;
+    this.update({ paletteIndex: index });
+  }
+
+  choosePalette(): void {
+    const entry = PALETTE_COMMANDS[this.state.paletteIndex];
+    if (!entry) return;
+    this.update({ palette: false, focus: 'input', input: entry.needsArg ? `${entry.command} ` : entry.command });
+    if (!entry.needsArg) {
+      this.submitInput();
+    }
+  }
+
+  // Approval / interaction queue -------------------------------------------------
+  private enqueue(publicInteraction: Interaction, resolve: (result: InteractionResult) => void): void {
+    const pending = { public: publicInteraction, resolve };
+    if (this.activeInteraction) this.interactions.push(pending);
+    else this.activate(pending);
+  }
+
+  private activate(pending: PendingInteraction): void {
+    this.activeInteraction = pending;
+    this.update({ interaction: pending.public });
+  }
+
+  private finishInteraction(result: InteractionResult): void {
+    const active = this.activeInteraction;
+    this.activeInteraction = undefined;
+    this.update({ interaction: undefined });
+    active?.resolve(result);
+    const next = this.interactions.shift();
+    if (next) this.activate(next);
+  }
+
+  async requestApproval(request: ApprovalRequest, signal?: AbortSignal): Promise<ApprovalDecision> {
+    if (signal?.aborted) return { approved: false, source: 'user' };
+    return new Promise<ApprovalDecision>((resolve) => {
+      const publicInteraction: Interaction = {
+        type: 'approval',
+        request,
+        mode: request.kind === 'question' ? 'answer' : 'decide',
+        draft: request.kind === 'plan' ? request.detail : '',
+        answer: '',
+      };
+      const onAbort = (): void => {
+        signal?.removeEventListener('abort', onAbort);
+        if (this.activeInteraction?.public === publicInteraction) {
+          this.finishInteraction({ approved: false });
+        } else {
+          const index = this.interactions.findIndex((item) => item.public === publicInteraction);
+          if (index >= 0) {
+            const [pending] = this.interactions.splice(index, 1);
+            pending?.resolve({ approved: false });
+          }
+        }
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      this.enqueue(publicInteraction, (result) => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve({
+          approved: result.approved ?? false,
+          source: 'user',
+          ...(result.editedText ? { editedText: result.editedText } : {}),
+          ...(result.answer !== undefined ? { answer: result.answer } : {}),
+        });
+      });
+    });
+  }
+
+  respondApproval(approved: boolean): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'approval') {
+      this.notice('No pending approval.', 'warn');
+      return;
+    }
+    this.finishInteraction({
+      approved,
+      ...(interaction.mode === 'edit-plan' ? { editedText: interaction.draft } : {}),
+      ...(interaction.mode === 'answer' ? { answer: interaction.answer } : {}),
+    });
+  }
+
+  submitApprovalAnswer(): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'approval') return;
+    if (interaction.mode === 'edit-plan') {
+      this.finishInteraction({ approved: true, editedText: interaction.draft });
+    } else if (interaction.mode === 'answer') {
+      this.finishInteraction({ approved: true, answer: interaction.answer });
+    }
+  }
+
+  setApprovalDraft(draft: string): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'approval') return;
+    this.update({ interaction: { ...interaction, draft } });
+  }
+
+  setApprovalAnswer(answer: string): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'approval') return;
+    this.update({ interaction: { ...interaction, answer } });
+  }
+
+  setApprovalMode(mode: 'decide' | 'edit-plan' | 'answer'): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'approval') return;
+    this.update({ interaction: { ...interaction, mode } });
+  }
+
+  respondConfirm(approved: boolean): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'confirm') return;
+    if (approved && interaction.action === 'delete-host') {
+      void this.deleteHost(interaction.host);
+    }
+    this.finishInteraction({ approved });
+  }
+
+  cancelInteraction(): void {
+    const interaction = this.state.interaction;
+    if (!interaction) return;
+    if (interaction.type === 'secret') {
+      this.finishInteraction({ secret: '' });
+    } else if (interaction.type === 'host-form') {
+      this.finishInteraction({});
+    } else {
+      this.finishInteraction({ approved: false });
+    }
+  }
+
+  async requestSecret(title: string, label: string, host: string, signal?: AbortSignal): Promise<string> {
+    if (signal?.aborted) throw new Error('opsh: prompt cancelled');
+    return new Promise<string>((resolve, reject) => {
+      const publicInteraction: Interaction = { type: 'secret', title, label, host, value: '' };
+      const onAbort = (): void => {
+        signal?.removeEventListener('abort', onAbort);
+        if (this.activeInteraction?.public === publicInteraction) this.finishInteraction({ secret: '' });
+        reject(new Error('opsh: prompt cancelled'));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      this.enqueue(publicInteraction, (result) => {
+        signal?.removeEventListener('abort', onAbort);
+        if (!result.secret) {
+          reject(new Error('opsh: prompt cancelled'));
+          return;
+        }
+        resolve(result.secret);
+      });
+    });
+  }
+
+  setSecretValue(value: string): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'secret') return;
+    this.update({ interaction: { ...interaction, value } });
+  }
+
+  submitSecret(): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'secret') return;
+    this.finishInteraction({ secret: interaction.value });
+  }
+
+  // Host management --------------------------------------------------------------
+  openHostForm(mode: 'add' | 'edit'): void {
+    const existing = mode === 'edit' ? this.hostConfigs[this.state.sidebarIndex] : undefined;
+    const auth = existing?.auth;
+    const values: HostFormValues = {
+      name: existing?.name ?? '',
+      address: existing?.address ?? '',
+      port: String(existing?.port ?? 22),
+      user: existing?.user ?? process.env.USER ?? '',
+      auth: auth?.type ?? 'agent',
+      keyPath: auth?.type === 'key' ? auth.keyPath : '',
+      tags: existing?.tags.join(',') ?? '',
+      group: existing?.group ?? '',
+      proxyJump: existing?.proxyJump ?? '',
+    };
+    this.enqueueInteraction({
+      type: 'host-form',
+      mode,
+      ...(existing ? { originalName: existing.name } : {}),
+      values,
+      fieldIndex: 0,
+    });
+  }
+
+  private enqueueInteraction(interaction: Interaction): void {
+    this.enqueue(interaction, (result) => {
+      if (interaction.type === 'host-form' && result.form) void this.saveHostForm(interaction.mode, interaction.originalName, result.form);
+    });
+  }
+
+  updateHostFormField(fieldIndex: number, value: string): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'host-form') return;
+    const keys: Array<keyof HostFormValues> = ['name', 'address', 'port', 'user', 'auth', 'keyPath', 'tags', 'group', 'proxyJump'];
+    const key = keys[fieldIndex];
+    if (!key) return;
+    this.update({ interaction: { ...interaction, values: { ...interaction.values, [key]: value } } });
+  }
+
+  hostFormNext(delta: number): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'host-form') return;
+    this.update({
+      interaction: { ...interaction, fieldIndex: Math.max(0, Math.min(8, interaction.fieldIndex + delta)) },
+    });
+  }
+
+  saveHostForm(mode: 'add' | 'edit', originalName: string | undefined, values: HostFormValues): void {
+    const port = Number(values.port || '22');
+    if (!values.name.trim() || !values.address.trim() || !values.user.trim()) {
+      this.error('Host name, address, and user are required.');
+      return;
+    }
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      this.error('Host port must be an integer between 1 and 65535.');
+      return;
+    }
+    if (!['agent', 'key', 'password', 'keyboard-interactive'].includes(values.auth)) {
+      this.error('Auth must be agent, key, password, or keyboard-interactive.');
+      return;
+    }
+    if (values.auth === 'key' && !values.keyPath.trim()) {
+      this.error('Key auth requires a key path.');
+      return;
+    }
+    if (this.hostConfigs.some((host) => host.name === values.name && host.name !== originalName)) {
+      this.error(`A host named ${values.name} already exists.`);
+      return;
+    }
+    const host: HostConfig = {
+      name: values.name.trim(),
+      address: values.address.trim(),
+      port,
+      user: values.user.trim(),
+      auth:
+        values.auth === 'key'
+          ? { type: 'key', keyPath: values.keyPath.trim() }
+          : values.auth === 'password'
+            ? { type: 'password' }
+            : values.auth === 'keyboard-interactive'
+              ? { type: 'keyboard-interactive' }
+              : { type: 'agent' },
+      ...(values.proxyJump.trim() ? { proxyJump: values.proxyJump.trim() } : {}),
+      tags: values.tags
+        .split(',')
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+      ...(values.group.trim() ? { group: values.group.trim() } : {}),
+    };
+    if (mode === 'edit' && originalName) {
+      const index = this.hostConfigs.findIndex((entry) => entry.name === originalName);
+      if (index >= 0) this.hostConfigs[index] = host;
+      this.manager.removeHost(originalName);
+      this.manager.addHost(host);
+    } else {
+      this.hostConfigs.push(host);
+      this.manager.addHost(host);
+    }
+    if (this.projectHostNames.has(originalName ?? '') || this.projectHostNames.has(host.name)) {
+      this.notice(
+        `Host ${host.name} also exists in the project opsh.yaml, which has higher precedence. Edit that file for the change to persist.`,
+        'warn',
+      );
+    }
+    void this.persistHosts();
+    this.syncHosts();
+    this.recomputeTarget();
+    this.notice(`${mode === 'edit' ? 'Updated' : 'Added'} host ${host.name}.`, 'success');
+  }
+
+  private async deleteHost(name: string): Promise<void> {
+    const fromProject = this.projectHostNames.has(name);
+    const index = this.hostConfigs.findIndex((host) => host.name === name);
+    if (index >= 0) this.hostConfigs.splice(index, 1);
+    await this.manager.disconnect(name);
+    this.manager.removeHost(name);
+    await this.persistHosts();
+    this.update({ sidebarIndex: Math.max(0, Math.min(index, this.hostConfigs.length - 1)) });
+    this.syncHosts();
+    this.recomputeTarget();
+    this.notice(
+      fromProject
+        ? `Removed ${name} for this process, but it is defined in project opsh.yaml and will return on restart. Edit that file to remove it permanently.`
+        : `Removed host ${name}.`,
+      fromProject ? 'warn' : 'success',
+    );
+  }
+
+  requestDeleteHost(): void {
+    const host = this.hostConfigs[this.state.sidebarIndex];
+    if (!host) return;
+    this.enqueueInteraction({
+      type: 'confirm',
+      title: `Delete host ${host.name}?`,
+      detail: `This removes it from ${this.configFile.replace(/config\.yaml$/, 'hosts.yaml')}. Open sessions are disconnected.`,
+      action: 'delete-host',
+      host: host.name,
+    });
+  }
+
+  private async persistHosts(): Promise<void> {
+    try {
+      await saveHostsFile(this.hostConfigs);
+    } catch (error) {
+      this.error(`Could not save hosts.yaml: ${(error as Error).message}`);
+    }
+  }
+
+  private recomputeTarget(): void {
+    if (this.state.targetExpression === 'manual') {
+      const selected = this.state.targetHosts.filter((name) => this.hostConfigs.some((host) => host.name === name));
+      this.update({
+        targetHosts: selected,
+        targetLabel: targetCountLabel('manual', selected.length, this.hostConfigs.length),
+      });
+      return;
+    }
+    try {
+      const resolved = resolveTarget(this.state.targetExpression, this.hostConfigs);
+      this.update({
+        targetHosts: resolved.hosts.map((host) => host.name),
+        targetLabel: targetCountLabel(resolved.expression, resolved.hosts.length, this.hostConfigs.length),
+      });
+    } catch {
+      this.update({
+        targetExpression: 'all',
+        targetHosts: this.hostConfigs.map((host) => host.name),
+        targetLabel: targetCountLabel('all', this.hostConfigs.length, this.hostConfigs.length),
+      });
+    }
+  }
+
+  async connectSelected(): Promise<void> {
+    const name = this.selectedHostName();
+    if (!name) return;
+    this.notice(`Connecting ${name}…`);
+    try {
+      await this.manager.connect(name);
+      if (this.manager.status(name) === 'connected') this.notice(`${name} connected.`, 'success');
+      else this.error(`${name}: ${this.manager.error(name) ?? this.manager.status(name)}`);
+    } catch (error) {
+      this.error(`${name}: ${(error as Error).message}`);
+    }
+  }
+
+  async disconnectSelected(): Promise<void> {
+    const name = this.selectedHostName();
+    if (!name) return;
+    await this.manager.disconnect(name);
+    this.notice(`Disconnected ${name}.`);
+  }
+
+  async reconnectSelected(): Promise<void> {
+    const name = this.selectedHostName();
+    if (!name) return;
+    try {
+      await this.manager.reconnect(name);
+      this.notice(`Reconnected ${name}.`, 'success');
+    } catch (error) {
+      this.error(`${name}: ${(error as Error).message}`);
+    }
+  }
+
+  async shutdown(): Promise<void> {
+    this.abortController?.abort();
+    for (const pending of [...this.interactions]) pending.resolve({ approved: false });
+    this.interactions = [];
+    if (this.activeInteraction) {
+      this.activeInteraction.resolve({ approved: false });
+      this.activeInteraction = undefined;
+    }
+    this.sudo?.clear();
+    await this.manager?.shutdown();
+  }
+
+  configForDisplay(): { configFile: string; rulesDir: string } {
+    return { configFile: this.configFile, rulesDir: rulesDir() };
+  }
+}

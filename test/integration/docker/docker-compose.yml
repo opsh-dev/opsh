@@ -1,0 +1,16 @@
+services:
+  target:
+    build: .
+    environment:
+      OPSH_TEST_PUBKEY: ${OPSH_TEST_PUBKEY:?set OPSH_TEST_PUBKEY to a public key}
+    ports:
+      - "2222:2222"
+    restart: unless-stopped
+
+  jump:
+    build: .
+    environment:
+      OPSH_TEST_PUBKEY: ${OPSH_TEST_PUBKEY:?set OPSH_TEST_PUBKEY to a public key}
+    ports:
+      - "2223:2222"
+    restart: unless-stopped

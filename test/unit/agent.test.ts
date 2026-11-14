@@ -1,0 +1,403 @@
+import { describe, expect, it } from 'vitest';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { AgentEngine } from '../../src/core/agent.js';
+import { MockLLMProvider, textResponse, toolResponse } from '../../src/llm/mock.js';
+import { DEFAULT_RISK_RULES } from '../../src/config/defaults.js';
+import { RiskClassifier } from '../../src/safety/risk.js';
+import { Redactor } from '../../src/safety/redaction.js';
+import { ApprovalManager } from '../../src/safety/approval.js';
+import { AuditLog } from '../../src/safety/audit.js';
+import { ToolExecutor } from '../../src/tools/executor.js';
+import { InMemorySudo } from '../../src/safety/sudo.js';
+import type { ApprovalDecision, ApprovalRequest, Approver, ConnectionStatus, ExecOptions, ExecResult } from '../../src/core/types.js';
+import type { HostConfig } from '../../src/config/types.js';
+import { host } from './fixtures.js';
+
+class FakeSessions {
+  calls: Array<{ host: string; command: string }> = [];
+  statuses = new Map<string, ConnectionStatus>();
+  outputs = new Map<string, string>();
+  exitCodes = new Map<string, number>();
+  constructor(hosts: string[], connected = true) {
+    for (const name of hosts) this.statuses.set(name, connected ? 'connected' : 'disconnected');
+  }
+  status(host: string): ConnectionStatus {
+    return this.statuses.get(host) ?? 'disconnected';
+  }
+  async exec(host: string, command: string, options: ExecOptions): Promise<ExecResult> {
+    this.calls.push({ host, command });
+    const stdout = this.outputs.get(host) ?? this.outputs.get('*') ?? `ran ${command}`;
+    options.onStdout?.(stdout);
+    return {
+      exitCode: this.exitCodes.get(host) ?? 0,
+      stdout,
+      stderr: '',
+      timedOut: false,
+      remoteKilled: false,
+      durationMs: 5,
+    };
+  }
+  async readFile(): Promise<{ content: string; truncated: boolean; size: number }> {
+    return { content: '', truncated: false, size: 0 };
+  }
+  async writeFile(): Promise<void> {}
+}
+
+class RecordingApprover implements Approver {
+  requests: ApprovalRequest[] = [];
+  constructor(private readonly approve: (request: ApprovalRequest) => ApprovalDecision = () => ({ approved: true, source: 'user' })) {}
+  async requestApproval(request: ApprovalRequest): Promise<ApprovalDecision> {
+    this.requests.push(request);
+    return this.approve(request);
+  }
+}
+
+interface SetupOptions {
+  hosts: HostConfig[];
+  target: string[];
+  targetExpression?: string;
+  responses: Array<ReturnType<typeof textResponse>>;
+  approver?: Approver;
+  sessions?: FakeSessions;
+  confirmThreshold?: number;
+  withProvider?: boolean;
+}
+
+async function setup(options: SetupOptions) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-agent-'));
+  const redactor = new Redactor();
+  const classifier = new RiskClassifier(DEFAULT_RISK_RULES);
+  const approvals = new ApprovalManager({
+    config: { profile: 'balanced', autoApproveReadOnly: true, confirmMultiHost: true, planFirst: true },
+    redactor,
+    approver: options.approver ?? new RecordingApprover(),
+  });
+  const audit = new AuditLog({ enabled: true, path: path.join(dir, 'audit.jsonl') }, redactor);
+  const sessions = options.sessions ?? new FakeSessions(options.hosts.map((entry) => entry.name));
+  const sudo = new InMemorySudo(async () => 'sudo-password');
+  const executor = new ToolExecutor({
+    sessions,
+    classifier,
+    approvals,
+    audit,
+    redactor,
+    sudo,
+    config: { concurrency: 4, maxOutputBytes: 4096, commandTimeoutMs: 5000, failFast: false },
+    hosts: options.hosts,
+  });
+  const index = { value: 0 };
+  const provider = new MockLLMProvider((_request, callIndex) => {
+    const response = options.responses[callIndex];
+    if (response) return response;
+    return textResponse('No more scripted responses.');
+  });
+  const agent = new AgentEngine({
+    ...(options.withProvider === false ? {} : { provider }),
+    executor,
+    approvals,
+    redactor,
+    hosts: options.hosts,
+    getStatus: (name) => sessions.status(name),
+    maxToolIterations: 10,
+    maxTokens: 4096,
+    temperature: 0,
+    maxTokensPerTask: 100_000,
+    maxCostUsd: 10,
+    inputCostPerMTok: 0,
+    outputCostPerMTok: 0,
+    confirmThreshold: options.confirmThreshold ?? 1,
+    confirmMultiHost: true,
+    planFirst: true,
+    tasksDir: path.join(dir, 'tasks'),
+  });
+  return { dir, redactor, approvals, audit, sessions, executor, provider, agent, classifier, index };
+}
+
+const web = host('web-01', { tags: ['web', 'prod'], group: 'eu' });
+const db = host('db-01', { tags: ['db', 'prod'], group: 'eu' });
+
+describe('agent loop', () => {
+  it('blocks a command on a host outside the target set', async () => {
+    const setupResult = await setup({
+      hosts: [web, db],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [
+        toolResponse('run_command', { hosts: ['db-01'], command: 'df -h' }),
+        textResponse('Blocked as expected.'),
+      ],
+    });
+    const task = await setupResult.agent.runTask({
+      prompt: 'check db',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+    expect(setupResult.sessions.calls).toHaveLength(0);
+    expect(JSON.stringify(setupResult.provider.requests[1])).toContain('outside the current target set');
+    expect(task.status).toBe('completed');
+  });
+
+  it('holds a destructive command for approval before execution', async () => {
+    const approver = new RecordingApprover();
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      approver,
+      responses: [
+        toolResponse('run_command', { hosts: ['web-01'], command: 'rm -rf /tmp/cache' }),
+        textResponse('Cleanup done.'),
+      ],
+    });
+    const task = await setupResult.agent.runTask({
+      prompt: 'clean cache',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+    expect(approver.requests).toHaveLength(1);
+    expect(approver.requests[0]?.risk).toBe('destructive');
+    expect(setupResult.sessions.calls[0]?.command).toBe('rm -rf /tmp/cache');
+    expect(task.commandResults).toHaveLength(1);
+    const audit = await fs.readFile(path.join(setupResult.dir, 'audit.jsonl'), 'utf8');
+    expect(audit).toContain('rm -rf /tmp/cache');
+    expect(audit).toContain('"risk":"destructive"');
+  });
+
+  it('does not run a command the user denied and remembers the denial', async () => {
+    const approver = new RecordingApprover((request) =>
+      request.kind === 'command' ? { approved: false, source: 'user' } : { approved: true, source: 'user' },
+    );
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      approver,
+      responses: [
+        toolResponse('run_command', { hosts: ['web-01'], command: 'rm -rf /tmp/cache' }),
+        textResponse('I will not run it.'),
+        toolResponse('run_command', { hosts: ['web-01'], command: 'rm -rf /tmp/cache' }),
+        textResponse('Still denied.'),
+      ],
+    });
+    await setupResult.agent.runTask({ prompt: 'clean', targetExpression: 'web-01', targetHosts: ['web-01'] });
+    expect(setupResult.sessions.calls).toHaveLength(0);
+    await setupResult.agent.runTask({ prompt: 'try again', targetExpression: 'web-01', targetHosts: ['web-01'] });
+    expect(setupResult.sessions.calls).toHaveLength(0);
+    expect(approver.requests.filter((request) => request.kind === 'command')).toHaveLength(1);
+    expect(JSON.stringify(setupResult.provider.requests.at(-1))).toContain('denied earlier');
+    await expect(fs.readFile(path.join(setupResult.dir, 'audit.jsonl'), 'utf8')).rejects.toThrow();
+  });
+
+  it('requires an approved plan before multi-host commands', async () => {
+    const approver = new RecordingApprover();
+    const setupResult = await setup({
+      hosts: [web, db],
+      target: ['web-01', 'db-01'],
+      targetExpression: 'tag:prod',
+      approver,
+      responses: [
+        toolResponse('run_command', { hosts: ['web-01', 'db-01'], command: 'df -h' }),
+        toolResponse('propose_plan', { plan: '1. Check disk usage on both hosts.' }),
+        toolResponse('run_command', { hosts: ['web-01', 'db-01'], command: 'df -h' }),
+        textResponse('Both hosts checked.'),
+      ],
+    });
+    await setupResult.agent.runTask({
+      prompt: 'check disks',
+      targetExpression: 'tag:prod',
+      targetHosts: ['web-01', 'db-01'],
+    });
+    expect(approver.requests.some((request) => request.kind === 'multi-host')).toBe(true);
+    expect(approver.requests.some((request) => request.kind === 'plan')).toBe(true);
+    expect(JSON.stringify(setupResult.provider.requests[1])).toContain('plan is required');
+    expect(setupResult.sessions.calls).toHaveLength(2);
+  });
+
+  it('cancels before calling the model when a multi-host target is denied', async () => {
+    const approver = new RecordingApprover((request) =>
+      request.kind === 'multi-host' ? { approved: false, source: 'user' } : { approved: true, source: 'user' },
+    );
+    const setupResult = await setup({
+      hosts: [web, db],
+      target: ['web-01', 'db-01'],
+      targetExpression: 'tag:prod',
+      approver,
+      responses: [textResponse('should not run')],
+    });
+    const task = await setupResult.agent.runTask({
+      prompt: 'check disks',
+      targetExpression: 'tag:prod',
+      targetHosts: ['web-01', 'db-01'],
+    });
+    expect(task.status).toBe('cancelled');
+    expect(setupResult.provider.requests).toHaveLength(0);
+  });
+
+  it('holds a destructive multi-host command until each approval resolves', async () => {
+    const sessions = new FakeSessions(['web-01', 'db-01'], true);
+    const approver = new RecordingApprover((request) => {
+      if (request.kind === 'command') {
+        expect(request.risk).toBe('destructive');
+        expect(sessions.calls).toHaveLength(0);
+      }
+      return { approved: true, source: 'user' };
+    });
+    const setupResult = await setup({
+      hosts: [web, db],
+      target: ['web-01', 'db-01'],
+      targetExpression: 'tag:prod',
+      sessions,
+      approver,
+      responses: [
+        toolResponse('propose_plan', { plan: '1. Remove caches on both hosts.' }),
+        toolResponse('run_command', { hosts: ['web-01', 'db-01'], command: 'rm -rf /tmp/cache' }),
+        textResponse('done'),
+      ],
+    });
+    const task = await setupResult.agent.runTask({
+      prompt: 'clean caches',
+      targetExpression: 'tag:prod',
+      targetHosts: ['web-01', 'db-01'],
+    });
+    expect(approver.requests.some((request) => request.kind === 'multi-host')).toBe(true);
+    expect(approver.requests.some((request) => request.kind === 'plan')).toBe(true);
+    expect(approver.requests.some((request) => request.kind === 'command' && request.risk === 'destructive')).toBe(true);
+    expect(sessions.calls).toHaveLength(2);
+    expect(task.commandResults.every((result) => result.risk === 'destructive')).toBe(true);
+  });
+
+  it('reports disconnected hosts as skipped instead of dropping them', async () => {
+    const sessions = new FakeSessions(['web-01', 'db-01'], true);
+    sessions.statuses.set('db-01', 'disconnected');
+    const setupResult = await setup({
+      hosts: [web, db],
+      target: ['web-01', 'db-01'],
+      targetExpression: 'tag:prod',
+      sessions,
+      responses: [
+        toolResponse('propose_plan', { plan: '1. Check both.' }),
+        toolResponse('run_command', { hosts: ['web-01', 'db-01'], command: 'uptime' }),
+        textResponse('done'),
+      ],
+    });
+    const task = await setupResult.agent.runTask({
+      prompt: 'uptime',
+      targetExpression: 'tag:prod',
+      targetHosts: ['web-01', 'db-01'],
+    });
+    expect(sessions.calls.map((call) => call.host)).toEqual(['web-01']);
+    const result = task.toolCalls.find((call) => call.name === 'run_command')?.result as {
+      results: Array<{ host: string; status: string }>;
+    };
+    expect(result.results.find((entry) => entry.host === 'db-01')?.status).toBe('skipped');
+  });
+
+  it('continues running on other hosts when one host fails (no fail-fast)', async () => {
+    const sessions = new FakeSessions(['web-01', 'db-01'], true);
+    sessions.exitCodes.set('db-01', 2);
+    const setupResult = await setup({
+      hosts: [web, db],
+      target: ['web-01', 'db-01'],
+      targetExpression: 'tag:prod',
+      sessions,
+      responses: [
+        toolResponse('propose_plan', { plan: '1. Check both.' }),
+        toolResponse('run_command', { hosts: ['web-01', 'db-01'], command: 'uptime' }),
+        textResponse('done'),
+      ],
+    });
+    const task = await setupResult.agent.runTask({
+      prompt: 'uptime',
+      targetExpression: 'tag:prod',
+      targetHosts: ['web-01', 'db-01'],
+    });
+    expect(sessions.calls.map((call) => call.host)).toEqual(['web-01', 'db-01']);
+    const result = task.toolCalls.find((call) => call.name === 'run_command')?.result as {
+      results: Array<{ host: string; status: string; exitCode: number | null }>;
+    };
+    expect(result.results.find((entry) => entry.host === 'web-01')?.status).toBe('ok');
+    expect(result.results.find((entry) => entry.host === 'db-01')?.status).toBe('failed');
+    expect(result.results.find((entry) => entry.host === 'db-01')?.exitCode).toBe(2);
+  });
+
+  it('runs a direct command on the target without calling the LLM', async () => {
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [],
+      withProvider: false,
+    });
+    const task = await setupResult.agent.runDirectCommand({
+      command: 'uptime',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+    expect(setupResult.provider.requests).toHaveLength(0);
+    expect(setupResult.sessions.calls).toEqual([{ host: 'web-01', command: 'uptime' }]);
+    expect(task.status).toBe('completed');
+    expect(task.iterations).toBe(1);
+    expect(task.usage).toEqual({ inputTokens: 0, outputTokens: 0, costUsd: 0 });
+    const audit = await fs.readFile(path.join(setupResult.dir, 'audit.jsonl'), 'utf8');
+    expect(audit).toContain('"command":"uptime"');
+  });
+
+  it('still applies risk approval to a direct destructive command', async () => {
+    const approver = new RecordingApprover();
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [],
+      approver,
+      withProvider: false,
+    });
+    const task = await setupResult.agent.runDirectCommand({
+      command: 'rm -rf /tmp/cache',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+    expect(approver.requests).toHaveLength(1);
+    expect(approver.requests[0]?.kind).toBe('command');
+    expect(approver.requests[0]?.risk).toBe('destructive');
+    expect(setupResult.sessions.calls).toHaveLength(1);
+    expect(task.commandResults[0]?.risk).toBe('destructive');
+  });
+
+  it('never sends secrets to the LLM, audit log, or task history', async () => {
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [
+        toolResponse('run_command', { hosts: ['web-01'], command: 'echo token=abc123' }),
+        textResponse('The token was handled.'),
+      ],
+    });
+    setupResult.sessions.outputs.set('*', 'password=supersecret\ntoken=abc123\n');
+    const transcriptEvents: unknown[] = [];
+    const task = await setupResult.agent.runTask({
+      prompt: 'check password=hunter2',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+      onEvent: (event) => transcriptEvents.push(event),
+    });
+    const llm = JSON.stringify(setupResult.provider.requests);
+    expect(llm).not.toContain('hunter2');
+    expect(llm).not.toContain('abc123');
+    expect(llm).not.toContain('supersecret');
+    const audit = await fs.readFile(path.join(setupResult.dir, 'audit.jsonl'), 'utf8');
+    expect(audit).not.toContain('abc123');
+    expect(audit).not.toContain('hunter2');
+    expect(JSON.stringify(task)).not.toContain('supersecret');
+    expect(JSON.stringify(transcriptEvents)).not.toContain('hunter2');
+    expect(JSON.stringify(transcriptEvents)).not.toContain('abc123');
+    expect(JSON.stringify(transcriptEvents)).not.toContain('supersecret');
+    const history = await fs.readFile(path.join(setupResult.dir, 'tasks', `${task.id}.json`), 'utf8');
+    expect(history).not.toContain('hunter2');
+    expect(history).not.toContain('supersecret');
+    expect(task.prompt).not.toContain('hunter2');
+  });
+});

@@ -1,0 +1,361 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import YAML from 'yaml';
+import { z } from 'zod';
+import { DEFAULT_CONFIG, DEFAULT_RISK_RULES, CONFIG_TEMPLATE } from './defaults.js';
+import {
+  auditPath,
+  configDir,
+  configPath,
+  dataDir,
+  expandHome,
+  hostsPath,
+  projectConfigPath,
+  rulesDir,
+  tasksDir,
+} from './paths.js';
+import type { LoadedConfig, OpshConfig, RiskRule } from './types.js';
+import { deepMerge, UserError } from '../util/misc.js';
+
+const authSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('agent') }).strict(),
+  z
+    .object({
+      type: z.literal('key'),
+      keyPath: z.string().min(1),
+      passphraseEnv: z.string().min(1).optional(),
+    })
+    .strict(),
+  z.object({ type: z.literal('password') }).strict(),
+  z.object({ type: z.literal('keyboard-interactive') }).strict(),
+]);
+
+const configSchema = z
+  .object({
+    llm: z
+      .object({
+        provider: z.literal('anthropic'),
+        model: z.string(),
+        apiKeyEnv: z.string().min(1),
+        baseURL: z.string().url().optional(),
+        maxTokens: z.number().int().positive(),
+        maxTokensPerTask: z.number().int().positive(),
+        maxCostUsd: z.number().nonnegative(),
+        inputCostPerMTok: z.number().nonnegative(),
+        outputCostPerMTok: z.number().nonnegative(),
+        temperature: z.number().min(0).max(2),
+      })
+      .strict(),
+    app: z
+      .object({
+        connectMode: z.enum(['eager', 'lazy']),
+        concurrency: z.number().int().min(1).max(200),
+        confirmThreshold: z.number().int().min(0),
+        commandTimeoutMs: z.number().int().min(1000),
+        maxToolIterations: z.number().int().min(1).max(200),
+        maxOutputBytes: z.number().int().min(1024),
+        failFast: z.boolean(),
+        reconnect: z
+          .object({
+            enabled: z.boolean(),
+            initialDelayMs: z.number().int().min(100),
+            maxDelayMs: z.number().int().min(100),
+            maxAttempts: z.number().int().min(1),
+          })
+          .strict(),
+        redactionPatterns: z.array(z.string().min(1)),
+      })
+      .strict(),
+    ssh: z
+      .object({
+        knownHostsFile: z.string().min(1),
+        hostKeyPolicy: z.enum(['strict', 'accept-new']),
+        keepaliveIntervalMs: z.number().int().min(1000),
+        keepaliveCountMax: z.number().int().min(1),
+        connectTimeoutMs: z.number().int().min(1000),
+      })
+      .strict(),
+    approval: z
+      .object({
+        profile: z.enum(['balanced', 'strict', 'read-only', 'trusted']),
+        autoApproveReadOnly: z.boolean(),
+        confirmMultiHost: z.boolean(),
+        planFirst: z.boolean(),
+      })
+      .strict(),
+    audit: z
+      .object({
+        enabled: z.literal(true),
+        path: z.string().min(1),
+      })
+      .strict(),
+    ui: z.object({ color: z.boolean() }).strict(),
+  })
+  .strict();
+
+export const hostSchema = z
+  .object({
+    name: z.string().min(1),
+    address: z.string().min(1),
+    port: z.number().int().min(1).max(65535).default(22),
+    user: z.string().min(1),
+    auth: authSchema,
+    proxyJump: z.string().min(1).optional(),
+    tags: z.array(z.string().min(1)).default([]),
+    group: z.string().min(1).optional(),
+    connect: z.enum(['eager', 'lazy']).optional(),
+  })
+  .strict();
+
+const hostsFileSchema = z
+  .object({
+    version: z.number().int().min(1),
+    hosts: z.array(hostSchema),
+  })
+  .strict();
+
+function formatZodError(error: z.ZodError, file: string): UserError {
+  const lines = error.issues.map((issue) => {
+    const key = issue.path.length > 0 ? issue.path.join('.') : '(root)';
+    return `  ${key}: ${issue.message}`;
+  });
+  return new UserError(`opsh: invalid config in ${file}\n${lines.join('\n')}`);
+}
+
+export async function ensureDirectories(): Promise<void> {
+  await fs.mkdir(configDir(), { recursive: true });
+  await fs.mkdir(rulesDir(), { recursive: true });
+  await fs.mkdir(dataDir(), { recursive: true });
+  await fs.mkdir(tasksDir(), { recursive: true });
+}
+
+export async function ensureDefaultRules(): Promise<void> {
+  const file = path.join(rulesDir(), '00-builtin.yaml');
+  try {
+    await fs.access(file);
+  } catch {
+    const body = YAML.stringify({
+      rules: DEFAULT_RISK_RULES.map((rule) => ({
+        ...rule,
+        enabled: rule.enabled ?? true,
+      })),
+    });
+    await fs.writeFile(
+      file,
+      `# Built-in opsh risk rules. Add your own *.yaml files in this directory.\n# Highest matching risk wins. Patterns are JavaScript regular expressions.\n${body}`,
+      { mode: 0o600 },
+    );
+  }
+}
+
+export async function ensureInitialConfigFiles(): Promise<void> {
+  await ensureDirectories();
+  try {
+    await fs.access(configPath());
+  } catch {
+    await fs.writeFile(configPath(), CONFIG_TEMPLATE, { mode: 0o600 });
+  }
+  try {
+    await fs.access(hostsPath());
+  } catch {
+    await fs.writeFile(
+      hostsPath(),
+      `# opsh hosts. Passwords and passphrases are NEVER stored here.
+# Auth types: agent, key, password, keyboard-interactive.
+version: 1
+hosts: []
+`,
+      { mode: 0o600 },
+    );
+  }
+  await ensureDefaultRules();
+}
+
+function resolveConfigPaths(config: OpshConfig, configFile: string): OpshConfig {
+  const base = path.dirname(configFile);
+  const resolve = (value: string): string => {
+    const expanded = expandHome(value);
+    return path.isAbsolute(expanded) ? expanded : path.resolve(base, expanded);
+  };
+  return {
+    ...config,
+    ssh: {
+      ...config.ssh,
+      knownHostsFile: resolve(config.ssh.knownHostsFile),
+    },
+    audit: {
+      ...config.audit,
+      path: resolve(config.audit.path),
+    },
+  };
+}
+
+export async function loadConfig(options: { cwd?: string; initialize?: boolean } = {}): Promise<LoadedConfig> {
+  const cwd = options.cwd ?? process.cwd();
+  if (options.initialize !== false) {
+    await ensureInitialConfigFiles();
+  }
+
+  const userFile = configPath();
+  let raw: unknown;
+  try {
+    raw = YAML.parse(await fs.readFile(userFile, 'utf8')) ?? {};
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      raw = {};
+    } else {
+      throw new UserError(`opsh: could not read ${userFile}: ${(error as Error).message}`);
+    }
+  }
+
+  const warnings: string[] = [];
+  const projectFile = projectConfigPath(cwd);
+  let projectRaw: unknown;
+  try {
+    projectRaw = YAML.parse(await fs.readFile(projectFile, 'utf8')) ?? {};
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw new UserError(`opsh: could not read ${projectFile}: ${(error as Error).message}`);
+    }
+  }
+
+  let merged = deepMerge(DEFAULT_CONFIG, raw);
+  if (projectRaw !== undefined) {
+    const project = projectRaw as Record<string, unknown>;
+    if (project.hosts !== undefined) {
+      warnings.push(
+        `${projectFile}: project-local "hosts" are merged by name with ${hostsPath()} (project entries win).`,
+      );
+    }
+    const { hosts: _hosts, ...projectConfig } = project;
+    merged = deepMerge(merged, projectConfig);
+  }
+
+  // Redaction is defense in depth: configured patterns extend the built-ins rather than replacing them.
+  (merged as OpshConfig).app.redactionPatterns = [
+    ...new Set([...DEFAULT_CONFIG.app.redactionPatterns, ...(merged as OpshConfig).app.redactionPatterns]),
+  ];
+
+  const parsed = configSchema.safeParse(merged);
+  if (!parsed.success) throw formatZodError(parsed.error, projectRaw !== undefined ? `${userFile} + ${projectFile}` : userFile);
+
+  const config = resolveConfigPaths(parsed.data as OpshConfig, userFile);
+  if (!config.llm.model) {
+    warnings.push(
+      `opsh: llm.model is not set in ${userFile}${projectRaw !== undefined ? ` or ${projectFile}` : ''}. Host management works, but LLM tasks require a model name.`,
+    );
+  }
+  return { config, configFile: userFile, projectFile: projectRaw !== undefined ? projectFile : undefined, warnings };
+}
+
+export async function loadHostsFile(configFile = configPath()): Promise<import('./types.js').HostsFile> {
+  let raw: unknown;
+  try {
+    raw = YAML.parse(await fs.readFile(hostsPath(), 'utf8')) ?? { version: 1, hosts: [] };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { version: 1, hosts: [] };
+    throw new UserError(`opsh: could not read ${hostsPath()}: ${(error as Error).message}`);
+  }
+  const parsed = hostsFileSchema.safeParse(raw);
+  if (!parsed.success) throw formatZodError(parsed.error, hostsPath());
+  const seen = new Set<string>();
+  for (const host of parsed.data.hosts) {
+    if (seen.has(host.name)) {
+      throw new UserError(`opsh: invalid hosts file ${hostsPath()}: duplicate host name "${host.name}"`);
+    }
+    seen.add(host.name);
+  }
+  return parsed.data;
+}
+
+export async function saveHostsFile(hosts: import('./types.js').HostConfig[]): Promise<void> {
+  const body = YAML.stringify({ version: 1, hosts });
+  const tmp = `${hostsPath()}.tmp`;
+  await fs.writeFile(
+    tmp,
+    `# opsh hosts. Passwords and passphrases are NEVER stored here.\n# See README.md for the format.\n${body}`,
+    { mode: 0o600 },
+  );
+  await fs.rename(tmp, hostsPath());
+}
+
+export function mergeHosts(
+  base: import('./types.js').HostConfig[],
+  override: import('./types.js').HostConfig[] | undefined,
+): import('./types.js').HostConfig[] {
+  if (!override?.length) return base;
+  const byName = new Map(base.map((host) => [host.name, host]));
+  for (const host of override) byName.set(host.name, host);
+  return [...byName.values()];
+}
+
+export async function loadProjectHosts(configFile = configPath()): Promise<import('./types.js').HostConfig[]> {
+  const file = projectConfigPath();
+  let raw: unknown;
+  try {
+    raw = YAML.parse(await fs.readFile(file, 'utf8')) ?? {};
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw new UserError(`opsh: could not read ${file}: ${(error as Error).message}`);
+  }
+  const hosts = (raw as { hosts?: unknown }).hosts;
+  if (hosts === undefined) return [];
+  const parsed = z.array(hostSchema).safeParse(hosts);
+  if (!parsed.success) throw formatZodError(parsed.error, file);
+  return parsed.data;
+}
+
+/** Load risk rules from the user rules directory, falling back to built-ins. */
+export async function loadRiskRules(): Promise<RiskRule[]> {
+  const rules: RiskRule[] = [];
+  let files: string[];
+  try {
+    files = (await fs.readdir(rulesDir())).filter((file) => /\.(ya?ml|json)$/i.test(file)).sort();
+  } catch {
+    files = [];
+  }
+  for (const file of files) {
+    const full = path.join(rulesDir(), file);
+    let raw: unknown;
+    try {
+      raw = YAML.parse(await fs.readFile(full, 'utf8'));
+    } catch (error) {
+      throw new UserError(`opsh: invalid risk rules file ${full}: ${(error as Error).message}`);
+    }
+    const list = (raw as { rules?: unknown })?.rules ?? raw;
+    if (!Array.isArray(list)) {
+      throw new UserError(`opsh: invalid risk rules file ${full}: expected a "rules" array`);
+    }
+    for (const [index, entry] of list.entries()) {
+      const rule = entry as Partial<RiskRule>;
+      if (!rule.id || !rule.pattern || !rule.risk) {
+        throw new UserError(
+          `opsh: invalid risk rule in ${full} (entry ${index + 1}): id, pattern and risk are required`,
+        );
+      }
+      if (!['read-only', 'modifying', 'destructive'].includes(rule.risk)) {
+        throw new UserError(`opsh: invalid risk in ${full} (rule ${rule.id}): ${rule.risk}`);
+      }
+      try {
+        new RegExp(rule.pattern, rule.flags ?? 'i');
+      } catch (error) {
+        throw new UserError(`opsh: invalid regex in ${full} (rule ${rule.id}): ${(error as Error).message}`);
+      }
+      rules.push({
+        id: rule.id,
+        description: rule.description ?? rule.id,
+        risk: rule.risk,
+        pattern: rule.pattern,
+        flags: rule.flags,
+        reason: rule.reason,
+        enabled: rule.enabled !== false,
+      });
+    }
+  }
+  if (rules.length === 0) return DEFAULT_RISK_RULES;
+  return rules;
+}
+
+export function configSummary(config: OpshConfig): string {
+  return `${config.llm.provider}/${config.llm.model}`;
+}

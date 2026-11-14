@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'vitest';
+import { ApprovalManager } from '../../src/safety/approval.js';
+import { Redactor } from '../../src/safety/redaction.js';
+import type { ApprovalConfig } from '../../src/config/types.js';
+import type { ApprovalDecision, ApprovalRequest, Approver } from '../../src/core/types.js';
+
+class RecordingApprover implements Approver {
+  requests: ApprovalRequest[] = [];
+  constructor(private readonly approve: (request: ApprovalRequest) => ApprovalDecision = () => ({ approved: true, source: 'user' })) {}
+  async requestApproval(request: ApprovalRequest): Promise<ApprovalDecision> {
+    this.requests.push(request);
+    return this.approve(request);
+  }
+}
+
+const balanced: ApprovalConfig = {
+  profile: 'balanced',
+  autoApproveReadOnly: true,
+  confirmMultiHost: true,
+  planFirst: true,
+};
+
+function manager(patch: Partial<ApprovalConfig> = {}, approve?: (request: ApprovalRequest) => ApprovalDecision): {
+  approvals: ApprovalManager;
+  approver: RecordingApprover;
+} {
+  const approver = new RecordingApprover(approve);
+  return {
+    approver,
+    approvals: new ApprovalManager({
+      config: { ...balanced, ...patch },
+      redactor: new Redactor(),
+      approver,
+    }),
+  };
+}
+
+describe('approval policy', () => {
+  it('auto-approves read-only commands in balanced mode', async () => {
+    const { approvals, approver } = manager();
+    const result = await approvals.approveCommand('t', 'df -h', 'read-only', ['web-01']);
+    expect(result).toEqual({ approved: true, source: 'auto' });
+    expect(approver.requests).toHaveLength(0);
+  });
+
+  it('asks for modifying and destructive commands', async () => {
+    const { approvals, approver } = manager();
+    expect((await approvals.approveCommand('t', 'systemctl restart nginx', 'modifying', ['web-01'])).approved).toBe(true);
+    expect((await approvals.approveCommand('t', 'rm -rf /tmp/x', 'destructive', ['web-01'])).approved).toBe(true);
+    expect(approver.requests.map((request) => request.title)).toEqual(['Approve modifying command?', 'Approve DESTRUCTIVE command?']);
+  });
+
+  it('asks for everything in strict mode', async () => {
+    const { approvals, approver } = manager({ profile: 'strict' });
+    await approvals.approveCommand('t', 'df -h', 'read-only', ['web-01']);
+    expect(approver.requests).toHaveLength(1);
+  });
+
+  it('blocks writes in read-only profile without asking', async () => {
+    const { approvals, approver } = manager({ profile: 'read-only' });
+    const result = await approvals.approveCommand('t', 'systemctl restart nginx', 'modifying', ['web-01']);
+    expect(result.approved).toBe(false);
+    expect(result.source).toBe('policy');
+    expect(approver.requests).toHaveLength(0);
+  });
+
+  it('auto-approves modifying but not destructive commands in trusted mode', async () => {
+    const { approvals, approver } = manager({ profile: 'trusted' });
+    expect((await approvals.approveCommand('t', 'systemctl restart nginx', 'modifying', ['web-01'])).source).toBe('auto');
+    expect((await approvals.approveCommand('t', 'rm -rf /tmp/x', 'destructive', ['web-01'])).approved).toBe(true);
+    expect(approver.requests).toHaveLength(1);
+  });
+
+  it('remembers denied commands for the rest of the session', async () => {
+    const { approvals, approver } = manager({}, () => ({ approved: false, source: 'user' }));
+    const first = await approvals.approveCommand('t1', 'rm -rf /tmp/x', 'destructive', ['web-01']);
+    expect(first.approved).toBe(false);
+    const second = await approvals.approveCommand('t2', 'rm -rf /tmp/x', 'destructive', ['web-01']);
+    expect(second.approved).toBe(false);
+    expect(second.source).toBe('policy');
+    expect(approver.requests).toHaveLength(1);
+  });
+
+  it('requires confirmation for a multi-host target and caches the answer per task', async () => {
+    const { approvals, approver } = manager();
+    const first = await approvals.confirmTargetSet('t', ['web-01', 'web-02'], 'tag:web');
+    const second = await approvals.confirmTargetSet('t', ['web-02', 'web-01'], 'tag:web');
+    expect(first.approved).toBe(true);
+    expect(second.approved).toBe(true);
+    expect(approver.requests).toHaveLength(1);
+  });
+
+  it('propagates plan edits', async () => {
+    const { approvals, approver } = manager({}, () => ({ approved: true, source: 'user', editedText: '1. revised' }));
+    const decision = await approvals.approvePlan('t', '1. original');
+    expect(decision.editedText).toBe('1. revised');
+    expect(approver.requests[0]?.kind).toBe('plan');
+  });
+});

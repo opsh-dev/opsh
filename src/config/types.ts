@@ -1,0 +1,110 @@
+export type RiskLevel = 'read-only' | 'modifying' | 'destructive';
+
+export type ApprovalProfile = 'balanced' | 'strict' | 'read-only' | 'trusted';
+
+export type HostKeyPolicy = 'strict' | 'accept-new';
+
+export type AuthMethod =
+  | { type: 'agent' }
+  | { type: 'key'; keyPath: string; passphraseEnv?: string }
+  | { type: 'password' }
+  | { type: 'keyboard-interactive' };
+
+export interface HostConfig {
+  name: string;
+  address: string;
+  port: number;
+  user: string;
+  auth: AuthMethod;
+  proxyJump?: string;
+  tags: string[];
+  group?: string;
+  connect?: 'eager' | 'lazy';
+}
+
+export interface ReconnectConfig {
+  enabled: boolean;
+  initialDelayMs: number;
+  maxDelayMs: number;
+  maxAttempts: number;
+}
+
+export interface AppConfig {
+  connectMode: 'eager' | 'lazy';
+  concurrency: number;
+  confirmThreshold: number;
+  commandTimeoutMs: number;
+  maxToolIterations: number;
+  maxOutputBytes: number;
+  failFast: boolean;
+  reconnect: ReconnectConfig;
+  redactionPatterns: string[];
+}
+
+export interface LlmConfig {
+  provider: 'anthropic';
+  model: string;
+  apiKeyEnv: string;
+  baseURL?: string;
+  maxTokens: number;
+  maxTokensPerTask: number;
+  maxCostUsd: number;
+  inputCostPerMTok: number;
+  outputCostPerMTok: number;
+  temperature: number;
+}
+
+export interface SshConfig {
+  knownHostsFile: string;
+  hostKeyPolicy: HostKeyPolicy;
+  keepaliveIntervalMs: number;
+  keepaliveCountMax: number;
+  connectTimeoutMs: number;
+}
+
+export interface ApprovalConfig {
+  profile: ApprovalProfile;
+  autoApproveReadOnly: boolean;
+  confirmMultiHost: boolean;
+  planFirst: boolean;
+}
+
+export interface AuditConfig {
+  enabled: boolean;
+  path: string;
+}
+
+export interface UiConfig {
+  color: boolean;
+}
+
+export interface OpshConfig {
+  app: AppConfig;
+  llm: LlmConfig;
+  ssh: SshConfig;
+  approval: ApprovalConfig;
+  audit: AuditConfig;
+  ui: UiConfig;
+}
+
+export interface RiskRule {
+  id: string;
+  description: string;
+  risk: RiskLevel;
+  pattern: string;
+  flags?: string;
+  reason?: string;
+  enabled?: boolean;
+}
+
+export interface HostsFile {
+  version: number;
+  hosts: HostConfig[];
+}
+
+export interface LoadedConfig {
+  config: OpshConfig;
+  configFile: string;
+  projectFile?: string;
+  warnings: string[];
+}
