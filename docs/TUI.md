@@ -99,7 +99,7 @@ Typing `/` at the start of the prompt shows matching commands. The prompt displa
 | `balanced` (default) | Read-only auto; modifying/destructive ask | Yes | Yes |
 | `trusted` | Read-only/modifying auto; destructive asks | No | No |
 
-The status line colors the policy value directly: `strict` green, `balanced` cyan (matching the prompt border), `trusted` red, and a configured `read-only` lock gray. The prompt border uses the header border color, and the target text uses ANSI blue.
+The status line colors the policy value directly: `strict` green, `balanced` cyan (matching the focused prompt border), `trusted` red, and a configured `read-only` lock gray. The focused pane uses the cyan header accent: the prompt border is cyan while the prompt has focus and gray when the sidebar does, and the sidebar border follows the same rule. The target text uses ANSI blue.
 
 Switching to `trusted` requires a confirmation. Policy changes are session-only and reset on restart. The active policy is shown in the prompt status line. `write_file`, sudo passwords, and SSH secrets still require their own prompts in every policy.
 

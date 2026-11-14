@@ -97,7 +97,7 @@ export function InputBar(props: {
     <Box
       flexDirection="column"
       borderStyle="round"
-      borderColor={PROMPT_ACCENT}
+      borderColor={props.focused ? PROMPT_ACCENT : 'gray'}
       paddingX={1}
       flexShrink={0}
     >
