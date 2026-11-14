@@ -1,0 +1,43 @@
+import type { HostView } from '../core/types.js';
+import type { ArgumentChoices } from './slash.js';
+
+function unique(values: Iterable<string>): string[] {
+  return [...new Set(values)];
+}
+
+/** Build the argument completion table from the current hosts and configured models. */
+export function completionChoices(
+  hosts: readonly HostView[],
+  modelIds: readonly string[],
+): ArgumentChoices {
+  const hostChoices = hosts.map((view) => ({
+    value: view.host.name,
+    description: view.status,
+  }));
+  const tags = unique(hosts.flatMap((view) => view.host.tags));
+  const groups = unique(
+    hosts.flatMap((view) => (view.host.group ? [view.host.group] : [])),
+  );
+  const hostWithAll = [
+    { value: 'all', description: 'all hosts' },
+    ...hostChoices.filter((choice) => choice.value !== 'all'),
+  ];
+
+  return {
+    '/policy': [
+      { value: 'strict', description: 'ask before every command' },
+      { value: 'balanced', description: 'default; ask for changes' },
+      { value: 'trusted', description: 'auto-approve; destructive asks' },
+    ],
+    '/model': modelIds.map((id) => ({ value: id, description: 'model' })),
+    '/connect': hostWithAll,
+    '/disconnect': hostWithAll,
+    '/reconnect': hostChoices,
+    '/target': [
+      { value: 'all', description: 'all hosts' },
+      ...hostChoices,
+      ...tags.map((tag) => ({ value: `tag:${tag}`, description: 'tag' })),
+      ...groups.map((group) => ({ value: `group:${group}`, description: 'group' })),
+    ],
+  };
+}

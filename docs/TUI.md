@@ -66,7 +66,9 @@ Approval prompts show the exact command and host list. `write_file` always shows
 
 ## Slash commands
 
-Typing `/` at the start of the prompt shows matching commands. The prompt displays a window of up to eight matches; use `↑`/`↓` to move through the full list, and the `N/M` counter shows your position. `Tab` completes the selected command; commands that take an argument get a trailing space. `Enter` also completes a partial command instead of sending it; once the prompt holds the full command, `Enter` sends it. Suggestions disappear once you type a space or argument.
+Typing `/` at the start of the prompt shows matching commands. The prompt displays a window of up to eight matches; use `↑`/`↓` to move through the full list, and the `N/M` counter shows your position. `Tab` completes the selected command; commands that take an argument get a trailing space. `Enter` also completes a partial command instead of sending it; once the prompt holds the full command, the menu disappears and `Enter` sends it.
+
+Argument completion continues after the command: `/policy ` lists `strict`, `balanced`, and `trusted`; `/model ` lists configured model ids; `/connect` and `/disconnect` list hosts plus `all`; `/reconnect` lists hosts; and `/target` lists hosts, tags, and groups. Filtering uses the current token, and choosing a value replaces that token. The menu disappears once the command or value is complete, so `Enter` then runs it. Multi-token target expressions stay manual after a space.
 
 | Command | Purpose |
 | --- | --- |

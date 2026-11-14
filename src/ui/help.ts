@@ -13,7 +13,7 @@ export const KEY_BINDINGS: readonly KeyBinding[] = [
   { keys: '←/→', description: 'Move the prompt cursor' },
   { keys: 'Home/End', description: 'Prompt start/end; transcript top/bottom in the sidebar' },
   { keys: 'Ctrl+A / Ctrl+E', description: 'Prompt start / end' },
-  { keys: '/', description: 'Show slash command suggestions' },
+  { keys: '/', description: 'Show slash command and argument suggestions' },
   { keys: 'Space', description: 'Toggle the selected host in the target set' },
   { keys: 'c / x / r', description: 'Connect / disconnect / reconnect the selected host' },
   { keys: 'a / e / d', description: 'Add / edit / delete the selected host' },

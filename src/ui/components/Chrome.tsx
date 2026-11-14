@@ -2,7 +2,7 @@ import React from 'react';
 import { Box, Text } from 'ink';
 import { OPSH_VERSION } from '../../config/defaults.js';
 import { visibleMultilineInput } from '../input.js';
-import { suggestionWindow, type SlashCommand } from '../slash.js';
+import { suggestionWindow, type Suggestion } from '../slash.js';
 
 function formatTokens(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
@@ -66,7 +66,7 @@ export function InputBar(props: {
   approvalLocked: boolean;
   running: boolean;
   scrollBack: number;
-  suggestions: SlashCommand[];
+  suggestions: Suggestion[];
   suggestionIndex: number;
 }): React.ReactElement {
   const available = Math.max(10, props.width - 8);
@@ -106,9 +106,9 @@ export function InputBar(props: {
           {suggestionView.items.map((entry, offset) => {
             const index = suggestionView.start + offset;
             return (
-              <Text key={entry.command} color={index === selectedSuggestion ? 'cyan' : undefined}>
+              <Text key={`${entry.kind}-${entry.label}`} color={index === selectedSuggestion ? 'cyan' : undefined}>
                 {index === selectedSuggestion ? '› ' : '  '}
-                <Text bold>{entry.command.padEnd(14)}</Text>
+                <Text bold>{entry.label.padEnd(14)}</Text>
                 <Text dimColor> {entry.description}</Text>
               </Text>
             );

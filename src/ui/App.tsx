@@ -7,6 +7,7 @@ import { Transcript } from './components/Transcript.js';
 import { Modal } from './components/Modal.js';
 import { textLength } from './input.js';
 import { slashSuggestions, suggestionWindow } from './slash.js';
+import { completionChoices } from './completions.js';
 import { KEY_BINDINGS } from './help.js';
 import { MOUSE_TRACKING_OFF, MOUSE_TRACKING_ON } from './mouse.js';
 
@@ -24,10 +25,6 @@ function isEnter(key: { return: boolean }, input: string): boolean {
   return key.return || input === '\r' || input === '\n';
 }
 
-function completionText(entry: { command: string; needsArg?: boolean }): string {
-  return entry.needsArg ? `${entry.command} ` : entry.command;
-}
-
 export function App(props: { controller: AppController }): React.ReactElement {
   const { controller } = props;
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
@@ -39,9 +36,13 @@ export function App(props: { controller: AppController }): React.ReactElement {
   );
   const [slashIndex, setSlashIndex] = useState(0);
   const [mouseCapture, setMouseCapture] = useState(true);
+  const argumentChoices = React.useMemo(
+    () => completionChoices(state.hosts, controller.availableModelIds()),
+    [state.hosts, controller],
+  );
   const suggestions =
     state.focus === 'input' && !state.palette && !state.interaction
-      ? slashSuggestions(PALETTE_COMMANDS, state.input)
+      ? slashSuggestions(PALETTE_COMMANDS, state.input, argumentChoices)
       : [];
   const selectedSuggestion = suggestions[Math.min(slashIndex, suggestions.length - 1)];
 
@@ -157,10 +158,14 @@ export function App(props: { controller: AppController }): React.ReactElement {
       return;
     }
     if (selectedSuggestion) {
-      // Enter completes a partial command instead of sending it. Press Enter
-      // again once the prompt holds the full command to run it.
-      if (key.tab || (key.return && state.input !== selectedSuggestion.command)) {
-        controller.setInput(completionText(selectedSuggestion));
+      // Enter completes a partial command or argument instead of sending it.
+      // Press Enter again once the prompt already holds the completed text.
+      const completed =
+        selectedSuggestion.kind === 'command'
+          ? state.input === selectedSuggestion.label
+          : state.input === selectedSuggestion.insert;
+      if (key.tab || (key.return && !completed)) {
+        controller.setInput(selectedSuggestion.insert);
         return;
       }
       if (key.upArrow) {

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { slashQuery, slashSuggestions, suggestionWindow, type SlashCommand } from '../../src/ui/slash.js';
+import {
+  slashQuery,
+  slashSuggestions,
+  suggestionWindow,
+  type ArgumentChoices,
+  type SlashCommand,
+} from '../../src/ui/slash.js';
 
 const commands: SlashCommand[] = [
   { command: '/target', description: 'Set target', needsArg: true },
@@ -8,6 +14,18 @@ const commands: SlashCommand[] = [
   { command: '/reconnect', description: 'Reconnect a host', needsArg: true },
   { command: '/help', description: 'Show help' },
 ];
+
+const argumentsByCommand: ArgumentChoices = {
+  '/policy': [
+    { value: 'strict', description: 'ask before every command' },
+    { value: 'balanced', description: 'default' },
+    { value: 'trusted', description: 'auto-approve; destructive asks' },
+  ],
+  '/model': [
+    { value: 'local', description: 'model' },
+    { value: 'cloud', description: 'model' },
+  ],
+};
 
 describe('slash command suggestions', () => {
   it('recognizes a command word but not arguments', () => {
@@ -19,8 +37,8 @@ describe('slash command suggestions', () => {
   });
 
   it('filters by prefix case-insensitively', () => {
-    expect(slashSuggestions(commands, '/re').map((entry) => entry.command)).toEqual(['/reconnect']);
-    expect(slashSuggestions(commands, '/TAR').map((entry) => entry.command)).toEqual(['/target']);
+    expect(slashSuggestions(commands, '/re').map((entry) => entry.label)).toEqual(['/reconnect']);
+    expect(slashSuggestions(commands, '/TAR').map((entry) => entry.label)).toEqual(['/target']);
     expect(slashSuggestions(commands, '/zzz')).toEqual([]);
   });
 
@@ -28,9 +46,61 @@ describe('slash command suggestions', () => {
     expect(slashSuggestions(commands, '/').length).toBe(5);
   });
 
-  it('hides suggestions after a space or argument', () => {
+  it('hides the menu once the command is complete', () => {
+    expect(slashSuggestions(commands, '/target')).toEqual([]);
+    expect(slashSuggestions(commands, '/model')).toEqual([]);
+    expect(slashSuggestions(commands, '/help')).toEqual([]);
+  });
+
+  it('adds a trailing space when completing a partial command', () => {
+    expect(slashSuggestions(commands, '/targ')[0]?.insert).toBe('/target ');
+    expect(slashSuggestions(commands, '/mode')[0]?.insert).toBe('/model');
+  });
+
+  it('hides argument suggestions when no choices are configured', () => {
     expect(slashSuggestions(commands, '/target ')).toEqual([]);
     expect(slashSuggestions(commands, '/target web-01')).toEqual([]);
+  });
+});
+
+describe('slash argument suggestions', () => {
+  it('shows the values after a command and a space', () => {
+    expect(
+      slashSuggestions([], '/policy ', argumentsByCommand).map((entry) => entry.label),
+    ).toEqual(['strict', 'balanced', 'trusted']);
+  });
+
+  it('filters values by the current prefix', () => {
+    expect(
+      slashSuggestions([], '/policy st', argumentsByCommand).map((entry) => entry.label),
+    ).toEqual(['strict']);
+    expect(
+      slashSuggestions([], '/model cl', argumentsByCommand).map((entry) => entry.label),
+    ).toEqual(['cloud']);
+  });
+
+  it('inserts the full command plus the chosen value', () => {
+    expect(slashSuggestions([], '/policy st', argumentsByCommand)[0]?.insert).toBe('/policy strict');
+    expect(slashSuggestions([], '/policy ', argumentsByCommand)[0]?.insert).toBe('/policy strict');
+  });
+
+  it('adds a trailing space when completing a command with argument choices', () => {
+    const cmds: SlashCommand[] = [
+      { command: '/policy', description: 'Switch policy' },
+      { command: '/status', description: 'Show status' },
+    ];
+    expect(slashSuggestions(cmds, '/poli', argumentsByCommand)[0]?.insert).toBe('/policy ');
+    expect(slashSuggestions(cmds, '/stat', argumentsByCommand)[0]?.insert).toBe('/status');
+  });
+
+  it('does not suggest arguments after a complete value or a second token', () => {
+    expect(slashSuggestions([], '/policy strict', argumentsByCommand)).toEqual([]);
+    expect(slashSuggestions([], '/policy strict ', argumentsByCommand)).toEqual([]);
+    expect(slashSuggestions([], '/policy strict extra', argumentsByCommand)).toEqual([]);
+  });
+
+  it('offers nothing for commands without choices', () => {
+    expect(slashSuggestions(commands, '/run ls', argumentsByCommand)).toEqual([]);
   });
 });
 
@@ -40,8 +110,14 @@ describe('suggestion window', () => {
   });
 
   it('keeps the selected item visible in a small window', () => {
-    expect(suggestionWindow(commands, 0, 2).items.map((entry) => entry.command)).toEqual(['/target', '/run']);
-    expect(suggestionWindow(commands, 4, 2).items.map((entry) => entry.command)).toEqual(['/reconnect', '/help']);
+    expect(suggestionWindow(commands, 0, 2).items.map((entry) => entry.command)).toEqual([
+      '/target',
+      '/run',
+    ]);
+    expect(suggestionWindow(commands, 4, 2).items.map((entry) => entry.command)).toEqual([
+      '/reconnect',
+      '/help',
+    ]);
     expect(suggestionWindow(commands, 4, 2).start).toBe(3);
   });
 

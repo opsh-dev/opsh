@@ -142,8 +142,8 @@ interface InteractionResult {
 export const PALETTE_COMMANDS: Array<{ command: string; description: string; needsArg?: boolean }> = [
   { command: '/target', description: 'Set target set (name, list, tag:, group:, all)', needsArg: true },
   { command: '/run', description: 'Run a command directly on the target without the LLM', needsArg: true },
-  { command: '/model', description: 'List models or switch with /model <id>' },
-  { command: '/policy', description: 'Show or switch approval policy (strict, balanced, trusted)' },
+  { command: '/model', description: 'List models or switch with /model <id>', needsArg: true },
+  { command: '/policy', description: 'Show or switch approval policy (strict, balanced, trusted)', needsArg: true },
   { command: '/status', description: 'Show mode, model, target, hosts, and usage' },
   { command: '/hosts', description: 'List hosts and import info' },
   { command: '/connect', description: 'Connect a host or all', needsArg: true },
@@ -221,6 +221,10 @@ export class AppController implements Approver, SshSecretPrompts {
   }
 
   getSnapshot = (): UIState => this.state;
+
+  availableModelIds(): string[] {
+    return availableModels(this.config.llm).map((model) => model.id);
+  }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
