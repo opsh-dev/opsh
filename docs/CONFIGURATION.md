@@ -222,4 +222,4 @@ opsh models list
 opsh models use <id>
 ```
 
-Inside the TUI, `/model <id>` switches the active model and persists the selection to `~/.local/share/opsh/state.json` with mode `0600`. The file stores only the model id.
+Inside the TUI, `/model <id>` switches the active model and persists the selection to `~/.local/share/opsh/state.json` with mode `0600`. The file stores the model id and the last reasoning effort for each model. Approval policy remains session-only.

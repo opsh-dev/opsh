@@ -266,6 +266,8 @@ export class AppController implements Approver, SshSecretPrompts {
   private agent?: AgentEngine;
   private provider?: LLMProvider;
   private activeModel?: LlmModelConfig;
+  private effortByModel: Record<string, EffortSetting> = {};
+  private stateSave: Promise<void> = Promise.resolve();
   private hostConfigs: HostConfig[] = [];
   private privateKeys: string[] = [];
   private projectHostNames = new Set<string>();
@@ -426,13 +428,18 @@ export class AppController implements Approver, SshSecretPrompts {
       });
       this.manager.on('hosts', () => this.syncHosts());
       const savedState = await loadState();
+      this.effortByModel = savedState.effortByModel ?? {};
       this.activeModel = pickInitialModel(this.config.llm, savedState.activeModel);
+      const savedEffort = this.activeModel
+        ? this.effortByModel[this.activeModel.id] ?? 'default'
+        : 'default';
       const target = resolveTarget('all', this.hostConfigs);
       this.update({
         ready: true,
         hosts: this.orderedHosts(),
         modelId: this.activeModel?.id ?? '',
         modelLabel: modelDisplay(this.activeModel),
+        effort: savedEffort,
         targetExpression: 'all',
         targetHosts: target.hosts.map((host) => host.name),
         targetLabel: targetCountLabel('all', target.hosts.length, this.hostConfigs.length),
@@ -1056,7 +1063,7 @@ export class AppController implements Approver, SshSecretPrompts {
       `Reasoning effort · ${current}`,
       lines.join('\n'),
       'info',
-      'Session-only. Switching models resets it to default.',
+      'Saved per model. Switching models restores that model\'s setting.',
     );
   }
 
@@ -1088,8 +1095,14 @@ export class AppController implements Approver, SshSecretPrompts {
     }
     this.update({ effort });
     this.agent?.setReasoningEffort(effort);
+    if (this.activeModel) {
+      this.effortByModel[this.activeModel.id] = effort;
+      void this.persistState();
+    }
     this.notice(
-      `Reasoning effort: ${effort}${effort === 'default' ? ' (provider default)' : ''}.`,
+      `Reasoning effort: ${effort}${effort === 'default' ? ' (provider default)' : ''}${
+        this.activeModel ? ` (saved for ${this.activeModel.id})` : ''
+      }.`,
       'success',
     );
   }
@@ -1371,18 +1384,35 @@ export class AppController implements Approver, SshSecretPrompts {
     else this.agent?.clearProvider();
     const pricing = modelPricing(model, this.config.llm);
     this.agent?.setPricing(pricing.inputPerMTok, pricing.outputPerMTok);
-    this.agent?.setReasoningEffort('default');
-    this.update({ modelId: model.id, modelLabel: modelDisplay(model), effort: 'default' });
-    try {
-      await saveState({ activeModel: model.id });
-    } catch (error) {
-      this.notice(`Model selected for this session, but could not persist selection: ${(error as Error).message}`, 'warn');
-    }
+    const effort = this.effortByModel[model.id] ?? 'default';
+    this.agent?.setReasoningEffort(effort);
+    this.update({ modelId: model.id, modelLabel: modelDisplay(model), effort });
+    await this.persistState();
     if (providerWarning) {
       this.notice(`Active model: ${modelDisplay(model)}. ${providerWarning}`, 'warn');
     } else {
-      this.notice(`Active model: ${modelDisplay(model)}`, 'success');
+      this.notice(
+        `Active model: ${modelDisplay(model)}${effort === 'default' ? '' : ` (effort: ${effort})`}`,
+        'success',
+      );
     }
+  }
+
+  private persistState(): Promise<void> {
+    const save = this.stateSave.then(async () => {
+      try {
+        await saveState({
+          ...(this.activeModel ? { activeModel: this.activeModel.id } : {}),
+          ...(Object.keys(this.effortByModel).length > 0
+            ? { effortByModel: { ...this.effortByModel } }
+            : {}),
+        });
+      } catch (error) {
+        this.notice(`Could not persist session state: ${(error as Error).message}`, 'warn');
+      }
+    });
+    this.stateSave = save;
+    return save;
   }
 
   private async connectCommand(arg: string): Promise<void> {
@@ -2289,6 +2319,7 @@ export class AppController implements Approver, SshSecretPrompts {
       this.activeInteraction = undefined;
     }
     this.sudo?.clear();
+    await this.stateSave;
     await this.manager?.shutdown();
   }
 

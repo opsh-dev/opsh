@@ -98,7 +98,7 @@ Argument completion continues after the command: `/policy ` lists `strict`, `bal
 | `/target <expr>` | Set the target set |
 | `/run [opts] <command>` | Run directly without the LLM |
 | `/model [id]` | List models or switch to one |
-| `/effort [level]` | Set reasoning effort: `default`, `low`, `medium`, `high` |
+| `/effort [level]` | Set reasoning effort: `default`, `low`, `medium`, `high` (saved per model) |
 | `/thinking [show\|hide]` | Show or hide model reasoning |
 | `/policy [name]` | List or switch approval policy: `strict`, `balanced`, `trusted`, `yolo` |
 | `/status` | Show policy, model, effort, target, hosts, usage, and context size |

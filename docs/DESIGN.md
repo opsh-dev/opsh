@@ -58,7 +58,7 @@ SSH passwords, key passphrases, and sudo passwords live only in memory and are c
 
 `llm.models` is a list of model entries. Each entry carries an id, provider, served model name, optional key environment variable, base URL, stream settings, and per-model pricing. The registry falls back to legacy single-model fields when the list is empty.
 
-`llm.active` is the configuration default. `/model <id>` and `opsh models use <id>` persist an override in `state.json`. Switching a model swaps the provider object; agent context and target state are unchanged. Keys are resolved per model at provider construction and are never written to disk.
+`llm.active` is the configuration default. `/model <id>` and `opsh models use <id>` persist an override in `state.json`. Reasoning effort is stored per model in the same file; switching a model restores that model's effort. Switching a model swaps the provider object; agent context and target state are unchanged. Keys are resolved per model at provider construction and are never written to disk.
 
 ### Tasks
 

@@ -129,7 +129,7 @@ In the TUI:
 /model ollama
 ```
 
-The selection is stored in `~/.local/share/opsh/state.json` (mode `0600`) and overrides `llm.active` at startup. Only the model id is stored. Restart the TUI after adding or editing model entries; selection itself can change at runtime.
+The selection is stored in `~/.local/share/opsh/state.json` (mode `0600`) and overrides `llm.active` at startup. The file stores the selected model id and the last reasoning effort for each model. Restart the TUI after adding or editing model entries; selection itself can change at runtime.
 
 Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, `llm.baseURL`) are accepted when `llm.models` is empty and appear as a model with id `default`.
 
@@ -145,7 +145,7 @@ Reasoning effort is selected per session in the TUI; no configuration is require
 /effort high
 ```
 
-`default` sends no effort field, so the provider applies its own default. The setting is session-only and resets to `default` when you switch models.
+`default` sends no effort field, so the provider applies its own default. Effort is saved per model in `state.json`: switching models restores that model's previous setting, and the selection survives a restart.
 
 Provider mapping:
 

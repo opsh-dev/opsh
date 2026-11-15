@@ -32,7 +32,7 @@ For development, run `npm run dev` instead of building and linking.
 | `~/.config/opsh/rules/*.yaml` | Editable command risk rules |
 | `~/.local/share/opsh/audit.jsonl` | Append-only command audit log |
 | `~/.local/share/opsh/tasks/<task_id>.json` | Redacted task history and full command output |
-| `~/.local/share/opsh/state.json` | Persisted UI state, including the selected model id |
+| `~/.local/share/opsh/state.json` | Persisted UI state, including the selected model id and per-model reasoning effort |
 
 `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` are respected. On first launch, concrete entries from `~/.ssh/config` are imported into `hosts.yaml`. Wildcard `Host` blocks, `Match` blocks, and `Include` directives are skipped rather than guessed.
 

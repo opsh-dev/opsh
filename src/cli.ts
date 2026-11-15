@@ -165,7 +165,7 @@ async function cmdModels(args: string[]): Promise<void> {
     if (!findModel(loaded.config.llm, id)) {
       fail(`opsh: no configured model with id "${id}". Run "opsh models list".`);
     }
-    await saveState({ activeModel: id });
+    await saveState({ ...state, activeModel: id });
     process.stdout.write(`opsh: active model set to "${id}" (${statePath()})\n`);
     return;
   }
