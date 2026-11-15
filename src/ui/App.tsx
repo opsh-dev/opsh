@@ -231,8 +231,11 @@ export function App(props: { controller: AppController }): React.ReactElement {
       if (interaction.type === 'host-form') {
         if (key.escape) controller.cancelInteraction();
         else if (key.tab) controller.hostFormNext(key.shift ? -1 : 1);
-        else if (key.upArrow) controller.hostFormNext(-1);
-        else if (key.downArrow) controller.hostFormNext(1);
+        else if (key.upArrow) {
+          if (!controller.hostFormKeyPathMove(-1)) controller.hostFormNext(-1);
+        } else if (key.downArrow) {
+          if (!controller.hostFormKeyPathMove(1)) controller.hostFormNext(1);
+        }
         else if (isEnter(key, input)) {
           const values = interaction.values;
           controller.cancelInteraction();

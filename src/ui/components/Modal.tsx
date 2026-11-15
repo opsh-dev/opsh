@@ -1,6 +1,6 @@
 import React from 'react';
 import { Box, Text } from 'ink';
-import { HOST_AUTH_OPTIONS, type HostFormValues, type Interaction } from '../AppController.js';
+import { HOST_AUTH_OPTIONS, hostFormFields, type HostFormValues, type Interaction } from '../AppController.js';
 import { splitAtCursor } from '../input.js';
 import { approvalViewport, approvalWindow, approvalDetailText, answerChoiceRows } from '../approvalView.js';
 import { suggestionWindow } from '../slash.js';
@@ -157,12 +157,16 @@ export function Modal(props: {
       </Box>
     );
   }
+  const visibleFields = new Set(hostFormFields(interaction.values.auth));
+  const fields = FORM_FIELDS.filter((field) => visibleFields.has(field.key));
+  const activeField = fields[interaction.fieldIndex]?.key;
+  const keyOptions = interaction.keyOptions ?? [];
   return (
     <Box flexDirection="column" borderStyle="double" borderColor="cyan" paddingX={1}>
       <Text bold color="cyan">
         {interaction.mode === 'add' ? 'Add host' : `Edit host ${interaction.originalName ?? ''}`}
       </Text>
-      {FORM_FIELDS.map((field, index) => {
+      {fields.map((field, index) => {
         const value = interaction.values[field.key];
         const active = index === interaction.fieldIndex;
         if (field.key === 'auth') {
@@ -198,6 +202,51 @@ export function Modal(props: {
             </Box>
           );
         }
+        if (field.key === 'keyPath') {
+          const view = active ? splitAtCursor(value, interaction.cursor) : undefined;
+          const selectedIndex = Math.max(0, keyOptions.indexOf(value));
+          const keyView = suggestionWindow(keyOptions, selectedIndex, 2);
+          return (
+            <Box key={field.key} flexDirection="column">
+              <Text>
+                <Text color={active ? 'cyan' : undefined}>
+                  {active ? '› ' : '  '}
+                  {field.label.padEnd(FORM_LABEL_WIDTH)}:{' '}
+                </Text>
+                <Text>{view ? view.before : value}</Text>
+                {view ? <Text color="cyan">▌</Text> : null}
+                {view ? <Text>{view.after}</Text> : null}
+              </Text>
+              {active && keyOptions.length === 0 ? (
+                <Text dimColor>{'  '}type a path; no keys found in ~/.ssh</Text>
+              ) : null}
+              {active && keyOptions.length > 0 ? (
+                <Text>
+                  {'  '}
+                  {keyView.start > 0 ? <Text dimColor>… · </Text> : null}
+                  {keyView.items.map((keyPath, offset) => {
+                    const selected = keyPath === value;
+                    return (
+                      <React.Fragment key={keyPath}>
+                        {offset > 0 ? <Text dimColor> · </Text> : null}
+                        {selected ? (
+                          <Text bold color="cyan">
+                            [{keyPath}]
+                          </Text>
+                        ) : (
+                          <Text dimColor>{keyPath}</Text>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                  {keyOptions.length > keyView.start + keyView.items.length ? (
+                    <Text dimColor> · …</Text>
+                  ) : null}
+                </Text>
+              ) : null}
+            </Box>
+          );
+        }
         const view = active ? splitAtCursor(value, interaction.cursor) : undefined;
         return (
           <Text key={field.key}>
@@ -211,7 +260,13 @@ export function Modal(props: {
           </Text>
         );
       })}
-      <Text dimColor>↑/↓ or Tab/Shift+Tab field · ←/→ cursor or auth · Home/End · Enter save · Esc cancel</Text>
+      <Text dimColor>
+        {activeField === 'auth'
+          ? '↑/↓ or Tab/Shift+Tab field · ←/→ choose auth · Enter save · Esc cancel'
+          : activeField === 'keyPath' && keyOptions.length > 0
+            ? '↑/↓ choose key · type custom path · Tab/Shift+Tab move · Enter save · Esc cancel'
+            : '↑/↓ or Tab/Shift+Tab field · ←/→ cursor · Home/End · Enter save · Esc cancel'}
+      </Text>
       <Text dimColor>auth: choose with ←/→ (agent, key, password, keyboard-interactive) · tags: comma separated</Text>
       <Text dimColor>Passwords are never stored here.</Text>
     </Box>

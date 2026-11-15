@@ -5,6 +5,7 @@ import { loadConfig, mergeHosts, loadHostsFile, loadProjectHosts, saveHostsFile,
 import { importSshConfig } from '../config/sshConfig.js';
 import { configDir, rulesDir, tasksDir } from '../config/paths.js';
 import { ConnectionManager } from '../ssh/manager.js';
+import { discoverPrivateKeys, nextKeyPath } from '../ssh/keys.js';
 import { RiskClassifier } from '../safety/risk.js';
 import { Redactor } from '../safety/redaction.js';
 import { ApprovalManager, type ApprovalManagerOptions } from '../safety/approval.js';
@@ -115,6 +116,11 @@ const HOST_FORM_KEYS: Array<keyof HostFormValues> = [
   'proxyJump',
 ];
 
+/** Fields shown for the selected auth method. `key path` only applies to key auth. */
+export function hostFormFields(auth: string): Array<keyof HostFormValues> {
+  return HOST_FORM_KEYS.filter((key) => key !== 'keyPath' || auth === 'key');
+}
+
 export type Interaction =
   | {
       type: 'approval';
@@ -142,6 +148,8 @@ export type Interaction =
       fieldIndex: number;
       /** Cursor position in the active field, measured in Unicode code points. */
       cursor: number;
+      /** Private keys found under ~/.ssh, offered as key-path choices. */
+      keyOptions?: string[];
     };
 
 export interface UIState {
@@ -233,6 +241,7 @@ export class AppController implements Approver, SshSecretPrompts {
   private provider?: LLMProvider;
   private activeModel?: LlmModelConfig;
   private hostConfigs: HostConfig[] = [];
+  private privateKeys: string[] = [];
   private projectHostNames = new Set<string>();
   private interactions: PendingInteraction[] = [];
   private activeInteraction?: PendingInteraction;
@@ -344,6 +353,7 @@ export class AppController implements Approver, SshSecretPrompts {
       await this.autoImportHosts([...userHostsFile.hosts, ...projectHosts]);
       const latest = await loadHostsFile();
       this.hostConfigs = mergeHosts(latest.hosts, projectHosts);
+      this.privateKeys = await discoverPrivateKeys().catch(() => []);
       const rules = await loadRiskRules();
       this.redactor = new Redactor(this.config.app.redactionPatterns);
       this.classifier = new RiskClassifier(rules);
@@ -1806,7 +1816,23 @@ export class AppController implements Approver, SshSecretPrompts {
       values,
       fieldIndex: 0,
       cursor: textLength(values.name),
+      keyOptions: [...this.privateKeys],
     });
+    // Re-scan when a form opens, but only after init (unit tests skip the FS).
+    if (this.config) void this.refreshPrivateKeys();
+  }
+
+  private async refreshPrivateKeys(): Promise<void> {
+    const keys = await discoverPrivateKeys().catch(() => []);
+    this.privateKeys = keys;
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'host-form') return;
+    const values = { ...interaction.values };
+    // If the form was opened before discovery finished, fill the first key.
+    if (values.auth === 'key' && !values.keyPath.trim() && keys.length > 0) {
+      values.keyPath = keys[0]!;
+    }
+    this.update({ interaction: { ...interaction, values, keyOptions: keys } });
   }
 
   private enqueueInteraction(interaction: Interaction): void {
@@ -1818,8 +1844,9 @@ export class AppController implements Approver, SshSecretPrompts {
   hostFormNext(delta: number): void {
     const interaction = this.state.interaction;
     if (!interaction || interaction.type !== 'host-form') return;
-    const fieldIndex = Math.max(0, Math.min(HOST_FORM_KEYS.length - 1, interaction.fieldIndex + delta));
-    const key = HOST_FORM_KEYS[fieldIndex];
+    const keys = hostFormFields(interaction.values.auth);
+    const fieldIndex = Math.max(0, Math.min(keys.length - 1, interaction.fieldIndex + delta));
+    const key = keys[fieldIndex];
     const value = key ? interaction.values[key] : '';
     this.update({
       interaction: { ...interaction, fieldIndex, cursor: textLength(value) },
@@ -1833,14 +1860,35 @@ export class AppController implements Approver, SshSecretPrompts {
   hostFormCycleAuth(delta: number): boolean {
     const interaction = this.state.interaction;
     if (!interaction || interaction.type !== 'host-form') return false;
-    if (HOST_FORM_KEYS[interaction.fieldIndex] !== 'auth') return false;
+    if (hostFormFields(interaction.values.auth)[interaction.fieldIndex] !== 'auth') return false;
     const current = HOST_AUTH_OPTIONS.indexOf(interaction.values.auth as HostAuthOption);
     const start = current < 0 ? 0 : current;
     const index = (start + delta + HOST_AUTH_OPTIONS.length) % HOST_AUTH_OPTIONS.length;
+    const auth = HOST_AUTH_OPTIONS[index]!;
+    const values = { ...interaction.values, auth };
+    if (auth === 'key' && !values.keyPath.trim() && interaction.keyOptions?.length) {
+      values.keyPath = interaction.keyOptions[0]!;
+    }
+    this.update({
+      interaction: { ...interaction, values },
+    });
+    return true;
+  }
+
+  /**
+   * Cycle the discovered private keys when the key-path field is focused.
+   * Returns true when the key was handled.
+   */
+  hostFormKeyPathMove(delta: number): boolean {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'host-form') return false;
+    if (hostFormFields(interaction.values.auth)[interaction.fieldIndex] !== 'keyPath') return false;
+    const keyPath = nextKeyPath(interaction.keyOptions ?? [], interaction.values.keyPath, delta);
+    if (keyPath === undefined) return false;
     this.update({
       interaction: {
         ...interaction,
-        values: { ...interaction.values, auth: HOST_AUTH_OPTIONS[index]! },
+        values: { ...interaction.values, keyPath },
       },
     });
     return true;
@@ -1849,7 +1897,7 @@ export class AppController implements Approver, SshSecretPrompts {
   hostFormInsert(text: string): void {
     const interaction = this.state.interaction;
     if (!interaction || interaction.type !== 'host-form') return;
-    const key = HOST_FORM_KEYS[interaction.fieldIndex];
+    const key = hostFormFields(interaction.values.auth)[interaction.fieldIndex];
     if (!key || key === 'auth') return;
     const inserted = insertTextAtCursor(interaction.values[key], interaction.cursor, text.replace(/\r?\n/g, ' '));
     this.update({
@@ -1864,7 +1912,7 @@ export class AppController implements Approver, SshSecretPrompts {
   hostFormBackspace(): void {
     const interaction = this.state.interaction;
     if (!interaction || interaction.type !== 'host-form') return;
-    const key = HOST_FORM_KEYS[interaction.fieldIndex];
+    const key = hostFormFields(interaction.values.auth)[interaction.fieldIndex];
     if (!key || key === 'auth') return;
     const updated = backspaceAtCursor(interaction.values[key], interaction.cursor);
     this.update({
@@ -1879,7 +1927,7 @@ export class AppController implements Approver, SshSecretPrompts {
   hostFormDelete(): void {
     const interaction = this.state.interaction;
     if (!interaction || interaction.type !== 'host-form') return;
-    const key = HOST_FORM_KEYS[interaction.fieldIndex];
+    const key = hostFormFields(interaction.values.auth)[interaction.fieldIndex];
     if (!key || key === 'auth') return;
     const updated = deleteAtCursor(interaction.values[key], interaction.cursor);
     this.update({
@@ -1894,7 +1942,7 @@ export class AppController implements Approver, SshSecretPrompts {
   hostFormMoveCursor(delta: number): void {
     const interaction = this.state.interaction;
     if (!interaction || interaction.type !== 'host-form') return;
-    const key = HOST_FORM_KEYS[interaction.fieldIndex];
+    const key = hostFormFields(interaction.values.auth)[interaction.fieldIndex];
     if (!key) return;
     this.update({
       interaction: {
@@ -1907,7 +1955,7 @@ export class AppController implements Approver, SshSecretPrompts {
   hostFormSetCursor(position: number): void {
     const interaction = this.state.interaction;
     if (!interaction || interaction.type !== 'host-form') return;
-    const key = HOST_FORM_KEYS[interaction.fieldIndex];
+    const key = hostFormFields(interaction.values.auth)[interaction.fieldIndex];
     if (!key) return;
     this.update({
       interaction: { ...interaction, cursor: clampCursor(interaction.values[key], position) },

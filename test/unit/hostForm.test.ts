@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { AppController, type HostFormValues, type Interaction } from '../../src/ui/AppController.js';
+import {
+  AppController,
+  hostFormFields,
+  type HostFormValues,
+  type Interaction,
+} from '../../src/ui/AppController.js';
 
 function hostForm(controller: AppController): Extract<Interaction, { type: 'host-form' }> {
   const interaction = controller.getSnapshot().interaction;
@@ -45,6 +50,39 @@ describe('host form editing', () => {
 
     expect(controller.hostFormCycleAuth(1)).toBe(false);
     expect(values(controller).auth).toBe('agent');
+  });
+
+  it('shows key path only for key auth', () => {
+    expect(hostFormFields('agent')).not.toContain('keyPath');
+    expect(hostFormFields('password')).not.toContain('keyPath');
+    expect(hostFormFields('keyboard-interactive')).not.toContain('keyPath');
+    expect(hostFormFields('key')).toContain('keyPath');
+  });
+
+  it('skips key path in navigation unless key auth is selected', () => {
+    const controller = new AppController();
+    controller.openHostForm('add');
+    for (let index = 0; index < 4; index++) controller.hostFormNext(1);
+
+    expect(hostForm(controller).fieldIndex).toBe(4);
+    expect(values(controller).auth).toBe('agent');
+    controller.hostFormCycleAuth(1);
+    expect(values(controller).auth).toBe('key');
+
+    controller.hostFormNext(1);
+    expect(hostForm(controller).fieldIndex).toBe(5);
+    controller.hostFormInsert('~/.ssh/id');
+    expect(values(controller).keyPath).toBe('~/.ssh/id');
+
+    controller.hostFormNext(-1);
+    controller.hostFormCycleAuth(1);
+    expect(values(controller).auth).toBe('password');
+
+    controller.hostFormNext(1);
+    expect(hostForm(controller).fieldIndex).toBe(5);
+    controller.hostFormInsert('web,prod');
+    expect(values(controller).tags).toBe('web,prod');
+    expect(values(controller).keyPath).toBe('~/.ssh/id');
   });
 
   it('inserts and deletes at the field cursor', () => {

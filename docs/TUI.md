@@ -42,12 +42,12 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | --- | --- |
 | `Tab` | Complete a visible slash suggestion; otherwise switch focus between input and sidebar; next host-form field |
 | `Shift+Tab` | Previous field in a host form |
-| `←` / `→` | Move the prompt, host-form field, or plan cursor; choose the host-form auth method |
+| `←` / `→` | Move the prompt, host-form field, or plan cursor; choose the host-form auth method (`key path` appears only for `key` auth) |
 | `Home` / `End` | Prompt/host-form or plan line start / end (transcript top / bottom when the sidebar is focused) |
 | `Ctrl+A` / `Ctrl+E` | Prompt start / end |
 | `Backspace` / `Delete` | Delete before / at the prompt, host-form field, or plan cursor |
 | `Ctrl+U` | Clear the prompt |
-| `↑` / `↓` | Sidebar navigation; command history or line navigation; host-form fields; answer choices; plan lines or approval scroll |
+| `↑` / `↓` | Sidebar navigation; command history or line navigation; host-form fields; host-form key-path choices; answer choices; plan lines or approval scroll |
 | `Space` | Toggle the selected host in the target set |
 | `c` / `x` / `r` | Connect / disconnect / reconnect the selected host |
 | `a` / `e` / `d` | Add / edit / delete the selected host |
