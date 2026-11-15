@@ -5,6 +5,7 @@ import { Header, InputBar } from './components/Chrome.js';
 import { Sidebar } from './components/Sidebar.js';
 import { Transcript } from './components/Transcript.js';
 import { Modal } from './components/Modal.js';
+import { Toast } from './components/Toast.js';
 import { promptTextWidth, textLength, visibleMultilineInput, wrappedLineCount } from './input.js';
 import {
   approvalDialogLayout,
@@ -653,6 +654,9 @@ export function App(props: { controller: AppController }): React.ReactElement {
           )}
         </Box>
       </Box>
+      {state.toast ? (
+        <Toast toast={state.toast} maxWidth={Math.min(60, Math.max(12, appWidth - 6))} />
+      ) : null}
     </Box>
   );
 }

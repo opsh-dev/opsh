@@ -222,6 +222,15 @@ export interface UIState {
   selection?: SelectionRange;
   /** Active mouse text selection in the prompt, in code points. */
   inputSelection?: TextSelectionRange;
+  /** Transient top-right notification. */
+  toast?: ToastState;
+}
+
+export interface ToastState {
+  id: number;
+  text: string;
+  tone: Tone;
+  at: number;
 }
 
 export interface TranscriptView {
@@ -348,6 +357,8 @@ export class AppController implements Approver, SshSecretPrompts {
   private selectionSidebarState?: { hidden: boolean; focus: 'input' | 'sidebar' };
   private transcriptView?: TranscriptView;
   private inputView?: InputView;
+  private toastTimer?: ReturnType<typeof setTimeout>;
+  private toastCounter = 0;
 
   constructor() {
     this.state = {
@@ -397,6 +408,31 @@ export class AppController implements Approver, SshSecretPrompts {
 
   showNotice(text: string, tone: 'info' | 'warn' | 'error' | 'success' = 'info'): void {
     this.notice(text, tone);
+  }
+
+  /** Show a temporary top-right notification that does not enter the transcript. */
+  showToast(text: string, tone: Tone = 'info', durationMs = 3000): void {
+    if (this.toastTimer) {
+      clearTimeout(this.toastTimer);
+      this.toastTimer = undefined;
+    }
+    const id = ++this.toastCounter;
+    this.update({ toast: { id, text, tone, at: Date.now() } });
+    const timer = setTimeout(() => {
+      if (this.state.toast?.id !== id) return;
+      this.toastTimer = undefined;
+      this.update({ toast: undefined });
+    }, Math.max(250, durationMs));
+    timer.unref?.();
+    this.toastTimer = timer;
+  }
+
+  dismissToast(): void {
+    if (this.toastTimer) {
+      clearTimeout(this.toastTimer);
+      this.toastTimer = undefined;
+    }
+    if (this.state.toast) this.update({ toast: undefined });
   }
 
   private update(patch: Partial<UIState>): void {
@@ -2034,12 +2070,8 @@ export class AppController implements Approver, SshSecretPrompts {
   private copyText(text: string): void {
     if (!text.trim()) return;
     void copyToClipboard(text).then(
-      () =>
-        this.notice(
-          `Copied ${countLabel([...text].length, 'character')} to the clipboard.`,
-          'success',
-        ),
-      (error) => this.error(`Clipboard copy failed: ${(error as Error).message}`),
+      () => this.showToast('Copied to clipboard', 'success'),
+      (error) => this.showToast(`Clipboard copy failed: ${(error as Error).message}`, 'error', 5000),
     );
   }
 

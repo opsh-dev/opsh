@@ -5,6 +5,7 @@
  */
 export const theme = {
   background: '#0a0a0a',
+  panel: '#181818',
   text: '#eeeeee',
   muted: '#808080',
   faint: '#606060',
