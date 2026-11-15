@@ -9,6 +9,7 @@
 - Usage is hidden while it is zero. Cost is hidden on narrow terminals.
 - The prompt status line below the input shows the target, approval policy, model, and, when set, the reasoning effort in parentheses after the model (for example `deepseek-vllm (high)`).
 - The prompt shows `Ask anything…` while it is empty and focused. Narrow panes shorten the target expression and hide the effort suffix before truncating the model name.
+- The prompt uses a blinking block caret that sits on the character at the insertion point; at the end of a line it sits on a space. Host forms, the plan editor, and answer/secret prompts use the same caret.
 - Hints on the right side of that line appear only when relevant: running, scrolled, multiline, or slash completion.
 - `/status` shows the detailed input/output token split and cost.
 - Terminal resize events are debounced for 100 ms. Width changes and height growth keep the current frame while you drag and reflow once you stop. A height reduction flushes immediately, because terminals can discard rows right away and would otherwise show a blank area for the whole timeout.

@@ -10,6 +10,7 @@ import {
   moveCursorVisualLine,
   promptTextWidth,
   splitAtCursor,
+  splitCaret,
   visibleInput,
   visibleMultilineInput,
 } from '../../src/ui/input.js';
@@ -134,6 +135,12 @@ describe('multiline prompt window', () => {
   it('derives the prompt text width from the box width', () => {
     expect(promptTextWidth(80)).toBe(74);
     expect(promptTextWidth(12)).toBe(10);
+  });
+
+  it('places the block caret on the character after the insertion point', () => {
+    expect(splitCaret('abc')).toEqual({ caret: 'a', rest: 'bc' });
+    expect(splitCaret('')).toEqual({ caret: ' ', rest: '' });
+    expect(splitCaret('😀x')).toEqual({ caret: '😀', rest: 'x' });
   });
 });
 

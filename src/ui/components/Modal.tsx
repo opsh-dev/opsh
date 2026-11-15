@@ -1,7 +1,7 @@
 import React from 'react';
 import { Box, Text } from 'ink';
 import { HOST_AUTH_OPTIONS, hostFormFields, type HostFormValues, type Interaction } from '../AppController.js';
-import { splitAtCursor } from '../input.js';
+import { splitAtCursor, splitCaret } from '../input.js';
 import {
   approvalDialogLayout,
   approvalDialogWidth,
@@ -13,6 +13,7 @@ import {
 import { suggestionWindow } from '../slash.js';
 import { countLabel } from '../format.js';
 import { theme } from '../theme.js';
+import { Caret } from './Caret.js';
 
 function Dialog(props: {
   width: number;
@@ -133,13 +134,18 @@ export function Modal(props: {
           height={viewport.rows + 2}
           overflow="hidden"
         >
-          {detailView.lines.map((line, index) => (
-            <Text key={`${editing ? 'plan' : 'detail'}-${detailView.startLine + index}-${index}`}>
-              <Text>{line.before}</Text>
-              {line.cursor ? <Text color={theme.accent}>▌</Text> : null}
-              <Text>{line.after}</Text>
-            </Text>
-          ))}
+          {detailView.lines.map((line, index) => {
+            const caret = line.cursor ? splitCaret(line.after) : undefined;
+            return (
+              <Text key={`${editing ? 'plan' : 'detail'}-${detailView.startLine + index}-${index}`}>
+                <Text>{line.before}</Text>
+                {caret ? (
+                  <Caret key={`plan-${interaction.draftCursor}-${index}`} char={caret.caret} />
+                ) : null}
+                <Text>{caret ? caret.rest : line.after}</Text>
+              </Text>
+            );
+          })}
         </Box>
         {answerSelecting && choiceView ? (
           <Box flexDirection="column" height={answerRows}>
@@ -162,7 +168,7 @@ export function Modal(props: {
           <Text>
             <Text color={theme.accent}>answer › </Text>
             <Text>{interaction.answer}</Text>
-            <Text color={theme.accent}>▌</Text>
+            <Caret key={`answer-${interaction.answer.length}`} />
           </Text>
         ) : null}
         <Text color={theme.faint}>
@@ -202,7 +208,7 @@ export function Modal(props: {
         <Text>
           <Text color={theme.accent}>secret › </Text>
           <Text>{'•'.repeat(Math.min(48, interaction.value.length))}</Text>
-          <Text color={theme.accent}>▌</Text>
+          <Caret key={`secret-${interaction.value.length}`} />
         </Text>
         <Text color={theme.faint}>Input is hidden and kept in memory only. Enter submit · Esc cancel.</Text>
       </Dialog>
@@ -255,6 +261,7 @@ export function Modal(props: {
         }
         if (field.key === 'keyPath') {
           const view = active ? splitAtCursor(value, interaction.cursor) : undefined;
+          const caret = view ? splitCaret(view.after) : undefined;
           const selectedIndex = Math.max(0, keyOptions.indexOf(value));
           const keyView = suggestionWindow(keyOptions, selectedIndex, 2);
           return (
@@ -265,8 +272,10 @@ export function Modal(props: {
                   {field.label.padEnd(FORM_LABEL_WIDTH)}:{' '}
                 </Text>
                 <Text>{view ? view.before : value}</Text>
-                {view ? <Text color={theme.accent}>▌</Text> : null}
-                {view ? <Text>{view.after}</Text> : null}
+                {caret ? (
+                  <Caret key={`${field.key}-${interaction.cursor}`} char={caret.caret} />
+                ) : null}
+                {view ? <Text>{caret ? caret.rest : view.after}</Text> : null}
               </Text>
               {active && keyOptions.length === 0 ? (
                 <Text color={theme.faint}>{'  '}type a path; no keys found in ~/.ssh</Text>
@@ -299,6 +308,7 @@ export function Modal(props: {
           );
         }
         const view = active ? splitAtCursor(value, interaction.cursor) : undefined;
+        const caret = view ? splitCaret(view.after) : undefined;
         return (
           <Text key={field.key}>
             <Text color={active ? theme.accent : theme.muted}>
@@ -306,8 +316,10 @@ export function Modal(props: {
               {field.label.padEnd(FORM_LABEL_WIDTH)}:{' '}
             </Text>
             <Text>{view ? view.before : value}</Text>
-            {view ? <Text color={theme.accent}>▌</Text> : null}
-            {view ? <Text>{view.after}</Text> : null}
+            {caret ? (
+              <Caret key={`${field.key}-${interaction.cursor}`} char={caret.caret} />
+            ) : null}
+            {view ? <Text>{caret ? caret.rest : view.after}</Text> : null}
           </Text>
         );
       })}

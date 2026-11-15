@@ -1,9 +1,10 @@
 import React from 'react';
 import { Box, Text } from 'ink';
 import { OPSH_VERSION } from '../../config/defaults.js';
-import { promptTextWidth, visibleMultilineInput } from '../input.js';
+import { promptTextWidth, splitCaret, visibleMultilineInput } from '../input.js';
 import { suggestionWindow, type Suggestion } from '../slash.js';
 import { policyColor, theme } from '../theme.js';
+import { Caret } from './Caret.js';
 
 function formatTokens(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
@@ -159,18 +160,24 @@ export function InputBar(props: {
       <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
         {inputView.lines.map((line, index) => {
           const prefix = index === 0 ? (inputView.startLine === 0 ? '❯ ' : '… ') : '  ';
+          const atCursor = props.focused && line.cursor;
+          const caret = atCursor ? splitCaret(line.after) : undefined;
           return (
             <Box key={`${inputView.startLine + index}-${index}`} flexDirection="row">
               <Text color={props.focused ? theme.accent : theme.faint}>{prefix}</Text>
-              {placeholder && index === 0 ? (
-                <Text color={theme.faint}>Ask anything…</Text>
-              ) : (
+              {atCursor && caret ? (
                 <>
                   <Text>{line.before}</Text>
-                  {props.focused && line.cursor ? <Text color={theme.accent}>▌</Text> : null}
-                  <Text>{line.after}</Text>
+                  <Caret key={`${props.cursor}-${index}`} char={caret.caret} />
+                  <Text>{caret.rest}</Text>
                 </>
+              ) : (
+                <Text>
+                  {line.before}
+                  {line.after}
+                </Text>
               )}
+              {placeholder && index === 0 ? <Text color={theme.faint}>Ask anything…</Text> : null}
             </Box>
           );
         })}

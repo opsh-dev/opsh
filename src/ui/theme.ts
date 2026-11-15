@@ -4,6 +4,7 @@
  * Ink/chalk degrade these hex values on terminals without truecolor support.
  */
 export const theme = {
+  background: '#0a0a0a',
   text: '#eeeeee',
   muted: '#808080',
   faint: '#606060',

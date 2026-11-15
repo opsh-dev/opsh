@@ -28,6 +28,16 @@ export function splitAtCursor(text: string, cursor: number): VisibleInput {
   };
 }
 
+/**
+ * Split the text following the cursor into the character under a block caret
+ * and the remainder. An end-of-line cursor gets a space to sit on.
+ */
+export function splitCaret(after: string): { caret: string; rest: string } {
+  const chars = Array.from(after);
+  if (chars.length === 0) return { caret: ' ', rest: '' };
+  return { caret: chars[0]!, rest: chars.slice(1).join('') };
+}
+
 export function insertTextAtCursor(text: string, cursor: number, insertion: string): TextInputState {
   const chars = Array.from(text);
   const at = clampCursor(text, cursor);
