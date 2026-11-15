@@ -26,6 +26,31 @@ describe('Markdown rendering helpers', () => {
     ]);
   });
 
+  it('parses pipe tables with alignment and rows', () => {
+    const lines = parseMarkdown(
+      ['| Name | Status | Hosts |', '| :--- | :---: | ---: |', '| web-01 | online | 2 |'].join('\n'),
+    );
+    expect(lines).toEqual([
+      {
+        kind: 'table',
+        header: ['Name', 'Status', 'Hosts'],
+        align: ['left', 'center', 'right'],
+        rows: [['web-01', 'online', '2']],
+      },
+    ]);
+  });
+
+  it('does not treat pipe text as a table without a delimiter row', () => {
+    expect(parseMarkdown('a | b')).toEqual([{ kind: 'text', text: 'a | b' }]);
+  });
+
+  it('keeps table-looking text inside fences as code', () => {
+    expect(parseMarkdown('```\n| a | b |\n| --- | --- |\n```')).toEqual([
+      { kind: 'code', text: '| a | b |' },
+      { kind: 'code', text: '| --- | --- |' },
+    ]);
+  });
+
   it('splits inline styles and leaves partial markup as text', () => {
     expect(inlineTokens('use **bold**, `code`, *italic*, and [docs](https://example.test)')).toEqual([
       { kind: 'text', text: 'use ' },

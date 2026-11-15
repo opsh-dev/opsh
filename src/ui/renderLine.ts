@@ -1,6 +1,11 @@
 import wrapAnsi from 'wrap-ansi';
 import stringWidth from 'string-width';
-import { inlineTokens, parseMarkdown, type MarkdownLine } from './markdown.js';
+import {
+  inlineTokens,
+  parseMarkdown,
+  type MarkdownLine,
+  type TableAlign,
+} from './markdown.js';
 import { theme } from './theme.js';
 
 /**
@@ -189,6 +194,125 @@ function styledInline(text: string, base: SpanStyle = {}): RenderSpan[] {
   return spans;
 }
 
+type TableLine = Extract<MarkdownLine, { kind: 'table' }>;
+
+function tableBorders(
+  widths: readonly number[],
+  left: string,
+  middle: string,
+  right: string,
+): RenderLine {
+  const spans: RenderSpan[] = [span(left, { color: theme.border, chrome: true })];
+  widths.forEach((width, index) => {
+    spans.push(span('─'.repeat(width + 2), { color: theme.border, chrome: true }));
+    if (index < widths.length - 1) {
+      spans.push(span(middle, { color: theme.border, chrome: true }));
+    }
+  });
+  spans.push(span(right, { color: theme.border, chrome: true }));
+  return { spans };
+}
+
+function tableRowSpans(
+  cells: readonly RenderSpan[][],
+  widths: readonly number[],
+  align: readonly TableAlign[],
+): RenderSpan[] {
+  const spans: RenderSpan[] = [
+    span('│', { color: theme.border, chrome: true }),
+    span(' ', { chrome: true }),
+  ];
+  cells.forEach((cell, index) => {
+    const width = widths[index] ?? 1;
+    const missing = Math.max(0, width - spansWidth(cell));
+    const alignment = align[index] ?? 'left';
+    const left = alignment === 'right' ? missing : alignment === 'center' ? Math.floor(missing / 2) : 0;
+    const right = missing - left;
+    if (left > 0) spans.push(span(' '.repeat(left), { chrome: true }));
+    spans.push(...cell);
+    if (right > 0) spans.push(span(' '.repeat(right), { chrome: true }));
+    // Keep the spaces around the border selectable so copying a row separates
+    // its cells; the border itself stays chrome and is skipped.
+    spans.push(span(' '));
+    spans.push(span('│', { color: theme.border, chrome: true }));
+    if (index < cells.length - 1) spans.push(span(' '));
+  });
+  return spans;
+}
+
+function tableRecordLines(
+  cells: readonly RenderSpan[][],
+  widths: readonly number[],
+  align: readonly TableAlign[],
+): RenderLine[] {
+  const wrapped = cells.map((cell, index) => wrapLine(cell, widths[index] ?? 1));
+  const height = Math.max(1, ...wrapped.map((lines) => lines.length));
+  const out: RenderLine[] = [];
+  for (let line = 0; line < height; line++) {
+    out.push({
+      spans: tableRowSpans(
+        wrapped.map((lines) => lines[line]?.spans ?? []),
+        widths,
+        align,
+      ),
+    });
+  }
+  return out;
+}
+
+function tableLines(table: TableLine, width: number): RenderLine[] {
+  const columns = table.header.length;
+  if (columns === 0) return [];
+  const budget = Math.max(1, width);
+  const borderCost = columns * 3 + 1;
+  if (budget < borderCost + columns) {
+    // Too narrow for a grid; keep the content readable as pipe-separated rows.
+    const out = wrapLine(
+      [span(table.header.join(' | '), { bold: true })],
+      budget,
+    );
+    for (const row of table.rows) {
+      out.push(...wrapLine([span(row.join(' | '))], budget));
+    }
+    return out;
+  }
+
+  const headerCells = table.header.map((cell) =>
+    styledInline(cell).map((part) => ({ ...part, bold: true })),
+  );
+  const bodyCells = table.rows.map((row) => row.map((cell) => styledInline(cell)));
+  const widths = Array.from({ length: columns }, (_, column) => {
+    let natural = spansWidth(headerCells[column] ?? []);
+    for (const row of bodyCells) natural = Math.max(natural, spansWidth(row[column] ?? []));
+    return Math.max(1, natural);
+  });
+
+  const available = Math.max(columns, budget - borderCost);
+  let total = widths.reduce((sum, value) => sum + value, 0);
+  while (total > available) {
+    let widest = -1;
+    let size = 1;
+    for (let index = 0; index < widths.length; index++) {
+      if (widths[index]! > size) {
+        size = widths[index]!;
+        widest = index;
+      }
+    }
+    if (widest < 0) break;
+    widths[widest]!--;
+    total--;
+  }
+
+  const out: RenderLine[] = [tableBorders(widths, '┌', '┬', '┐')];
+  out.push(...tableRecordLines(headerCells, widths, table.align));
+  out.push(tableBorders(widths, '├', '┼', '┤'));
+  for (const row of bodyCells) {
+    out.push(...tableRecordLines(row, widths, table.align));
+  }
+  out.push(tableBorders(widths, '└', '┴', '┘'));
+  return out;
+}
+
 /** Turn one parsed Markdown line into styled spans. */
 function markdownSpans(line: MarkdownLine, width: number): RenderSpan[] {
   switch (line.kind) {
@@ -215,6 +339,8 @@ function markdownSpans(line: MarkdownLine, width: number): RenderSpan[] {
       const ruleWidth = Math.max(8, Math.min(width - 4, 60));
       return [span('─'.repeat(Math.max(1, ruleWidth)), { color: theme.border })];
     }
+    case 'table':
+      return [];
     default:
       return styledInline(line.text);
   }
@@ -225,7 +351,11 @@ export function markdownLines(text: string, width: number): RenderLine[] {
   const budget = Math.max(1, width);
   const out: RenderLine[] = [];
   for (const line of parseMarkdown(text)) {
-    out.push(...wrapLine(markdownSpans(line, budget), budget));
+    if (line.kind === 'table') {
+      out.push(...tableLines(line, budget));
+    } else {
+      out.push(...wrapLine(markdownSpans(line, budget), budget));
+    }
   }
   return out.length ? out : [blankLine()];
 }

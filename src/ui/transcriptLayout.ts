@@ -242,6 +242,10 @@ function markdownHeight(text: string, width: number): number {
       case 'code':
         total += wrappedHeight(`│ ${line.text}`, width);
         break;
+      case 'table':
+        // Approximate: top border, header, separator, body rows, bottom border.
+        total += Math.max(1, line.rows.length + 4);
+        break;
       default:
         total += wrappedHeight(line.text, width);
         break;

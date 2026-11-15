@@ -6,6 +6,8 @@ export interface InlineToken {
   href?: string;
 }
 
+export type TableAlign = 'left' | 'center' | 'right';
+
 export type MarkdownLine =
   | { kind: 'blank' }
   | { kind: 'code'; text: string }
@@ -13,6 +15,7 @@ export type MarkdownLine =
   | { kind: 'bullet'; indent: number; text: string }
   | { kind: 'quote'; text: string }
   | { kind: 'rule' }
+  | { kind: 'table'; header: string[]; align: TableAlign[]; rows: string[][] }
   | { kind: 'text'; text: string };
 
 const INLINE_PATTERN = /(\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|\*[^*\n]+\*|_[^_\n]+_|\[[^\]]+\]\([^)]+\))/g;
@@ -56,13 +59,95 @@ export function inlineTokens(text: string): InlineToken[] {
   return merged;
 }
 
+/** Split a pipe-table row into trimmed cells, honoring `\|` escapes. */
+function splitTableRow(line: string): string[] | undefined {
+  let value = line.trim();
+  if (!value.includes('|')) return undefined;
+  if (value.startsWith('|')) value = value.slice(1);
+  if (value.endsWith('|')) value = value.slice(0, -1);
+
+  const cells: string[] = [];
+  let current = '';
+  let escaped = false;
+  for (const character of value) {
+    if (escaped) {
+      current += character === '|' ? '|' : `\\${character}`;
+      escaped = false;
+      continue;
+    }
+    if (character === '\\') {
+      escaped = true;
+      continue;
+    }
+    if (character === '|') {
+      cells.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += character;
+  }
+  if (escaped) current += '\\';
+  cells.push(current.trim());
+  return cells;
+}
+
+function tableAlignments(cells: string[]): TableAlign[] | undefined {
+  const alignments: TableAlign[] = [];
+  for (const cell of cells) {
+    const value = cell.trim();
+    if (!/^:?-{3,}:?$/.test(value)) return undefined;
+    const left = value.startsWith(':');
+    const right = value.endsWith(':');
+    alignments.push(left && right ? 'center' : right ? 'right' : 'left');
+  }
+  return alignments.length > 0 ? alignments : undefined;
+}
+
+interface ParsedTable {
+  line: Extract<MarkdownLine, { kind: 'table' }>;
+  next: number;
+}
+
+/** Recognize a header row followed by a delimiter row and body rows. */
+function parseTable(lines: readonly string[], index: number): ParsedTable | undefined {
+  const header = splitTableRow(lines[index] ?? '');
+  if (!header || header.length === 0) return undefined;
+  const delimiter = splitTableRow(lines[index + 1] ?? '');
+  if (!delimiter || delimiter.length !== header.length) return undefined;
+  const align = tableAlignments(delimiter);
+  if (!align) return undefined;
+
+  const columns = header.length;
+  const rows: string[][] = [];
+  let cursor = index + 2;
+  while (cursor < lines.length) {
+    const line = lines[cursor]!;
+    if (!line.trim() || !line.includes('|')) break;
+    const cells = splitTableRow(line);
+    if (!cells) break;
+    rows.push(Array.from({ length: columns }, (_, column) => cells[column] ?? ''));
+    cursor++;
+  }
+
+  return {
+    line: {
+      kind: 'table',
+      header: Array.from({ length: columns }, (_, column) => header[column] ?? ''),
+      align: Array.from({ length: columns }, (_, column) => align[column] ?? 'left'),
+      rows,
+    },
+    next: cursor,
+  };
+}
+
 /** Classify assistant output into a small, terminal-friendly subset of Markdown. */
 export function parseMarkdown(text: string): MarkdownLine[] {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   const result: MarkdownLine[] = [];
   let inFence = false;
 
-  for (const line of lines) {
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!;
     if (/^\s*```/.test(line)) {
       inFence = !inFence;
       continue;
@@ -73,6 +158,13 @@ export function parseMarkdown(text: string): MarkdownLine[] {
     }
     if (!line.trim()) {
       result.push({ kind: 'blank' });
+      continue;
+    }
+
+    const table = parseTable(lines, index);
+    if (table) {
+      result.push(table.line);
+      index = table.next - 1;
       continue;
     }
 

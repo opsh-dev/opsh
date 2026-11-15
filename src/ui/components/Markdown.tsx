@@ -1,5 +1,5 @@
 import React from 'react';
-import { Text } from 'ink';
+import { Box, Text } from 'ink';
 import { inlineTokens, parseMarkdown } from '../markdown.js';
 import { theme } from '../theme.js';
 
@@ -96,6 +96,15 @@ export const MarkdownText = React.memo(function MarkdownText(props: {
               <Text key={index} color={theme.border}>
                 {'─'.repeat(ruleWidth)}
               </Text>
+            );
+          case 'table':
+            return (
+              <Box key={index} flexDirection="column">
+                <Text bold>{line.header.join(' | ')}</Text>
+                {line.rows.map((row, rowIndex) => (
+                  <Text key={rowIndex}>{row.join(' | ')}</Text>
+                ))}
+              </Box>
             );
           default:
             return (
