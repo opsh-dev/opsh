@@ -4,7 +4,6 @@ type ResizeListener = () => void;
 
 interface ResizeEntry {
   listener: ResizeListener;
-  wrapper: ResizeListener;
   once: boolean;
 }
 
@@ -18,6 +17,9 @@ export interface TerminalStdout extends NodeJS.WriteStream {
  * terminal has been quiet for `delayMs`. Ink repaints on every resize event by
  * default, which makes a window drag redraw continuously. Debouncing at the
  * stream level delays both Ink's layout pass and the React size update.
+ *
+ * A height reduction is an exception: terminals can discard rows immediately,
+ * so that case repaints at once instead of waiting for the debounce interval.
  */
 export function debounceResize(stream: NodeJS.WriteStream, delayMs = 100): TerminalStdout {
   const entries = new Map<ResizeListener, ResizeEntry>();
@@ -27,17 +29,26 @@ export function debounceResize(stream: NodeJS.WriteStream, delayMs = 100): Termi
   const rawWrite = stream.write.bind(stream) as (...args: unknown[]) => boolean;
   let alternateScreenPrepared = false;
   let builtinResizeRemoved = false;
+  let rawAttached = false;
+  let lastRows = stream.rows ?? 0;
+
+  const detachRaw = (): void => {
+    if (!rawAttached) return;
+    rawAttached = false;
+    emitter.off('resize', onResize);
+  };
 
   const flush = (): void => {
-    timer = undefined;
-    const pending = [...entries.entries()];
-    for (const [listener, entry] of pending) {
-      if (entry.once) {
-        entries.delete(listener);
-        emitter.off('resize', entry.wrapper);
-      }
+    if (timer) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    const pending = [...entries.values()];
+    for (const entry of pending) {
+      if (entry.once) entries.delete(entry.listener);
       entry.listener();
     }
+    if (entries.size === 0) detachRaw();
   };
 
   const schedule = (): void => {
@@ -47,6 +58,25 @@ export function debounceResize(stream: NodeJS.WriteStream, delayMs = 100): Termi
     timer.unref?.();
   };
 
+  function onResize(): void {
+    const rows = (stream as { rows?: number }).rows ?? lastRows;
+    const shrank = rows < lastRows;
+    lastRows = rows;
+    if (shrank) {
+      // Shrinking can discard rows before the debounce fires. Repaint now so
+      // the cleared area is not visible for the whole timeout.
+      flush();
+    } else {
+      schedule();
+    }
+  }
+
+  const attachRaw = (): void => {
+    if (rawAttached) return;
+    rawAttached = true;
+    emitter.on('resize', onResize);
+  };
+
   const add = (event: string, listener: ResizeListener, once: boolean): TerminalStdout => {
     if (event !== 'resize') {
       if (once) emitter.once(event, listener);
@@ -54,9 +84,8 @@ export function debounceResize(stream: NodeJS.WriteStream, delayMs = 100): Termi
       return proxy;
     }
     if (!entries.has(listener)) {
-      const entry: ResizeEntry = { listener, wrapper: () => schedule(), once };
-      entries.set(listener, entry);
-      emitter.on('resize', entry.wrapper);
+      entries.set(listener, { listener, once });
+      attachRaw();
     }
     return proxy;
   };
@@ -66,11 +95,8 @@ export function debounceResize(stream: NodeJS.WriteStream, delayMs = 100): Termi
       emitter.off(event, listener);
       return proxy;
     }
-    const entry = entries.get(listener);
-    if (entry) {
-      entries.delete(listener);
-      emitter.off('resize', entry.wrapper);
-    }
+    entries.delete(listener);
+    if (entries.size === 0) detachRaw();
     return proxy;
   };
 
@@ -108,7 +134,8 @@ export function debounceResize(stream: NodeJS.WriteStream, delayMs = 100): Termi
           const first = entries.keys().next();
           if (first.done) return false;
           builtinResizeRemoved = true;
-          remove('resize', first.value);
+          entries.delete(first.value);
+          if (entries.size === 0) detachRaw();
           return true;
         };
       }

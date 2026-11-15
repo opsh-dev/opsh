@@ -51,6 +51,24 @@ describe('debounced resize stream', () => {
     expect(listener).toHaveBeenCalledTimes(1);
   });
 
+  it('repaints immediately when the terminal height shrinks', () => {
+    vi.useFakeTimers();
+    const { stream, emitter } = fakeStdout();
+    const wrapped = debounceResize(stream, 100);
+    const listener = vi.fn();
+    wrapped.on('resize', listener);
+
+    emitter.rows = 18;
+    emitter.emit('resize');
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    emitter.rows = 30;
+    emitter.emit('resize');
+    expect(listener).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(100);
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
   it('removes resize listeners', () => {
     vi.useFakeTimers();
     const { stream, emitter } = fakeStdout();
