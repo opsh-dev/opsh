@@ -22,7 +22,7 @@ export const Header = React.memo(function Header(props: {
     : '';
   return (
     <Box
-      borderStyle="single"
+      borderStyle="round"
       borderColor="cyan"
       justifyContent="space-between"
       paddingX={1}

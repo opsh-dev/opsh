@@ -61,7 +61,7 @@ export const Sidebar = React.memo(function Sidebar(props: {
       width={props.width}
       height={props.height}
       flexShrink={0}
-      borderStyle="single"
+      borderStyle="round"
       borderColor={props.focused ? 'cyan' : 'gray'}
       paddingX={1}
     >

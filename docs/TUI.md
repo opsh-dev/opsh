@@ -142,6 +142,8 @@ Within a task, the agent sends the complete message/tool loop to the model. Acro
 
 The status line colors the policy value directly: `read-only` gray, `strict` green, `balanced` cyan (matching the focused prompt border), `trusted` orange, and `yolo` a bold white-on-red badge. The focused pane uses the cyan header accent: the prompt border is cyan while the prompt has focus and gray when the sidebar does, and the sidebar border follows the same rule. The target text uses ANSI blue.
 
+The header, hosts sidebar, and prompt use rounded borders. Blocking modals use double borders to signal that input is required, while nested data panels such as summaries, audit output, and approval details use single borders.
+
 `read-only` is a planning ceiling: the agent is told not to modify anything, `write_file` is not offered, and the engine rejects writes and every modifying or destructive command even if the model asks. Read-only diagnostics still run. Use another policy to execute the plan; the approved or proposed plan is kept in agent context, so after `/policy balanced` you can say “execute the plan.” Switching to `trusted` or `yolo` requires a confirmation. Policy changes are session-only and reset on restart. The active policy is shown in the prompt status line. Under `strict`, `balanced`, and `trusted`, `write_file`, sudo passwords, and SSH secrets still require their own prompts. Under `yolo`, file writes and multi-host targets are automatic, but SSH and sudo credentials still prompt when authentication needs them.
 
 A configuration with `approval.profile: read-only` is a lock: `/policy` cannot leave it. Edit the configuration and restart to change it.
