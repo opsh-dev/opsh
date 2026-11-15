@@ -4,14 +4,15 @@
 
 ## Layout
 
-- The bordered header shows `opsh`, the version, `operator shell`, `hosts N/M connected`, and compact token usage/cost for the current or last task.
+- The flat header shows `❯ opsh`, the version, and `operator shell` on the left, and `● N/M hosts` plus compact token usage/cost on the right. A thin rule separates it from the body.
 - While the TUI runs, the terminal tab/window title shows `opsh` plus the active target, for example `opsh · web-01,web-02`, `opsh · all hosts (3)`, or `opsh · tag:web`. It updates when the target changes and is cleared on exit. Set `ui.terminalTitle: false` to leave the terminal title alone.
 - Usage is hidden while it is zero. Cost is hidden on narrow terminals.
 - The prompt status line below the input shows the target, approval policy, model, and, when set, the reasoning effort in parentheses after the model (for example `deepseek-vllm (high)`).
+- The prompt shows `Ask anything…` while it is empty and focused. Narrow panes shorten the target expression and hide the effort suffix before truncating the model name.
 - Hints on the right side of that line appear only when relevant: running, scrolled, multiline, or slash completion.
 - `/status` shows the detailed input/output token split and cost.
 - Terminal resize events are debounced for 100 ms. Width changes and height growth keep the current frame while you drag and reflow once you stop. A height reduction flushes immediately, because terminals can discard rows right away and would otherwise show a blank area for the whole timeout.
-- On narrow terminals the header drops the operator-shell label below 72 columns and the version/host labels below 50. The hosts sidebar shrinks with the window and hides below 42 columns so the transcript and prompt remain usable.
+- On narrow terminals the header drops the operator-shell label below 72 columns and the version/host labels below 50. The hosts sidebar shrinks with the window and hides when fewer than 40 columns would remain for the transcript (around 60 columns total), so the prompt stays usable.
 
 ## Transcript
 
@@ -79,7 +80,7 @@ A multiline prompt shows at most eight visual lines (fewer on short terminals). 
 
 Approval prompts show the exact command and host list. `write_file` always shows a diff and requires approval.
 
-Approval modals and the command palette fill the content pane: the same height as the hosts sidebar and the same width as the prompt box. The prompt is hidden while a modal or the palette is open. Long lines wrap, and long details or plans scroll with `↑`/`↓`, `PgUp`/`PgDn`, or `Home`/`End`; the footer shows the visible line range. In plan edit mode, the text wraps and the view follows the cursor.
+Approval dialogs and the command palette are centered panels inside the transcript pane. They grow with their content up to the available width and height, then scroll, so short prompts stay compact and long plans remain readable. The prompt is hidden while a panel is open. Long lines wrap, and long details or plans scroll with `↑`/`↓`, `PgUp`/`PgDn`, or `Home`/`End`; the footer shows the visible line range. In plan edit mode, the text wraps and the view follows the cursor.
 
 Question prompts with options show a selectable list. Use `↑`/`↓` to move, `Enter` to choose, or select **Type your own answer** to type a custom response. In custom mode, `Enter` submits and `Esc` returns to the list.
 
@@ -142,9 +143,9 @@ Within a task, the agent sends the complete message/tool loop to the model. Acro
 | `trusted` | Read-only/modifying auto; destructive asks | No | No |
 | `yolo` | Everything auto; no prompts | No | No |
 
-The status line colors the policy value directly: `read-only` gray, `strict` green, `balanced` cyan (matching the focused prompt border), `trusted` orange, and `yolo` a bold white-on-red badge. The focused pane uses the cyan header accent: the prompt border is cyan while the prompt has focus and gray when the sidebar does, and the sidebar border follows the same rule. The target text uses ANSI blue.
+opsh uses a restrained dark palette with a warm peach accent (`#fab283`) for interactive chrome, muted gray for secondary text, and semantic colors only for state: green success, amber warning, red error, and blue information. The status line colors the policy value directly: `read-only` gray, `strict` green, `balanced` peach, `trusted` amber, and `yolo` a bold white-on-red badge. The prompt border and the sidebar divider use the accent while their pane has focus and the subtle border color otherwise. Target information uses blue.
 
-The header, hosts sidebar, and prompt use rounded borders. Blocking modals use double borders to signal that input is required, while nested data panels such as summaries, audit output, and approval details use single borders.
+The header is flat with a single rule underneath, and the hosts sidebar is unframed apart from its vertical divider. The prompt keeps a rounded border. Approval dialogs, the command palette, and the host form are centered, content-sized panels with single borders; nested data panels such as summaries, audit output, and approval details also use single borders. Long approval details scroll once the dialog reaches the available height.
 
 `read-only` is a planning ceiling: the agent is told not to modify anything, `write_file` is not offered, and the engine rejects writes and every modifying or destructive command even if the model asks. Read-only diagnostics still run. Use another policy to execute the plan; the approved or proposed plan is kept in agent context, so after `/policy balanced` you can say “execute the plan.” Switching to `trusted` or `yolo` requires a confirmation. Policy changes are session-only and reset on restart. The active policy is shown in the prompt status line. Under `strict`, `balanced`, and `trusted`, `write_file`, sudo passwords, and SSH secrets still require their own prompts. Under `yolo`, file writes and multi-host targets are automatic, but SSH and sudo credentials still prompt when authentication needs them.
 
@@ -193,4 +194,4 @@ Each host result is a block:
 - Long stdout/stderr is clipped in the TUI; the full redacted output is stored in the task history file.
 - The transcript is line-scrollable, including within one long command output.
 
-The hosts sidebar shows group headings, connection-status glyphs, a `▪` mark for targeted hosts, and `… more hosts` when the list is taller than the pane. Its footer uses shorter labels on narrow terminals. Editing a host updates it in place, so the row keeps its position and the selection stays on the same host.
+The hosts sidebar shows group headings, connection-status glyphs, a `▌` mark for targeted hosts, a `›` cursor on the focused row, and `… more hosts` when the list is taller than the pane. Its footer uses shorter labels on narrow terminals. Editing a host updates it in place, so the row keeps its position and the selection stays on the same host.

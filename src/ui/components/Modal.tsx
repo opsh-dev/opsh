@@ -3,7 +3,8 @@ import { Box, Text } from 'ink';
 import { HOST_AUTH_OPTIONS, hostFormFields, type HostFormValues, type Interaction } from '../AppController.js';
 import { splitAtCursor } from '../input.js';
 import {
-  approvalViewport,
+  approvalDialogLayout,
+  approvalDialogWidth,
   approvalWindow,
   approvalDetailText,
   answerChoiceLayout,
@@ -11,6 +12,34 @@ import {
 } from '../approvalView.js';
 import { suggestionWindow } from '../slash.js';
 import { countLabel } from '../format.js';
+import { theme } from '../theme.js';
+
+function Dialog(props: {
+  width: number;
+  height: number;
+  color: string;
+  children: React.ReactNode;
+}): React.ReactElement {
+  return (
+    <Box
+      width={props.width}
+      height={props.height}
+      flexDirection="column"
+      justifyContent="center"
+      alignItems="center"
+    >
+      <Box
+        flexDirection="column"
+        width={approvalDialogWidth(props.width)}
+        borderStyle="single"
+        borderColor={props.color}
+        paddingX={1}
+      >
+        {props.children}
+      </Box>
+    </Box>
+  );
+}
 
 function clip(text: string, maxLines: number): string {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
@@ -40,29 +69,41 @@ export function Modal(props: {
   const { interaction } = props;
   if (interaction.type === 'approval') {
     const request = interaction.request;
-    const titleColor = request.kind === 'plan' ? 'yellow' : request.risk === 'destructive' ? 'red' : 'yellow';
+    const titleColor =
+      request.kind === 'plan'
+        ? theme.accent
+        : request.risk === 'destructive'
+          ? theme.error
+          : theme.warning;
     const editing = interaction.mode === 'edit-plan';
     const multiHost = request.kind === 'multi-host';
     const answer = interaction.mode === 'answer';
     const options = request.options ?? [];
     const answerSelecting = answer && !interaction.answerCustom && options.length > 0;
+    const width = approvalDialogWidth(props.width);
     const choiceLayout = answer
       ? answerChoiceLayout(
           options,
           interaction.answerCustom,
           interaction.answerIndex,
-          Math.max(10, props.width - 4),
+          Math.max(10, width - 4),
           answerChoiceMaxRows(props.height, { multiHost }),
         )
       : undefined;
     const answerRows = choiceLayout?.rows ?? 0;
-    const viewport = approvalViewport(props.width, props.height, { editing, multiHost, answerRows });
+    const detailText = editing ? interaction.draft : approvalDetailText(request);
+    const layout = approvalDialogLayout(props.width, props.height, detailText, {
+      editing,
+      multiHost,
+      answerRows,
+    });
+    const viewport = layout.viewport;
     const detailView = approvalWindow(
-      editing ? interaction.draft : approvalDetailText(request),
+      detailText,
       viewport,
       editing ? { cursor: interaction.draftCursor } : { top: interaction.detailScroll },
     );
-    const scrollable = detailView.totalLines > viewport.rows;
+    const scrollable = layout.maxScroll > 0;
     const position = scrollable
       ? ` · lines ${detailView.startLine + 1}-${detailView.endLine}/${detailView.totalLines}`
       : '';
@@ -72,26 +113,22 @@ export function Modal(props: {
         ? ` · ${interaction.answerIndex + 1}/${choiceView.total}`
         : '';
     return (
-      <Box
-        flexDirection="column"
-        height={props.height}
-        borderStyle="double"
-        borderColor={titleColor}
-        paddingX={1}
-      >
+      <Dialog width={props.width} height={props.height} color={titleColor}>
         <Text bold color={titleColor}>
           {request.title}
         </Text>
         {multiHost ? (
-          <Text color="yellow">This task targets more than the configured confirmation threshold.</Text>
+          <Text color={theme.warning}>This task targets more than the configured confirmation threshold.</Text>
         ) : null}
         {editing ? (
-          <Text dimColor>Editing plan. Enter adds a line. ↑/↓ lines · ←/→ cursor · Home/End line.</Text>
+          <Text color={theme.faint}>
+            Editing plan. Enter adds a line. ↑/↓ lines · ←/→ cursor · Home/End line.
+          </Text>
         ) : null}
         <Box
           flexDirection="column"
           borderStyle="single"
-          borderColor="gray"
+          borderColor={theme.border}
           paddingX={1}
           height={viewport.rows + 2}
           overflow="hidden"
@@ -99,7 +136,7 @@ export function Modal(props: {
           {detailView.lines.map((line, index) => (
             <Text key={`${editing ? 'plan' : 'detail'}-${detailView.startLine + index}-${index}`}>
               <Text>{line.before}</Text>
-              {line.cursor ? <Text color="cyan">▌</Text> : null}
+              {line.cursor ? <Text color={theme.accent}>▌</Text> : null}
               <Text>{line.after}</Text>
             </Text>
           ))}
@@ -112,8 +149,7 @@ export function Modal(props: {
               return (
                 <Text
                   key={`answer-${choice.index}`}
-                  color={selected ? 'cyan' : undefined}
-                  dimColor={!selected && custom}
+                  color={selected ? theme.accent : custom ? theme.muted : undefined}
                   wrap="wrap"
                 >
                   {selected ? '› ' : '  '}
@@ -124,12 +160,12 @@ export function Modal(props: {
           </Box>
         ) : answer ? (
           <Text>
-            <Text color="cyan">answer › </Text>
+            <Text color={theme.accent}>answer › </Text>
             <Text>{interaction.answer}</Text>
-            <Text color="cyan">▌</Text>
+            <Text color={theme.accent}>▌</Text>
           </Text>
         ) : null}
-        <Text dimColor>
+        <Text color={theme.faint}>
           {editing
             ? `Ctrl+S approve · Esc back${position}`
             : answerSelecting
@@ -142,34 +178,34 @@ export function Modal(props: {
                     ? `Enter submit · Esc deny${scrollable ? ` · ↑/↓ scroll${position}` : ''}`
                     : `y approve · n deny · Esc deny${scrollable ? ` · ↑/↓ scroll${position}` : ''}`}
         </Text>
-      </Box>
+      </Dialog>
     );
   }
   if (interaction.type === 'confirm') {
     return (
-      <Box flexDirection="column" borderStyle="double" borderColor="red" paddingX={1}>
-        <Text bold color="red">
+      <Dialog width={props.width} height={props.height} color={theme.error}>
+        <Text bold color={theme.error}>
           {interaction.title}
         </Text>
         <Text>{clip(interaction.detail, 12)}</Text>
-        <Text dimColor>y confirm · n/Esc cancel</Text>
-      </Box>
+        <Text color={theme.faint}>y confirm · n/Esc cancel</Text>
+      </Dialog>
     );
   }
   if (interaction.type === 'secret') {
     return (
-      <Box flexDirection="column" borderStyle="double" borderColor="yellow" paddingX={1}>
-        <Text bold color="yellow">
+      <Dialog width={props.width} height={props.height} color={theme.warning}>
+        <Text bold color={theme.warning}>
           {interaction.title}
         </Text>
         <Text>{interaction.label}</Text>
         <Text>
-          <Text color="cyan">secret › </Text>
+          <Text color={theme.accent}>secret › </Text>
           <Text>{'•'.repeat(Math.min(48, interaction.value.length))}</Text>
-          <Text color="cyan">▌</Text>
+          <Text color={theme.accent}>▌</Text>
         </Text>
-        <Text dimColor>Input is hidden and kept in memory only. Enter submit · Esc cancel.</Text>
-      </Box>
+        <Text color={theme.faint}>Input is hidden and kept in memory only. Enter submit · Esc cancel.</Text>
+      </Dialog>
     );
   }
   const visibleFields = new Set(hostFormFields(interaction.values.auth));
@@ -177,8 +213,8 @@ export function Modal(props: {
   const activeField = fields[interaction.fieldIndex]?.key;
   const keyOptions = interaction.keyOptions ?? [];
   return (
-    <Box flexDirection="column" borderStyle="double" borderColor="cyan" paddingX={1}>
-      <Text bold color="cyan">
+    <Dialog width={props.width} height={props.height} color={theme.accent}>
+      <Text bold color={theme.accent}>
         {interaction.mode === 'add' ? 'Add host' : `Edit host ${interaction.originalName ?? ''}`}
       </Text>
       {fields.map((field, index) => {
@@ -188,27 +224,27 @@ export function Modal(props: {
           return (
             <Box key={field.key} flexDirection="column">
               <Text>
-                <Text color={active ? 'cyan' : undefined}>
+                <Text color={active ? theme.accent : theme.muted}>
                   {active ? '› ' : '  '}
                   {field.label.padEnd(FORM_LABEL_WIDTH)}:{' '}
                 </Text>
-                <Text bold={active} color={active ? 'cyan' : undefined}>
+                <Text bold={active} color={active ? theme.text : undefined}>
                   {active ? `‹ ${value} ›` : value}
                 </Text>
-                {active ? <Text dimColor>  ←/→ change</Text> : null}
+                {active ? <Text color={theme.faint}>  ←/→ change</Text> : null}
               </Text>
               {active ? (
                 <Text>
                   {'  '}
                   {HOST_AUTH_OPTIONS.map((option, optionIndex) => (
                     <React.Fragment key={option}>
-                      {optionIndex > 0 ? <Text dimColor> · </Text> : null}
+                      {optionIndex > 0 ? <Text color={theme.faint}> · </Text> : null}
                       {option === value ? (
-                        <Text bold color="cyan">
+                        <Text bold color={theme.accent}>
                           [{option}]
                         </Text>
                       ) : (
-                        <Text dimColor>{option}</Text>
+                        <Text color={theme.muted}>{option}</Text>
                       )}
                     </React.Fragment>
                   ))}
@@ -224,38 +260,38 @@ export function Modal(props: {
           return (
             <Box key={field.key} flexDirection="column">
               <Text>
-                <Text color={active ? 'cyan' : undefined}>
+                <Text color={active ? theme.accent : theme.muted}>
                   {active ? '› ' : '  '}
                   {field.label.padEnd(FORM_LABEL_WIDTH)}:{' '}
                 </Text>
                 <Text>{view ? view.before : value}</Text>
-                {view ? <Text color="cyan">▌</Text> : null}
+                {view ? <Text color={theme.accent}>▌</Text> : null}
                 {view ? <Text>{view.after}</Text> : null}
               </Text>
               {active && keyOptions.length === 0 ? (
-                <Text dimColor>{'  '}type a path; no keys found in ~/.ssh</Text>
+                <Text color={theme.faint}>{'  '}type a path; no keys found in ~/.ssh</Text>
               ) : null}
               {active && keyOptions.length > 0 ? (
                 <Text>
                   {'  '}
-                  {keyView.start > 0 ? <Text dimColor>… · </Text> : null}
+                  {keyView.start > 0 ? <Text color={theme.faint}>… · </Text> : null}
                   {keyView.items.map((keyPath, offset) => {
                     const selected = keyPath === value;
                     return (
                       <React.Fragment key={keyPath}>
-                        {offset > 0 ? <Text dimColor> · </Text> : null}
+                        {offset > 0 ? <Text color={theme.faint}> · </Text> : null}
                         {selected ? (
-                          <Text bold color="cyan">
+                          <Text bold color={theme.accent}>
                             [{keyPath}]
                           </Text>
                         ) : (
-                          <Text dimColor>{keyPath}</Text>
+                          <Text color={theme.muted}>{keyPath}</Text>
                         )}
                       </React.Fragment>
                     );
                   })}
                   {keyOptions.length > keyView.start + keyView.items.length ? (
-                    <Text dimColor> · …</Text>
+                    <Text color={theme.faint}> · …</Text>
                   ) : null}
                 </Text>
               ) : null}
@@ -265,25 +301,25 @@ export function Modal(props: {
         const view = active ? splitAtCursor(value, interaction.cursor) : undefined;
         return (
           <Text key={field.key}>
-            <Text color={active ? 'cyan' : undefined}>
+            <Text color={active ? theme.accent : theme.muted}>
               {active ? '› ' : '  '}
               {field.label.padEnd(FORM_LABEL_WIDTH)}:{' '}
             </Text>
             <Text>{view ? view.before : value}</Text>
-            {view ? <Text color="cyan">▌</Text> : null}
+            {view ? <Text color={theme.accent}>▌</Text> : null}
             {view ? <Text>{view.after}</Text> : null}
           </Text>
         );
       })}
-      <Text dimColor>
+      <Text color={theme.faint}>
         {activeField === 'auth'
           ? '↑/↓ or Tab/Shift+Tab field · ←/→ choose auth · Enter save · Esc cancel'
           : activeField === 'keyPath' && keyOptions.length > 0
             ? '↑/↓ choose key · type custom path · Tab/Shift+Tab move · Enter save · Esc cancel'
             : '↑/↓ or Tab/Shift+Tab field · ←/→ cursor · Home/End · Enter save · Esc cancel'}
       </Text>
-      <Text dimColor>auth: choose with ←/→ (agent, key, password, keyboard-interactive) · tags: comma separated</Text>
-      <Text dimColor>Passwords are never stored here.</Text>
-    </Box>
+      <Text color={theme.faint}>auth: choose with ←/→ (agent, key, password, keyboard-interactive) · tags: comma separated</Text>
+      <Text color={theme.faint}>Passwords are never stored here.</Text>
+    </Dialog>
   );
 }

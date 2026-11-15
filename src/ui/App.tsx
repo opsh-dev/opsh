@@ -7,7 +7,8 @@ import { Transcript } from './components/Transcript.js';
 import { Modal } from './components/Modal.js';
 import { promptTextWidth, textLength, visibleMultilineInput, wrappedLineCount } from './input.js';
 import {
-  approvalViewport,
+  approvalDialogLayout,
+  approvalDialogWidth,
   approvalDetailText,
   answerChoiceLayout,
   answerChoiceMaxRows,
@@ -17,6 +18,7 @@ import { completionChoices } from './completions.js';
 import { KEY_BINDINGS } from './help.js';
 import { MOUSE_TRACKING_OFF, MOUSE_TRACKING_ON } from './mouse.js';
 import { opshTerminalTitle, writeTerminalTitle } from './terminalTitle.js';
+import { theme } from './theme.js';
 
 const PALETTE_COMMAND_WIDTH = Math.max(...PALETTE_COMMANDS.map((entry) => entry.command.length));
 const PALETTE_KEY_WIDTH = Math.max(...KEY_BINDINGS.map((entry) => entry.keys.length));
@@ -56,19 +58,20 @@ export function App(props: { controller: AppController }): React.ReactElement {
       ? slashSuggestions(PALETTE_COMMANDS, state.input, argumentChoices)
       : [];
   const selectedSuggestion = suggestions[Math.min(slashIndex, suggestions.length - 1)];
-  // Header is a three-row bordered box. InputBar has a border plus one status
-  // row; input lines and slash suggestions grow inside it.
+  // Header is a one-line bar with a rule underneath. InputBar has a border
+  // plus one status row; input lines and slash suggestions grow inside it.
   // Leave the last terminal column unused. A few terminals wrap or scroll
   // when a frame writes the final cell, which clips the top border on the
   // first paint.
   const appWidth = Math.max(1, columns - 1);
   const requestedSidebar = Math.min(32, Math.max(21, Math.floor(appWidth * 0.25)));
-  const maxSidebar = Math.max(0, appWidth - 30);
+  const maxSidebar = Math.max(0, appWidth - 41);
   const sidebarWidth =
-    state.sidebarHidden || maxSidebar < 12 ? 0 : Math.min(requestedSidebar, maxSidebar);
-  const transcriptWidth = Math.max(12, appWidth - sidebarWidth);
+    state.sidebarHidden || maxSidebar < 18 ? 0 : Math.min(requestedSidebar, maxSidebar);
+  const paneGap = sidebarWidth > 0 ? 1 : 0;
+  const transcriptWidth = Math.max(12, appWidth - sidebarWidth - paneGap);
   const promptWidth = promptTextWidth(transcriptWidth);
-  const headerHeight = 3;
+  const headerHeight = 2;
   const contentHeight = Math.max(1, rows - headerHeight);
   // Reserve one prompt line plus borders/status. A multiline prompt and the
   // slash menu grow upward over the transcript instead of shrinking it.
@@ -148,26 +151,26 @@ export function App(props: { controller: AppController }): React.ReactElement {
         const answerSelecting =
           interaction.mode === 'answer' && !interaction.answerCustom && answerOptions > 0;
         const multiHost = interaction.request.kind === 'multi-host';
+        const dialogWidth = approvalDialogWidth(transcriptWidth);
         const answerRows =
           interaction.mode === 'answer'
             ? answerChoiceLayout(
                 interaction.request.options ?? [],
                 interaction.answerCustom,
                 interaction.answerIndex,
-                Math.max(10, transcriptWidth - 4),
+                Math.max(10, dialogWidth - 4),
                 answerChoiceMaxRows(contentHeight, { multiHost }),
               ).rows
             : 0;
+        const layout = approvalDialogLayout(
+          transcriptWidth,
+          contentHeight,
+          approvalDetailText(interaction.request),
+          { multiHost, answerRows },
+        );
         if (interaction.mode !== 'edit-plan' && !answerSelecting) {
-          const viewport = approvalViewport(transcriptWidth, contentHeight, {
-            multiHost,
-            answerRows,
-          });
-          const detailText = approvalDetailText(interaction.request);
-          const maxScroll = Math.max(
-            0,
-            wrappedLineCount(detailText, viewport.width) - viewport.rows,
-          );
+          const maxScroll = layout.maxScroll;
+          const pageRows = layout.viewport.rows;
           if (key.upArrow) {
             controller.scrollApprovalDetail(-1, maxScroll);
             return;
@@ -177,11 +180,11 @@ export function App(props: { controller: AppController }): React.ReactElement {
             return;
           }
           if (key.pageUp) {
-            controller.scrollApprovalDetail(-viewport.rows, maxScroll);
+            controller.scrollApprovalDetail(-pageRows, maxScroll);
             return;
           }
           if (key.pageDown) {
-            controller.scrollApprovalDetail(viewport.rows, maxScroll);
+            controller.scrollApprovalDetail(pageRows, maxScroll);
             return;
           }
           if (key.home) {
@@ -216,16 +219,10 @@ export function App(props: { controller: AppController }): React.ReactElement {
             else if (key.downArrow) controller.answerMove(1);
             else if (isEnter(key, input)) controller.chooseAnswer();
             else if (key.pageUp || key.pageDown) {
-              const viewport = approvalViewport(transcriptWidth, contentHeight, {
-                multiHost,
-                answerRows,
-              });
-              const detailText = approvalDetailText(interaction.request);
-              const maxScroll = Math.max(
-                0,
-                wrappedLineCount(detailText, viewport.width) - viewport.rows,
+              controller.scrollApprovalDetail(
+                key.pageUp ? -layout.viewport.rows : layout.viewport.rows,
+                layout.maxScroll,
               );
-              controller.scrollApprovalDetail(key.pageUp ? -viewport.rows : viewport.rows, maxScroll);
             }
             return;
           }
@@ -440,7 +437,8 @@ export function App(props: { controller: AppController }): React.ReactElement {
   }
 
   const connected = state.hosts.filter((host) => host.status === 'connected').length;
-  const paletteRows = Math.max(1, contentHeight - 4);
+  const paletteRows = Math.max(1, contentHeight - 5);
+  const paletteWidth = Math.min(92, Math.max(12, transcriptWidth - 4));
   const paletteCommands = suggestionWindow(PALETTE_COMMANDS, state.paletteIndex, paletteRows);
   const paletteKeys = suggestionWindow(KEY_BINDINGS, state.paletteIndex, paletteRows);
   const paletteTotal = state.paletteView === 'commands' ? PALETTE_COMMANDS.length : KEY_BINDINGS.length;
@@ -452,11 +450,14 @@ export function App(props: { controller: AppController }): React.ReactElement {
     state.targetExpression.length > 24
       ? `${state.targetExpression.slice(0, 23)}…`
       : state.targetExpression;
+  const showTargetExpression = transcriptWidth >= 64;
   const targetStatus =
     state.targetExpression === 'all'
-      ? `target all ${state.targetHosts.length}/${state.hosts.length}`
+      ? `all hosts ${state.targetHosts.length}/${state.hosts.length}`
       : `target ${state.targetHosts.length}/${state.hosts.length}${
-          state.targetExpression === 'manual' ? '' : ` · ${targetExpression}`
+          state.targetExpression === 'manual' || !showTargetExpression
+            ? ''
+            : ` · ${targetExpression}`
         }`;
 
   return (
@@ -473,6 +474,7 @@ export function App(props: { controller: AppController }): React.ReactElement {
             height={contentHeight}
           />
         ) : null}
+        {paneGap > 0 ? <Box width={paneGap} flexShrink={0} /> : null}
         <Box
           flexDirection="column"
           width={transcriptWidth}
@@ -489,45 +491,57 @@ export function App(props: { controller: AppController }): React.ReactElement {
             overflow="hidden"
           >
             {state.palette ? (
-              <Box flexDirection="column" flexGrow={1} borderStyle="round" borderColor="cyan" paddingX={1}>
-                <Text>
-                  <Text bold color="cyan">
-                    Command palette
-                  </Text>
-                  <Text dimColor>  </Text>
-                  <Text bold color={state.paletteView === 'commands' ? 'cyan' : 'gray'}>
-                    Commands
-                  </Text>
-                  <Text dimColor> · </Text>
-                  <Text bold color={state.paletteView === 'keys' ? 'cyan' : 'gray'}>
-                    Keys
-                  </Text>
-                </Text>
-                {state.paletteView === 'commands'
-                  ? paletteCommands.items.map((entry, offset) => {
-                      const index = paletteCommands.start + offset;
-                      return (
-                        <Text
-                          key={entry.command}
-                          color={index === state.paletteIndex ? 'cyan' : undefined}
-                          wrap="truncate-end"
-                        >
-                          {index === state.paletteIndex ? '› ' : '  '}
-                          {entry.command.padEnd(PALETTE_COMMAND_WIDTH)} <Text dimColor>{entry.description}</Text>
-                        </Text>
-                      );
-                    })
-                  : paletteKeys.items.map((entry) => (
-                      <Text key={entry.keys} wrap="truncate-end">
-                        <Text color="cyan">{entry.keys.padEnd(PALETTE_KEY_WIDTH)}</Text>
-                        <Text dimColor> {entry.description}</Text>
-                      </Text>
-                    ))}
-                <Text dimColor>
+              <Box flexDirection="column" height={contentHeight} justifyContent="center" alignItems="center">
+                <Box width={paletteWidth} flexDirection="column" borderStyle="single" borderColor={theme.border} paddingX={1}>
+                  <Box justifyContent="space-between">
+                    <Text bold color={theme.text}>
+                      Command palette
+                    </Text>
+                    <Text color={theme.faint}>esc close</Text>
+                  </Box>
+                  <Box>
+                    <Text
+                      bold
+                      underline={state.paletteView === 'commands'}
+                      color={state.paletteView === 'commands' ? theme.accent : theme.muted}
+                    >
+                      Commands
+                    </Text>
+                    <Text color={theme.faint}> · </Text>
+                    <Text
+                      bold
+                      underline={state.paletteView === 'keys'}
+                      color={state.paletteView === 'keys' ? theme.accent : theme.muted}
+                    >
+                      Keys
+                    </Text>
+                  </Box>
                   {state.paletteView === 'commands'
-                    ? `↑/↓ select · Enter insert · Tab keys · Esc close${paletteCounter}`
-                    : `↑/↓ scroll · Tab commands · Esc close${paletteCounter}`}
-                </Text>
+                    ? paletteCommands.items.map((entry, offset) => {
+                        const index = paletteCommands.start + offset;
+                        const selected = index === state.paletteIndex;
+                        return (
+                          <Text key={entry.command} wrap="truncate-end">
+                            <Text color={selected ? theme.accent : theme.faint}>{selected ? '› ' : '  '}</Text>
+                            <Text bold={selected} color={theme.text}>
+                              {entry.command.padEnd(PALETTE_COMMAND_WIDTH)}
+                            </Text>
+                            <Text color={theme.muted}> {entry.description}</Text>
+                          </Text>
+                        );
+                      })
+                    : paletteKeys.items.map((entry) => (
+                        <Text key={entry.keys} wrap="truncate-end">
+                          <Text color={theme.info}>{entry.keys.padEnd(PALETTE_KEY_WIDTH)}</Text>
+                          <Text color={theme.muted}> {entry.description}</Text>
+                        </Text>
+                      ))}
+                  <Text color={theme.faint}>
+                    {state.paletteView === 'commands'
+                      ? `↑/↓ select · Enter insert · Tab keys${paletteCounter}`
+                      : `↑/↓ scroll · Tab commands${paletteCounter}`}
+                  </Text>
+                </Box>
               </Box>
             ) : state.interaction ? (
               <Modal interaction={state.interaction} width={transcriptWidth} height={contentHeight} />

@@ -2,25 +2,20 @@ import React from 'react';
 import { Box, Text, useBoxMetrics, type DOMElement } from 'ink';
 import type { TranscriptItem } from '../AppController.js';
 import { countLabel, formatDuration, formatStatus, statusTone, type Tone } from '../format.js';
+import { riskColor, theme } from '../theme.js';
 import { MarkdownText } from './Markdown.js';
 import { clipLines, transcriptWindow } from '../transcriptLayout.js';
 
 function toneColor(tone: Tone | undefined): string {
-  if (tone === 'error') return 'red';
-  if (tone === 'warn') return 'yellow';
-  if (tone === 'success') return 'green';
-  return 'blue';
+  if (tone === 'error') return theme.error;
+  if (tone === 'warn') return theme.warning;
+  if (tone === 'success') return theme.success;
+  return theme.info;
 }
 
 function statusColor(status: string): string {
-  if (status === 'skipped' || status === 'blocked' || status === 'cancelled') return 'gray';
+  if (status === 'skipped' || status === 'blocked' || status === 'cancelled') return theme.faint;
   return toneColor(statusTone(status));
-}
-
-function riskColor(risk: string | undefined): string {
-  if (risk === 'destructive') return 'red';
-  if (risk === 'modifying') return 'yellow';
-  return 'gray';
 }
 
 function lineCount(text: string): number {
@@ -61,30 +56,30 @@ const HostOutput = React.memo(function HostOutput(props: {
   return (
     <Box flexDirection="column" marginBottom={1}>
       <Text>
-        <Text color={color}>{item.collapsed ? '▶' : '▼'} </Text>
-        <Text bold>{item.host}</Text>
-        <Text dimColor> · </Text>
-        <Text bold color={color}>
-          {label}
+        <Text color={theme.faint}>{item.collapsed ? '▸' : '▾'} </Text>
+        <Text bold color={theme.text}>
+          {item.host}
         </Text>
-        {item.durationMs > 0 ? <Text dimColor> · {formatDuration(item.durationMs)}</Text> : null}
+        <Text color={theme.faint}> · </Text>
+        <Text color={color}>{label}</Text>
+        {item.durationMs > 0 ? <Text color={theme.faint}> · {formatDuration(item.durationMs)}</Text> : null}
         {item.collapsed ? (
-          <Text dimColor>
+          <Text color={theme.faint}>
             {' '}
-            · {totalLines > 0 ? `${countLabel(totalLines, 'line')} hidden · ` : ''}Ctrl+O
+            · {totalLines > 0 ? `${countLabel(totalLines, 'line')} hidden · ` : ''}ctrl+o
           </Text>
         ) : null}
       </Text>
       <Box flexDirection="column" paddingLeft={2}>
         <Text>
-          <Text color="cyan">$ </Text>
-          {item.command}
+          <Text color={theme.accent}>$ </Text>
+          <Text>{item.command}</Text>
         </Text>
         {!item.collapsed ? (
           <>
-            {item.status === 'running' ? <Text color="yellow">… streaming</Text> : null}
-            {item.skippedReason ? <Text color="gray">skipped: {item.skippedReason}</Text> : null}
-            {hasBoth ? <Text dimColor>stdout</Text> : null}
+            {item.status === 'running' ? <Text color={theme.warning}>… streaming</Text> : null}
+            {item.skippedReason ? <Text color={theme.faint}>skipped: {item.skippedReason}</Text> : null}
+            {hasBoth ? <Text color={theme.faint}>stdout</Text> : null}
             {item.stdout ? (
               <Text>
                 {clipLines(
@@ -94,9 +89,9 @@ const HostOutput = React.memo(function HostOutput(props: {
                 )}
               </Text>
             ) : null}
-            {hasBoth ? <Text color="red">stderr</Text> : null}
+            {hasBoth ? <Text color={theme.error}>stderr</Text> : null}
             {item.stderr ? (
-              <Text color="red">
+              <Text color={theme.error}>
                 {clipLines(
                   item.stderr,
                   60,
@@ -105,7 +100,7 @@ const HostOutput = React.memo(function HostOutput(props: {
               </Text>
             ) : null}
             {!item.stdout && !item.stderr && item.status !== 'running' && !item.skippedReason ? (
-              <Text dimColor>(no output)</Text>
+              <Text color={theme.faint}>(no output)</Text>
             ) : null}
           </>
         ) : null}
@@ -120,13 +115,20 @@ const Notice = React.memo(function Notice(props: {
   const { item } = props;
   const color = toneColor(item.tone);
   const lines = item.text.replace(/\r\n/g, '\n').split('\n');
+  const strong = item.tone === 'error' || item.tone === 'warn';
   if (lines.length === 1) {
-    return <Text color={color}>• {item.text}</Text>;
+    return (
+      <Text>
+        <Text color={color}>• </Text>
+        <Text bold={strong}>{item.text}</Text>
+      </Text>
+    );
   }
   return (
     <Box flexDirection="column">
-      <Text color={color} bold={item.tone === 'error' || item.tone === 'warn'}>
-        • {lines[0]}
+      <Text bold={strong}>
+        <Text color={color}>• </Text>
+        <Text>{lines[0]}</Text>
       </Text>
       <Box flexDirection="column" paddingLeft={2}>
         {lines.slice(1).map((line, index) => (
@@ -142,17 +144,13 @@ const ThinkingBlock = React.memo(function ThinkingBlock(props: {
   show: boolean;
 }): React.ReactElement | null {
   if (!props.show) {
-    return props.item.streaming ? (
-      <Text dimColor>◇ thinking…</Text>
-    ) : null;
+    return props.item.streaming ? <Text color={theme.faint}>◇ thinking…</Text> : null;
   }
   return (
     <Box flexDirection="column" marginBottom={1}>
-      <Text bold color={props.item.streaming ? 'yellow' : 'gray'}>
-        ◇ thinking{props.item.streaming ? '…' : ''}
-      </Text>
+      <Text color={theme.muted}>◇ thinking{props.item.streaming ? '…' : ''}</Text>
       <Box paddingLeft={2}>
-        <Text color="gray">
+        <Text color={theme.faint}>
           {clipLines(
             props.item.text,
             200,
@@ -173,15 +171,53 @@ const ToolLine = React.memo(function ToolLine(props: {
   const summary = match?.[2] ?? item.text;
   return (
     <Text>
-      <Text color="magenta">▸ </Text>
-      <Text bold color="magenta">
+      <Text color={theme.purple}>▸ </Text>
+      <Text bold color={theme.purple}>
         {item.tool ?? 'tool'}
       </Text>
-      {risk ? (
-        <Text color={riskColor(risk)} bold> [{risk}]</Text>
-      ) : null}
+      {risk ? <Text color={riskColor(risk)}> [{risk}]</Text> : null}
       <Text> {summary}</Text>
     </Text>
+  );
+});
+
+const Welcome = React.memo(function Welcome(props: { width: number }): React.ReactElement {
+  const compact = props.width < 64;
+  return (
+    <Box flexDirection="column" marginTop={1} marginBottom={1}>
+      <Text>
+        <Text bold color={theme.accent}>
+          ❯
+        </Text>
+        <Text bold color={theme.text}>
+          {' '}
+          opsh
+        </Text>
+        <Text color={theme.muted}> · operator shell</Text>
+      </Text>
+      <Text color={theme.muted}>
+        {compact
+          ? 'Describe a task to plan and run across your hosts.'
+          : 'Describe an operational task. opsh plans it, runs it across your hosts, and reports back.'}
+      </Text>
+      <Box flexDirection="column" marginTop={1}>
+        <Text>
+          <Text color={theme.accent}>/target</Text>
+          <Text color={theme.muted}> choose the hosts a task may touch</Text>
+        </Text>
+        <Text>
+          <Text color={theme.accent}>/run</Text>
+          <Text color={theme.muted}> run a command without a model</Text>
+        </Text>
+        <Text>
+          <Text color={theme.accent}>/help</Text>
+          <Text color={theme.muted}> commands and keys</Text>
+        </Text>
+      </Box>
+      <Box marginTop={1}>
+        <Text color={theme.faint}>Space toggles a host in the sidebar · review the plan before commands run.</Text>
+      </Box>
+    </Box>
   );
 });
 
@@ -233,38 +269,42 @@ export const Transcript = React.memo(function Transcript(props: {
       overflow="hidden"
     >
       <Box ref={contentRef} flexDirection="column" flexShrink={0} paddingX={1} marginTop={-offset}>
-        {props.items.length === 0 ? (
-          <Box flexDirection="column" marginTop={1}>
-            <Text bold color="cyan">
-              opsh is ready
-            </Text>
-            <Text>Describe an operational task, or type /help for commands and keys.</Text>
-            <Text dimColor>
-              Choose hosts with /target or Space in the sidebar. Review the plan before commands run.
-            </Text>
-          </Box>
-        ) : null}
+        {props.items.length === 0 ? <Welcome width={props.width} /> : null}
         {rendered.map((item) => {
           switch (item.kind) {
             case 'user':
               return (
-                <Box key={item.id} flexDirection="column" marginBottom={1}>
-                  <Text bold color="cyan">
-                    ❯ you
+                <Box
+                  key={item.id}
+                  flexDirection="column"
+                  marginBottom={1}
+                  borderStyle="single"
+                  borderTop={false}
+                  borderRight={false}
+                  borderBottom={false}
+                  borderColor={theme.accent}
+                  paddingLeft={1}
+                >
+                  <Text bold color={theme.muted}>
+                    You
                   </Text>
-                  <Box paddingLeft={2}>
-                    <Text>{item.text}</Text>
-                  </Box>
+                  <Text>{item.text}</Text>
                 </Box>
               );
             case 'assistant':
               return (
                 <Box key={item.id} flexDirection="column" marginBottom={1}>
                   <Text>
-                    <Text bold color="magenta">
-                      ◆ opsh
+                    <Text color={theme.accent}>◆ </Text>
+                    <Text bold color={theme.text}>
+                      opsh
                     </Text>
-                    {item.streaming ? <Text color="yellow"> · responding ▌</Text> : null}
+                    {item.streaming ? (
+                      <Text>
+                        <Text color={theme.warning}> · responding</Text>
+                        <Text color={theme.accent}>▌</Text>
+                      </Text>
+                    ) : null}
                   </Text>
                   <Box paddingLeft={2} flexDirection="column">
                     <MarkdownText text={item.text} width={bodyWidth} />
@@ -285,11 +325,14 @@ export const Transcript = React.memo(function Transcript(props: {
                   flexDirection="column"
                   marginY={1}
                   paddingX={1}
-                  borderStyle="round"
-                  borderColor={color}
+                  borderStyle="single"
+                  borderColor={theme.border}
                 >
-                  <Text bold color={color}>
-                    Plan · {formatStatus(item.status)}
+                  <Text>
+                    <Text bold color={theme.text}>
+                      Plan
+                    </Text>
+                    <Text color={color}> · {formatStatus(item.status)}</Text>
                   </Text>
                   <Box paddingLeft={1} flexDirection="column">
                     <MarkdownText
@@ -312,10 +355,13 @@ export const Transcript = React.memo(function Transcript(props: {
                   marginBottom={1}
                   paddingX={1}
                   borderStyle="single"
-                  borderColor={color}
+                  borderColor={theme.border}
                 >
-                  <Text bold color={color}>
-                    Summary · {formatStatus(item.status)}
+                  <Text>
+                    <Text bold color={theme.text}>
+                      Summary
+                    </Text>
+                    <Text color={color}> · {formatStatus(item.status)}</Text>
                   </Text>
                   <Box paddingLeft={1} flexDirection="column">
                     <MarkdownText text={item.text} width={Math.max(20, props.width - 6)} />
@@ -324,21 +370,21 @@ export const Transcript = React.memo(function Transcript(props: {
               );
             }
             case 'report': {
-              const color = toneColor(item.tone);
+              const color = item.tone === 'info' || item.tone === undefined ? theme.accent : toneColor(item.tone);
               return (
                 <Box
                   key={item.id}
                   flexDirection="column"
                   marginBottom={1}
                   paddingX={1}
-                  borderStyle="round"
-                  borderColor={color}
+                  borderStyle="single"
+                  borderColor={theme.border}
                 >
                   <Text bold color={color}>
                     {item.title}
                   </Text>
                   <Text>{item.text}</Text>
-                  {item.footer ? <Text dimColor>{item.footer}</Text> : null}
+                  {item.footer ? <Text color={theme.faint}>{item.footer}</Text> : null}
                 </Box>
               );
             }
@@ -350,10 +396,12 @@ export const Transcript = React.memo(function Transcript(props: {
                   marginY={1}
                   paddingX={1}
                   borderStyle="single"
-                  borderColor="gray"
+                  borderColor={theme.border}
                 >
-                  <Text bold>Audit log</Text>
-                  <Text dimColor>
+                  <Text bold color={theme.muted}>
+                    Audit log
+                  </Text>
+                  <Text color={theme.faint}>
                     {clipLines(
                       item.text,
                       30,

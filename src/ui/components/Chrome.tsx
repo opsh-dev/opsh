@@ -3,6 +3,7 @@ import { Box, Text } from 'ink';
 import { OPSH_VERSION } from '../../config/defaults.js';
 import { promptTextWidth, visibleMultilineInput } from '../input.js';
 import { suggestionWindow, type Suggestion } from '../slash.js';
+import { policyColor, theme } from '../theme.js';
 
 function formatTokens(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
@@ -10,6 +11,10 @@ function formatTokens(tokens: number): string {
   return String(tokens);
 }
 
+/**
+ * Flat top bar: brand and secondary labels on the left, connection state and
+ * usage on the right. A single rule underneath separates it from the body.
+ */
 export const Header = React.memo(function Header(props: {
   width: number;
   connected: number;
@@ -25,45 +30,42 @@ export const Header = React.memo(function Header(props: {
   return (
     <Box
       flexDirection="row"
-      height={3}
+      height={2}
       flexShrink={0}
-      borderStyle="round"
-      borderColor="cyan"
+      borderStyle="single"
+      borderTop={false}
+      borderLeft={false}
+      borderRight={false}
+      borderColor={theme.border}
       justifyContent="space-between"
       paddingX={1}
       overflow="hidden"
     >
-      <Box flexShrink={1} minWidth={0} marginRight={1}>
+      <Box flexShrink={1} minWidth={0} marginRight={2}>
         <Text wrap="truncate-end">
-          <Text bold color="cyan">
+          <Text bold color={theme.accent}>
+            ❯
+          </Text>
+          <Text bold color={theme.text}>
+            {' '}
             opsh
           </Text>
-          {minimal ? null : <Text dimColor> v{OPSH_VERSION}</Text>}
-          {compact ? null : <Text dimColor> · operator shell</Text>}
+          {minimal ? null : <Text color={theme.faint}> v{OPSH_VERSION}</Text>}
+          {compact ? null : <Text color={theme.muted}> · operator shell</Text>}
         </Text>
       </Box>
       <Box flexShrink={0}>
         <Text wrap="truncate-end">
-          {minimal ? null : <Text dimColor>hosts </Text>}
-          <Text color={props.connected > 0 ? 'green' : 'gray'}>{props.connected}/{props.total}</Text>
-          {minimal ? null : <Text dimColor> connected</Text>}
-          {usage && !compact ? <Text dimColor> · {usage}</Text> : null}
+          <Text color={props.connected > 0 ? theme.success : theme.faint}>●</Text>
+          <Text color={theme.text}> {props.connected}</Text>
+          <Text color={theme.muted}>/{props.total}</Text>
+          {minimal ? null : <Text color={theme.muted}> hosts</Text>}
+          {usage && !compact ? <Text color={theme.muted}> · {usage}</Text> : null}
         </Text>
       </Box>
     </Box>
   );
 });
-
-const PROMPT_ACCENT = 'cyan';
-
-function modeColor(mode: string): string {
-  if (mode === 'strict') return 'green';
-  if (mode === 'balanced') return PROMPT_ACCENT;
-  if (mode === 'trusted') return '#FF8700';
-  if (mode === 'yolo') return 'red';
-  if (mode === 'read-only') return 'gray';
-  return 'white';
-}
 
 export function InputBar(props: {
   width: number;
@@ -117,18 +119,16 @@ export function InputBar(props: {
   } else if (props.focused && inputView.totalLines > 1) {
     status = '↑/↓ lines · Ctrl+J newline';
     compactStatus = '↑/↓ lines · Ctrl+J';
-  } else if (props.focused && props.input.length === 0) {
-    status = 'Enter send · /help for commands';
-    compactStatus = 'Enter send · /help';
   }
   const statusWidth = Math.max(14, Math.floor((props.width - 4) * 0.42));
   const shownStatus = status.length <= statusWidth ? status : compactStatus;
+  const placeholder = props.input.length === 0 && props.focused;
 
   return (
     <Box
       flexDirection="column"
       borderStyle="round"
-      borderColor={props.focused ? PROMPT_ACCENT : 'gray'}
+      borderColor={props.focused ? theme.accent : theme.border}
       paddingX={1}
       flexShrink={0}
     >
@@ -136,15 +136,18 @@ export function InputBar(props: {
         <Box flexDirection="column">
           {suggestionView.items.map((entry, offset) => {
             const index = suggestionView.start + offset;
+            const selected = index === selectedSuggestion;
             return (
               <Text
                 key={`${entry.kind}-${entry.label}`}
-                color={index === selectedSuggestion ? 'cyan' : undefined}
+                color={selected ? theme.accent : undefined}
                 wrap="truncate-end"
               >
-                {index === selectedSuggestion ? '› ' : '  '}
-                <Text bold>{entry.label.padEnd(labelWidth)}</Text>
-                <Text dimColor> {entry.description}</Text>
+                {selected ? '› ' : '  '}
+                <Text bold={selected} color={theme.text}>
+                  {entry.label.padEnd(labelWidth)}
+                </Text>
+                <Text color={theme.muted}> {entry.description}</Text>
               </Text>
             );
           })}
@@ -155,10 +158,16 @@ export function InputBar(props: {
           const prefix = index === 0 ? (inputView.startLine === 0 ? '❯ ' : '… ') : '  ';
           return (
             <Box key={`${inputView.startLine + index}-${index}`} flexDirection="row">
-              <Text color={props.focused ? 'cyan' : 'gray'}>{prefix}</Text>
-              <Text>{line.before}</Text>
-              {props.focused && line.cursor ? <Text color="cyan">▌</Text> : null}
-              <Text>{line.after}</Text>
+              <Text color={props.focused ? theme.accent : theme.faint}>{prefix}</Text>
+              {placeholder && index === 0 ? (
+                <Text color={theme.faint}>Ask anything…</Text>
+              ) : (
+                <>
+                  <Text>{line.before}</Text>
+                  {props.focused && line.cursor ? <Text color={theme.accent}>▌</Text> : null}
+                  <Text>{line.after}</Text>
+                </>
+              )}
             </Box>
           );
         })}
@@ -166,30 +175,30 @@ export function InputBar(props: {
       <Box justifyContent="space-between">
         <Box flexGrow={1} flexShrink={1} minWidth={0} marginRight={1}>
           <Text wrap="truncate-end">
-            <Text color="blue">{props.targetLabel}</Text>
-            <Text dimColor> · </Text>
+            <Text color={theme.info}>{props.targetLabel}</Text>
+            <Text color={theme.faint}> · </Text>
             <Text
-              color={yolo ? 'white' : modeColor(props.approvalMode)}
-              backgroundColor={yolo ? 'red' : undefined}
+              color={yolo ? theme.text : policyColor(props.approvalMode)}
+              backgroundColor={yolo ? theme.error : undefined}
               bold={yolo}
             >
               {props.approvalMode}
               {props.approvalLocked ? ' (locked)' : ''}
             </Text>
-            <Text dimColor> · </Text>
-            <Text dimColor>{props.modelLabel}</Text>
-            {props.effort !== 'default' ? (
+            <Text color={theme.faint}> · </Text>
+            <Text color={theme.muted}>{props.modelLabel}</Text>
+            {props.effort !== 'default' && props.width >= 64 ? (
               <>
-                <Text dimColor> (</Text>
-                <Text color="yellow">{props.effort}</Text>
-                <Text dimColor>)</Text>
+                <Text color={theme.faint}> (</Text>
+                <Text color={theme.yellow}>{props.effort}</Text>
+                <Text color={theme.faint}>)</Text>
               </>
             ) : null}
           </Text>
         </Box>
         {shownStatus ? (
           <Box flexShrink={0} width={Math.min(shownStatus.length, statusWidth)}>
-            <Text dimColor wrap="truncate-end">
+            <Text color={theme.faint} wrap="truncate-end">
               {shownStatus}
             </Text>
           </Box>

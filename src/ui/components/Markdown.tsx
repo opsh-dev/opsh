@@ -1,6 +1,7 @@
 import React from 'react';
 import { Text } from 'ink';
 import { inlineTokens, parseMarkdown } from '../markdown.js';
+import { theme } from '../theme.js';
 
 function Inline(props: { text: string }): React.ReactElement {
   const tokens = React.useMemo(() => inlineTokens(props.text), [props.text]);
@@ -22,18 +23,18 @@ function Inline(props: { text: string }): React.ReactElement {
             );
           case 'code':
             return (
-              <Text key={index} color="cyan">
+              <Text key={index} color={theme.success}>
                 {token.text}
               </Text>
             );
           case 'link':
             return (
               <React.Fragment key={index}>
-                <Text color="cyan" underline>
+                <Text color={theme.accent} underline>
                   {token.text}
                 </Text>
                 {token.href && token.href !== token.text ? (
-                  <Text dimColor> ({token.href})</Text>
+                  <Text color={theme.faint}> ({token.href})</Text>
                 ) : null}
               </React.Fragment>
             );
@@ -65,13 +66,13 @@ export const MarkdownText = React.memo(function MarkdownText(props: {
           case 'code':
             return (
               <Text key={index}>
-                <Text dimColor>│ </Text>
-                <Text color="cyan">{line.text || ' '}</Text>
+                <Text color={theme.border}>│ </Text>
+                <Text>{line.text || ' '}</Text>
               </Text>
             );
           case 'heading':
             return (
-              <Text key={index} bold color={line.level <= 2 ? 'cyan' : undefined}>
+              <Text key={index} bold color={line.level <= 2 ? theme.purple : theme.text}>
                 {line.text}
               </Text>
             );
@@ -79,19 +80,20 @@ export const MarkdownText = React.memo(function MarkdownText(props: {
             return (
               <Text key={index}>
                 {' '.repeat(line.indent)}
-                <Text color="cyan">• </Text>
+                <Text color={theme.accent}>• </Text>
                 <Inline text={line.text} />
               </Text>
             );
           case 'quote':
             return (
-              <Text key={index} dimColor>
-                │ <Inline text={line.text} />
+              <Text key={index} color={theme.muted}>
+                <Text color={theme.border}>│ </Text>
+                <Inline text={line.text} />
               </Text>
             );
           case 'rule':
             return (
-              <Text key={index} dimColor>
+              <Text key={index} color={theme.border}>
                 {'─'.repeat(ruleWidth)}
               </Text>
             );

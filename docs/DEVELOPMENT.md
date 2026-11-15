@@ -33,7 +33,7 @@ src/
   llm/            provider interface, registry, Anthropic/OpenAI-compatible
   safety/         risk classifier, approvals, redaction, audit, sudo
   tools/          command/file/ask/plan/summarize tools, target enforcement
-  ui/             Ink components, controller, mouse parser, layout
+  ui/             Ink components, controller, theme palette, mouse parser, layout
 test/
   unit/
   integration/    real OpenSSH fixtures and Docker fixture

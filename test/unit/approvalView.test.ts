@@ -3,7 +3,8 @@ import { wrappedLineCount, wrappedTextWindow } from '../../src/ui/input.js';
 import {
   answerChoiceLayout,
   answerChoiceMaxRows,
-  approvalViewport,
+  approvalDialogLayout,
+  approvalDialogWidth,
 } from '../../src/ui/approvalView.js';
 
 describe('wrapped text windows', () => {
@@ -51,19 +52,35 @@ describe('wrapped text windows', () => {
   });
 });
 
-describe('approval viewport', () => {
-  it('accounts for the edit hint, multi-host warning, and answer rows', () => {
-    expect(approvalViewport(80, 30, { editing: false })).toEqual({ width: 72, rows: 24 });
-    expect(approvalViewport(80, 30, { editing: true })).toEqual({ width: 72, rows: 23 });
-    expect(approvalViewport(80, 30, { multiHost: true })).toEqual({ width: 72, rows: 23 });
-    expect(approvalViewport(80, 30, { answerRows: 1 })).toEqual({ width: 72, rows: 23 });
-    expect(approvalViewport(80, 30, { answerRows: 4 })).toEqual({ width: 72, rows: 20 });
-  });
-
+describe('answer chooser limits', () => {
   it('reserves space for the answer chooser and custom input', () => {
     expect(answerChoiceMaxRows(30)).toBe(23);
     expect(answerChoiceMaxRows(30, { multiHost: true })).toBe(22);
     expect(answerChoiceMaxRows(10, { editing: true })).toBe(2);
+  });
+});
+
+describe('approval dialog layout', () => {
+  it('caps the dialog width and shrinks it to short details', () => {
+    expect(approvalDialogWidth(120)).toBe(88);
+    expect(approvalDialogWidth(80)).toBe(76);
+    const layout = approvalDialogLayout(120, 30, 'one\ntwo');
+    expect(layout.dialogWidth).toBe(88);
+    expect(layout.viewport).toEqual({ width: 80, rows: 2 });
+    expect(layout.maxScroll).toBe(0);
+  });
+
+  it('uses the remaining height and reports the scrollable range', () => {
+    const text = Array.from({ length: 40 }, (_, index) => `line ${index}`).join('\n');
+    const layout = approvalDialogLayout(80, 30, text);
+    expect(layout.viewport).toEqual({ width: 68, rows: 24 });
+    expect(layout.totalLines).toBe(40);
+    expect(layout.maxScroll).toBe(16);
+  });
+
+  it('reserves rows for the multi-host warning and answer chooser', () => {
+    const text = Array.from({ length: 40 }, (_, index) => `line ${index}`).join('\n');
+    expect(approvalDialogLayout(80, 30, text, { multiHost: true, answerRows: 4 }).viewport.rows).toBe(19);
   });
 });
 
