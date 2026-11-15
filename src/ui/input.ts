@@ -190,25 +190,97 @@ export interface VisibleMultilineInput {
   cursorLine: number;
 }
 
-/** Build a max-height window of input lines, keeping the cursor line visible. */
+/** Text width inside the prompt box after borders, padding, and the prefix. */
+export function promptTextWidth(boxWidth: number): number {
+  return Math.max(10, boxWidth - 8);
+}
+
+interface PromptSegment {
+  text: string;
+  /** Code-point offset of the segment start in the full input. */
+  start: number;
+  /** Exclusive code-point offset of the segment end. */
+  end: number;
+}
+
+/** Split the prompt into hard-wrapped visual lines, preserving newlines. */
+function promptSegments(text: string, width: number): PromptSegment[] {
+  const budget = Math.max(1, Math.trunc(width));
+  const segments: PromptSegment[] = [];
+  let offset = 0;
+
+  for (const logicalLine of text.split('\n')) {
+    const chars = Array.from(logicalLine);
+    if (chars.length === 0) {
+      segments.push({ text: '', start: offset, end: offset });
+      offset += 1;
+      continue;
+    }
+
+    let start = 0;
+    while (start < chars.length) {
+      let end = start;
+      let lastSpace = -1;
+      while (end < chars.length && end - start < budget) {
+        if (/\s/.test(chars[end]!)) lastSpace = end;
+        end++;
+      }
+      // Prefer a word boundary, but hard-break a word longer than the line.
+      if (end < chars.length && lastSpace > start) end = lastSpace + 1;
+      segments.push({
+        text: chars.slice(start, end).join(''),
+        start: offset + start,
+        end: offset + end,
+      });
+      start = end;
+    }
+    offset += chars.length + 1;
+  }
+
+  return segments;
+}
+
+/**
+ * Find the visual line containing a cursor offset. A wrap boundary belongs to
+ * the next visual line, while a logical newline belongs to the previous line.
+ */
+function segmentAt(segments: PromptSegment[], cursor: number): number {
+  for (let index = 0; index < segments.length; index++) {
+    const segment = segments[index]!;
+    if (cursor < segment.start) continue;
+    if (cursor < segment.end) return index;
+    if (cursor === segment.end) {
+      const next = segments[index + 1];
+      if (next?.start === cursor) return index + 1;
+      return index;
+    }
+  }
+  return segments.length - 1;
+}
+
+/** Build a max-height window of wrapped visual input lines, keeping the cursor visible. */
 export function visibleMultilineInput(
   text: string,
   cursor: number,
   width: number,
   maxLines: number,
 ): VisibleMultilineInput {
-  const { lines, line: cursorLine, column } = cursorLineColumn(text, cursor);
-  const totalLines = lines.length;
+  const segments = promptSegments(text, width);
+  const at = clampCursor(text, cursor);
+  const cursorLine = segmentAt(segments, at);
+  const totalLines = segments.length;
   const size = Math.max(1, Math.min(Math.max(1, Math.trunc(maxLines)), totalLines));
   const startLine = Math.max(0, Math.min(cursorLine - Math.floor(size / 2), totalLines - size));
   const endLine = startLine + size;
   const visible: VisibleInputLine[] = [];
 
-  for (let i = startLine; i < endLine; i++) {
-    const lineText = lines[i] ?? '';
-    const isCursorLine = i === cursorLine;
-    const shown = visibleInput(lineText, isCursorLine ? column : 0, width);
-    visible.push({ ...shown, cursor: isCursorLine });
+  for (let index = startLine; index < endLine; index++) {
+    const segment = segments[index]!;
+    const onCursor = index === cursorLine;
+    const shown = onCursor
+      ? splitAtCursor(segment.text, at - segment.start)
+      : { before: segment.text, after: '' };
+    visible.push({ ...shown, cursor: onCursor });
   }
 
   return {
@@ -218,6 +290,24 @@ export function visibleMultilineInput(
     totalLines,
     cursorLine,
   };
+}
+
+/** Move the cursor by visual lines in a wrapped prompt. */
+export function moveCursorVisualLine(
+  text: string,
+  cursor: number,
+  delta: number,
+  width: number,
+): number {
+  const segments = promptSegments(text, width);
+  const at = clampCursor(text, cursor);
+  const current = segmentAt(segments, at);
+  const target = Math.max(0, Math.min(segments.length - 1, current + delta));
+  if (target === current) return at;
+
+  const column = at - segments[current]!.start;
+  const targetSegment = segments[target]!;
+  return targetSegment.start + Math.min(column, targetSegment.end - targetSegment.start);
 }
 
 /**

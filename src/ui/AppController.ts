@@ -37,6 +37,7 @@ import {
   insertTextAtCursor,
   moveCursor,
   moveCursorLine,
+  moveCursorVisualLine,
   textLength,
 } from './input.js';
 import type {
@@ -1579,8 +1580,10 @@ export class AppController implements Approver, SshSecretPrompts {
     this.update({ inputCursor: moveCursor(this.state.input, this.state.inputCursor, delta) });
   }
 
-  moveInputCursorLine(delta: number): void {
-    this.update({ inputCursor: moveCursorLine(this.state.input, this.state.inputCursor, delta) });
+  moveInputCursorLine(delta: number, width: number): void {
+    this.update({
+      inputCursor: moveCursorVisualLine(this.state.input, this.state.inputCursor, delta, width),
+    });
   }
 
   insertInput(text: string): void {

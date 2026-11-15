@@ -7,7 +7,7 @@
 - The bordered header shows `opsh`, the version, `operator shell`, `hosts N/M connected`, and compact token usage/cost for the current or last task.
 - While the TUI runs, the terminal tab/window title shows `opsh` plus the active target, for example `opsh · web-01,web-02`, `opsh · all hosts (3)`, or `opsh · tag:web`. It updates when the target changes and is cleared on exit. Set `ui.terminalTitle: false` to leave the terminal title alone.
 - Usage is hidden while it is zero. Cost is hidden on narrow terminals.
-- The prompt status line below the input shows the target, `policy`, model, and, when set, `effort`.
+- The prompt status line below the input shows the target, approval policy, model, and, when set, the reasoning effort in parentheses after the model (for example `deepseek-vllm (high)`).
 - Hints on the right side of that line appear only when relevant: running, scrolled, multiline, or slash completion.
 - `/status` shows the detailed input/output token split and cost.
 
@@ -73,7 +73,7 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 
 Use `Ctrl+J` to insert a newline. `Shift+Enter` only works when the terminal reports a distinct modified Enter sequence (for example Kitty, WezTerm, foot, or Ghostty via the Kitty keyboard protocol). If the terminal sends the same byte for Enter and Shift+Enter, Shift+Enter behaves like Enter; use Ctrl+J instead. `Alt+Enter` works in terminals that send `ESC` + Enter.
 
-A multiline prompt shows at most eight input lines (fewer on short terminals). It scrolls to keep the cursor line visible and shows a `lines X-Y/Z` counter when lines are hidden. Use `↑`/`↓` to move between input lines.
+A multiline prompt shows at most eight visual lines (fewer on short terminals). Long lines wrap at word boundaries. It scrolls to keep the cursor line visible and shows a `lines X-Y/Z` counter when lines are hidden. Use `↑`/`↓` to move between visual lines; when the prompt fits on one visual line, they navigate prompt history instead.
 
 Approval prompts show the exact command and host list. `write_file` always shows a diff and requires approval.
 

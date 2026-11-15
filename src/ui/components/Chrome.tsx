@@ -1,7 +1,7 @@
 import React from 'react';
 import { Box, Text } from 'ink';
 import { OPSH_VERSION } from '../../config/defaults.js';
-import { visibleMultilineInput } from '../input.js';
+import { promptTextWidth, visibleMultilineInput } from '../input.js';
 import { suggestionWindow, type Suggestion } from '../slash.js';
 
 function formatTokens(tokens: number): string {
@@ -72,7 +72,7 @@ export function InputBar(props: {
   suggestions: Suggestion[];
   suggestionIndex: number;
 }): React.ReactElement {
-  const available = Math.max(10, props.width - 8);
+  const available = promptTextWidth(props.width);
   const inputView = visibleMultilineInput(props.input, props.cursor, available, props.maxInputLines);
   const suggestionView = suggestionWindow(props.suggestions, props.suggestionIndex, 8);
   const selectedSuggestion = Math.min(props.suggestionIndex, Math.max(0, props.suggestions.length - 1));
@@ -153,7 +153,7 @@ export function InputBar(props: {
         <Box flexGrow={1} flexShrink={1} minWidth={0} marginRight={1}>
           <Text wrap="truncate-end">
             <Text color="blue">{props.targetLabel}</Text>
-            <Text dimColor> · policy </Text>
+            <Text dimColor> · </Text>
             <Text
               color={yolo ? 'white' : modeColor(props.approvalMode)}
               backgroundColor={yolo ? 'red' : undefined}
@@ -166,8 +166,9 @@ export function InputBar(props: {
             <Text dimColor>{props.modelLabel}</Text>
             {props.effort !== 'default' ? (
               <>
-                <Text dimColor> · effort </Text>
+                <Text dimColor> (</Text>
                 <Text color="yellow">{props.effort}</Text>
+                <Text dimColor>)</Text>
               </>
             ) : null}
           </Text>

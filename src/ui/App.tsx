@@ -5,7 +5,7 @@ import { Header, InputBar } from './components/Chrome.js';
 import { Sidebar } from './components/Sidebar.js';
 import { Transcript } from './components/Transcript.js';
 import { Modal } from './components/Modal.js';
-import { textLength, wrappedLineCount } from './input.js';
+import { promptTextWidth, textLength, wrappedLineCount } from './input.js';
 import {
   approvalViewport,
   approvalDetailText,
@@ -63,6 +63,7 @@ export function App(props: { controller: AppController }): React.ReactElement {
     ? 0
     : Math.min(32, Math.max(21, Math.floor(columns * 0.25)));
   const transcriptWidth = Math.max(40, columns - sidebarWidth - 2);
+  const promptWidth = promptTextWidth(transcriptWidth);
   const headerHeight = 3;
   const inputBarHeight = 3;
   const bodyHeight = Math.max(8, rows - headerHeight - inputBarHeight);
@@ -392,13 +393,19 @@ export function App(props: { controller: AppController }): React.ReactElement {
       return;
     }
     if (key.upArrow) {
-      if (state.input.includes('\n')) controller.moveInputCursorLine(-1);
-      else controller.history(-1);
+      if (state.input.includes('\n') || wrappedLineCount(state.input, promptWidth) > 1) {
+        controller.moveInputCursorLine(-1, promptWidth);
+      } else {
+        controller.history(-1);
+      }
       return;
     }
     if (key.downArrow) {
-      if (state.input.includes('\n')) controller.moveInputCursorLine(1);
-      else controller.history(1);
+      if (state.input.includes('\n') || wrappedLineCount(state.input, promptWidth) > 1) {
+        controller.moveInputCursorLine(1, promptWidth);
+      } else {
+        controller.history(1);
+      }
       return;
     }
     if (input && input !== '\r' && input !== '\n' && !key.ctrl && !key.meta) {
@@ -428,10 +435,16 @@ export function App(props: { controller: AppController }): React.ReactElement {
     state.paletteView === 'commands' ? paletteCommands.items.length : paletteKeys.items.length;
   const paletteCounter =
     paletteTotal > paletteVisible ? ` · ${state.paletteIndex + 1}/${paletteTotal}` : '';
+  const targetExpression =
+    state.targetExpression.length > 24
+      ? `${state.targetExpression.slice(0, 23)}…`
+      : state.targetExpression;
   const targetStatus =
     state.targetExpression === 'all'
       ? `target all ${state.targetHosts.length}/${state.hosts.length}`
-      : `target ${state.targetHosts.length}/${state.hosts.length} · ${state.targetExpression.length > 24 ? `${state.targetExpression.slice(0, 23)}…` : state.targetExpression}`;
+      : `target ${state.targetHosts.length}/${state.hosts.length}${
+          state.targetExpression === 'manual' ? '' : ` · ${targetExpression}`
+        }`;
 
   return (
     <Box flexDirection="column" width={columns} height={rows} overflow="hidden">

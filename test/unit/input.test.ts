@@ -7,6 +7,8 @@ import {
   insertTextAtCursor,
   moveCursor,
   moveCursorLine,
+  moveCursorVisualLine,
+  promptTextWidth,
   splitAtCursor,
   visibleInput,
   visibleMultilineInput,
@@ -73,6 +75,65 @@ describe('multiline prompt window', () => {
     const view = visibleMultilineInput('hello', 2, 20, 8);
     expect(view.totalLines).toBe(1);
     expect(view.lines).toEqual([{ before: 'he', after: 'llo', cursor: true }]);
+  });
+
+  it('hard-wraps a long logical line into visual rows', () => {
+    const view = visibleMultilineInput('abcdefghij', 6, 4, 4);
+    expect(view.totalLines).toBe(3);
+    expect(view.lines).toEqual([
+      { before: 'abcd', after: '', cursor: false },
+      { before: 'ef', after: 'gh', cursor: true },
+      { before: 'ij', after: '', cursor: false },
+    ]);
+  });
+
+  it('prefers word boundaries when wrapping', () => {
+    const view = visibleMultilineInput('hello world again', 0, 8, 4);
+    expect(view.totalLines).toBe(3);
+    expect(view.lines.map((line) => line.before + line.after)).toEqual([
+      'hello ',
+      'world ',
+      'again',
+    ]);
+  });
+
+  it('shows a cursor at a wrap boundary on the next visual row', () => {
+    const view = visibleMultilineInput('abcdefgh', 4, 4, 4);
+    expect(view.cursorLine).toBe(1);
+    expect(view.lines[1]).toEqual({ before: '', after: 'efgh', cursor: true });
+  });
+
+  it('wraps each logical line independently', () => {
+    const view = visibleMultilineInput('abcd\nefgh', 0, 2, 4);
+    expect(view.totalLines).toBe(4);
+    expect(view.lines.map((line) => line.before + line.after)).toEqual([
+      'ab',
+      'cd',
+      'ef',
+      'gh',
+    ]);
+  });
+
+  it('keeps the wrapped cursor row visible in a window', () => {
+    const view = visibleMultilineInput('a'.repeat(20), 16, 5, 2);
+    expect(view.totalLines).toBe(4);
+    expect(view.startLine).toBe(2);
+    expect(view.endLine).toBe(4);
+    expect(view.cursorLine).toBe(3);
+    expect(view.lines[1]).toEqual({ before: 'a', after: 'aaaa', cursor: true });
+  });
+
+  it('moves the cursor between visual rows', () => {
+    expect(moveCursorVisualLine('abcdefghij', 6, -1, 4)).toBe(2);
+    expect(moveCursorVisualLine('abcdefghij', 6, 1, 4)).toBe(10);
+    expect(moveCursorVisualLine('abcd\nefgh', 2, 1, 10)).toBe(7);
+    expect(moveCursorVisualLine('abcd\nefgh', 4, 1, 10)).toBe(9);
+    expect(moveCursorVisualLine('abcd', 2, -1, 4)).toBe(2);
+  });
+
+  it('derives the prompt text width from the box width', () => {
+    expect(promptTextWidth(80)).toBe(72);
+    expect(promptTextWidth(12)).toBe(10);
   });
 });
 
