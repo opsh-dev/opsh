@@ -22,7 +22,7 @@ export const KEY_BINDINGS: readonly KeyBinding[] = [
   { keys: 'Ctrl+J', description: 'Insert a newline (Shift+Enter on supported terminals)' },
   { keys: 'Ctrl+X / Ctrl+U', description: 'Clear the prompt' },
   { keys: 'Ctrl+C', description: 'Stop the running task' },
-  { keys: 'Ctrl+O', description: 'Collapse or expand the newest per-host output block' },
+  { keys: 'Ctrl+O', description: 'Collapse or expand the newest host section' },
   { keys: 'Ctrl+T', description: 'Show or hide model reasoning' },
   { keys: 'Ctrl+B', description: 'Show or hide the hosts sidebar (ignored during selection mode)' },
   { keys: 'PgUp/PgDn', description: 'Scroll the transcript or a long approval/plan by a page' },

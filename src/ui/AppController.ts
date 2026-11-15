@@ -12,7 +12,7 @@ import { ApprovalManager, type ApprovalManagerOptions } from '../safety/approval
 import { AuditLog, tailAuditFile } from '../safety/audit.js';
 import { InMemorySudo } from '../safety/sudo.js';
 import { APPROVAL_MODES, isApprovalMode, type ApprovalMode } from '../safety/modes.js';
-import { ToolExecutor, type ToolHostResult, type ToolStreamEvent } from '../tools/executor.js';
+import { ToolExecutor, type ToolResult, type ToolStreamEvent } from '../tools/executor.js';
 import { AgentEngine, type AgentEvent } from '../core/agent.js';
 import type { LLMMessage, LLMProvider } from '../llm/types.js';
 import {
@@ -27,7 +27,7 @@ import {
 import { loadState, saveState } from '../config/state.js';
 import { resolveTarget, targetCountLabel } from '../core/target.js';
 import { KEY_BINDINGS, type PaletteView } from './help.js';
-import { countLabel, formatDuration, formatStatus, statusTone } from './format.js';
+import { countLabel, formatDuration, formatStatus, statusTone, type Tone } from './format.js';
 import { EFFORT_SETTINGS, isEffortSetting, toReasoningEffort, type EffortSetting } from '../llm/effort.js';
 import {
   backspaceAtCursor,
@@ -52,12 +52,28 @@ import type {
 import type { SshSecretPrompts } from '../ssh/connection.js';
 import { newTaskId, UserError } from '../util/misc.js';
 
+const TONE_RANK: Record<Tone, number> = { info: 0, success: 1, warn: 2, error: 3 };
+
+function strongerTone(current: Tone, next: Tone): Tone {
+  return TONE_RANK[next] > TONE_RANK[current] ? next : current;
+}
+
 export type TranscriptItem =
   | { id: string; kind: 'user'; text: string; at: number }
   | { id: string; kind: 'assistant'; text: string; at: number; streaming?: boolean; taskId?: string }
   | { id: string; kind: 'thinking'; text: string; at: number; streaming?: boolean; taskId?: string }
   | { id: string; kind: 'notice'; text: string; at: number; tone?: 'info' | 'warn' | 'error' | 'success' }
-  | { id: string; kind: 'tool'; text: string; at: number; risk?: string; tool?: string }
+  | {
+      id: string;
+      kind: 'command';
+      command: string;
+      text: string;
+      at: number;
+      tone?: 'info' | 'warn' | 'error' | 'success';
+      footer?: string;
+      format?: 'text' | 'markdown';
+    }
+  | { id: string; kind: 'tool'; text: string; at: number; risk?: string; tool?: string; hosts?: string[]; byUser?: boolean; userCommand?: string }
   | { id: string; kind: 'plan'; text: string; at: number; status: string }
   | {
       id: string;
@@ -71,7 +87,10 @@ export type TranscriptItem =
       exitCode: number | null;
       durationMs: number;
       collapsed: boolean;
+      /** Tool call this result belongs to, used to group results into one block. */
+      toolId?: string;
       skippedReason?: string;
+      error?: string;
     }
   | { id: string; kind: 'summary'; text: string; at: number; status: string }
   | {
@@ -281,6 +300,8 @@ export class AppController implements Approver, SshSecretPrompts {
   private modePresetActive = false;
   private streamingAssistantId?: string;
   private streamingThinkingId?: string;
+  private activeToolId?: string;
+  private directUserItemId?: string;
   private secretAbortHandler?: () => void;
   private seenHostErrors = new Set<string>();
   private selectionSidebarState?: { hidden: boolean; focus: 'input' | 'sidebar' };
@@ -366,6 +387,65 @@ export class AppController implements Approver, SshSecretPrompts {
     });
   }
 
+  /**
+   * Fold the transcript items produced by a slash command into one You block.
+   * Report titles are dropped because the command line already names the
+   * output; footers move below the body.
+   */
+  private finishCommand(command: string, start: number): void {
+    const added = this.state.transcript.slice(start);
+    if (added.length === 0) return;
+    const parts: string[] = [];
+    const footers: string[] = [];
+    let tone: Tone = 'info';
+    let markdown = false;
+    for (const item of added) {
+      switch (item.kind) {
+        case 'notice':
+          parts.push(item.text);
+          tone = strongerTone(tone, item.tone ?? 'info');
+          break;
+        case 'report':
+          parts.push(item.text);
+          tone = strongerTone(tone, item.tone ?? 'info');
+          if (item.footer) footers.push(item.footer);
+          if (item.title === 'Plan') markdown = true;
+          break;
+        case 'plan':
+          parts.push(item.text);
+          tone = strongerTone(tone, statusTone(item.status));
+          footers.push(`Status: ${formatStatus(item.status)}`);
+          markdown = true;
+          break;
+        case 'audit':
+          parts.push(item.text);
+          break;
+        case 'summary':
+          parts.push(item.text);
+          tone = strongerTone(tone, statusTone(item.status));
+          break;
+        default:
+          return;
+      }
+    }
+    if (parts.length === 0) return;
+    const text = parts.join('\n');
+    const footer = footers.join('\n');
+    const block: TranscriptItem = {
+      id: `t${++this.transcriptCounter}`,
+      kind: 'command',
+      command,
+      text,
+      at: Date.now(),
+      tone,
+      ...(footer ? { footer } : {}),
+      ...(markdown ? { format: 'markdown' } : {}),
+    };
+    const before = this.state.transcript.slice(0, start);
+    const after = this.state.transcript.slice(start + added.length);
+    this.update({ transcript: [...before, block, ...after] });
+  }
+
   private error(text: string): void {
     this.notice(text, 'error');
   }
@@ -449,7 +529,10 @@ export class AppController implements Approver, SshSecretPrompts {
         lastAuditPath: this.config.audit.path,
       });
       if (this.warnings.length) for (const warning of this.warnings) this.notice(warning, 'warn');
-      this.notice(`opsh ready. ${this.hostConfigs.length} host(s) configured. Active model: ${modelDisplay(this.activeModel)}.`, 'success');
+      this.notice(
+        `opsh ready · ${countLabel(this.hostConfigs.length, 'host')} · ${this.activeModel?.label ?? this.activeModel?.id ?? '(no model configured)'}`,
+        'success',
+      );
       const keyEnv = modelApiKeyEnv(this.activeModel);
       if (this.activeModel && keyEnv && !process.env[keyEnv]) {
         this.notice(
@@ -572,6 +655,8 @@ export class AppController implements Approver, SshSecretPrompts {
     });
     this.streamingAssistantId = undefined;
     this.streamingThinkingId = undefined;
+    this.activeToolId = undefined;
+    this.directUserItemId = undefined;
     try {
       const task = await agent.runTask({
         prompt,
@@ -641,12 +726,14 @@ export class AppController implements Approver, SshSecretPrompts {
     }
     const controller = new AbortController();
     this.abortController = controller;
+    const userItemId = `t${++this.transcriptCounter}`;
     this.addTranscript({
-      id: `t${++this.transcriptCounter}`,
+      id: userItemId,
       kind: 'user',
       text: this.redactor.redact(`/run ${sudo ? '--sudo ' : ''}${command}`),
       at: Date.now(),
     });
+    this.directUserItemId = userItemId;
     this.update({
       taskRunning: true,
       scrollBack: 0,
@@ -654,6 +741,7 @@ export class AppController implements Approver, SshSecretPrompts {
     });
     this.streamingAssistantId = undefined;
     this.streamingThinkingId = undefined;
+    this.activeToolId = undefined;
     try {
       await agent.runDirectCommand({
         command,
@@ -668,6 +756,7 @@ export class AppController implements Approver, SshSecretPrompts {
     } catch (error) {
       this.error(this.redactor.redact((error as Error).message));
     } finally {
+      this.directUserItemId = undefined;
       this.update({ taskRunning: false });
       this.abortController = undefined;
     }
@@ -757,7 +846,7 @@ export class AppController implements Approver, SshSecretPrompts {
         item = {
           id: itemId,
           kind: 'assistant',
-          text: '',
+          text,
           at: Date.now(),
           streaming: true,
           taskId: this.currentTask?.id,
@@ -767,7 +856,7 @@ export class AppController implements Approver, SshSecretPrompts {
         item = {
           id: itemId,
           kind: 'thinking',
-          text: '',
+          text,
           at: Date.now(),
           streaming: true,
           taskId: this.currentTask?.id,
@@ -819,6 +908,8 @@ export class AppController implements Approver, SshSecretPrompts {
         this.currentTask = event.task;
         this.streamingAssistantId = undefined;
         this.streamingThinkingId = undefined;
+        this.activeToolId = undefined;
+        this.directUserItemId = undefined;
         break;
       }
       case 'assistant-text': {
@@ -862,6 +953,8 @@ export class AppController implements Approver, SshSecretPrompts {
         });
         this.update({ transcript, taskRunning: false });
         this.notice(`Task ${event.task.id} saved to ${this.config.audit.path} and ${path.join(tasksDir(), `${event.task.id}.json`)}`, 'info');
+        this.activeToolId = undefined;
+        this.directUserItemId = undefined;
         break;
       }
     }
@@ -871,14 +964,29 @@ export class AppController implements Approver, SshSecretPrompts {
     switch (event.type) {
       case 'tool-start': {
         const risk = /^(read-only|modifying|destructive):/.exec(event.summary)?.[1];
-        this.addTranscript({
-          id: `t${++this.transcriptCounter}`,
+        const id = `t${++this.transcriptCounter}`;
+        this.activeToolId = id;
+        const directId = this.directUserItemId;
+        this.directUserItemId = undefined;
+        const directItem = directId
+          ? this.state.transcript.find((item) => item.id === directId)
+          : undefined;
+        const userCommand = directItem?.kind === 'user' ? directItem.text : undefined;
+        const transcript = directId
+          ? this.state.transcript.filter((item) => item.id !== directId)
+          : [...this.state.transcript];
+        transcript.push({
+          id,
           kind: 'tool',
           text: event.summary,
           at: Date.now(),
           ...(risk ? { risk } : {}),
           tool: event.name,
+          hosts: event.hosts,
+          ...(directId ? { byUser: true } : {}),
+          ...(userCommand ? { userCommand } : {}),
         });
+        this.update({ transcript });
         break;
       }
       case 'host-start': {
@@ -894,6 +1002,7 @@ export class AppController implements Approver, SshSecretPrompts {
           exitCode: null,
           durationMs: 0,
           collapsed: false,
+          ...(this.activeToolId ? { toolId: this.activeToolId } : {}),
         });
         break;
       }
@@ -901,7 +1010,12 @@ export class AppController implements Approver, SshSecretPrompts {
         const transcript = [...this.state.transcript];
         for (let i = transcript.length - 1; i >= 0; i--) {
           const item = transcript[i]!;
-          if (item.kind === 'host-output' && item.host === event.host && item.status === 'running') {
+          if (
+            item.kind === 'host-output' &&
+            item.host === event.host &&
+            item.status === 'running' &&
+            (!item.toolId || item.toolId === this.activeToolId)
+          ) {
             const updated = {
               ...item,
               stdout: event.stream === 'stdout' ? item.stdout + event.chunk : item.stdout,
@@ -919,7 +1033,12 @@ export class AppController implements Approver, SshSecretPrompts {
         let matched = false;
         for (let i = transcript.length - 1; i >= 0; i--) {
           const item = transcript[i]!;
-          if (item.kind === 'host-output' && item.host === event.result.host && item.status === 'running') {
+          if (
+            item.kind === 'host-output' &&
+            item.host === event.result.host &&
+            item.status === 'running' &&
+            (!item.toolId || item.toolId === this.activeToolId)
+          ) {
             const status: 'ok' | 'failed' | 'timeout' | 'skipped' = event.result.skipped
               ? 'skipped'
               : event.result.timedOut
@@ -935,6 +1054,7 @@ export class AppController implements Approver, SshSecretPrompts {
               stdout: event.result.stdout || item.stdout,
               stderr: event.result.stderr || item.stderr,
               ...(event.result.skipReason ? { skippedReason: event.result.skipReason } : {}),
+              ...(event.result.error ? { error: event.result.error } : {}),
               ...(!event.result.skipped && event.result.exitCode !== null
                 ? { exitCode: event.result.exitCode }
                 : {}),
@@ -963,24 +1083,136 @@ export class AppController implements Approver, SshSecretPrompts {
             exitCode: event.result.exitCode,
             durationMs: event.result.durationMs,
             collapsed: false,
+            ...(this.activeToolId ? { toolId: this.activeToolId } : {}),
             ...(event.result.skipReason ? { skippedReason: event.result.skipReason } : {}),
+            ...(event.result.error ? { error: event.result.error } : {}),
           });
         }
         this.update({ transcript });
         break;
       }
       case 'blocked':
-        this.error(`Blocked ${event.name}: ${event.reason}`);
+        this.applyBlocked(event.name, event.reason, event.hosts);
         break;
-      case 'tool-result':
-        if (event.result.results.length > 1 || !event.result.ok) {
+      case 'tool-result': {
+        const hadGroup = Boolean(this.activeToolId);
+        this.reconcileToolResults(event.result);
+        // Results with a tool block are self-explanatory. Keep a compact
+        // notice for tools that never emitted a tool-start event.
+        if (!hadGroup) {
           this.notice(`${event.result.tool}: ${event.result.summary}`, event.result.ok ? 'info' : 'warn');
         }
+        this.activeToolId = undefined;
         break;
+      }
       case 'plan':
         this.upsertPlan(event.plan.text, event.plan.status);
         break;
     }
+  }
+
+  /**
+   * Reflect a blocked command or write as host sections in the current tool
+   * block. When no tool block exists (validation failures), use a plain error
+   * notice instead. This keeps the block contiguous and removes the need for a
+   * separate notice that would split grouped output.
+   */
+  private applyBlocked(name: string, reason: string, hosts: readonly string[]): void {
+    if (!this.activeToolId) {
+      this.error(`Blocked ${name}: ${reason}`);
+      return;
+    }
+    const toolId = this.activeToolId;
+    const transcript = [...this.state.transcript];
+    let changed = false;
+    for (const host of hosts) {
+      let matched = false;
+      for (let i = transcript.length - 1; i >= 0; i--) {
+        const item = transcript[i]!;
+        if (item.kind === 'host-output' && item.host === host && item.toolId === toolId) {
+          transcript[i] = {
+            ...item,
+            status: 'blocked',
+            skippedReason: reason,
+          };
+          matched = true;
+          changed = true;
+          break;
+        }
+      }
+      if (!matched) {
+        transcript.push({
+          id: `t${++this.transcriptCounter}`,
+          kind: 'host-output',
+          at: Date.now(),
+          host,
+          command: name,
+          stdout: '',
+          stderr: '',
+          status: 'blocked',
+          exitCode: null,
+          durationMs: 0,
+          collapsed: false,
+          toolId,
+          skippedReason: reason,
+        });
+        changed = true;
+      }
+    }
+    if (changed) this.update({ transcript });
+  }
+
+  /**
+   * Some tools (notably read_file and write_file) stream host-start events but
+   * do not emit host-complete. Reconcile their running blocks with the final
+   * tool result so transcripts never stay stuck on "running".
+   */
+  private reconcileToolResults(result: ToolResult): void {
+    if (!this.activeToolId) return;
+    const toolId = this.activeToolId;
+    const transcript = [...this.state.transcript];
+    let changed = false;
+    for (const hostResult of result.results) {
+      let matched = false;
+      for (let i = transcript.length - 1; i >= 0; i--) {
+        const item = transcript[i]!;
+        if (item.kind === 'host-output' && item.host === hostResult.host && item.toolId === toolId) {
+          transcript[i] = {
+            ...item,
+            status: hostResult.status,
+            exitCode: hostResult.exitCode,
+            durationMs: hostResult.durationMs,
+            stdout: hostResult.stdout || item.stdout,
+            stderr: hostResult.stderr || item.stderr,
+            ...(hostResult.skippedReason ? { skippedReason: hostResult.skippedReason } : {}),
+            ...(hostResult.error ? { error: hostResult.error } : {}),
+          };
+          matched = true;
+          changed = true;
+          break;
+        }
+      }
+      if (!matched) {
+        transcript.push({
+          id: `t${++this.transcriptCounter}`,
+          kind: 'host-output',
+          at: Date.now(),
+          host: hostResult.host,
+          command: result.tool,
+          stdout: hostResult.stdout,
+          stderr: hostResult.stderr,
+          status: hostResult.status,
+          exitCode: hostResult.exitCode,
+          durationMs: hostResult.durationMs,
+          collapsed: false,
+          toolId,
+          ...(hostResult.skippedReason ? { skippedReason: hostResult.skippedReason } : {}),
+          ...(hostResult.error ? { error: hostResult.error } : {}),
+        });
+        changed = true;
+      }
+    }
+    if (changed) this.update({ transcript });
   }
 
   private upsertPlan(text: string, status: string): void {
@@ -1018,19 +1250,22 @@ export class AppController implements Approver, SshSecretPrompts {
     );
   }
 
-  resetSession(): void {
+  resetSession(): boolean {
     if (this.state.taskRunning) {
       this.error('Cannot reset while a task is running. Stop it with /stop or Ctrl+C first.');
-      return;
+      return false;
     }
     this.agent?.clearContext();
     this.streamingAssistantId = undefined;
     this.streamingThinkingId = undefined;
+    this.activeToolId = undefined;
+    this.directUserItemId = undefined;
     this.update({ transcript: [], scrollBack: 0, maxScrollBack: 0 });
     this.notice(
       'Session reset. Transcript and agent context cleared. Audit log and task history files are unaffected.',
       'success',
     );
+    return true;
   }
 
   private showStatus(): void {
@@ -1187,6 +1422,8 @@ export class AppController implements Approver, SshSecretPrompts {
     const match = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(trimmed);
     const command = match?.[1] ? `/${match[1]}` : trimmed;
     const arg = (match?.[2] ?? '').trim();
+    const start = this.state.transcript.length;
+    const autoWrap = !['/run', '/clear', '/reset', '/help', '/quit', '/exit'].includes(command);
     try {
       switch (command) {
         case '/run':
@@ -1231,6 +1468,9 @@ export class AppController implements Approver, SshSecretPrompts {
           else if (arg === 'hide' || arg === 'off') this.setSidebarHidden(true);
           else if (arg === 'show' || arg === 'on') this.setSidebarHidden(false);
           else this.error('Usage: /sidebar [hide|show]');
+          if (this.state.transcript.length === start) {
+            this.notice(`Sidebar ${this.state.sidebarHidden ? 'hidden' : 'shown'}.`);
+          }
           return;
         case '/connect':
           await this.connectCommand(arg);
@@ -1272,9 +1512,11 @@ export class AppController implements Approver, SshSecretPrompts {
           this.notice(
             'Transcript cleared. Agent context is unchanged; use /reset to clear both. Audit log and task history files are unaffected.',
           );
+          this.finishCommand(trimmed, 0);
           return;
         case '/reset':
-          this.resetSession();
+          if (this.resetSession()) this.finishCommand(trimmed, 0);
+          else this.finishCommand(trimmed, start);
           return;
         case '/help':
           this.openPalette();
@@ -1288,6 +1530,8 @@ export class AppController implements Approver, SshSecretPrompts {
       }
     } catch (error) {
       this.error((error as Error).message);
+    } finally {
+      if (autoWrap) this.finishCommand(trimmed, start);
     }
   }
 

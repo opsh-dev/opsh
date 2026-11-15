@@ -16,11 +16,11 @@
 
 ## Transcript
 
-- Prompts, replies, tool calls, plans, reports, and per-host output are stacked as separate blocks with an indented body, so wrapped text stays visually attached to its label.
+- Prompts and replies are stacked as separate blocks with an indented body, so wrapped text stays visually attached to its label. Tool calls and their host results form one block. Top-level blocks are separated by one blank line; consecutive notices stay compact as a log run.
 - Assistant replies, plans, and summaries get light Markdown styling: headings, bullets, quotes, rules, inline code, emphasis, and fenced code blocks. Raw prompts are shown verbatim.
-- Tool calls show the tool name, a colored risk badge (`read-only`, `modifying`, `destructive`), and the command or path.
+- Tool calls render as a block header with a friendly label (`shell`, `read`, `write`), a colored risk badge (`read-only`, `modifying`, `destructive`), the command or path once, and a host count. Each host result is a nested section inside the same block.
 - Model reasoning appears as a dim `◇ thinking` block when the provider exposes it. It is hidden by default; show it with `/thinking show` or `Ctrl+T`. While hidden, a single `◇ thinking…` line indicates active reasoning.
-- Structured command output (`/status`, `/hosts`, `/model`, `/policy`, `/effort`, `/plan`, `/audit`) appears in a titled, bordered report with aligned columns.
+- Slash-command output appears in a `You` block: the exact command line first, then the table or report text. `/run` uses the same block shape with its per-host results.
 - Long plans are clipped in the transcript; the full text remains in the task history file.
 
 ## Scrolling
@@ -60,7 +60,7 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Shift+Enter` | Insert a newline on terminals that report modified Enter |
 | `Alt+Enter` | Insert a newline on terminals that send `ESC` + Enter |
 | `Ctrl+P` | Open the command palette |
-| `Ctrl+O` | Collapse or expand the newest per-host output block |
+| `Ctrl+O` | Collapse or expand the newest host section |
 | `Ctrl+T` | Show or hide model reasoning |
 | `Ctrl+B` | Show or hide the hosts sidebar; ignored during `Ctrl+G` selection mode |
 | `PgUp` / `PgDn` | Scroll the transcript or a long approval/plan by a page |
@@ -90,7 +90,7 @@ Long options wrap instead of being truncated. The chooser is windowed by rendere
 
 Typing `/` at the start of the prompt shows matching commands. The prompt displays a window of up to eight matches; use `↑`/`↓` to move through the full list, and the `N/M` counter shows your position. The menu overlays the bottom rows of the transcript: opening or resizing it does not scroll or reflow the transcript. `Tab` completes the selected command; commands that take an argument get a trailing space. `Enter` also completes a partial command instead of sending it; once the prompt holds the full command, the menu disappears and `Enter` sends it.
 
-Command reports use aligned columns and a bordered panel. `/status` groups the active policy, model, effort, target, host count, and token usage; `/hosts` aligns host name, status, endpoint, tags, and group; `/model` aligns id, provider, model, key state, and base URL; `/policy` and `/effort` mark the active choice with `*`; `/audit` shows time, host, risk, approval source, exit status, duration, and command. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines.
+Command output uses aligned columns inside the `You` block. `/status` groups the active policy, model, effort, target, host count, and token usage; `/hosts` aligns host name, status, endpoint, tags, and group; `/model` aligns id, provider, model, key state, and base URL; `/policy` and `/effort` mark the active choice with `*`; `/audit` shows time, host, risk, approval source, exit status, duration, and command. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines. Commands that only change state (`/target`, `/connect`, `/sidebar`, and similar) show their result lines in the same block. `/help` opens the palette, `/quit` exits, and `/clear`/`/reset` show a single confirmation block after clearing.
 
 Argument completion continues after the command: `/policy ` lists `read-only`, `strict`, `balanced`, `trusted`, and `yolo`; `/model ` lists configured model ids; `/effort ` lists `default`, `low`, `medium`, and `high`; `/connect` and `/disconnect` list hosts plus `all`; `/reconnect` lists hosts; and `/target` lists hosts, tags, and groups. Filtering uses the current token, and choosing a value replaces that token. The menu disappears once the command or value is complete, so `Enter` then runs it.
 
@@ -182,16 +182,19 @@ Options must come before the command:
 - `--sudo` — run through sudo and prompt for the password (memory only).
 - `--timeout <seconds>` — override the command timeout.
 
+A `/run` command is shown as a `You` block containing the command and its per-host results, instead of a separate user message followed by a tool block.
+
 `/run` skips the LLM and plan gate, but not the safety gate. Target containment, risk classification, approvals, multi-host confirmation, sudo prompting, timeout/kill, redaction, audit, and task history still apply.
 
 ## Output blocks
 
-Each host result is a block:
+Each tool call renders as one block, with a section per host result:
 
-- `Ctrl+O` collapses or expands the newest block.
-- The header shows host, status (`exit 0`, exit code, timeout, skipped, or blocked), duration, and hidden-line count when collapsed.
-- The command is shown on its own `$` line. stdout and, when both are present, a `stderr` label make the two streams easy to distinguish.
+- The tool header shows the friendly tool label, risk badge when present, the command or path once, and the number of host results. A left rail reflects the overall outcome: green when all hosts succeed, amber while something is running, red on failure, and dim when every host was skipped.
+- Each host section shows the host, status (`exit 0`, exit code, running, timed out, skipped, or blocked), duration, and hidden-line count when collapsed.
+- stdout and, when both are present, a `stderr` label make the streams easy to distinguish. Failed hosts also show the error text when one is available.
 - Long stdout/stderr is clipped in the TUI; the full redacted output is stored in the task history file.
-- The transcript is line-scrollable, including within one long command output.
+- `Ctrl+O` collapses or expands the newest host section.
+- The transcript is line-scrollable, including within one long command output. A host result that arrives without a tool call still renders as a standalone block.
 
 The hosts sidebar shows group headings, connection-status glyphs, a `▌` mark for targeted hosts, a `›` cursor on the focused row, and `… more hosts` when the list is taller than the pane. Its footer uses shorter labels on narrow terminals. Editing a host updates it in place, so the row keeps its position and the selection stays on the same host.
