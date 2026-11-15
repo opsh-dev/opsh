@@ -205,13 +205,15 @@ export function promptTextWidth(boxWidth: number): number {
   return Math.max(10, boxWidth - 6);
 }
 
-interface PromptSegment {
+export interface InputSegment {
   text: string;
   /** Code-point offset of the segment start in the full input. */
   start: number;
   /** Exclusive code-point offset of the segment end. */
   end: number;
 }
+
+type PromptSegment = InputSegment;
 
 /** Split the prompt into hard-wrapped visual lines, preserving newlines. */
 function promptSegments(text: string, width: number): PromptSegment[] {
@@ -248,6 +250,27 @@ function promptSegments(text: string, width: number): PromptSegment[] {
   }
 
   return segments;
+}
+
+/** Visual prompt segments with their absolute code-point offsets. */
+export function inputSegments(text: string, width: number): InputSegment[] {
+  return promptSegments(text, width);
+}
+
+/** Map a visual prompt row and column to a code-point offset in the input. */
+export function inputOffsetAt(
+  text: string,
+  width: number,
+  visualLine: number,
+  column: number,
+): number {
+  const segments = promptSegments(text, width);
+  if (segments.length === 0) return 0;
+  const index = Math.max(0, Math.min(segments.length - 1, Math.trunc(visualLine)));
+  const segment = segments[index]!;
+  const widthInChars = Array.from(segment.text).length;
+  const offset = Math.max(0, Math.min(widthInChars, Math.trunc(column)));
+  return segment.start + offset;
 }
 
 /**

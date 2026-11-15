@@ -75,7 +75,7 @@ Known providers are `anthropic`, `openai`, and `openai-compatible`. See [Models]
 3. Type a task in the prompt, for example: `Check disk usage on the selected hosts.`
 4. Review the proposed plan and approve it. For multi-host targets, a plan is required before commands run.
 5. Review each modifying or destructive command before approving it.
-6. Press `Ctrl+O` to collapse or expand the newest command output. Use the mouse wheel, `PgUp`/`PgDn`, or `Home`/`End` to scroll the transcript.
+6. Press `Ctrl+O` to collapse or expand the newest command output. Use the mouse wheel, `PgUp`/`PgDn`, or `Home`/`End` to scroll the transcript. Drag across the transcript or the prompt to select text; the selection is copied on release.
 7. Use `/run <command>` when you already know the exact command and do not need the model.
 
 Useful first commands:

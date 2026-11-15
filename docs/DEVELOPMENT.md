@@ -33,7 +33,7 @@ src/
   llm/            provider interface, registry, Anthropic/OpenAI-compatible
   safety/         risk classifier, approvals, redaction, audit, sudo
   tools/          command/file/ask/plan/summarize tools, target enforcement
-  ui/             Ink components, controller, theme palette, mouse parser, layout
+  ui/             Ink components, controller, theme palette, mouse/selection, layout
 test/
   unit/
   integration/    real OpenSSH fixtures and Docker fixture
@@ -71,7 +71,7 @@ See [the Docker fixture README](../test/integration/docker/README.md) for the fu
 
 - The TUI uses Ink's alternate screen. The terminal's scrollback is not used while the app runs.
 - The prompt is fixed-height. The transcript viewport is measured with `useBoxMetrics` and scrolled with `contentOffsetY`.
-- Mouse wheel events are parsed from SGR sequences in `src/ui/mouse.ts` because Ink has no mouse API. Normal input is forwarded through a pass-through stream.
+- Mouse wheel, button, drag, and release events are parsed from SGR sequences in `src/ui/mouse.ts` because Ink has no mouse API. Normal input is forwarded through a pass-through stream. Selection uses the wrapped transcript rows in `src/ui/transcriptLines.ts`; `src/ui/selection.ts` extracts logical text (joining soft wraps and skipping UI decoration) and produces the inverse-video highlight.
 - When changing layout code, keep the prompt and header `flexShrink={0}` and leave shrinking to the transcript viewport.
 - Test rendering changes manually in a real terminal; unit tests cannot validate ANSI layout.
 

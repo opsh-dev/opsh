@@ -240,7 +240,7 @@ async function startTui(): Promise<void> {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
     fail('opsh: the TUI requires an interactive terminal. Try "opsh --help" for non-interactive commands.');
   }
-  const [{ render }, React, { App }, { AppController }, { parseWheelEvents, MOUSE_TRACKING_ON, MOUSE_TRACKING_OFF }] =
+  const [{ render }, React, { App }, { AppController }, { parseMouseEvents, MOUSE_TRACKING_ON, MOUSE_TRACKING_OFF }] =
     await Promise.all([
       import('ink'),
       import('react'),
@@ -270,10 +270,16 @@ async function startTui(): Promise<void> {
   const onStdinData = (chunk: Buffer | string): void => {
     input.write(chunk);
     const text = typeof chunk === 'string' ? chunk : decoder.write(chunk);
-    const parsed = parseWheelEvents(text, mouseCarry);
+    const parsed = parseMouseEvents(text, mouseCarry);
     mouseCarry = parsed.carry;
-    // Parser uses -1 for wheel up; scrollBack grows toward older output.
-    for (const direction of parsed.directions) controller.scrollTranscript(-direction * 3);
+    for (const event of parsed.events) {
+      // Parser uses -1 for wheel up; scrollBack grows toward older output.
+      if (event.action === 'wheel' && event.wheel !== undefined) {
+        controller.scrollTranscript(-event.wheel * 3);
+      } else {
+        controller.handleMouseEvent(event);
+      }
+    }
   };
   const onStdinEnd = (): void => {
     input.end();

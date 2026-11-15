@@ -34,6 +34,7 @@ import {
   clampCursor,
   cursorLineColumn,
   deleteAtCursor,
+  inputOffsetAt,
   insertTextAtCursor,
   moveCursor,
   moveCursorLine,
@@ -51,6 +52,17 @@ import type {
 } from '../core/types.js';
 import type { SshSecretPrompts } from '../ssh/connection.js';
 import { newTaskId, UserError } from '../util/misc.js';
+import { copyToClipboard } from './clipboard.js';
+import type { MouseEvent } from './mouse.js';
+import type { RenderLine } from './renderLine.js';
+import {
+  extractSelection,
+  extractTextSelection,
+  normalizeTextSelection,
+  type SelectionPoint,
+  type SelectionRange,
+  type TextSelectionRange,
+} from './selection.js';
 
 const TONE_RANK: Record<Tone, number> = { info: 0, success: 1, warn: 2, error: 3 };
 
@@ -206,6 +218,35 @@ export interface UIState {
   scrollBack: number;
   /** Maximum line offset reported by the transcript after layout. */
   maxScrollBack: number;
+  /** Active mouse text selection in the transcript. */
+  selection?: SelectionRange;
+  /** Active mouse text selection in the prompt, in code points. */
+  inputSelection?: TextSelectionRange;
+}
+
+export interface TranscriptView {
+  lines: RenderLine[];
+  /** 0-based terminal column where the transcript pane starts. */
+  left: number;
+  /** 0-based terminal row where the transcript pane starts. */
+  top: number;
+  width: number;
+  height: number;
+  /** First transcript row currently visible. */
+  topLine: number;
+}
+
+export interface InputView {
+  /** 0-based terminal column where the prompt pane starts. */
+  left: number;
+  /** 0-based terminal row where the first visible prompt text row starts. */
+  top: number;
+  /** Prompt text width in code points. */
+  width: number;
+  /** Number of visible prompt text rows. */
+  lines: number;
+  /** First visual prompt line in the wrapped input. */
+  startLine: number;
 }
 
 interface PendingInteraction {
@@ -305,6 +346,8 @@ export class AppController implements Approver, SshSecretPrompts {
   private secretAbortHandler?: () => void;
   private seenHostErrors = new Set<string>();
   private selectionSidebarState?: { hidden: boolean; focus: 'input' | 'sidebar' };
+  private transcriptView?: TranscriptView;
+  private inputView?: InputView;
 
   constructor() {
     this.state = {
@@ -1260,7 +1303,13 @@ export class AppController implements Approver, SshSecretPrompts {
     this.streamingThinkingId = undefined;
     this.activeToolId = undefined;
     this.directUserItemId = undefined;
-    this.update({ transcript: [], scrollBack: 0, maxScrollBack: 0 });
+    this.update({
+      transcript: [],
+      scrollBack: 0,
+      maxScrollBack: 0,
+      selection: undefined,
+      inputSelection: undefined,
+    });
     this.notice(
       'Session reset. Transcript and agent context cleared. Audit log and task history files are unaffected.',
       'success',
@@ -1508,7 +1557,7 @@ export class AppController implements Approver, SshSecretPrompts {
           this.cancelTask();
           return;
         case '/clear':
-          this.update({ transcript: [] });
+          this.update({ transcript: [], selection: undefined, inputSelection: undefined });
           this.notice(
             'Transcript cleared. Agent context is unchanged; use /reset to clear both. Audit log and task history files are unaffected.',
           );
@@ -1854,36 +1903,43 @@ export class AppController implements Approver, SshSecretPrompts {
   }
 
   setInput(input: string, cursor = textLength(input)): void {
-    this.update({ input, inputCursor: clampCursor(input, cursor) });
+    this.update({ input, inputCursor: clampCursor(input, cursor), inputSelection: undefined });
   }
 
   setInputCursor(cursor: number): void {
-    this.update({ inputCursor: clampCursor(this.state.input, cursor) });
+    this.update({
+      inputCursor: clampCursor(this.state.input, cursor),
+      inputSelection: undefined,
+    });
   }
 
   moveInputCursor(delta: number): void {
-    this.update({ inputCursor: moveCursor(this.state.input, this.state.inputCursor, delta) });
+    this.update({
+      inputCursor: moveCursor(this.state.input, this.state.inputCursor, delta),
+      inputSelection: undefined,
+    });
   }
 
   moveInputCursorLine(delta: number, width: number): void {
     this.update({
       inputCursor: moveCursorVisualLine(this.state.input, this.state.inputCursor, delta, width),
+      inputSelection: undefined,
     });
   }
 
   insertInput(text: string): void {
     const next = insertTextAtCursor(this.state.input, this.state.inputCursor, text);
-    this.update({ input: next.text, inputCursor: next.cursor });
+    this.update({ input: next.text, inputCursor: next.cursor, inputSelection: undefined });
   }
 
   backspaceInput(): void {
     const next = backspaceAtCursor(this.state.input, this.state.inputCursor);
-    this.update({ input: next.text, inputCursor: next.cursor });
+    this.update({ input: next.text, inputCursor: next.cursor, inputSelection: undefined });
   }
 
   deleteInput(): void {
     const next = deleteAtCursor(this.state.input, this.state.inputCursor);
-    this.update({ input: next.text, inputCursor: next.cursor });
+    this.update({ input: next.text, inputCursor: next.cursor, inputSelection: undefined });
   }
 
   submitInput(): void {
@@ -1891,7 +1947,7 @@ export class AppController implements Approver, SshSecretPrompts {
     if (!input.trim()) return;
     this.inputHistory.push(input);
     this.historyIndex = -1;
-    this.update({ input: '', inputCursor: 0, scrollBack: 0 });
+    this.update({ input: '', inputCursor: 0, scrollBack: 0, inputSelection: undefined });
     void this.runPrompt(input);
   }
 
@@ -1921,6 +1977,150 @@ export class AppController implements Approver, SshSecretPrompts {
     this.update({ scrollBack: Math.max(0, Math.min(max, this.state.scrollBack + delta)) });
   }
 
+  /** The renderer publishes its current geometry for mouse hit testing. */
+  setTranscriptView(view: TranscriptView): void {
+    this.transcriptView = view;
+  }
+
+  setInputView(view: InputView): void {
+    this.inputView = view;
+  }
+
+  clearSelection(): void {
+    if (!this.state.selection && !this.state.inputSelection) return;
+    this.update({ selection: undefined, inputSelection: undefined });
+  }
+
+  private pointFromEvent(event: MouseEvent, view: TranscriptView): SelectionPoint | undefined {
+    const row = event.y - 1;
+    const termColumn = event.x - 1;
+    if (row < view.top || row >= view.top + view.height) return undefined;
+    if (termColumn < view.left || termColumn >= view.left + view.width) return undefined;
+    const line = view.topLine + (row - view.top);
+    if (line < 0 || line >= view.lines.length) return undefined;
+    const column = Math.max(0, Math.min(view.width, termColumn - view.left - 1));
+    return { line, column };
+  }
+
+  private clampPoint(event: MouseEvent, view: TranscriptView): SelectionPoint | undefined {
+    if (view.lines.length === 0) return undefined;
+    const row = Math.max(view.top, Math.min(view.top + view.height - 1, event.y - 1));
+    const line = Math.max(
+      0,
+      Math.min(view.lines.length - 1, view.topLine + (row - view.top)),
+    );
+    const column = Math.max(0, Math.min(view.width, event.x - 1 - view.left - 1));
+    return { line, column };
+  }
+
+  private inputOffsetFromEvent(event: MouseEvent, view: InputView): number | undefined {
+    const row = event.y - 1;
+    const termColumn = event.x - 1;
+    const line = row - view.top;
+    if (line < 0 || line >= view.lines) return undefined;
+    if (termColumn < view.left || termColumn >= view.left + view.width + 3) return undefined;
+    const column = Math.max(0, Math.min(view.width, termColumn - view.left - 3));
+    return inputOffsetAt(this.state.input, view.width, view.startLine + line, column);
+  }
+
+  private clampInputOffset(event: MouseEvent, view: InputView): number | undefined {
+    if (view.lines <= 0) return undefined;
+    const row = Math.max(view.top, Math.min(view.top + view.lines - 1, event.y - 1));
+    const line = row - view.top;
+    const column = Math.max(0, Math.min(view.width, event.x - 1 - view.left - 3));
+    return inputOffsetAt(this.state.input, view.width, view.startLine + line, column);
+  }
+
+  private copyText(text: string): void {
+    if (!text.trim()) return;
+    void copyToClipboard(text).then(
+      () =>
+        this.notice(
+          `Copied ${countLabel([...text].length, 'character')} to the clipboard.`,
+          'success',
+        ),
+      (error) => this.error(`Clipboard copy failed: ${(error as Error).message}`),
+    );
+  }
+
+  /**
+   * Mouse selection is handled inside the transcript and prompt so copying
+   * uses logical text, not the wrapped terminal grid. Shift-drag is
+   * deliberately left alone so terminals can provide their native selection
+   * as a fallback.
+   */
+  handleMouseEvent(event: MouseEvent): void {
+    if (event.action === 'wheel' || event.shift) return;
+    if (this.state.interaction || this.state.palette) return;
+    const view = this.transcriptView;
+    const input = this.inputView;
+
+    if (event.action === 'press') {
+      if (event.button !== 'left') return;
+      const offset = input ? this.inputOffsetFromEvent(event, input) : undefined;
+      if (offset !== undefined) {
+        this.update({
+          focus: 'input',
+          inputCursor: offset,
+          inputSelection: { anchor: offset, focus: offset },
+          selection: undefined,
+        });
+        return;
+      }
+      const point = view ? this.pointFromEvent(event, view) : undefined;
+      if (!point) {
+        this.clearSelection();
+        return;
+      }
+      this.update({ selection: { anchor: point, focus: point }, inputSelection: undefined });
+      return;
+    }
+
+    const inputSelection = this.state.inputSelection;
+    if (inputSelection && input) {
+      if (event.action === 'drag') {
+        if (event.button !== 'left' && event.button !== 'none') return;
+        const offset = this.clampInputOffset(event, input);
+        if (offset === undefined || offset === inputSelection.focus) return;
+        this.update({
+          inputSelection: { ...inputSelection, focus: offset },
+          inputCursor: offset,
+        });
+        return;
+      }
+      if (event.action === 'release') {
+        const offset = this.clampInputOffset(event, input) ?? inputSelection.focus;
+        const range = { anchor: inputSelection.anchor, focus: offset };
+        this.update({ inputSelection: undefined, inputCursor: offset });
+        this.copyText(extractTextSelection(this.state.input, range));
+        return;
+      }
+    }
+
+    const selection = this.state.selection;
+    if (!selection || !view) return;
+
+    if (event.action === 'drag') {
+      if (event.button !== 'left' && event.button !== 'none') return;
+      const point = this.clampPoint(event, view);
+      if (
+        !point ||
+        (point.line === selection.focus.line && point.column === selection.focus.column)
+      ) {
+        return;
+      }
+      this.update({ selection: { ...selection, focus: point } });
+      return;
+    }
+
+    if (event.action === 'release') {
+      const point = this.clampPoint(event, view) ?? selection.focus;
+      const range: SelectionRange = { anchor: selection.anchor, focus: point };
+      this.update({ selection: undefined });
+      this.copyText(extractSelection(view.lines, range));
+    }
+  }
+
   toggleLastOutput(): void {
     const transcript = [...this.state.transcript];
     for (let i = transcript.length - 1; i >= 0; i--) {
@@ -1935,7 +2135,13 @@ export class AppController implements Approver, SshSecretPrompts {
   }
 
   openPalette(view: PaletteView = 'commands'): void {
-    this.update({ palette: true, paletteView: view, paletteIndex: 0 });
+    this.update({
+      palette: true,
+      paletteView: view,
+      paletteIndex: 0,
+      selection: undefined,
+      inputSelection: undefined,
+    });
   }
 
   closePalette(): void {
@@ -1983,7 +2189,11 @@ export class AppController implements Approver, SshSecretPrompts {
 
   private activate(pending: PendingInteraction): void {
     this.activeInteraction = pending;
-    this.update({ interaction: pending.public });
+    this.update({
+      interaction: pending.public,
+      selection: undefined,
+      inputSelection: undefined,
+    });
   }
 
   private finishInteraction(result: InteractionResult): void {

@@ -12,6 +12,8 @@ import {
   splitAtCursor,
   splitCaret,
   visibleInput,
+  inputOffsetAt,
+  inputSegments,
   visibleMultilineInput,
 } from '../../src/ui/input.js';
 
@@ -159,5 +161,20 @@ describe('visible prompt window', () => {
 
   it('does not hide the end when the cursor is at the end', () => {
     expect(visibleInput('abcdef', 6, 4)).toEqual({ before: '…ef', after: '' });
+  });
+});
+
+describe('prompt segment offsets', () => {
+  it('maps visual rows and columns back to code-point offsets', () => {
+    expect(inputSegments('hello world', 8).map((segment) => segment.text)).toEqual([
+      'hello ',
+      'world',
+    ]);
+    expect(inputOffsetAt('hello world', 8, 0, 3)).toBe(3);
+    expect(inputOffsetAt('hello world', 8, 1, 2)).toBe(8);
+  });
+
+  it('accounts for hard newlines between visual rows', () => {
+    expect(inputOffsetAt('a\nb', 10, 1, 0)).toBe(2);
   });
 });

@@ -15,6 +15,8 @@ import {
 } from './approvalView.js';
 import { slashSuggestions, suggestionWindow } from './slash.js';
 import { completionChoices } from './completions.js';
+import { buildTranscriptModel } from './transcriptLines.js';
+import { groupTranscript } from './transcriptLayout.js';
 import { KEY_BINDINGS } from './help.js';
 import { MOUSE_TRACKING_OFF, MOUSE_TRACKING_ON } from './mouse.js';
 import { opshTerminalTitle, writeTerminalTitle } from './terminalTitle.js';
@@ -43,10 +45,6 @@ export function App(props: { controller: AppController }): React.ReactElement {
   const app = useApp();
   const { columns, rows } = useWindowSize();
   const { stdout } = useStdout();
-  const onMaxScrollBack = React.useCallback(
-    (max: number) => controller.setMaxScrollBack(max),
-    [controller],
-  );
   const [slashIndex, setSlashIndex] = useState(0);
   const [mouseCapture, setMouseCapture] = useState(true);
   const argumentChoices = React.useMemo(
@@ -85,6 +83,72 @@ export function App(props: { controller: AppController }): React.ReactElement {
   const suggestionRows =
     suggestions.length > 0 ? Math.min(suggestions.length, maxSuggestionRows) : 0;
   const transcriptInset = Math.max(0, suggestionRows + inputView.lines.length - 1);
+  const visibleItems = React.useMemo(
+    () =>
+      state.showThinking
+        ? state.transcript
+        : state.transcript.filter((item) => item.kind !== 'thinking' || item.streaming),
+    [state.transcript, state.showThinking],
+  );
+  const blocks = React.useMemo(() => groupTranscript(visibleItems), [visibleItems]);
+  const model = React.useMemo(
+    () => buildTranscriptModel(blocks, transcriptWidth, state.showThinking),
+    [blocks, transcriptWidth, state.showThinking],
+  );
+  const maxScrollBack = Math.max(0, model.lines.length - bodyHeight);
+  const clampedScrollBack = Math.max(0, Math.min(maxScrollBack, state.scrollBack));
+  const topLine = maxScrollBack - clampedScrollBack;
+  const visibleBodyHeight = Math.max(1, bodyHeight - transcriptInset);
+  const overlayOpen = Boolean(state.interaction || state.palette);
+  // The prompt is absolutely positioned at the bottom of the content area.
+  // Its rows are: top border, suggestions, input lines, status, bottom border.
+  const inputBarHeight = suggestionRows + inputView.lines.length + 3;
+  const inputLinesTop = rows - inputBarHeight + 1 + suggestionRows;
+
+  useEffect(() => {
+    controller.setMaxScrollBack(maxScrollBack);
+  }, [controller, maxScrollBack]);
+
+  useEffect(() => {
+    // Publish the committed transcript geometry for mouse hit testing.
+    controller.setTranscriptView({
+      lines: model.lines,
+      left: sidebarWidth + paneGap,
+      top: headerHeight,
+      width: transcriptWidth,
+      height: overlayOpen ? 0 : visibleBodyHeight,
+      topLine,
+    });
+  }, [
+    controller,
+    model.lines,
+    sidebarWidth,
+    paneGap,
+    headerHeight,
+    transcriptWidth,
+    overlayOpen,
+    visibleBodyHeight,
+    topLine,
+  ]);
+
+  useEffect(() => {
+    controller.setInputView({
+      left: sidebarWidth + paneGap,
+      top: inputLinesTop,
+      width: promptWidth,
+      lines: overlayOpen ? 0 : inputView.lines.length,
+      startLine: inputView.startLine,
+    });
+  }, [
+    controller,
+    sidebarWidth,
+    paneGap,
+    inputLinesTop,
+    promptWidth,
+    overlayOpen,
+    inputView.lines.length,
+    inputView.startLine,
+  ]);
 
   useEffect(() => {
     setSlashIndex(0);
@@ -110,6 +174,16 @@ export function App(props: { controller: AppController }): React.ReactElement {
   useInput((input, key) => {
     if (state.exitRequested) return;
 
+    if (
+      key.escape &&
+      (state.selection || state.inputSelection) &&
+      !state.interaction &&
+      !state.palette
+    ) {
+      controller.clearSelection();
+      return;
+    }
+
     if (key.ctrl && (input === 'c' || input === 'C')) {
       controller.ctrlC();
       return;
@@ -119,16 +193,17 @@ export function App(props: { controller: AppController }): React.ReactElement {
       return;
     }
     if (key.ctrl && (input === 'g' || input === 'G')) {
+      controller.clearSelection();
       const next = !mouseCapture;
       process.stdout.write(next ? MOUSE_TRACKING_ON : MOUSE_TRACKING_OFF);
       setMouseCapture(next);
       if (next) {
         controller.exitSelectionMode();
-        controller.showNotice('Mouse capture enabled. The wheel scrolls the transcript again.');
+        controller.showNotice('Mouse capture enabled. Drag to select and copy text; the wheel scrolls.');
       } else {
         controller.enterSelectionMode();
         controller.showNotice(
-          'Mouse capture disabled and sidebar hidden for selection. Drag to select text, then press Ctrl+G to restore.',
+          'Mouse capture disabled and sidebar hidden for native selection. Drag with the terminal, then press Ctrl+G to restore.',
         );
       }
       return;
@@ -547,13 +622,10 @@ export function App(props: { controller: AppController }): React.ReactElement {
               <Modal interaction={state.interaction} width={transcriptWidth} height={contentHeight} />
             ) : (
               <Transcript
-                items={state.transcript}
-                width={transcriptWidth}
-                height={bodyHeight}
-                scrollBack={state.scrollBack}
-                showThinking={state.showThinking}
-                bottomInset={transcriptInset}
-                onMaxScrollBack={onMaxScrollBack}
+                lines={model.lines}
+                height={visibleBodyHeight}
+                topLine={topLine}
+                selection={state.selection}
               />
             )}
           </Box>
@@ -575,6 +647,7 @@ export function App(props: { controller: AppController }): React.ReactElement {
                 suggestions={suggestions}
                 suggestionIndex={Math.min(slashIndex, Math.max(0, suggestions.length - 1))}
                 maxSuggestionRows={maxSuggestionRows}
+                inputSelection={state.inputSelection}
               />
             </Box>
           )}
