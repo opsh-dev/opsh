@@ -14,6 +14,39 @@ function values(controller: AppController): HostFormValues {
 }
 
 describe('host form editing', () => {
+  it('cycles auth methods without typing', () => {
+    const controller = new AppController();
+    controller.openHostForm('add');
+    for (let index = 0; index < 4; index++) controller.hostFormNext(1);
+
+    expect(hostForm(controller).fieldIndex).toBe(4);
+    expect(values(controller).auth).toBe('agent');
+    expect(controller.hostFormCycleAuth(1)).toBe(true);
+    expect(values(controller).auth).toBe('key');
+
+    controller.hostFormCycleAuth(1);
+    controller.hostFormCycleAuth(1);
+    expect(values(controller).auth).toBe('keyboard-interactive');
+
+    controller.hostFormInsert('x');
+    controller.hostFormBackspace();
+    controller.hostFormDelete();
+    expect(values(controller).auth).toBe('keyboard-interactive');
+
+    controller.hostFormCycleAuth(1);
+    expect(values(controller).auth).toBe('agent');
+    controller.hostFormCycleAuth(-1);
+    expect(values(controller).auth).toBe('keyboard-interactive');
+  });
+
+  it('does not cycle auth while another field is focused', () => {
+    const controller = new AppController();
+    controller.openHostForm('add');
+
+    expect(controller.hostFormCycleAuth(1)).toBe(false);
+    expect(values(controller).auth).toBe('agent');
+  });
+
   it('inserts and deletes at the field cursor', () => {
     const controller = new AppController();
     controller.openHostForm('add');

@@ -94,6 +94,15 @@ export interface HostFormValues {
   proxyJump: string;
 }
 
+export const HOST_AUTH_OPTIONS = [
+  'agent',
+  'key',
+  'password',
+  'keyboard-interactive',
+] as const;
+
+export type HostAuthOption = (typeof HOST_AUTH_OPTIONS)[number];
+
 const HOST_FORM_KEYS: Array<keyof HostFormValues> = [
   'name',
   'address',
@@ -1817,11 +1826,31 @@ export class AppController implements Approver, SshSecretPrompts {
     });
   }
 
+  /**
+   * Cycle the auth method when the auth field is focused. Returns true when
+   * the key was handled so the caller does not also move the text cursor.
+   */
+  hostFormCycleAuth(delta: number): boolean {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'host-form') return false;
+    if (HOST_FORM_KEYS[interaction.fieldIndex] !== 'auth') return false;
+    const current = HOST_AUTH_OPTIONS.indexOf(interaction.values.auth as HostAuthOption);
+    const start = current < 0 ? 0 : current;
+    const index = (start + delta + HOST_AUTH_OPTIONS.length) % HOST_AUTH_OPTIONS.length;
+    this.update({
+      interaction: {
+        ...interaction,
+        values: { ...interaction.values, auth: HOST_AUTH_OPTIONS[index]! },
+      },
+    });
+    return true;
+  }
+
   hostFormInsert(text: string): void {
     const interaction = this.state.interaction;
     if (!interaction || interaction.type !== 'host-form') return;
     const key = HOST_FORM_KEYS[interaction.fieldIndex];
-    if (!key) return;
+    if (!key || key === 'auth') return;
     const inserted = insertTextAtCursor(interaction.values[key], interaction.cursor, text.replace(/\r?\n/g, ' '));
     this.update({
       interaction: {
@@ -1836,7 +1865,7 @@ export class AppController implements Approver, SshSecretPrompts {
     const interaction = this.state.interaction;
     if (!interaction || interaction.type !== 'host-form') return;
     const key = HOST_FORM_KEYS[interaction.fieldIndex];
-    if (!key) return;
+    if (!key || key === 'auth') return;
     const updated = backspaceAtCursor(interaction.values[key], interaction.cursor);
     this.update({
       interaction: {
@@ -1851,7 +1880,7 @@ export class AppController implements Approver, SshSecretPrompts {
     const interaction = this.state.interaction;
     if (!interaction || interaction.type !== 'host-form') return;
     const key = HOST_FORM_KEYS[interaction.fieldIndex];
-    if (!key) return;
+    if (!key || key === 'auth') return;
     const updated = deleteAtCursor(interaction.values[key], interaction.cursor);
     this.update({
       interaction: {
@@ -1895,8 +1924,8 @@ export class AppController implements Approver, SshSecretPrompts {
       this.error('Host port must be an integer between 1 and 65535.');
       return;
     }
-    if (!['agent', 'key', 'password', 'keyboard-interactive'].includes(values.auth)) {
-      this.error('Auth must be agent, key, password, or keyboard-interactive.');
+    if (!HOST_AUTH_OPTIONS.includes(values.auth as HostAuthOption)) {
+      this.error(`Auth must be ${HOST_AUTH_OPTIONS.join(', ')}.`);
       return;
     }
     if (values.auth === 'key' && !values.keyPath.trim()) {

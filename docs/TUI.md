@@ -42,7 +42,7 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | --- | --- |
 | `Tab` | Complete a visible slash suggestion; otherwise switch focus between input and sidebar; next host-form field |
 | `Shift+Tab` | Previous field in a host form |
-| `←` / `→` | Move the prompt, host-form field, or plan cursor |
+| `←` / `→` | Move the prompt, host-form field, or plan cursor; choose the host-form auth method |
 | `Home` / `End` | Prompt/host-form or plan line start / end (transcript top / bottom when the sidebar is focused) |
 | `Ctrl+A` / `Ctrl+E` | Prompt start / end |
 | `Backspace` / `Delete` | Delete before / at the prompt, host-form field, or plan cursor |

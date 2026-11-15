@@ -237,9 +237,11 @@ export function App(props: { controller: AppController }): React.ReactElement {
           const values = interaction.values;
           controller.cancelInteraction();
           controller.saveHostForm(interaction.mode, interaction.originalName, values);
-        } else if (key.leftArrow) controller.hostFormMoveCursor(-1);
-        else if (key.rightArrow) controller.hostFormMoveCursor(1);
-        else if (key.home) controller.hostFormSetCursor(0);
+        } else if (key.leftArrow) {
+          if (!controller.hostFormCycleAuth(-1)) controller.hostFormMoveCursor(-1);
+        } else if (key.rightArrow) {
+          if (!controller.hostFormCycleAuth(1)) controller.hostFormMoveCursor(1);
+        } else if (key.home) controller.hostFormSetCursor(0);
         else if (key.end) controller.hostFormSetCursor(Number.MAX_SAFE_INTEGER);
         else if (key.backspace) controller.hostFormBackspace();
         else if (key.delete) controller.hostFormDelete();

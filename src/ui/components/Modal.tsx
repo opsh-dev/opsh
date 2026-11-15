@@ -1,6 +1,6 @@
 import React from 'react';
 import { Box, Text } from 'ink';
-import type { HostFormValues, Interaction } from '../AppController.js';
+import { HOST_AUTH_OPTIONS, type HostFormValues, type Interaction } from '../AppController.js';
 import { splitAtCursor } from '../input.js';
 import { approvalViewport, approvalWindow, approvalDetailText, answerChoiceRows } from '../approvalView.js';
 import { suggestionWindow } from '../slash.js';
@@ -165,6 +165,39 @@ export function Modal(props: {
       {FORM_FIELDS.map((field, index) => {
         const value = interaction.values[field.key];
         const active = index === interaction.fieldIndex;
+        if (field.key === 'auth') {
+          return (
+            <Box key={field.key} flexDirection="column">
+              <Text>
+                <Text color={active ? 'cyan' : undefined}>
+                  {active ? '› ' : '  '}
+                  {field.label.padEnd(FORM_LABEL_WIDTH)}:{' '}
+                </Text>
+                <Text bold={active} color={active ? 'cyan' : undefined}>
+                  {active ? `‹ ${value} ›` : value}
+                </Text>
+                {active ? <Text dimColor>  ←/→ change</Text> : null}
+              </Text>
+              {active ? (
+                <Text>
+                  {'  '}
+                  {HOST_AUTH_OPTIONS.map((option, optionIndex) => (
+                    <React.Fragment key={option}>
+                      {optionIndex > 0 ? <Text dimColor> · </Text> : null}
+                      {option === value ? (
+                        <Text bold color="cyan">
+                          [{option}]
+                        </Text>
+                      ) : (
+                        <Text dimColor>{option}</Text>
+                      )}
+                    </React.Fragment>
+                  ))}
+                </Text>
+              ) : null}
+            </Box>
+          );
+        }
         const view = active ? splitAtCursor(value, interaction.cursor) : undefined;
         return (
           <Text key={field.key}>
@@ -178,8 +211,8 @@ export function Modal(props: {
           </Text>
         );
       })}
-      <Text dimColor>↑/↓ or Tab/Shift+Tab field · ←/→ cursor · Home/End · Enter save · Esc cancel</Text>
-      <Text dimColor>auth: agent, key, password, or keyboard-interactive · tags: comma separated</Text>
+      <Text dimColor>↑/↓ or Tab/Shift+Tab field · ←/→ cursor or auth · Home/End · Enter save · Esc cancel</Text>
+      <Text dimColor>auth: choose with ←/→ (agent, key, password, keyboard-interactive) · tags: comma separated</Text>
       <Text dimColor>Passwords are never stored here.</Text>
     </Box>
   );
