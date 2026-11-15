@@ -81,6 +81,8 @@ Approval modals fill the available height. Long lines wrap, and long details or 
 
 Question prompts with options show a selectable list. Use `↑`/`↓` to move, `Enter` to choose, or select **Type your own answer** to type a custom response. In custom mode, `Enter` submits and `Esc` returns to the list.
 
+Long options wrap instead of being truncated. The chooser is windowed by rendered line count, so the selected option stays visible even when the list or an individual answer is taller than the available space. A `N/M` counter appears in the footer when not all choices fit.
+
 ## Slash commands
 
 Typing `/` at the start of the prompt shows matching commands. The prompt displays a window of up to eight matches; use `↑`/`↓` to move through the full list, and the `N/M` counter shows your position. `Tab` completes the selected command; commands that take an argument get a trailing space. `Enter` also completes a partial command instead of sending it; once the prompt holds the full command, the menu disappears and `Enter` sends it.

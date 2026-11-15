@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { wrappedLineCount, wrappedTextWindow } from '../../src/ui/input.js';
-import { approvalViewport, answerChoiceRows } from '../../src/ui/approvalView.js';
+import {
+  answerChoiceLayout,
+  answerChoiceMaxRows,
+  approvalViewport,
+} from '../../src/ui/approvalView.js';
 
 describe('wrapped text windows', () => {
   it('hard-wraps long lines', () => {
@@ -56,10 +60,48 @@ describe('approval viewport', () => {
     expect(approvalViewport(80, 30, { answerRows: 4 })).toEqual({ width: 72, rows: 20 });
   });
 
-  it('caps the answer chooser at eight rows', () => {
-    expect(answerChoiceRows(0, true)).toBe(1);
-    expect(answerChoiceRows(2, false)).toBe(3);
-    expect(answerChoiceRows(10, false)).toBe(8);
-    expect(answerChoiceRows(10, true)).toBe(1);
+  it('reserves space for the answer chooser and custom input', () => {
+    expect(answerChoiceMaxRows(30)).toBe(23);
+    expect(answerChoiceMaxRows(30, { multiHost: true })).toBe(22);
+    expect(answerChoiceMaxRows(10, { editing: true })).toBe(2);
+  });
+});
+
+describe('answer choice layout', () => {
+  it('includes every option and the custom entry when they fit', () => {
+    const layout = answerChoiceLayout(['yes', 'no'], false, 0, 40, 10);
+    expect(layout.items.map((item) => item.label)).toEqual([
+      'yes',
+      'no',
+      'Type your own answer',
+    ]);
+    expect(layout.rows).toBe(3);
+    expect(layout.total).toBe(3);
+  });
+
+  it('wraps long options and counts their rows', () => {
+    const long = 'rotate the logs and keep the retention policy unchanged';
+    const layout = answerChoiceLayout(['yes', long], false, 1, 20, 20);
+
+    expect(layout.rows).toBeGreaterThan(1);
+    expect(layout.rows).toBeLessThanOrEqual(20);
+    expect(layout.items.find((item) => item.index === 1)?.label).toBe(long);
+  });
+
+  it('keeps the selected option visible when the list is windowed', () => {
+    const options = Array.from({ length: 10 }, (_, index) => `option-${index}`);
+    const layout = answerChoiceLayout(options, false, 7, 20, 4);
+
+    expect(layout.items.some((item) => item.index === 7)).toBe(true);
+    expect(layout.rows).toBeLessThanOrEqual(4);
+  });
+
+  it('reserves one row for the custom-answer input', () => {
+    expect(answerChoiceLayout(['yes'], true, 0, 40, 10)).toEqual({
+      items: [],
+      start: 0,
+      rows: 1,
+      total: 0,
+    });
   });
 });

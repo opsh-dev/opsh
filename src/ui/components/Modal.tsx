@@ -2,7 +2,13 @@ import React from 'react';
 import { Box, Text } from 'ink';
 import { HOST_AUTH_OPTIONS, hostFormFields, type HostFormValues, type Interaction } from '../AppController.js';
 import { splitAtCursor } from '../input.js';
-import { approvalViewport, approvalWindow, approvalDetailText, answerChoiceRows } from '../approvalView.js';
+import {
+  approvalViewport,
+  approvalWindow,
+  approvalDetailText,
+  answerChoiceLayout,
+  answerChoiceMaxRows,
+} from '../approvalView.js';
 import { suggestionWindow } from '../slash.js';
 import { countLabel } from '../format.js';
 
@@ -40,7 +46,16 @@ export function Modal(props: {
     const answer = interaction.mode === 'answer';
     const options = request.options ?? [];
     const answerSelecting = answer && !interaction.answerCustom && options.length > 0;
-    const answerRows = answer ? answerChoiceRows(options.length, interaction.answerCustom) : 0;
+    const choiceLayout = answer
+      ? answerChoiceLayout(
+          options,
+          interaction.answerCustom,
+          interaction.answerIndex,
+          Math.max(10, props.width - 4),
+          answerChoiceMaxRows(props.height, { multiHost }),
+        )
+      : undefined;
+    const answerRows = choiceLayout?.rows ?? 0;
     const viewport = approvalViewport(props.width, props.height, { editing, multiHost, answerRows });
     const detailView = approvalWindow(
       editing ? interaction.draft : approvalDetailText(request),
@@ -51,10 +66,11 @@ export function Modal(props: {
     const position = scrollable
       ? ` · lines ${detailView.startLine + 1}-${detailView.endLine}/${detailView.totalLines}`
       : '';
-    const choices = answerSelecting ? [...options, 'Type your own answer'] : [];
-    const choiceView = answerSelecting
-      ? suggestionWindow(choices, interaction.answerIndex, answerRows)
-      : undefined;
+    const choiceView = answerSelecting ? choiceLayout : undefined;
+    const choiceCounter =
+      choiceView && choiceView.total > choiceView.items.length
+        ? ` · ${interaction.answerIndex + 1}/${choiceView.total}`
+        : '';
     return (
       <Box
         flexDirection="column"
@@ -90,19 +106,18 @@ export function Modal(props: {
         </Box>
         {answerSelecting && choiceView ? (
           <Box flexDirection="column" height={answerRows}>
-            {choiceView.items.map((choice, offset) => {
-              const index = choiceView.start + offset;
-              const selected = index === interaction.answerIndex;
-              const custom = index === options.length;
+            {choiceView.items.map((choice) => {
+              const selected = choice.index === interaction.answerIndex;
+              const custom = choice.index === options.length;
               return (
                 <Text
-                  key={`answer-${index}`}
+                  key={`answer-${choice.index}`}
                   color={selected ? 'cyan' : undefined}
                   dimColor={!selected && custom}
-                  wrap="truncate-end"
+                  wrap="wrap"
                 >
                   {selected ? '› ' : '  '}
-                  {choice}
+                  {choice.label}
                 </Text>
               );
             })}
@@ -118,7 +133,7 @@ export function Modal(props: {
           {editing
             ? `Ctrl+S approve · Esc back${position}`
             : answerSelecting
-              ? `↑/↓ select · Enter choose · Esc deny${scrollable ? ` · PgUp/PgDn scroll${position}` : ''}`
+              ? `↑/↓ select · Enter choose · Esc deny${scrollable ? ` · PgUp/PgDn scroll${position}` : ''}${choiceCounter}`
               : answer
                 ? `Enter submit · Esc ${options.length > 0 ? 'back' : 'deny'}${scrollable ? ` · ↑/↓ scroll${position}` : ''}`
                 : request.kind === 'plan'

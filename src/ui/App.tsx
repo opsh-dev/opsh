@@ -6,7 +6,12 @@ import { Sidebar } from './components/Sidebar.js';
 import { Transcript } from './components/Transcript.js';
 import { Modal } from './components/Modal.js';
 import { textLength, wrappedLineCount } from './input.js';
-import { approvalViewport, approvalDetailText, answerChoiceRows } from './approvalView.js';
+import {
+  approvalViewport,
+  approvalDetailText,
+  answerChoiceLayout,
+  answerChoiceMaxRows,
+} from './approvalView.js';
 import { slashSuggestions, suggestionWindow } from './slash.js';
 import { completionChoices } from './completions.js';
 import { KEY_BINDINGS } from './help.js';
@@ -127,13 +132,20 @@ export function App(props: { controller: AppController }): React.ReactElement {
         const answerOptions = interaction.request.options?.length ?? 0;
         const answerSelecting =
           interaction.mode === 'answer' && !interaction.answerCustom && answerOptions > 0;
+        const multiHost = interaction.request.kind === 'multi-host';
+        const answerRows =
+          interaction.mode === 'answer'
+            ? answerChoiceLayout(
+                interaction.request.options ?? [],
+                interaction.answerCustom,
+                interaction.answerIndex,
+                Math.max(10, transcriptWidth - 4),
+                answerChoiceMaxRows(bodyHeight, { multiHost }),
+              ).rows
+            : 0;
         if (interaction.mode !== 'edit-plan' && !answerSelecting) {
-          const answerRows =
-            interaction.mode === 'answer'
-              ? answerChoiceRows(answerOptions, interaction.answerCustom)
-              : 0;
           const viewport = approvalViewport(transcriptWidth, bodyHeight, {
-            multiHost: interaction.request.kind === 'multi-host',
+            multiHost,
             answerRows,
           });
           const detailText = approvalDetailText(interaction.request);
@@ -190,7 +202,8 @@ export function App(props: { controller: AppController }): React.ReactElement {
             else if (isEnter(key, input)) controller.chooseAnswer();
             else if (key.pageUp || key.pageDown) {
               const viewport = approvalViewport(transcriptWidth, bodyHeight, {
-                answerRows: answerChoiceRows(options.length, false),
+                multiHost,
+                answerRows,
               });
               const detailText = approvalDetailText(interaction.request);
               const maxScroll = Math.max(
