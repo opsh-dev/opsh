@@ -190,9 +190,9 @@ export interface VisibleMultilineInput {
   cursorLine: number;
 }
 
-/** Text width inside the prompt box after borders, padding, and the prefix. */
+/** Text width inside the prompt after horizontal padding and the prefix. */
 export function promptTextWidth(boxWidth: number): number {
-  return Math.max(10, boxWidth - 8);
+  return Math.max(10, boxWidth - 6);
 }
 
 interface PromptSegment {

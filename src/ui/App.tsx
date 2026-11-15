@@ -58,11 +58,11 @@ export function App(props: { controller: AppController }): React.ReactElement {
       ? slashSuggestions(PALETTE_COMMANDS, state.input, argumentChoices)
       : [];
   const selectedSuggestion = suggestions[Math.min(slashIndex, suggestions.length - 1)];
-  // Header is a one-line bar with a rule underneath. InputBar has a border
-  // plus one status row; input lines and slash suggestions grow inside it.
-  // Leave the last terminal column unused. A few terminals wrap or scroll
-  // when a frame writes the final cell, which clips the top border on the
-  // first paint.
+  // Header is a one-line bar with a rule underneath. InputBar has top and
+  // bottom rules plus one status row; input lines and slash suggestions grow
+  // inside it. Leave the last terminal column unused. A few terminals wrap or
+  // scroll when a frame writes the final cell, which clips the top border on
+  // the first paint.
   const appWidth = Math.max(1, columns - 1);
   const requestedSidebar = Math.min(32, Math.max(21, Math.floor(appWidth * 0.25)));
   const maxSidebar = Math.max(0, appWidth - 41);

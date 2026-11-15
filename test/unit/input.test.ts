@@ -132,7 +132,7 @@ describe('multiline prompt window', () => {
   });
 
   it('derives the prompt text width from the box width', () => {
-    expect(promptTextWidth(80)).toBe(72);
+    expect(promptTextWidth(80)).toBe(74);
     expect(promptTextWidth(12)).toBe(10);
   });
 });

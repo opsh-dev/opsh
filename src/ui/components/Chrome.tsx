@@ -120,15 +120,18 @@ export function InputBar(props: {
     status = '↑/↓ lines · Ctrl+J newline';
     compactStatus = '↑/↓ lines · Ctrl+J';
   }
-  const statusWidth = Math.max(14, Math.floor((props.width - 4) * 0.42));
+  const statusWidth = Math.max(14, Math.floor((props.width - 2) * 0.42));
   const shownStatus = status.length <= statusWidth ? status : compactStatus;
   const placeholder = props.input.length === 0 && props.focused;
 
   return (
     <Box
       flexDirection="column"
-      borderStyle="round"
-      borderColor={props.focused ? theme.accent : theme.border}
+      borderStyle="single"
+      borderLeft={false}
+      borderRight={false}
+      borderTopColor={props.focused ? theme.accent : theme.border}
+      borderBottomColor={props.focused ? theme.accent : theme.border}
       paddingX={1}
       flexShrink={0}
     >
