@@ -64,6 +64,13 @@ import {
   type TextSelectionRange,
 } from './selection.js';
 
+/**
+ * Transcript tones describe severity, not command category: info is neutral
+ * output, a displayed state, or a no-op; success is a requested state change
+ * that completed; warn is a partial/degraded result or a condition that needs
+ * attention; error is a failure. Commands that emit several messages keep the
+ * strongest tone so a failure never looks like a success.
+ */
 const TONE_RANK: Record<Tone, number> = { info: 0, success: 1, warn: 2, error: 3 };
 
 function strongerTone(current: Tone, next: Tone): Tone {
@@ -1548,15 +1555,21 @@ export class AppController implements Approver, SshSecretPrompts {
         case '/context':
           this.showContext();
           return;
-        case '/sidebar':
+        case '/sidebar': {
+          const wasHidden = this.state.sidebarHidden;
           if (!arg) this.toggleSidebar();
           else if (arg === 'hide' || arg === 'off') this.setSidebarHidden(true);
           else if (arg === 'show' || arg === 'on') this.setSidebarHidden(false);
           else this.error('Usage: /sidebar [hide|show]');
           if (this.state.transcript.length === start) {
-            this.notice(`Sidebar ${this.state.sidebarHidden ? 'hidden' : 'shown'}.`);
+            const changed = this.state.sidebarHidden !== wasHidden;
+            this.notice(
+              `Sidebar ${this.state.sidebarHidden ? 'hidden' : 'shown'}.`,
+              changed ? 'success' : 'info',
+            );
           }
           return;
+        }
         case '/connect':
           await this.connectCommand(arg);
           return;
@@ -1596,6 +1609,7 @@ export class AppController implements Approver, SshSecretPrompts {
           this.update({ transcript: [], selection: undefined, inputSelection: undefined });
           this.notice(
             'Transcript cleared. Agent context is unchanged; use /reset to clear both. Audit log and task history files are unaffected.',
+            'success',
           );
           this.finishCommand(trimmed, 0);
           return;
@@ -1776,7 +1790,7 @@ export class AppController implements Approver, SshSecretPrompts {
   private async disconnectCommand(arg: string): Promise<void> {
     const names = arg === 'all' || !arg ? this.hostConfigs.map((host) => host.name) : arg.split(/[\s,]+/).filter(Boolean);
     for (const name of names) await this.manager.disconnect(name);
-    this.notice(`Disconnected ${names.join(', ')}`);
+    this.notice(`Disconnected ${names.join(', ')}`, 'success');
   }
 
   private async reconnectCommand(arg: string): Promise<void> {
@@ -2793,7 +2807,7 @@ export class AppController implements Approver, SshSecretPrompts {
     const name = this.selectedHostName();
     if (!name) return;
     await this.manager.disconnect(name);
-    this.notice(`Disconnected ${name}.`);
+    this.notice(`Disconnected ${name}.`, 'success');
   }
 
   async reconnectSelected(): Promise<void> {

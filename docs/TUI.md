@@ -24,6 +24,19 @@
 - Slash-command output appears in a `You` block: the exact command line first, then the table or report text. `/run` uses the same block shape with its per-host results.
 - Long plans are clipped in the transcript; the full text remains in the task history file.
 
+## Message tones
+
+Colors describe severity, not the command category:
+
+| Color | Meaning | Examples |
+| --- | --- | --- |
+| Pink | Neutral information, a listing, current state, or a no-op | `/status`, `/model list`, “Sidebar is already hidden” |
+| Green | A requested state change completed | `/reset`, `/clear`, `/target web`, `/disconnect`, `/sidebar hide` |
+| Yellow | Partial or degraded result, or a condition that needs attention | Some target terms did not match; a canceled task |
+| Red | Failure or invalid input | Unknown command, failed connection, invalid argument |
+
+When one command emits several messages, the strongest tone wins, so a failure never looks like a success.
+
 ## Scrolling and selection
 
 - Mouse wheel: 3 lines per notch.
