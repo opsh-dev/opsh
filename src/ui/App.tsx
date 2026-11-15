@@ -62,9 +62,10 @@ export function App(props: { controller: AppController }): React.ReactElement {
   const sidebarWidth = state.sidebarHidden
     ? 0
     : Math.min(32, Math.max(21, Math.floor(columns * 0.25)));
-  const transcriptWidth = Math.max(40, columns - sidebarWidth - 2);
+  const transcriptWidth = Math.max(40, columns - sidebarWidth);
   const promptWidth = promptTextWidth(transcriptWidth);
   const headerHeight = 3;
+  const contentHeight = Math.max(9, rows - headerHeight);
   // Reserve one prompt line plus borders/status. A multiline prompt and the
   // slash menu grow upward over the transcript instead of shrinking it.
   const bodyHeight = Math.max(8, rows - headerHeight - 4);
@@ -151,11 +152,11 @@ export function App(props: { controller: AppController }): React.ReactElement {
                 interaction.answerCustom,
                 interaction.answerIndex,
                 Math.max(10, transcriptWidth - 4),
-                answerChoiceMaxRows(bodyHeight, { multiHost }),
+                answerChoiceMaxRows(contentHeight, { multiHost }),
               ).rows
             : 0;
         if (interaction.mode !== 'edit-plan' && !answerSelecting) {
-          const viewport = approvalViewport(transcriptWidth, bodyHeight, {
+          const viewport = approvalViewport(transcriptWidth, contentHeight, {
             multiHost,
             answerRows,
           });
@@ -212,7 +213,7 @@ export function App(props: { controller: AppController }): React.ReactElement {
             else if (key.downArrow) controller.answerMove(1);
             else if (isEnter(key, input)) controller.chooseAnswer();
             else if (key.pageUp || key.pageDown) {
-              const viewport = approvalViewport(transcriptWidth, bodyHeight, {
+              const viewport = approvalViewport(transcriptWidth, contentHeight, {
                 multiHost,
                 answerRows,
               });
@@ -436,7 +437,7 @@ export function App(props: { controller: AppController }): React.ReactElement {
   }
 
   const connected = state.hosts.filter((host) => host.status === 'connected').length;
-  const paletteRows = Math.max(1, bodyHeight - 4);
+  const paletteRows = Math.max(1, contentHeight - 4);
   const paletteCommands = suggestionWindow(PALETTE_COMMANDS, state.paletteIndex, paletteRows);
   const paletteKeys = suggestionWindow(KEY_BINDINGS, state.paletteIndex, paletteRows);
   const paletteTotal = state.paletteView === 'commands' ? PALETTE_COMMANDS.length : KEY_BINDINGS.length;
@@ -466,13 +467,20 @@ export function App(props: { controller: AppController }): React.ReactElement {
             index={state.sidebarIndex}
             focused={state.focus === 'sidebar'}
             width={sidebarWidth}
-            height={bodyHeight}
+            height={contentHeight}
           />
         )}
-        <Box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0} position="relative">
+        <Box
+          flexDirection="column"
+          width={transcriptWidth}
+          flexGrow={0}
+          flexShrink={0}
+          minHeight={0}
+          position="relative"
+        >
           <Box
             flexDirection="column"
-            height={bodyHeight}
+            height={contentHeight}
             flexShrink={0}
             minHeight={0}
             overflow="hidden"
@@ -519,7 +527,7 @@ export function App(props: { controller: AppController }): React.ReactElement {
                 </Text>
               </Box>
             ) : state.interaction ? (
-              <Modal interaction={state.interaction} width={transcriptWidth} height={bodyHeight} />
+              <Modal interaction={state.interaction} width={transcriptWidth} height={contentHeight} />
             ) : (
               <Transcript
                 items={state.transcript}
@@ -532,25 +540,27 @@ export function App(props: { controller: AppController }): React.ReactElement {
               />
             )}
           </Box>
-          <Box position="absolute" bottom={0} left={0} width={transcriptWidth} flexDirection="column">
-            <InputBar
-              width={transcriptWidth}
-              input={state.input}
-              cursor={state.inputCursor}
-              maxInputLines={maxInputLines}
-              focused={state.focus === 'input' && !state.interaction && !state.palette}
-              targetLabel={targetStatus}
-              modelLabel={state.modelId || state.modelLabel}
-              effort={state.effort}
-              approvalMode={state.approvalMode}
-              approvalLocked={state.approvalLocked}
-              running={state.taskRunning}
-              scrollBack={state.scrollBack}
-              suggestions={suggestions}
-              suggestionIndex={Math.min(slashIndex, Math.max(0, suggestions.length - 1))}
-              maxSuggestionRows={maxSuggestionRows}
-            />
-          </Box>
+          {state.interaction || state.palette ? null : (
+            <Box position="absolute" bottom={0} left={0} width={transcriptWidth} flexDirection="column">
+              <InputBar
+                width={transcriptWidth}
+                input={state.input}
+                cursor={state.inputCursor}
+                maxInputLines={maxInputLines}
+                focused={state.focus === 'input'}
+                targetLabel={targetStatus}
+                modelLabel={state.modelId || state.modelLabel}
+                effort={state.effort}
+                approvalMode={state.approvalMode}
+                approvalLocked={state.approvalLocked}
+                running={state.taskRunning}
+                scrollBack={state.scrollBack}
+                suggestions={suggestions}
+                suggestionIndex={Math.min(slashIndex, Math.max(0, suggestions.length - 1))}
+                maxSuggestionRows={maxSuggestionRows}
+              />
+            </Box>
+          )}
         </Box>
       </Box>
     </Box>

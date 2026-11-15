@@ -77,7 +77,7 @@ A multiline prompt shows at most eight visual lines (fewer on short terminals). 
 
 Approval prompts show the exact command and host list. `write_file` always shows a diff and requires approval.
 
-Approval modals fill the available height. Long lines wrap, and long details or plans scroll with `↑`/`↓`, `PgUp`/`PgDn`, or `Home`/`End`; the footer shows the visible line range. In plan edit mode, the text wraps and the view follows the cursor.
+Approval modals and the command palette fill the content pane: the same height as the hosts sidebar and the same width as the prompt box. The prompt is hidden while a modal or the palette is open. Long lines wrap, and long details or plans scroll with `↑`/`↓`, `PgUp`/`PgDn`, or `Home`/`End`; the footer shows the visible line range. In plan edit mode, the text wraps and the view follows the cursor.
 
 Question prompts with options show a selectable list. Use `↑`/`↓` to move, `Enter` to choose, or select **Type your own answer** to type a custom response. In custom mode, `Enter` submits and `Esc` returns to the list.
 
