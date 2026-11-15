@@ -383,7 +383,7 @@ export class AppController implements Approver, SshSecretPrompts {
       const target = resolveTarget('all', this.hostConfigs);
       this.update({
         ready: true,
-        hosts: this.manager.list(),
+        hosts: this.orderedHosts(),
         modelId: this.activeModel?.id ?? '',
         modelLabel: modelDisplay(this.activeModel),
         targetExpression: 'all',
@@ -430,8 +430,27 @@ export class AppController implements Approver, SshSecretPrompts {
     await fs.writeFile(marker, new Date().toISOString(), { mode: 0o600 });
   }
 
+  /**
+   * Hosts in `hostConfigs` order. The connection manager keeps its own map,
+   * but the sidebar index and every host action must agree on one order.
+   */
+  private orderedHosts(): HostView[] {
+    const views = new Map(this.manager.list().map((view) => [view.host.name, view]));
+    const ordered: HostView[] = [];
+    for (const host of this.hostConfigs) {
+      const view = views.get(host.name);
+      if (view) {
+        ordered.push(view);
+        views.delete(host.name);
+      }
+    }
+    // Defensive: keep any manager entries that are not in hostConfigs visible.
+    ordered.push(...views.values());
+    return ordered;
+  }
+
   private syncHosts(): void {
-    this.update({ hosts: this.manager.list() });
+    this.update({ hosts: this.orderedHosts() });
   }
 
   password(host: string, label: string, signal?: AbortSignal): Promise<string> {
@@ -1090,7 +1109,7 @@ export class AppController implements Approver, SshSecretPrompts {
       this.notice('No hosts configured. Add one with "a" in the sidebar or run "opsh hosts import".', 'warn');
       return;
     }
-    const views = this.manager.list();
+    const views = this.orderedHosts();
     const nameWidth = Math.max(4, ...views.map((view) => view.host.name.length));
     const statusWidth = Math.max(6, ...views.map((view) => formatStatus(view.status).length));
     const endpointWidth = Math.max(
@@ -1343,8 +1362,8 @@ export class AppController implements Approver, SshSecretPrompts {
   }
 
   sidebarMove(delta: number): void {
-    if (this.hostConfigs.length === 0) return;
-    const max = this.hostConfigs.length - 1;
+    if (this.state.hosts.length === 0) return;
+    const max = this.state.hosts.length - 1;
     let index = this.state.sidebarIndex + delta;
     if (index < 0) index = max;
     if (index > max) index = 0;
@@ -1352,7 +1371,7 @@ export class AppController implements Approver, SshSecretPrompts {
   }
 
   toggleSidebarTarget(): void {
-    const host = this.hostConfigs[this.state.sidebarIndex];
+    const host = this.state.hosts[this.state.sidebarIndex]?.host;
     if (!host) return;
     const selected = new Set(this.state.targetHosts);
     if (selected.has(host.name)) selected.delete(host.name);
@@ -1366,7 +1385,7 @@ export class AppController implements Approver, SshSecretPrompts {
   }
 
   selectedHostName(): string | undefined {
-    return this.hostConfigs[this.state.sidebarIndex]?.name;
+    return this.state.hosts[this.state.sidebarIndex]?.host.name;
   }
 
   setInput(input: string, cursor = textLength(input)): void {
@@ -1758,7 +1777,7 @@ export class AppController implements Approver, SshSecretPrompts {
 
   // Host management --------------------------------------------------------------
   openHostForm(mode: 'add' | 'edit'): void {
-    const existing = mode === 'edit' ? this.hostConfigs[this.state.sidebarIndex] : undefined;
+    const existing = mode === 'edit' ? this.state.hosts[this.state.sidebarIndex]?.host : undefined;
     const auth = existing?.auth;
     const values: HostFormValues = {
       name: existing?.name ?? '',
@@ -1911,8 +1930,7 @@ export class AppController implements Approver, SshSecretPrompts {
     if (mode === 'edit' && originalName) {
       const index = this.hostConfigs.findIndex((entry) => entry.name === originalName);
       if (index >= 0) this.hostConfigs[index] = host;
-      this.manager.removeHost(originalName);
-      this.manager.addHost(host);
+      this.manager.replaceHost(originalName, host);
     } else {
       this.hostConfigs.push(host);
       this.manager.addHost(host);
@@ -1948,7 +1966,7 @@ export class AppController implements Approver, SshSecretPrompts {
   }
 
   requestDeleteHost(): void {
-    const host = this.hostConfigs[this.state.sidebarIndex];
+    const host = this.state.hosts[this.state.sidebarIndex]?.host;
     if (!host) return;
     this.enqueueInteraction({
       type: 'confirm',

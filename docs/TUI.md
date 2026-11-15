@@ -172,4 +172,4 @@ Each host result is a block:
 - Long stdout/stderr is clipped in the TUI; the full redacted output is stored in the task history file.
 - The transcript is line-scrollable, including within one long command output.
 
-The hosts sidebar shows group headings, connection-status glyphs, a `▪` mark for targeted hosts, and `… more hosts` when the list is taller than the pane. Its footer uses shorter labels on narrow terminals.
+The hosts sidebar shows group headings, connection-status glyphs, a `▪` mark for targeted hosts, and `… more hosts` when the list is taller than the pane. Its footer uses shorter labels on narrow terminals. Editing a host updates it in place, so the row keeps its position and the selection stays on the same host.

@@ -83,6 +83,12 @@ opsh hosts remove web-01
 
 Project-local `hosts:` entries in `./opsh.yaml` are merged over `hosts.yaml` by name; the project entry wins.
 
+## Editing hosts
+
+Use `a`, `e`, and `d` in the sidebar to add, edit, and delete hosts. Editing updates the host in place: the row keeps its position and the sidebar selection stays on the same host, including when the name changes. Existing connections for that host are closed so the new configuration is used next time.
+
+The list follows the configured order: `hosts.yaml` order, with project `opsh.yaml` entries merged in by name. `opsh` does not alphabetically sort hosts, so a deliberate order (for example a primary host first) is preserved. Group headings follow the first host that uses each group.
+
 ## Host keys
 
 `ssh.hostKeyPolicy` defaults to `strict`:

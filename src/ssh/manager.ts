@@ -68,6 +68,51 @@ export class ConnectionManager extends EventEmitter {
     this.emit('hosts', this.list());
   }
 
+  /**
+   * Replace an existing host while keeping its position in the list. Editing
+   * used to remove and re-add the host, which moved it to the end and could
+   * desynchronize the sidebar from the host list.
+   */
+  replaceHost(originalName: string, host: HostConfig): void {
+    if (!this.hostMap.has(originalName)) {
+      this.addHost(host);
+      return;
+    }
+
+    // Any connection belongs to the previous configuration. Close it and
+    // reset the managed state to disconnected; the close is asynchronous.
+    void this.disconnect(originalName);
+    this.clearCredentialCaches(originalName);
+
+    const hostEntries = [...this.hostMap.entries()];
+    const managedByName = new Map(this.managed.entries());
+    this.hostMap.clear();
+    this.managed.clear();
+
+    for (const [name, value] of hostEntries) {
+      if (name === originalName) {
+        this.hostMap.set(host.name, host);
+        this.managed.set(host.name, {
+          status: 'disconnected',
+          attempt: 0,
+          generation: 0,
+          desired: false,
+        });
+      } else {
+        this.hostMap.set(name, value);
+        const managed = managedByName.get(name);
+        if (managed) this.managed.set(name, managed);
+      }
+    }
+
+    if (!this.hostMap.has(host.name)) this.hostMap.set(host.name, host);
+    if (!this.managed.has(host.name)) {
+      this.managed.set(host.name, { status: 'disconnected', attempt: 0, generation: 0, desired: false });
+    }
+
+    this.emit('hosts', this.list());
+  }
+
   removeHost(name: string): void {
     void this.disconnect(name);
     this.hostMap.delete(name);
