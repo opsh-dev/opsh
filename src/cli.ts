@@ -11,6 +11,7 @@ import { loadState, saveState } from './config/state.js';
 import { availableModels, findModel, modelApiKeyEnv, modelDisplay, pickInitialModel } from './llm/registry.js';
 import { tailAuditFile } from './safety/audit.js';
 import { terminalTitleSequence } from './ui/terminalTitle.js';
+import { debounceResize } from './ui/debouncedStdout.js';
 import type { AuthMethod, HostConfig } from './config/types.js';
 
 const HELP = `opsh ${OPSH_VERSION} — Operator Shell
@@ -292,24 +293,32 @@ async function startTui(): Promise<void> {
     }
   }
 
+  // Enter the alternate screen, clear it, home the cursor, then let Ink draw.
+  // The clear/home is injected by the stdout wrapper around Ink's enter
+  // sequence; no extra clear happens after the first frame.
+  const output = debounceResize(process.stdout, 100);
   const instance = render(React.createElement(App, { controller }), {
     stdin: input,
+    // Coalesce terminal resize events. Ink repaints on every SIGWINCH by
+    // default, so dragging a window edge would redraw continuously.
+    stdout: output,
     exitOnCtrlC: false,
     // Full-screen UI like vim/htop/opencode. The alternate screen has no
     // terminal scrollback, so the wheel cannot reveal the shell behind opsh;
     // transcript scrolling is handled inside the app instead.
     alternateScreen: true,
-    // Ink defaults to 30fps, which makes prompt echo feel laggy even on an
-    // empty transcript. 60fps roughly halves input latency; the transcript is
-    // virtualized, so the per-frame cost stays bounded.
+    // Full-frame repaints keep the absolute prompt/overlay layout consistent;
+    // incremental partial redraws can leave stale cells in some terminals.
+    // 60fps roughly halves input latency, and the transcript is virtualized.
     maxFps: 60,
-    // Only repaint changed lines. This cuts writes during typing and streaming
-    // substantially and reduces flicker on slower terminals.
-    incrementalRendering: true,
     // Ctrl+J is the portable newline binding. Kitty-aware terminals also let
     // the TUI distinguish Shift+Enter from Enter.
     kittyKeyboard: { mode: 'auto' },
   });
+  // Ink's built-in resize handler repaints once with the old React size and
+  // then again after useWindowSize updates. Drop it so only the app's size
+  // update produces a frame, avoiding a stale intermediate paint.
+  setImmediate(() => output.removeFirstResizeListener());
   process.stdout.write(MOUSE_TRACKING_ON);
 
   const restoreTerminal = (): void => {

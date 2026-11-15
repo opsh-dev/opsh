@@ -10,6 +10,8 @@
 - The prompt status line below the input shows the target, approval policy, model, and, when set, the reasoning effort in parentheses after the model (for example `deepseek-vllm (high)`).
 - Hints on the right side of that line appear only when relevant: running, scrolled, multiline, or slash completion.
 - `/status` shows the detailed input/output token split and cost.
+- Terminal resize events are debounced for 100 ms. The TUI keeps its current frame while the window is being dragged and reflows once after resizing stops, instead of repainting on every resize event.
+- On narrow terminals the header drops the operator-shell label below 72 columns and the version/host labels below 50. The hosts sidebar shrinks with the window and hides below 42 columns so the transcript and prompt remain usable.
 
 ## Transcript
 

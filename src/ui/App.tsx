@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
-import { Box, Text, useApp, useInput } from 'ink';
+import { Box, Text, useApp, useInput, useStdout, useWindowSize } from 'ink';
 import { AppController, PALETTE_COMMANDS } from './AppController.js';
 import { Header, InputBar } from './components/Chrome.js';
 import { Sidebar } from './components/Sidebar.js';
@@ -39,7 +39,8 @@ export function App(props: { controller: AppController }): React.ReactElement {
   const { controller } = props;
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const app = useApp();
-  const [size, setSize] = useState({ columns: process.stdout.columns ?? 100, rows: process.stdout.rows ?? 32 });
+  const { columns, rows } = useWindowSize();
+  const { stdout } = useStdout();
   const onMaxScrollBack = React.useCallback(
     (max: number) => controller.setMaxScrollBack(max),
     [controller],
@@ -55,20 +56,23 @@ export function App(props: { controller: AppController }): React.ReactElement {
       ? slashSuggestions(PALETTE_COMMANDS, state.input, argumentChoices)
       : [];
   const selectedSuggestion = suggestions[Math.min(slashIndex, suggestions.length - 1)];
-  // Header is a bordered single line. InputBar has a border plus one status
+  // Header is a three-row bordered box. InputBar has a border plus one status
   // row; input lines and slash suggestions grow inside it.
-  const columns = size.columns;
-  const rows = size.rows;
-  const sidebarWidth = state.sidebarHidden
-    ? 0
-    : Math.min(32, Math.max(21, Math.floor(columns * 0.25)));
-  const transcriptWidth = Math.max(40, columns - sidebarWidth);
+  // Leave the last terminal column unused. A few terminals wrap or scroll
+  // when a frame writes the final cell, which clips the top border on the
+  // first paint.
+  const appWidth = Math.max(1, columns - 1);
+  const requestedSidebar = Math.min(32, Math.max(21, Math.floor(appWidth * 0.25)));
+  const maxSidebar = Math.max(0, appWidth - 30);
+  const sidebarWidth =
+    state.sidebarHidden || maxSidebar < 12 ? 0 : Math.min(requestedSidebar, maxSidebar);
+  const transcriptWidth = Math.max(12, appWidth - sidebarWidth);
   const promptWidth = promptTextWidth(transcriptWidth);
   const headerHeight = 3;
-  const contentHeight = Math.max(9, rows - headerHeight);
+  const contentHeight = Math.max(1, rows - headerHeight);
   // Reserve one prompt line plus borders/status. A multiline prompt and the
   // slash menu grow upward over the transcript instead of shrinking it.
-  const bodyHeight = Math.max(8, rows - headerHeight - 4);
+  const bodyHeight = Math.max(1, rows - headerHeight - 4);
   const maxInputLines = Math.max(1, Math.min(8, bodyHeight + 1));
   const inputView = visibleMultilineInput(state.input, state.inputCursor, promptWidth, maxInputLines);
   const maxSuggestionRows = Math.max(
@@ -84,12 +88,12 @@ export function App(props: { controller: AppController }): React.ReactElement {
   }, [state.input]);
 
   useEffect(() => {
-    const onResize = (): void => setSize({ columns: process.stdout.columns ?? 100, rows: process.stdout.rows ?? 32 });
-    process.stdout.on('resize', onResize);
-    return () => {
-      process.stdout.off('resize', onResize);
-    };
-  }, []);
+    // Some terminals report their dimensions just after the process starts.
+    // Re-read once the event loop settles so the first frame is not laid out
+    // for the fallback size until the user happens to resize the window.
+    const id = setTimeout(() => stdout.emit('resize'), 150);
+    return () => clearTimeout(id);
+  }, [stdout]);
 
   useEffect(() => {
     if (state.exitRequested) app.exit();
@@ -102,7 +106,6 @@ export function App(props: { controller: AppController }): React.ReactElement {
 
   useInput((input, key) => {
     if (state.exitRequested) return;
-    const columns = size.columns;
 
     if (key.ctrl && (input === 'c' || input === 'C')) {
       controller.ctrlC();
@@ -316,7 +319,7 @@ export function App(props: { controller: AppController }): React.ReactElement {
         return;
       }
     }
-    const page = Math.max(1, size.rows - 9);
+    const page = Math.max(1, rows - 9);
     if (key.pageUp) {
       controller.scrollTranscript(page);
       return;
@@ -457,10 +460,10 @@ export function App(props: { controller: AppController }): React.ReactElement {
         }`;
 
   return (
-    <Box flexDirection="column" width={columns} height={rows} overflow="hidden">
-      <Header width={columns} connected={connected} total={state.hosts.length} usage={state.usage} />
+    <Box flexDirection="column" width={appWidth} height={rows} overflow="hidden">
+      <Header width={appWidth} connected={connected} total={state.hosts.length} usage={state.usage} />
       <Box flexDirection="row" flexGrow={1} flexShrink={1} minHeight={0}>
-        {state.sidebarHidden ? null : (
+        {sidebarWidth > 0 ? (
           <Sidebar
             hosts={state.hosts}
             targetHosts={state.targetHosts}
@@ -469,7 +472,7 @@ export function App(props: { controller: AppController }): React.ReactElement {
             width={sidebarWidth}
             height={contentHeight}
           />
-        )}
+        ) : null}
         <Box
           flexDirection="column"
           width={transcriptWidth}

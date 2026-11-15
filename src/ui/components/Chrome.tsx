@@ -20,27 +20,36 @@ export const Header = React.memo(function Header(props: {
   const usage = tokens > 0
     ? `${formatTokens(tokens)} tok${props.width >= 100 ? ` · $${props.usage.costUsd.toFixed(4)}` : ''}`
     : '';
+  const compact = props.width < 72;
+  const minimal = props.width < 50;
   return (
     <Box
+      flexDirection="row"
+      height={3}
+      flexShrink={0}
       borderStyle="round"
       borderColor="cyan"
       justifyContent="space-between"
       paddingX={1}
-      flexShrink={0}
+      overflow="hidden"
     >
-      <Text>
-        <Text bold color="cyan">
-          opsh
+      <Box flexShrink={1} minWidth={0} marginRight={1}>
+        <Text wrap="truncate-end">
+          <Text bold color="cyan">
+            opsh
+          </Text>
+          {minimal ? null : <Text dimColor> v{OPSH_VERSION}</Text>}
+          {compact ? null : <Text dimColor> · operator shell</Text>}
         </Text>
-        <Text dimColor> v{OPSH_VERSION}</Text>
-        <Text dimColor> · operator shell</Text>
-      </Text>
-      <Text>
-        <Text dimColor>hosts </Text>
-        <Text color={props.connected > 0 ? 'green' : 'gray'}>{props.connected}/{props.total}</Text>
-        <Text dimColor> connected</Text>
-        {usage ? <Text dimColor> · {usage}</Text> : null}
-      </Text>
+      </Box>
+      <Box flexShrink={0}>
+        <Text wrap="truncate-end">
+          {minimal ? null : <Text dimColor>hosts </Text>}
+          <Text color={props.connected > 0 ? 'green' : 'gray'}>{props.connected}/{props.total}</Text>
+          {minimal ? null : <Text dimColor> connected</Text>}
+          {usage && !compact ? <Text dimColor> · {usage}</Text> : null}
+        </Text>
+      </Box>
     </Box>
   );
 });

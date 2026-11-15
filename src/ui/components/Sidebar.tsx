@@ -64,6 +64,7 @@ export const Sidebar = React.memo(function Sidebar(props: {
       borderStyle="round"
       borderColor={props.focused ? 'cyan' : 'gray'}
       paddingX={1}
+      overflow="hidden"
     >
       <Text bold dimColor>
         HOSTS {props.targetHosts.length}/{props.hosts.length}
