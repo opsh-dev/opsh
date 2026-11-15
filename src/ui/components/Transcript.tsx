@@ -140,6 +140,33 @@ function Notice(props: { item: Extract<TranscriptItem, { kind: 'notice' }> }): R
   );
 }
 
+function ThinkingBlock(props: {
+  item: Extract<TranscriptItem, { kind: 'thinking' }>;
+  show: boolean;
+}): React.ReactElement | null {
+  if (!props.show) {
+    return props.item.streaming ? (
+      <Text dimColor>◇ thinking…</Text>
+    ) : null;
+  }
+  return (
+    <Box flexDirection="column" marginBottom={1}>
+      <Text bold color={props.item.streaming ? 'yellow' : 'gray'}>
+        ◇ thinking{props.item.streaming ? '…' : ''}
+      </Text>
+      <Box paddingLeft={2}>
+        <Text color="gray">
+          {clipLines(
+            props.item.text,
+            200,
+            (remaining) => `… ${countLabel(remaining, 'more line')} hidden`,
+          )}
+        </Text>
+      </Box>
+    </Box>
+  );
+}
+
 function ToolLine(props: { item: Extract<TranscriptItem, { kind: 'tool' }> }): React.ReactElement {
   const { item } = props;
   const match = /^(read-only|modifying|destructive):\s*([\s\S]*)$/.exec(item.text);
@@ -164,6 +191,7 @@ export function Transcript(props: {
   width: number;
   height: number;
   scrollBack: number;
+  showThinking: boolean;
   onMaxScrollBack?: (max: number) => void;
 }): React.ReactElement {
   const viewportRef = React.useRef<DOMElement>(null);
@@ -237,6 +265,8 @@ export function Transcript(props: {
                   </Box>
                 </Box>
               );
+            case 'thinking':
+              return <ThinkingBlock key={item.id} item={item} show={props.showThinking} />;
             case 'notice':
               return <Notice key={item.id} item={item} />;
             case 'tool':

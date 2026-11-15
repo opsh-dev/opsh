@@ -56,7 +56,7 @@ Inside the TUI, use `/model`, `/target`, `/run`, and `/help`.
 - Redacts secrets before transcripts, task history, audit entries, and LLM requests.
 - Records every executed command in an append-only JSONL audit log.
 - Works with Anthropic, OpenAI, and OpenAI-compatible local endpoints such as Ollama, LM Studio, llama.cpp, and vLLM.
-- Provides a full-screen TUI with line-based transcript scrolling and direct `/run` commands when no model is needed.
+- Provides a full-screen TUI with line-based transcript scrolling, optional model-reasoning display, and direct `/run` commands when no model is needed.
 
 ## Documentation
 

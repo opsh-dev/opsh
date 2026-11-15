@@ -16,6 +16,7 @@
 - Prompts, replies, tool calls, plans, reports, and per-host output are stacked as separate blocks with an indented body, so wrapped text stays visually attached to its label.
 - Assistant replies, plans, and summaries get light Markdown styling: headings, bullets, quotes, rules, inline code, emphasis, and fenced code blocks. Raw prompts are shown verbatim.
 - Tool calls show the tool name, a colored risk badge (`read-only`, `modifying`, `destructive`), and the command or path.
+- Model reasoning appears as a dim `◇ thinking` block when the provider exposes it. It is hidden by default; show it with `/thinking show` or `Ctrl+T`. While hidden, a single `◇ thinking…` line indicates active reasoning.
 - Structured command output (`/status`, `/hosts`, `/model`, `/policy`, `/effort`, `/plan`, `/audit`) appears in a titled, bordered report with aligned columns.
 - Long plans are clipped in the transcript; the full text remains in the task history file.
 
@@ -57,6 +58,7 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Alt+Enter` | Insert a newline on terminals that send `ESC` + Enter |
 | `Ctrl+P` | Open the command palette |
 | `Ctrl+O` | Collapse or expand the newest per-host output block |
+| `Ctrl+T` | Show or hide model reasoning |
 | `Ctrl+B` | Show or hide the hosts sidebar; ignored during `Ctrl+G` selection mode |
 | `PgUp` / `PgDn` | Scroll the transcript or a long approval/plan by a page |
 | `Ctrl+Home` / `Ctrl+End` | Transcript top / follow new output |
@@ -95,6 +97,7 @@ Argument completion continues after the command: `/policy ` lists `strict`, `bal
 | `/run [opts] <command>` | Run directly without the LLM |
 | `/model [id]` | List models or switch to one |
 | `/effort [level]` | Set reasoning effort: `default`, `low`, `medium`, `high` |
+| `/thinking [show\|hide]` | Show or hide model reasoning |
 | `/policy [name]` | List or switch approval policy: `strict`, `balanced`, `trusted`, `yolo` |
 | `/status` | Show policy, model, effort, target, hosts, and usage |
 | `/sidebar [hide\|show]` | Toggle the hosts sidebar |

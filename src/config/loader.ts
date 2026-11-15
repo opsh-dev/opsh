@@ -106,7 +106,7 @@ const configSchema = z
         path: z.string().min(1),
       })
       .strict(),
-    ui: z.object({ color: z.boolean(), terminalTitle: z.boolean() }).strict(),
+    ui: z.object({ color: z.boolean(), terminalTitle: z.boolean(), thinking: z.boolean() }).strict(),
   })
   .strict();
 

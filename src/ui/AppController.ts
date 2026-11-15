@@ -54,6 +54,7 @@ import { newTaskId, UserError } from '../util/misc.js';
 export type TranscriptItem =
   | { id: string; kind: 'user'; text: string; at: number }
   | { id: string; kind: 'assistant'; text: string; at: number; streaming?: boolean; taskId?: string }
+  | { id: string; kind: 'thinking'; text: string; at: number; streaming?: boolean; taskId?: string }
   | { id: string; kind: 'notice'; text: string; at: number; tone?: 'info' | 'warn' | 'error' | 'success' }
   | { id: string; kind: 'tool'; text: string; at: number; risk?: string; tool?: string }
   | { id: string; kind: 'plan'; text: string; at: number; status: string }
@@ -176,6 +177,8 @@ export interface UIState {
   taskRunning: boolean;
   approvalMode: ApprovalProfile;
   approvalLocked: boolean;
+  /** Show model reasoning blocks in the transcript. */
+  showThinking: boolean;
   usage: { inputTokens: number; outputTokens: number; costUsd: number };
   lastAuditPath: string;
   exitRequested: boolean;
@@ -204,6 +207,7 @@ export const PALETTE_COMMANDS: Array<{ command: string; description: string; nee
   { command: '/run', description: 'Run a command directly on the target without the LLM', needsArg: true },
   { command: '/model', description: 'List models or switch with /model <id>', needsArg: true },
   { command: '/effort', description: 'Set reasoning effort (default, low, medium, high)', needsArg: true },
+  { command: '/thinking', description: 'Show or hide model reasoning (show, hide)', needsArg: true },
   { command: '/policy', description: 'Show or switch approval policy (strict, balanced, trusted, yolo)', needsArg: true },
   { command: '/status', description: 'Show mode, model, target, hosts, and usage' },
   { command: '/sidebar', description: 'Show or hide the hosts sidebar' },
@@ -252,6 +256,7 @@ export class AppController implements Approver, SshSecretPrompts {
   private historyIndex = -1;
   private modePresetActive = false;
   private streamingAssistantId?: string;
+  private streamingThinkingId?: string;
   private secretAbortHandler?: () => void;
   private seenHostErrors = new Set<string>();
   private selectionSidebarState?: { hidden: boolean; focus: 'input' | 'sidebar' };
@@ -278,6 +283,7 @@ export class AppController implements Approver, SshSecretPrompts {
       taskRunning: false,
       approvalMode: 'balanced',
       approvalLocked: false,
+      showThinking: false,
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
       lastAuditPath: '',
       exitRequested: false,
@@ -410,6 +416,7 @@ export class AppController implements Approver, SshSecretPrompts {
         targetLabel: targetCountLabel('all', target.hosts.length, this.hostConfigs.length),
         approvalMode: this.config.approval.profile,
         approvalLocked: this.config.approval.profile === 'read-only',
+        showThinking: this.config.ui.thinking,
         lastAuditPath: this.config.audit.path,
       });
       if (this.warnings.length) for (const warning of this.warnings) this.notice(warning, 'warn');
@@ -535,6 +542,7 @@ export class AppController implements Approver, SshSecretPrompts {
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
     });
     this.streamingAssistantId = undefined;
+    this.streamingThinkingId = undefined;
     try {
       const task = await agent.runTask({
         prompt,
@@ -616,6 +624,7 @@ export class AppController implements Approver, SshSecretPrompts {
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
     });
     this.streamingAssistantId = undefined;
+    this.streamingThinkingId = undefined;
     try {
       await agent.runDirectCommand({
         command,
@@ -699,35 +708,95 @@ export class AppController implements Approver, SshSecretPrompts {
     }
   }
 
+  private appendStreamingText(kind: 'assistant' | 'thinking', text: string): void {
+    const transcript = [...this.state.transcript];
+    const id = kind === 'assistant' ? this.streamingAssistantId : this.streamingThinkingId;
+    const existing = id ? transcript.find((entry) => entry.id === id) : undefined;
+    let item:
+      | Extract<TranscriptItem, { kind: 'assistant' }>
+      | Extract<TranscriptItem, { kind: 'thinking' }>
+      | undefined =
+      existing && existing.kind === kind ? existing : undefined;
+
+    if (!item) {
+      const itemId = `t${++this.transcriptCounter}`;
+      if (kind === 'assistant') {
+        item = {
+          id: itemId,
+          kind: 'assistant',
+          text: '',
+          at: Date.now(),
+          streaming: true,
+          taskId: this.currentTask?.id,
+        };
+        this.streamingAssistantId = itemId;
+      } else {
+        item = {
+          id: itemId,
+          kind: 'thinking',
+          text: '',
+          at: Date.now(),
+          streaming: true,
+          taskId: this.currentTask?.id,
+        };
+        this.streamingThinkingId = itemId;
+      }
+      transcript.push(item);
+    }
+
+    item.text += text;
+    this.update({ transcript });
+  }
+
+  private closeStreamingText(kind: 'assistant' | 'thinking'): void {
+    const id = kind === 'assistant' ? this.streamingAssistantId : this.streamingThinkingId;
+    if (!id) return;
+    const transcript = this.state.transcript.map((item) =>
+      item.id === id && (item.kind === 'assistant' || item.kind === 'thinking') && item.streaming
+        ? { ...item, streaming: false }
+        : item,
+    );
+    if (kind === 'assistant') this.streamingAssistantId = undefined;
+    else this.streamingThinkingId = undefined;
+    this.update({ transcript });
+  }
+
+  private finishStreamingItems(): void {
+    if (!this.streamingAssistantId && !this.streamingThinkingId) return;
+    const assistantId = this.streamingAssistantId;
+    const thinkingId = this.streamingThinkingId;
+    this.streamingAssistantId = undefined;
+    this.streamingThinkingId = undefined;
+    const transcript = this.state.transcript.map((item) =>
+      (item.kind === 'assistant' || item.kind === 'thinking') &&
+      item.streaming &&
+      (item.id === assistantId || item.id === thinkingId)
+        ? { ...item, streaming: false }
+        : item,
+    );
+    this.update({ transcript });
+  }
+
   private handleAgentEvent(event: AgentEvent): void {
     switch (event.type) {
       case 'task-start': {
         this.currentTask = event.task;
         this.streamingAssistantId = undefined;
+        this.streamingThinkingId = undefined;
         break;
       }
       case 'assistant-text': {
-        const transcript = [...this.state.transcript];
-        let item = this.streamingAssistantId
-          ? transcript.find((entry) => entry.id === this.streamingAssistantId)
-          : undefined;
-        if (!item || item.kind !== 'assistant') {
-          item = {
-            id: `t${++this.transcriptCounter}`,
-            kind: 'assistant',
-            text: '',
-            at: Date.now(),
-            streaming: true,
-            taskId: this.currentTask?.id,
-          };
-          this.streamingAssistantId = item.id;
-          transcript.push(item);
-        }
-        item.text += event.text;
-        this.update({ transcript });
+        if (this.streamingThinkingId) this.closeStreamingText('thinking');
+        this.appendStreamingText('assistant', event.text);
+        break;
+      }
+      case 'thinking-text': {
+        if (this.streamingAssistantId) this.closeStreamingText('assistant');
+        this.appendStreamingText('thinking', event.text);
         break;
       }
       case 'tool-event':
+        this.finishStreamingItems();
         this.handleToolEvent(event.event);
         break;
       case 'plan':
@@ -745,9 +814,8 @@ export class AppController implements Approver, SshSecretPrompts {
         this.error(event.message);
         break;
       case 'task-end': {
-        const transcript = this.state.transcript.map((item) =>
-          item.kind === 'assistant' && item.streaming ? { ...item, streaming: false } : item,
-        );
+        this.finishStreamingItems();
+        const transcript = [...this.state.transcript];
         if (event.task.plan) this.upsertPlan(event.task.plan.text, event.task.plan.status);
         transcript.push({
           id: `t${++this.transcriptCounter}`,
@@ -897,6 +965,7 @@ export class AppController implements Approver, SshSecretPrompts {
       ['policy', `${this.state.approvalMode}${this.state.approvalLocked ? ' (locked)' : ''}`],
       ['model', this.activeModel ? modelDisplay(this.activeModel) : '(no model configured)'],
       ['effort', this.state.effort],
+      ['thinking', this.state.showThinking ? 'shown' : 'hidden'],
       [
         'target',
         `${this.state.targetExpression} (${this.state.targetHosts.length}/${this.hostConfigs.length} hosts)`,
@@ -927,6 +996,22 @@ export class AppController implements Approver, SshSecretPrompts {
       'info',
       'Session-only. Switching models resets it to default.',
     );
+  }
+
+  setThinking(show: boolean): void {
+    if (this.state.showThinking === show) {
+      this.notice(`Thinking display is already ${show ? 'shown' : 'hidden'}.`);
+      return;
+    }
+    this.update({ showThinking: show });
+    this.notice(
+      `Thinking display: ${show ? 'shown' : 'hidden'}${show ? '' : ' (reasoning is still generated and can be shown later)'}.`,
+      'success',
+    );
+  }
+
+  toggleThinking(): void {
+    this.setThinking(!this.state.showThinking);
   }
 
   setEffort(value: string): void {
@@ -1038,6 +1123,12 @@ export class AppController implements Approver, SshSecretPrompts {
         case '/effort':
           if (!arg || arg === 'list') this.showEffort();
           else this.setEffort(arg);
+          return;
+        case '/thinking':
+          if (!arg) this.toggleThinking();
+          else if (arg === 'show' || arg === 'on') this.setThinking(true);
+          else if (arg === 'hide' || arg === 'off') this.setThinking(false);
+          else this.error('Usage: /thinking [show|hide]');
           return;
         case '/policy':
           if (!arg || arg === 'list') this.showApprovalModes();

@@ -112,6 +112,58 @@ describe('OpenAI-compatible provider', () => {
     expect((received?.tools as unknown[]).length).toBe(1);
   });
 
+  it('streams reasoning_content as thinking deltas', async () => {
+    const baseURL = await startServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      const chunks = [
+        { choices: [{ delta: { reasoning_content: 'Check the target first. ' } }] },
+        { choices: [{ delta: { reasoning_content: 'Then run df.' } }] },
+        { choices: [{ delta: { content: 'Checking disk.' }, finish_reason: 'stop' }] },
+        { usage: { prompt_tokens: 10, completion_tokens: 6 } },
+      ];
+      for (const chunk of chunks) res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+      res.write('data: [DONE]\n\n');
+      res.end();
+    });
+
+    const provider = new OpenAICompatibleProvider(model(baseURL));
+    const thinking: string[] = [];
+    const text: string[] = [];
+    const response = await provider.stream(request, (event) => {
+      if (event.type === 'thinking-delta') thinking.push(event.text);
+      else if (event.type === 'text-delta') text.push(event.text);
+    });
+
+    expect(thinking.join('')).toBe('Check the target first. Then run df.');
+    expect(text.join('')).toBe('Checking disk.');
+    expect(response.content).toEqual([{ type: 'text', text: 'Checking disk.' }]);
+  });
+
+  it('emits thinking deltas from non-streaming reasoning fields', async () => {
+    const baseURL = await startServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          choices: [
+            {
+              message: { content: 'Done.', reasoning_content: 'Reasoned first.' },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: { prompt_tokens: 4, completion_tokens: 2 },
+        }),
+      );
+    });
+
+    const provider = new OpenAICompatibleProvider(model(baseURL));
+    const thinking: string[] = [];
+    await provider.stream(request, (event) => {
+      if (event.type === 'thinking-delta') thinking.push(event.text);
+    });
+
+    expect(thinking.join('')).toBe('Reasoned first.');
+  });
+
   it('sends reasoning_effort when the request sets one', async () => {
     let received: Record<string, unknown> | undefined;
     const baseURL = await startServer((req, res) => {

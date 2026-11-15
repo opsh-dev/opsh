@@ -263,6 +263,10 @@ export function App(props: { controller: AppController }): React.ReactElement {
       controller.toggleLastOutput();
       return;
     }
+    if (key.ctrl && (input === 't' || input === 'T')) {
+      controller.toggleThinking();
+      return;
+    }
     if (key.ctrl && (input === 'b' || input === 'B')) {
       controller.toggleSidebar();
       return;
@@ -481,6 +485,7 @@ export function App(props: { controller: AppController }): React.ReactElement {
                 width={transcriptWidth}
                 height={bodyHeight}
                 scrollBack={state.scrollBack}
+                showThinking={state.showThinking}
                 onMaxScrollBack={onMaxScrollBack}
               />
             )}

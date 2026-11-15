@@ -21,6 +21,8 @@ export class MockLLMProvider implements LLMProvider {
     for (const block of response.content) {
       if (block.type === 'text') {
         for (const piece of chunkText(block.text)) onEvent({ type: 'text-delta', text: piece });
+      } else if (block.type === 'thinking') {
+        for (const piece of chunkText(block.thinking)) onEvent({ type: 'thinking-delta', text: piece });
       }
     }
     return response;

@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { AgentEngine } from '../../src/core/agent.js';
+import { AgentEngine, type AgentEvent } from '../../src/core/agent.js';
 import { MockLLMProvider, textResponse, toolResponse } from '../../src/llm/mock.js';
+import type { LLMResponse } from '../../src/llm/types.js';
 import { DEFAULT_RISK_RULES } from '../../src/config/defaults.js';
 import { RiskClassifier } from '../../src/safety/risk.js';
 import { Redactor } from '../../src/safety/redaction.js';
@@ -134,6 +135,54 @@ describe('agent loop', () => {
     });
     expect(task.status).toBe('completed');
     expect(setupResult.provider.requests[0]?.reasoningEffort).toBe('high');
+  });
+
+  it('forwards reasoning and preserves thinking blocks across tool turns', async () => {
+    const first: LLMResponse = {
+      content: [
+        {
+          type: 'thinking',
+          thinking: 'Check disk usage on web-01. token=abc123',
+          signature: 'sig-1',
+        },
+        {
+          type: 'tool_use',
+          id: 'tool-1',
+          name: 'run_command',
+          input: { hosts: ['web-01'], command: 'df -h' },
+        },
+      ],
+      stopReason: 'tool_use',
+      usage: { inputTokens: 10, outputTokens: 5 },
+    };
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [first, textResponse('Disk checked.')],
+    });
+
+    const events: AgentEvent[] = [];
+    await setupResult.agent.runTask({
+      prompt: 'check disk',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+      onEvent: (event) => events.push(event),
+    });
+
+    const thinking = events
+      .filter((event): event is Extract<AgentEvent, { type: 'thinking-text' }> => event.type === 'thinking-text')
+      .map((event) => event.text)
+      .join('');
+    expect(thinking).toContain('Check disk usage');
+    expect(thinking).not.toContain('abc123');
+
+    const followup = setupResult.provider.requests[1]?.messages.find((message) => message.role === 'assistant');
+    expect(followup?.content).toContainEqual({
+      type: 'thinking',
+      thinking: 'Check disk usage on web-01. token=abc123',
+      signature: 'sig-1',
+    });
   });
 
   it('blocks a command on a host outside the target set', async () => {

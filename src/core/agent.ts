@@ -14,6 +14,7 @@ import { newTaskId, UserError } from '../util/misc.js';
 export type AgentEvent =
   | { type: 'task-start'; task: TaskRecord }
   | { type: 'assistant-text'; text: string }
+  | { type: 'thinking-text'; text: string }
   | { type: 'tool-event'; event: ToolStreamEvent }
   | { type: 'plan'; plan: TaskPlan }
   | { type: 'usage'; inputTokens: number; outputTokens: number; costUsd: number }
@@ -279,6 +280,11 @@ export class AgentEngine {
               const safeText = this.options.redactor.redact(streamEvent.text);
               lastText += safeText;
               this.emit({ type: 'assistant-text', text: safeText });
+            } else if (streamEvent.type === 'thinking-delta') {
+              this.emit({
+                type: 'thinking-text',
+                text: this.options.redactor.redact(streamEvent.text),
+              });
             }
           },
           signal,
@@ -311,6 +317,8 @@ export class AgentEngine {
           if (block.type === 'tool_use') {
             return { ...block, input: this.options.redactor.redactObject(block.input) };
           }
+          // Thinking blocks carry provider signatures. Do not alter them; they
+          // are not persisted in task history, only passed back to the model.
           return block;
         });
         messages.push({ role: 'assistant', content: safeAssistantContent });

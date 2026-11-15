@@ -21,9 +21,14 @@ interface OpenAIToolCall {
   function: { name: string; arguments: string };
 }
 
+interface OpenAIReasoningFields {
+  reasoning_content?: string | null;
+  reasoning?: string | null;
+}
+
 interface OpenAIChunk {
   choices?: Array<{
-    delta?: {
+    delta?: OpenAIReasoningFields & {
       content?: string | Array<{ type?: string; text?: string }> | null;
       tool_calls?: Array<{
         index?: number;
@@ -46,6 +51,18 @@ interface OpenAIToolDelta {
 function textOf(content: string | Array<{ type?: string; text?: string }> | null | undefined): string {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) return content.map((part) => part.text ?? '').join('');
+  return '';
+}
+
+/**
+ * vLLM, DeepSeek, Ollama, and similar servers expose reasoning as a separate
+ * string field. OpenAI reasoning models may omit it entirely and only return
+ * summaries through other APIs.
+ */
+function reasoningOf(fields: OpenAIReasoningFields | undefined): string {
+  if (!fields) return '';
+  if (typeof fields.reasoning_content === 'string') return fields.reasoning_content;
+  if (typeof fields.reasoning === 'string') return fields.reasoning;
   return '';
 }
 
@@ -195,10 +212,19 @@ export class OpenAICompatibleProvider implements LLMProvider {
     onEvent: (event: LLMStreamEvent) => void,
   ): Promise<LLMResponse> {
     const json = (await response.json()) as {
-      choices?: Array<{ message?: { content?: string | null; tool_calls?: OpenAIToolCall[] }; finish_reason?: string | null }>;
+      choices?: Array<{
+        message?: OpenAIReasoningFields & { content?: string | null; tool_calls?: OpenAIToolCall[] };
+        finish_reason?: string | null;
+      }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number };
     };
     const choice = json.choices?.[0];
+    const reasoning = reasoningOf(choice?.message);
+    if (reasoning) {
+      for (const piece of reasoning.match(/.{1,80}/gs) ?? [reasoning]) {
+        onEvent({ type: 'thinking-delta', text: piece });
+      }
+    }
     const text = choice?.message?.content ?? '';
     if (text) {
       for (const piece of text.match(/.{1,80}/gs) ?? [text]) onEvent({ type: 'text-delta', text: piece });
@@ -259,6 +285,8 @@ export class OpenAICompatibleProvider implements LLMProvider {
       const choice = chunk.choices?.[0];
       if (!choice) return false;
       if (choice.finish_reason) finishReason = choice.finish_reason;
+      const deltaReasoning = reasoningOf(choice.delta);
+      if (deltaReasoning) onEvent({ type: 'thinking-delta', text: deltaReasoning });
       const deltaText = textOf(choice.delta?.content);
       if (deltaText) {
         text += deltaText;

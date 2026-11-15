@@ -16,6 +16,12 @@ function contentToAnthropic(content: LLMContentBlock[]): Anthropic.ContentBlockP
     if (block.type === 'tool_use') {
       return { type: 'tool_use', id: block.id, name: block.name, input: block.input };
     }
+    if (block.type === 'thinking') {
+      return { type: 'thinking', thinking: block.thinking, signature: block.signature };
+    }
+    if (block.type === 'redacted_thinking') {
+      return { type: 'redacted_thinking', data: block.data };
+    }
     return {
       type: 'tool_result',
       tool_use_id: block.tool_use_id,
@@ -84,6 +90,10 @@ export class AnthropicProvider implements LLMProvider {
             name: block.name,
             input: block.input as Record<string, unknown>,
           });
+        } else if (block.type === 'thinking') {
+          content.push({ type: 'thinking', thinking: block.thinking, signature: block.signature });
+        } else if (block.type === 'redacted_thinking') {
+          content.push({ type: 'redacted_thinking', data: block.data });
         }
       }
       return {

@@ -156,6 +156,27 @@ Provider mapping:
 
 Not every model supports these fields. An unsupported server may ignore the field or reject the request; switch back to `default` if that happens. Effort increases latency and token usage, which can also increase cost.
 
+## Reasoning display
+
+Reasoning display is separate from effort. It is hidden by default and can be changed per session:
+
+```text
+/thinking show
+/thinking hide
+```
+
+`Ctrl+T` toggles it. Set `ui.thinking: true` to show it by default. While hidden, a single `◇ thinking…` line appears during active reasoning.
+
+What is available depends on the provider:
+
+| Provider | Reasoning source |
+| --- | --- |
+| `anthropic` | Streaming thinking deltas and signed thinking blocks. Blocks are preserved for tool follow-up turns. |
+| `openai`, `openai-compatible` | A `reasoning_content` or `reasoning` string when the server exposes one (common with local vLLM, DeepSeek, and Ollama-compatible endpoints). |
+| OpenAI reasoning models | Raw chain-of-thought is normally hidden by the API; the UI may show nothing unless the server returns a reasoning field. |
+
+Reasoning is redacted before display and is not written to task history. It can still be verbose and may increase transcript noise, which is why it is opt-in.
+
 ## Compatibility notes
 
 - `baseURL` is the API root, usually ending in `/v1`, not the full `/chat/completions` URL.

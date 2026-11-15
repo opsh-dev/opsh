@@ -65,6 +65,7 @@ export const DEFAULT_CONFIG: OpshConfig = {
   ui: {
     color: true,
     terminalTitle: true,
+    thinking: false,
   },
 };
 
@@ -344,6 +345,7 @@ audit:
 ui:
   color: true
   terminalTitle: true        # set the tab title to opsh · target while the TUI runs
+  thinking: false            # show model reasoning in the transcript
 `;
 
 export const HOSTS_TEMPLATE = `# opsh hosts. Passwords and passphrases are NEVER stored here.

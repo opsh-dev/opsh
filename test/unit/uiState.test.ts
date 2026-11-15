@@ -1,6 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { AppController } from '../../src/ui/AppController.js';
 
+describe('thinking display', () => {
+  it('starts hidden and can be toggled from the prompt', async () => {
+    const controller = new AppController();
+    expect(controller.getSnapshot().showThinking).toBe(false);
+
+    controller.toggleThinking();
+    expect(controller.getSnapshot().showThinking).toBe(true);
+
+    await controller.handleSlash('/thinking hide');
+    expect(controller.getSnapshot().showThinking).toBe(false);
+  });
+});
+
 describe('sidebar visibility', () => {
   it('starts visible and toggles', () => {
     const controller = new AppController();

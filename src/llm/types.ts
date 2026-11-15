@@ -19,7 +19,25 @@ export interface LLMToolResultBlock {
   is_error?: boolean;
 }
 
-export type LLMContentBlock = LLMTextBlock | LLMToolUseBlock | LLMToolResultBlock;
+/** Anthropic-style reasoning block. Signatures must be preserved across turns. */
+export interface LLMThinkingBlock {
+  type: 'thinking';
+  thinking: string;
+  signature: string;
+}
+
+/** Anthropic redacted reasoning block; the payload is opaque and must be preserved. */
+export interface LLMRedactedThinkingBlock {
+  type: 'redacted_thinking';
+  data: string;
+}
+
+export type LLMContentBlock =
+  | LLMTextBlock
+  | LLMToolUseBlock
+  | LLMToolResultBlock
+  | LLMThinkingBlock
+  | LLMRedactedThinkingBlock;
 
 export interface LLMMessage {
   role: 'user' | 'assistant';

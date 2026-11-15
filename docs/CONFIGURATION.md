@@ -89,6 +89,7 @@ audit:
 ui:
   color: true
   terminalTitle: true
+  thinking: false
 ```
 
 ## `llm`
@@ -199,6 +200,7 @@ Secrets are redacted before the line is written. The file is append-only by conv
 | --- | --- | --- |
 | `color` | `true` | Accepted by the schema but currently unused; color output follows the terminal's capabilities. |
 | `terminalTitle` | `true` | Set the terminal tab/window title to `opsh · <target>` while the TUI runs, update it when the target changes, and clear it on exit. Set to `false` to leave the title alone. Uses the standard OSC 0 sequence. |
+| `thinking` | `false` | Show model reasoning in the transcript when the provider exposes it. Toggle at runtime with `/thinking` or `Ctrl+T`. |
 
 ## API keys
 
