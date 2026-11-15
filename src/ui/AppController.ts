@@ -274,6 +274,10 @@ export class AppController implements Approver, SshSecretPrompts {
     return availableModels(this.config.llm).map((model) => model.id);
   }
 
+  terminalTitleEnabled(): boolean {
+    return this.config?.ui.terminalTitle ?? true;
+  }
+
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);

@@ -10,6 +10,7 @@ import { configDir, hostsPath, rulesDir, auditPath, statePath } from './config/p
 import { loadState, saveState } from './config/state.js';
 import { availableModels, findModel, modelApiKeyEnv, modelDisplay, pickInitialModel } from './llm/registry.js';
 import { tailAuditFile } from './safety/audit.js';
+import { terminalTitleSequence } from './ui/terminalTitle.js';
 import type { AuthMethod, HostConfig } from './config/types.js';
 
 const HELP = `opsh ${OPSH_VERSION} — Operator Shell
@@ -279,6 +280,18 @@ async function startTui(): Promise<void> {
   process.stdin.on('data', onStdinData);
   process.stdin.on('end', onStdinEnd);
 
+  let titleSet = false;
+  if (controller.terminalTitleEnabled()) {
+    try {
+      // Set a title before Ink's first frame; the App updates it with the
+      // active target as soon as the initial state is rendered.
+      writeSync(1, terminalTitleSequence('opsh'));
+      titleSet = true;
+    } catch {
+      // Title support is best-effort.
+    }
+  }
+
   const instance = render(React.createElement(App, { controller }), {
     stdin: input,
     exitOnCtrlC: false,
@@ -297,6 +310,13 @@ async function startTui(): Promise<void> {
       writeSync(1, MOUSE_TRACKING_OFF);
     } catch {
       // The terminal may already be gone during shutdown.
+    }
+    if (titleSet) {
+      try {
+        writeSync(1, terminalTitleSequence(''));
+      } catch {
+        // Title support is best-effort.
+      }
     }
   };
   process.once('exit', restoreTerminal);

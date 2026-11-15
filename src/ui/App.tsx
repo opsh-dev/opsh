@@ -11,6 +11,7 @@ import { slashSuggestions, suggestionWindow } from './slash.js';
 import { completionChoices } from './completions.js';
 import { KEY_BINDINGS } from './help.js';
 import { MOUSE_TRACKING_OFF, MOUSE_TRACKING_ON } from './mouse.js';
+import { opshTerminalTitle, writeTerminalTitle } from './terminalTitle.js';
 
 const PALETTE_COMMAND_WIDTH = Math.max(...PALETTE_COMMANDS.map((entry) => entry.command.length));
 const PALETTE_KEY_WIDTH = Math.max(...KEY_BINDINGS.map((entry) => entry.keys.length));
@@ -76,6 +77,11 @@ export function App(props: { controller: AppController }): React.ReactElement {
   useEffect(() => {
     if (state.exitRequested) app.exit();
   }, [state.exitRequested, app]);
+
+  useEffect(() => {
+    if (!state.ready || !controller.terminalTitleEnabled()) return;
+    writeTerminalTitle(opshTerminalTitle(state.targetExpression, state.targetHosts));
+  }, [controller, state.ready, state.targetExpression, state.targetHosts]);
 
   useInput((input, key) => {
     if (state.exitRequested) return;

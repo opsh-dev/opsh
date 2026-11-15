@@ -5,6 +5,7 @@
 ## Layout
 
 - The bordered header shows `opsh`, the version, `operator shell`, `hosts N/M connected`, and compact token usage/cost for the current or last task.
+- While the TUI runs, the terminal tab/window title shows `opsh` plus the active target, for example `opsh · web-01,web-02`, `opsh · all hosts (3)`, or `opsh · tag:web`. It updates when the target changes and is cleared on exit. Set `ui.terminalTitle: false` to leave the terminal title alone.
 - Usage is hidden while it is zero. Cost is hidden on narrow terminals.
 - The prompt status line below the input shows the target, `policy`, model, and, when set, `effort`.
 - Hints on the right side of that line appear only when relevant: running, scrolled, multiline, or slash completion.

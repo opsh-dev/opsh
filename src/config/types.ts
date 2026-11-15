@@ -94,6 +94,8 @@ export interface AuditConfig {
 
 export interface UiConfig {
   color: boolean;
+  /** Set the terminal tab/window title while the TUI is running. */
+  terminalTitle: boolean;
 }
 
 export interface OpshConfig {
