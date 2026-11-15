@@ -13,6 +13,7 @@ describe('argument completion choices', () => {
 
   it('lists the approval policies', () => {
     expect(choices['/policy']?.values.map((choice) => choice.value)).toEqual([
+      'read-only',
       'strict',
       'balanced',
       'trusted',

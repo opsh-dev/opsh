@@ -13,7 +13,7 @@ import { AuditLog } from '../../src/safety/audit.js';
 import { ToolExecutor } from '../../src/tools/executor.js';
 import { InMemorySudo } from '../../src/safety/sudo.js';
 import type { ApprovalDecision, ApprovalRequest, Approver, ConnectionStatus, ExecOptions, ExecResult } from '../../src/core/types.js';
-import type { HostConfig } from '../../src/config/types.js';
+import type { ApprovalProfile, HostConfig } from '../../src/config/types.js';
 import { host } from './fixtures.js';
 
 class FakeSessions {
@@ -64,6 +64,8 @@ interface SetupOptions {
   sessions?: FakeSessions;
   confirmThreshold?: number;
   withProvider?: boolean;
+  approvalProfile?: ApprovalProfile;
+  planFirst?: boolean;
 }
 
 async function setup(options: SetupOptions) {
@@ -71,7 +73,12 @@ async function setup(options: SetupOptions) {
   const redactor = new Redactor();
   const classifier = new RiskClassifier(DEFAULT_RISK_RULES);
   const approvals = new ApprovalManager({
-    config: { profile: 'balanced', autoApproveReadOnly: true, confirmMultiHost: true, planFirst: true },
+    config: {
+      profile: options.approvalProfile ?? 'balanced',
+      autoApproveReadOnly: true,
+      confirmMultiHost: true,
+      planFirst: true,
+    },
     redactor,
     approver: options.approver ?? new RecordingApprover(),
   });
@@ -110,7 +117,7 @@ async function setup(options: SetupOptions) {
     outputCostPerMTok: 0,
     confirmThreshold: options.confirmThreshold ?? 1,
     confirmMultiHost: true,
-    planFirst: true,
+    planFirst: options.planFirst ?? true,
     tasksDir: path.join(dir, 'tasks'),
   });
   return { dir, redactor, approvals, audit, sessions, executor, provider, agent, classifier, index };
@@ -476,6 +483,28 @@ describe('agent loop', () => {
     expect(task.commandResults[0]?.risk).toBe('destructive');
   });
 
+  it('blocks a direct modifying command in read-only mode', async () => {
+    const approver = new RecordingApprover();
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [],
+      approver,
+      approvalProfile: 'read-only',
+      withProvider: false,
+    });
+    const task = await setupResult.agent.runDirectCommand({
+      command: 'systemctl restart nginx',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+    expect(approver.requests).toHaveLength(0);
+    expect(setupResult.sessions.calls).toHaveLength(0);
+    expect(task.commandResults).toHaveLength(0);
+    expect(task.status).toBe('cancelled');
+  });
+
   it('never sends secrets to the LLM, audit log, or task history', async () => {
     const setupResult = await setup({
       hosts: [web],
@@ -509,5 +538,57 @@ describe('agent loop', () => {
     expect(history).not.toContain('hunter2');
     expect(history).not.toContain('supersecret');
     expect(task.prompt).not.toContain('hunter2');
+  });
+
+  it('read-only mode hides write_file and marks the system prompt', async () => {
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      approvalProfile: 'read-only',
+      planFirst: false,
+      responses: [textResponse('done')],
+    });
+
+    await setupResult.agent.runTask({
+      prompt: 'investigate disk usage',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+
+    const request = setupResult.provider.requests[0]!;
+    expect(request.system).toContain('MODE: READ-ONLY');
+    expect(request.tools.map((tool) => tool.name)).not.toContain('write_file');
+    expect(request.tools.map((tool) => tool.name)).toContain('run_command');
+    expect(request.tools.map((tool) => tool.name)).toContain('read_file');
+  });
+
+  it('read-only mode blocks write_file and carries the plan into context', async () => {
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      approvalProfile: 'read-only',
+      planFirst: false,
+      responses: [
+        toolResponse('write_file', { hosts: ['web-01'], path: '/tmp/x', content: 'x' }, 'call-write'),
+        toolResponse('propose_plan', { plan: '1. Update /tmp/x on web-01.' }, 'call-plan'),
+        toolResponse('summarize', { findings: 'Plan prepared.' }, 'call-summary'),
+      ],
+    });
+
+    const task = await setupResult.agent.runTask({
+      prompt: 'update /tmp/x',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+
+    const write = task.toolCalls.find((call) => call.name === 'write_file')?.result as {
+      ok: boolean;
+      summary: string;
+    };
+    expect(write.ok).toBe(false);
+    expect(write.summary).toContain('read-only');
+    expect(JSON.stringify(setupResult.agent.contextMessages())).toContain('1. Update /tmp/x on web-01.');
   });
 });

@@ -1,6 +1,6 @@
 import type { ApprovalProfile } from '../config/types.js';
 
-export type ApprovalMode = 'strict' | 'balanced' | 'trusted' | 'yolo';
+export type ApprovalMode = 'read-only' | 'strict' | 'balanced' | 'trusted' | 'yolo';
 
 export interface ApprovalModePreset {
   profile: ApprovalProfile;
@@ -10,6 +10,13 @@ export interface ApprovalModePreset {
 }
 
 export const APPROVAL_MODES: Record<ApprovalMode, ApprovalModePreset> = {
+  'read-only': {
+    profile: 'read-only',
+    confirmMultiHost: false,
+    planFirst: false,
+    description:
+      'Plan only: read-only diagnostics, no writes or mutating commands. Switch to another policy to execute.',
+  },
   strict: {
     profile: 'strict',
     confirmMultiHost: true,

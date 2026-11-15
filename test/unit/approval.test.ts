@@ -56,11 +56,24 @@ describe('approval policy', () => {
     expect(approver.requests).toHaveLength(1);
   });
 
-  it('blocks writes in read-only profile without asking', async () => {
+  it('blocks modifying commands in read-only profile without asking', async () => {
     const { approvals, approver } = manager({ profile: 'read-only' });
     const result = await approvals.approveCommand('t', 'systemctl restart nginx', 'modifying', ['web-01']);
     expect(result.approved).toBe(false);
     expect(result.source).toBe('policy');
+    expect(approver.requests).toHaveLength(0);
+  });
+
+  it('auto-approves read-only commands and denies file writes in read-only profile', async () => {
+    const { approvals, approver } = manager({ profile: 'read-only' });
+    expect(await approvals.approveCommand('t', 'df -h', 'read-only', ['web-01'])).toEqual({
+      approved: true,
+      source: 'auto',
+    });
+    const write = await approvals.approveWrite('t', 'web-01', '/tmp/x', 'diff');
+    expect(write.approved).toBe(false);
+    expect(write.source).toBe('policy');
+    expect(write.reason).toContain('read-only');
     expect(approver.requests).toHaveLength(0);
   });
 

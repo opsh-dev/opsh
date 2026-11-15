@@ -89,7 +89,7 @@ Typing `/` at the start of the prompt shows matching commands. The prompt displa
 
 Command reports use aligned columns and a bordered panel. `/status` groups the active policy, model, effort, target, host count, and token usage; `/hosts` aligns host name, status, endpoint, tags, and group; `/model` aligns id, provider, model, key state, and base URL; `/policy` and `/effort` mark the active choice with `*`; `/audit` shows time, host, risk, approval source, exit status, duration, and command. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines.
 
-Argument completion continues after the command: `/policy ` lists `strict`, `balanced`, `trusted`, and `yolo`; `/model ` lists configured model ids; `/effort ` lists `default`, `low`, `medium`, and `high`; `/connect` and `/disconnect` list hosts plus `all`; `/reconnect` lists hosts; and `/target` lists hosts, tags, and groups. Filtering uses the current token, and choosing a value replaces that token. The menu disappears once the command or value is complete, so `Enter` then runs it.
+Argument completion continues after the command: `/policy ` lists `read-only`, `strict`, `balanced`, `trusted`, and `yolo`; `/model ` lists configured model ids; `/effort ` lists `default`, `low`, `medium`, and `high`; `/connect` and `/disconnect` list hosts plus `all`; `/reconnect` lists hosts; and `/target` lists hosts, tags, and groups. Filtering uses the current token, and choosing a value replaces that token. The menu disappears once the command or value is complete, so `Enter` then runs it.
 
 `/target` and `/connect`/`/disconnect` accept comma-separated values. Type a comma after a completed value to reopen the menu; it hides values already chosen in that input. For example, `/target node1,` suggests the remaining hosts, and `/target node1,node2,` narrows further. `all` is exclusive: once chosen, no other values are suggested, and once any other value is chosen, `all` is hidden. Complex target expressions with `AND`, `OR`, or `NOT` stay manual after a space.
 
@@ -100,7 +100,7 @@ Argument completion continues after the command: `/policy ` lists `strict`, `bal
 | `/model [id]` | List models or switch to one |
 | `/effort [level]` | Set reasoning effort: `default`, `low`, `medium`, `high` (saved per model) |
 | `/thinking [show\|hide]` | Show or hide model reasoning |
-| `/policy [name]` | List or switch approval policy: `strict`, `balanced`, `trusted`, `yolo` |
+| `/policy [name]` | List or switch approval policy: `read-only`, `strict`, `balanced`, `trusted`, `yolo` |
 | `/status` | Show policy, model, effort, target, hosts, usage, and context size |
 | `/sidebar [hide\|show]` | Toggle the hosts sidebar |
 | `/hosts` | List hosts and status |
@@ -134,14 +134,15 @@ Within a task, the agent sends the complete message/tool loop to the model. Acro
 
 | Policy | Command approvals | Target confirmation | Plan first |
 | --- | --- | --- | --- |
+| `read-only` | Read-only auto; writes and modifying/destructive blocked | No | No |
 | `strict` | Every command asks | Yes | Yes |
 | `balanced` (default) | Read-only auto; modifying/destructive ask | Yes | Yes |
 | `trusted` | Read-only/modifying auto; destructive asks | No | No |
 | `yolo` | Everything auto; no prompts | No | No |
 
-The status line colors the policy value directly: `strict` green, `balanced` cyan (matching the focused prompt border), `trusted` orange, `yolo` a bold white-on-red badge, and a configured `read-only` lock gray. The focused pane uses the cyan header accent: the prompt border is cyan while the prompt has focus and gray when the sidebar does, and the sidebar border follows the same rule. The target text uses ANSI blue.
+The status line colors the policy value directly: `read-only` gray, `strict` green, `balanced` cyan (matching the focused prompt border), `trusted` orange, and `yolo` a bold white-on-red badge. The focused pane uses the cyan header accent: the prompt border is cyan while the prompt has focus and gray when the sidebar does, and the sidebar border follows the same rule. The target text uses ANSI blue.
 
-Switching to `trusted` or `yolo` requires a confirmation. Policy changes are session-only and reset on restart. The active policy is shown in the prompt status line. Under `strict`, `balanced`, and `trusted`, `write_file`, sudo passwords, and SSH secrets still require their own prompts. Under `yolo`, file writes and multi-host targets are automatic, but SSH and sudo credentials still prompt when authentication needs them.
+`read-only` is a planning ceiling: the agent is told not to modify anything, `write_file` is not offered, and the engine rejects writes and every modifying or destructive command even if the model asks. Read-only diagnostics still run. Use another policy to execute the plan; the approved or proposed plan is kept in agent context, so after `/policy balanced` you can say “execute the plan.” Switching to `trusted` or `yolo` requires a confirmation. Policy changes are session-only and reset on restart. The active policy is shown in the prompt status line. Under `strict`, `balanced`, and `trusted`, `write_file`, sudo passwords, and SSH secrets still require their own prompts. Under `yolo`, file writes and multi-host targets are automatic, but SSH and sudo credentials still prompt when authentication needs them.
 
 A configuration with `approval.profile: read-only` is a lock: `/policy` cannot leave it. Edit the configuration and restart to change it.
 

@@ -98,3 +98,8 @@ export const TOOL_DEFINITIONS: LLMToolDefinition[] = [
     },
   },
 ];
+
+/** Tools offered to the model. Read-only sessions never expose file writes. */
+export function toolsForMode(readOnly: boolean): LLMToolDefinition[] {
+  return readOnly ? TOOL_DEFINITIONS.filter((tool) => tool.name !== 'write_file') : TOOL_DEFINITIONS;
+}

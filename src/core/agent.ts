@@ -7,7 +7,7 @@ import type { LLMContentBlock, LLMMessage, LLMProvider, LLMToolUseBlock } from '
 import { toReasoningEffort, type EffortSetting, type ReasoningEffort } from '../llm/effort.js';
 import type { ToolExecutor, ToolResult, ToolStreamEvent } from '../tools/executor.js';
 import { toolResultForModel } from '../tools/executor.js';
-import { TOOL_DEFINITIONS } from '../tools/definitions.js';
+import { toolsForMode } from '../tools/definitions.js';
 import type { ConnectionStatus, TaskRecord, TaskPlan } from './types.js';
 import { newTaskId, UserError } from '../util/misc.js';
 
@@ -80,15 +80,25 @@ function buildSystemPrompt(options: {
   hosts: HostConfig[];
   getStatus?: (host: string) => ConnectionStatus;
   planFirst: boolean;
+  readOnly: boolean;
 }): string {
   const target = new Set(options.targetHosts);
+  const mode = options.readOnly
+    ? `
+MODE: READ-ONLY (planning)
+This session cannot modify anything. The engine rejects write_file and every modifying or destructive command.
+- Investigate with read-only commands and read_file only.
+- When a change is needed, call propose_plan with the concrete steps, then finish with summarize.
+- The operator can switch to another approval policy to execute the plan.
+`
+    : '';
   return `You are opsh, an expert Linux systems operator assistant running in a terminal. You help a human operator run commands on real remote servers over SSH.
 
 CURRENT TARGET SET: "${options.targetExpression}" = ${options.targetHosts.join(', ') || '(none)'}
 
 HOST INVENTORY (metadata only; no secrets):
 ${hostMetadata(options.hosts, target, options.getStatus)}
-
+${mode}
 HARD SAFETY RULES:
 - You may only name hosts listed in CURRENT TARGET SET in tool calls. The engine enforces this and rejects everything else.
 - Never try to bypass, disable, or weaken approvals, risk classification, sudo prompts, or target restrictions.
@@ -99,7 +109,7 @@ HARD SAFETY RULES:
 - If a command was denied, do not retry it or a trivial variation of it; ask what to do instead.
 
 WORKFLOW:
-- For multi-host tasks or anything requiring several steps, call propose_plan first with a short numbered plan. The user can edit, approve, or reject it. If the target set has multiple hosts, the engine will refuse run_command/write_file until a plan is approved.${options.planFirst ? '' : ' (planning is currently optional)'}
+- For multi-host tasks or anything requiring several steps, call propose_plan first with a short numbered plan. The user can edit, approve, or reject it. If the target set has multiple hosts, the engine will refuse run_command/write_file until a plan is approved.${options.readOnly ? ' In this read-only session a plan is required for any proposed change.' : options.planFirst ? '' : ' (planning is currently optional)'}
 - Execute approved steps in order, using results from one step to inform the next.
 - When done, call summarize exactly once with per-host findings, failures/skips, and recommended next actions. Keep it concise and operational.
 - If a result is truncated, say so and request a narrower command if more detail is essential.
@@ -123,6 +133,7 @@ export class AgentEngine {
   private inputCostPerMTok: number;
   private outputCostPerMTok: number;
   private reasoningEffort?: ReasoningEffort;
+  private readOnly = false;
 
   constructor(private readonly options: AgentEngineOptions) {
     this.provider = options.provider;
@@ -206,6 +217,7 @@ export class AgentEngine {
     this.currentTask = task;
     this.currentOnEvent = onEvent;
     this.options.approvals.resetTask(task.id);
+    this.readOnly = this.options.approvals.getProfile() === 'read-only';
     this.emit({ type: 'task-start', task });
 
     const targetSet = new Set(run.targetHosts);
@@ -256,6 +268,7 @@ export class AgentEngine {
         hosts: this.options.hosts,
         ...(this.options.getStatus ? { getStatus: this.options.getStatus } : {}),
         planFirst: this.options.planFirst,
+        readOnly: this.readOnly,
       });
 
       const userContent: LLMContentBlock[] = [
@@ -280,7 +293,7 @@ export class AgentEngine {
           {
             system,
             messages,
-            tools: TOOL_DEFINITIONS,
+            tools: toolsForMode(this.readOnly),
             maxTokens: this.options.maxTokens,
             temperature: this.options.temperature,
             ...(this.reasoningEffort ? { reasoningEffort: this.reasoningEffort } : {}),
@@ -563,6 +576,15 @@ export class AgentEngine {
       case 'read_file':
         return this.options.executor.readFile(toolUse.input, context);
       case 'write_file':
+        if (this.readOnly) {
+          return {
+            tool: 'write_file',
+            ok: false,
+            summary:
+              'BLOCKED: this session is read-only. Switch to another approval policy to write files.',
+            results: [],
+          };
+        }
         return this.options.executor.writeFile(toolUse.input, context);
       case 'ask_user':
         return this.options.executor.askUser(toolUse.input, context);
@@ -591,8 +613,17 @@ export class AgentEngine {
     if (task.status === 'running') task.status = 'completed';
     this.options.approvals.resetTask(task.id);
     if (task.summary) {
+      const planText =
+        task.plan && task.plan.status !== 'rejected' && !task.summary.includes(task.plan.text)
+          ? `\n\nPlan (${task.plan.status}):\n${task.plan.text}`
+          : '';
       this.history.push({ role: 'user', content: [{ type: 'text', text: task.prompt }] });
-      this.history.push({ role: 'assistant', content: [{ type: 'text', text: this.options.redactor.redact(task.summary) }] });
+      this.history.push({
+        role: 'assistant',
+        content: [
+          { type: 'text', text: this.options.redactor.redact(`${task.summary}${planText}`) },
+        ],
+      });
       this.history = this.history.slice(-20);
     }
     try {

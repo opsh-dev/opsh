@@ -228,7 +228,7 @@ export const PALETTE_COMMANDS: Array<{ command: string; description: string; nee
   { command: '/model', description: 'List models or switch with /model <id>', needsArg: true },
   { command: '/effort', description: 'Set reasoning effort (default, low, medium, high)', needsArg: true },
   { command: '/thinking', description: 'Show or hide model reasoning (show, hide)', needsArg: true },
-  { command: '/policy', description: 'Show or switch approval policy (strict, balanced, trusted, yolo)', needsArg: true },
+  { command: '/policy', description: 'Show or switch approval policy (read-only, strict, balanced, trusted, yolo)', needsArg: true },
   { command: '/status', description: 'Show mode, model, target, hosts, and usage' },
   { command: '/sidebar', description: 'Show or hide the hosts sidebar' },
   { command: '/hosts', description: 'List hosts and import info' },
@@ -675,8 +675,12 @@ export class AppController implements Approver, SshSecretPrompts {
 
   private approvalPolicy(): { confirmMultiHost: boolean; planFirst: boolean } {
     const mode = this.state.approvalMode;
+    if (mode === 'read-only') {
+      const preset = APPROVAL_MODES['read-only'];
+      return { confirmMultiHost: preset.confirmMultiHost, planFirst: preset.planFirst };
+    }
     if (mode === 'yolo') return { confirmMultiHost: false, planFirst: false };
-    if (this.modePresetActive && mode !== 'read-only' && isApprovalMode(mode)) {
+    if (this.modePresetActive && isApprovalMode(mode)) {
       const preset = APPROVAL_MODES[mode];
       return { confirmMultiHost: preset.confirmMultiHost, planFirst: preset.planFirst };
     }
@@ -1119,7 +1123,9 @@ export class AppController implements Approver, SshSecretPrompts {
     const gates =
       current === 'yolo'
         ? 'No approval prompts. File writes and multi-host targets are automatic. SSH and sudo credentials still prompt when needed.'
-        : 'Write approvals, sudo passwords, and SSH secrets always prompt.';
+        : current === 'read-only'
+          ? 'Planning mode: no writes and no modifying or destructive commands. Switch to another policy to execute.'
+          : 'Write approvals, sudo passwords, and SSH secrets always prompt.';
     this.report(
       `Approval policy · ${current}${this.state.approvalLocked ? ' (locked)' : ''}`,
       lines.join('\n'),
@@ -1138,7 +1144,9 @@ export class AppController implements Approver, SshSecretPrompts {
       return;
     }
     if (!isApprovalMode(arg)) {
-      this.error(`Unknown approval policy "${arg}". Use /policy to list strict, balanced, trusted, and yolo.`);
+      this.error(
+        `Unknown approval policy "${arg}". Use /policy to list ${Object.keys(APPROVAL_MODES).join(', ')}.`,
+      );
       return;
     }
     if (arg === this.state.approvalMode) {

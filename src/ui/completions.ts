@@ -26,6 +26,7 @@ export function completionChoices(
   return {
     '/policy': {
       values: [
+        { value: 'read-only', description: 'plan only; no writes or changes' },
         { value: 'strict', description: 'ask before every command' },
         { value: 'balanced', description: 'default; ask for changes' },
         { value: 'trusted', description: 'auto-approve; destructive asks' },

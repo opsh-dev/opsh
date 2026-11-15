@@ -157,18 +157,21 @@ Approval profiles:
 | `yolo` | auto | auto | auto |
 | `read-only` | auto | block | block |
 
-Under `strict`, `balanced`, and `trusted`, `write_file` always requires approval, regardless of profile. Under `yolo`, writes are automatic.
+Under `strict`, `balanced`, and `trusted`, `write_file` always requires approval, regardless of profile. Under `yolo`, writes are automatic. Under `read-only`, writes are blocked outright.
 
-In the TUI, `/policy strict|balanced|trusted|yolo` changes the session approval policy. The policy presets also control multi-host confirmation and plan-first behavior:
+In the TUI, `/policy read-only|strict|balanced|trusted|yolo` changes the session approval policy. The policy presets also control multi-host confirmation and plan-first behavior:
 
 | Policy | Profile | Multi-host confirmation | Plan first |
 | --- | --- | --- | --- |
+| `read-only` | `read-only` | off | off |
 | `strict` | `strict` | on | on |
 | `balanced` | `balanced` | on | on |
 | `trusted` | `trusted` | off | off |
 | `yolo` | `yolo` | off | off |
 
 Policy changes are operator-only, session-only, and reset on restart. Switching to `trusted` or `yolo` requires confirmation. Under `strict`, `balanced`, and `trusted`, `write_file`, sudo passwords, and SSH secrets always prompt. Under `yolo`, file writes and multi-host targets are automatic, but SSH and sudo credentials still prompt when needed.
+
+`read-only` is a planning ceiling, not just an approval posture. The model is told not to modify anything, `write_file` is removed from the offered tools, and `ApprovalManager` rejects every write and modifying/destructive command even if the model still asks. Read-only diagnostics run normally. Plans are retained in agent context, so switching to `balanced` and asking to execute the plan works without repeating the investigation.
 
 `approval.profile: read-only` is a hard lock: `/policy` cannot leave it. Change the configuration and restart.
 

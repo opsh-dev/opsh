@@ -150,7 +150,8 @@ export class ApprovalManager {
       return {
         approved: false,
         source: 'policy',
-        reason: 'Approval profile "read-only" blocks modifying and destructive commands.',
+        reason:
+          'Approval policy "read-only" blocks modifying and destructive commands. Switch to another policy to execute.',
       };
     }
     if (!this.needsApproval(risk)) return { approved: true, source: 'auto' };
@@ -208,6 +209,14 @@ export class ApprovalManager {
     diff: string,
     signal?: AbortSignal,
   ): Promise<CommandApprovalResult> {
+    if (this.profile === 'read-only') {
+      return {
+        approved: false,
+        source: 'policy',
+        reason:
+          'Approval policy "read-only" blocks file writes. Switch to another policy to execute.',
+      };
+    }
     if (this.profile === 'yolo') {
       return { approved: true, source: 'auto' };
     }
