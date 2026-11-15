@@ -159,6 +159,16 @@ export class AgentEngine {
     this.reasoningEffort = toReasoningEffort(effort);
   }
 
+  /** Messages retained for cross-task context. This is in-memory only. */
+  contextMessages(): LLMMessage[] {
+    return structuredClone(this.history);
+  }
+
+  /** Clear the cross-task context without touching transcripts or task files. */
+  clearContext(): void {
+    this.history = [];
+  }
+
   hasProvider(): boolean {
     return this.provider !== undefined;
   }

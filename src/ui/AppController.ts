@@ -14,7 +14,7 @@ import { InMemorySudo } from '../safety/sudo.js';
 import { APPROVAL_MODES, isApprovalMode, type ApprovalMode } from '../safety/modes.js';
 import { ToolExecutor, type ToolHostResult, type ToolStreamEvent } from '../tools/executor.js';
 import { AgentEngine, type AgentEvent } from '../core/agent.js';
-import type { LLMProvider } from '../llm/types.js';
+import type { LLMMessage, LLMProvider } from '../llm/types.js';
 import {
   availableModels,
   createProvider,
@@ -27,7 +27,7 @@ import {
 import { loadState, saveState } from '../config/state.js';
 import { resolveTarget, targetCountLabel } from '../core/target.js';
 import { KEY_BINDINGS, type PaletteView } from './help.js';
-import { formatDuration, formatStatus, statusTone } from './format.js';
+import { countLabel, formatDuration, formatStatus, statusTone } from './format.js';
 import { EFFORT_SETTINGS, isEffortSetting, toReasoningEffort, type EffortSetting } from '../llm/effort.js';
 import {
   backspaceAtCursor,
@@ -202,6 +202,25 @@ interface InteractionResult {
   originalName?: string;
 }
 
+function contextMessageText(content: LLMMessage['content']): string {
+  const parts: string[] = [];
+  for (const block of content) {
+    if (block.type === 'text') parts.push(block.text);
+    else if (block.type === 'tool_use') parts.push(`[tool ${block.name}]`);
+    else if (block.type === 'tool_result') parts.push('[tool result]');
+    else if (block.type === 'thinking') parts.push('[thinking]');
+    else if (block.type === 'redacted_thinking') parts.push('[redacted thinking]');
+  }
+  return parts.join('\n').trim() || '(empty)';
+}
+
+function indentLines(text: string, prefix: string): string {
+  return text
+    .split('\n')
+    .map((line) => `${prefix}${line}`)
+    .join('\n');
+}
+
 export const PALETTE_COMMANDS: Array<{ command: string; description: string; needsArg?: boolean }> = [
   { command: '/target', description: 'Set target set (name, list, tag:, group:, all)', needsArg: true },
   { command: '/run', description: 'Run a command directly on the target without the LLM', needsArg: true },
@@ -220,7 +239,9 @@ export const PALETTE_COMMANDS: Array<{ command: string; description: string; nee
   { command: '/deny', description: 'Deny the pending request' },
   { command: '/audit', description: 'Show recent audit log entries' },
   { command: '/stop', description: 'Cancel the running task and commands' },
-  { command: '/clear', description: 'Clear the transcript' },
+  { command: '/context', description: 'Show the agent context retained for follow-up tasks' },
+  { command: '/clear', description: 'Clear the transcript (agent context is kept)' },
+  { command: '/reset', description: 'Clear the transcript and the agent context' },
   { command: '/help', description: 'Open the command palette and keys reference' },
   { command: '/quit', description: 'Exit opsh' },
   { command: '/exit', description: 'Exit opsh (alias for /quit)' },
@@ -958,6 +979,45 @@ export class AppController implements Approver, SshSecretPrompts {
     this.update({ transcript });
   }
 
+  private showContext(): void {
+    const messages = this.agent?.contextMessages() ?? [];
+    if (messages.length === 0) {
+      this.notice(
+        'Agent context is empty. It is populated after the first task and cleared by /reset.',
+      );
+      return;
+    }
+
+    const body = messages
+      .map(
+        (message, index) =>
+          `${index + 1}. ${message.role}\n${indentLines(contextMessageText(message.content), '   ')}`,
+      )
+      .join('\n\n');
+    const tasks = messages.filter((message) => message.role === 'user').length;
+    this.report(
+      'Agent context',
+      body,
+      'info',
+      `In-memory only · ${countLabel(messages.length, 'message')} · ${countLabel(tasks, 'task')} · /reset clears it`,
+    );
+  }
+
+  resetSession(): void {
+    if (this.state.taskRunning) {
+      this.error('Cannot reset while a task is running. Stop it with /stop or Ctrl+C first.');
+      return;
+    }
+    this.agent?.clearContext();
+    this.streamingAssistantId = undefined;
+    this.streamingThinkingId = undefined;
+    this.update({ transcript: [], scrollBack: 0, maxScrollBack: 0 });
+    this.notice(
+      'Session reset. Transcript and agent context cleared. Audit log and task history files are unaffected.',
+      'success',
+    );
+  }
+
   private showStatus(): void {
     const connected = this.state.hosts.filter((host) => host.status === 'connected').length;
     const usage = this.state.usage;
@@ -966,6 +1026,7 @@ export class AppController implements Approver, SshSecretPrompts {
       ['model', this.activeModel ? modelDisplay(this.activeModel) : '(no model configured)'],
       ['effort', this.state.effort],
       ['thinking', this.state.showThinking ? 'shown' : 'hidden'],
+      ['context', countLabel(this.agent?.contextMessages().length ?? 0, 'message')],
       [
         'target',
         `${this.state.targetExpression} (${this.state.targetHosts.length}/${this.hostConfigs.length} hosts)`,
@@ -1137,6 +1198,9 @@ export class AppController implements Approver, SshSecretPrompts {
         case '/status':
           this.showStatus();
           return;
+        case '/context':
+          this.showContext();
+          return;
         case '/sidebar':
           if (!arg) this.toggleSidebar();
           else if (arg === 'hide' || arg === 'off') this.setSidebarHidden(true);
@@ -1180,7 +1244,12 @@ export class AppController implements Approver, SshSecretPrompts {
           return;
         case '/clear':
           this.update({ transcript: [] });
-          this.notice('Transcript cleared. The audit log and task history are unaffected.');
+          this.notice(
+            'Transcript cleared. Agent context is unchanged; use /reset to clear both. Audit log and task history files are unaffected.',
+          );
+          return;
+        case '/reset':
+          this.resetSession();
           return;
         case '/help':
           this.openPalette();

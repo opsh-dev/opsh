@@ -185,6 +185,50 @@ describe('agent loop', () => {
     });
   });
 
+  it('reuses prompt and summary context for the next task', async () => {
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [textResponse('First summary.'), textResponse('Second summary.')],
+    });
+
+    await setupResult.agent.runTask({
+      prompt: 'first prompt',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+    await setupResult.agent.runTask({
+      prompt: 'second prompt',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+
+    const secondRequest = setupResult.provider.requests[1];
+    expect(secondRequest?.messages[0]).toEqual({
+      role: 'user',
+      content: [{ type: 'text', text: 'first prompt' }],
+    });
+    expect(secondRequest?.messages[1]).toEqual({
+      role: 'assistant',
+      content: [{ type: 'text', text: 'First summary.' }],
+    });
+    expect(secondRequest?.messages[2]).toEqual({
+      role: 'user',
+      content: [{ type: 'text', text: 'second prompt' }],
+    });
+
+    const context = setupResult.agent.contextMessages();
+    expect(context.map((message) => message.role)).toEqual([
+      'user',
+      'assistant',
+      'user',
+      'assistant',
+    ]);
+    setupResult.agent.clearContext();
+    expect(setupResult.agent.contextMessages()).toEqual([]);
+  });
+
   it('blocks a command on a host outside the target set', async () => {
     const setupResult = await setup({
       hosts: [web, db],

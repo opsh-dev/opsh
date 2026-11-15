@@ -101,7 +101,7 @@ Argument completion continues after the command: `/policy ` lists `strict`, `bal
 | `/effort [level]` | Set reasoning effort: `default`, `low`, `medium`, `high` |
 | `/thinking [show\|hide]` | Show or hide model reasoning |
 | `/policy [name]` | List or switch approval policy: `strict`, `balanced`, `trusted`, `yolo` |
-| `/status` | Show policy, model, effort, target, hosts, and usage |
+| `/status` | Show policy, model, effort, target, hosts, usage, and context size |
 | `/sidebar [hide\|show]` | Toggle the hosts sidebar |
 | `/hosts` | List hosts and status |
 | `/connect <host\|all>` | Open SSH sessions |
@@ -111,11 +111,22 @@ Argument completion continues after the command: `/policy ` lists `strict`, `bal
 | `/approve`, `/deny` | Answer a pending request |
 | `/audit` | Show recent audit entries |
 | `/stop` | Cancel the task and in-flight commands |
-| `/clear` | Clear the transcript |
+| `/context` | Show the in-memory agent context |
+| `/clear` | Clear the transcript only; agent context is kept |
+| `/reset` | Clear the transcript and the agent context |
 | `/help` | Open the command palette and keys reference |
 | `/quit`, `/exit` | Exit opsh |
 
 `Ctrl+P` and `/help` open the same overlay. It has two views: **Commands** lets you pick a slash command, and **Keys** is the in-app shortcut reference. Use `Tab`, `←`, or `→` to switch views, `↑`/`↓` to move or scroll, `Enter` to insert the selected command into the prompt, and `Esc` to close. Commands that take an argument get a trailing space. Nothing executes from the palette; review the prompt and press `Enter` again to run it. Selecting `/help` in the Commands view jumps to the Keys view.
+
+## Context
+
+Within a task, the agent sends the complete message/tool loop to the model. Across tasks, opsh keeps an in-memory context of the last 10 prompt/summary pairs, or 20 messages. It does not retain full command output, plans, reasoning, or every prior tool result, and the context is not persisted across restarts.
+
+- `/context` shows exactly what the agent will carry into the next task.
+- `/clear` clears the transcript only. The agent context remains.
+- `/reset` clears both the transcript and the agent context.
+- `/status` shows the current context size.
 
 ## Approval policy
 

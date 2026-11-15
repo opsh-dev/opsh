@@ -1,6 +1,41 @@
 import { describe, expect, it } from 'vitest';
 import { AppController } from '../../src/ui/AppController.js';
 
+describe('session context controls', () => {
+  it('reports an empty context before the first task', async () => {
+    const controller = new AppController();
+    await controller.handleSlash('/context');
+    expect(
+      controller
+        .getSnapshot()
+        .transcript.some(
+          (item) => item.kind === 'notice' && item.text.includes('Agent context is empty'),
+        ),
+    ).toBe(true);
+  });
+
+  it('clears only the transcript with /clear and both with /reset', async () => {
+    const controller = new AppController();
+    controller.showNotice('first notice');
+    await controller.handleSlash('/clear');
+    expect(
+      controller
+        .getSnapshot()
+        .transcript.some((item) => item.kind === 'notice' && item.text === 'first notice'),
+    ).toBe(false);
+    expect(controller.getSnapshot().transcript).toHaveLength(1);
+
+    controller.showNotice('second notice');
+    await controller.handleSlash('/reset');
+    expect(
+      controller
+        .getSnapshot()
+        .transcript.some((item) => item.kind === 'notice' && item.text === 'second notice'),
+    ).toBe(false);
+    expect(controller.getSnapshot().transcript).toHaveLength(1);
+  });
+});
+
 describe('thinking display', () => {
   it('starts hidden and can be toggled from the prompt', async () => {
     const controller = new AppController();
