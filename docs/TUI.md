@@ -85,7 +85,7 @@ Long options wrap instead of being truncated. The chooser is windowed by rendere
 
 ## Slash commands
 
-Typing `/` at the start of the prompt shows matching commands. The prompt displays a window of up to eight matches; use `↑`/`↓` to move through the full list, and the `N/M` counter shows your position. `Tab` completes the selected command; commands that take an argument get a trailing space. `Enter` also completes a partial command instead of sending it; once the prompt holds the full command, the menu disappears and `Enter` sends it.
+Typing `/` at the start of the prompt shows matching commands. The prompt displays a window of up to eight matches; use `↑`/`↓` to move through the full list, and the `N/M` counter shows your position. The menu overlays the bottom rows of the transcript: opening or resizing it does not scroll or reflow the transcript. `Tab` completes the selected command; commands that take an argument get a trailing space. `Enter` also completes a partial command instead of sending it; once the prompt holds the full command, the menu disappears and `Enter` sends it.
 
 Command reports use aligned columns and a bordered panel. `/status` groups the active policy, model, effort, target, host count, and token usage; `/hosts` aligns host name, status, endpoint, tags, and group; `/model` aligns id, provider, model, key state, and base URL; `/policy` and `/effort` mark the active choice with `*`; `/audit` shows time, host, risk, approval source, exit status, duration, and command. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines.
 

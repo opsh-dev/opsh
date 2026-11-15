@@ -5,7 +5,7 @@ import { Header, InputBar } from './components/Chrome.js';
 import { Sidebar } from './components/Sidebar.js';
 import { Transcript } from './components/Transcript.js';
 import { Modal } from './components/Modal.js';
-import { promptTextWidth, textLength, wrappedLineCount } from './input.js';
+import { promptTextWidth, textLength, visibleMultilineInput, wrappedLineCount } from './input.js';
 import {
   approvalViewport,
   approvalDetailText,
@@ -65,8 +65,18 @@ export function App(props: { controller: AppController }): React.ReactElement {
   const transcriptWidth = Math.max(40, columns - sidebarWidth - 2);
   const promptWidth = promptTextWidth(transcriptWidth);
   const headerHeight = 3;
-  const inputBarHeight = 3;
-  const bodyHeight = Math.max(8, rows - headerHeight - inputBarHeight);
+  // Reserve one prompt line plus borders/status. A multiline prompt and the
+  // slash menu grow upward over the transcript instead of shrinking it.
+  const bodyHeight = Math.max(8, rows - headerHeight - 4);
+  const maxInputLines = Math.max(1, Math.min(8, bodyHeight + 1));
+  const inputView = visibleMultilineInput(state.input, state.inputCursor, promptWidth, maxInputLines);
+  const maxSuggestionRows = Math.max(
+    1,
+    Math.min(8, bodyHeight + 1 - inputView.lines.length),
+  );
+  const suggestionRows =
+    suggestions.length > 0 ? Math.min(suggestions.length, maxSuggestionRows) : 0;
+  const transcriptInset = Math.max(0, suggestionRows + inputView.lines.length - 1);
 
   useEffect(() => {
     setSlashIndex(0);
@@ -426,7 +436,6 @@ export function App(props: { controller: AppController }): React.ReactElement {
   }
 
   const connected = state.hosts.filter((host) => host.status === 'connected').length;
-  const maxInputLines = Math.max(1, Math.min(8, rows - 10 - (suggestions.length > 0 ? 8 : 0)));
   const paletteRows = Math.max(1, bodyHeight - 4);
   const paletteCommands = suggestionWindow(PALETTE_COMMANDS, state.paletteIndex, paletteRows);
   const paletteKeys = suggestionWindow(KEY_BINDINGS, state.paletteIndex, paletteRows);
@@ -460,8 +469,14 @@ export function App(props: { controller: AppController }): React.ReactElement {
             height={bodyHeight}
           />
         )}
-        <Box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0}>
-          <Box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0} overflow="hidden">
+        <Box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0} position="relative">
+          <Box
+            flexDirection="column"
+            height={bodyHeight}
+            flexShrink={0}
+            minHeight={0}
+            overflow="hidden"
+          >
             {state.palette ? (
               <Box flexDirection="column" flexGrow={1} borderStyle="round" borderColor="cyan" paddingX={1}>
                 <Text>
@@ -512,26 +527,30 @@ export function App(props: { controller: AppController }): React.ReactElement {
                 height={bodyHeight}
                 scrollBack={state.scrollBack}
                 showThinking={state.showThinking}
+                bottomInset={transcriptInset}
                 onMaxScrollBack={onMaxScrollBack}
               />
             )}
           </Box>
-          <InputBar
-            width={transcriptWidth}
-            input={state.input}
-            cursor={state.inputCursor}
-            maxInputLines={maxInputLines}
-            focused={state.focus === 'input' && !state.interaction && !state.palette}
-            targetLabel={targetStatus}
-            modelLabel={state.modelId || state.modelLabel}
-            effort={state.effort}
-            approvalMode={state.approvalMode}
-            approvalLocked={state.approvalLocked}
-            running={state.taskRunning}
-            scrollBack={state.scrollBack}
-            suggestions={suggestions}
-            suggestionIndex={Math.min(slashIndex, Math.max(0, suggestions.length - 1))}
-          />
+          <Box position="absolute" bottom={0} left={0} width={transcriptWidth} flexDirection="column">
+            <InputBar
+              width={transcriptWidth}
+              input={state.input}
+              cursor={state.inputCursor}
+              maxInputLines={maxInputLines}
+              focused={state.focus === 'input' && !state.interaction && !state.palette}
+              targetLabel={targetStatus}
+              modelLabel={state.modelId || state.modelLabel}
+              effort={state.effort}
+              approvalMode={state.approvalMode}
+              approvalLocked={state.approvalLocked}
+              running={state.taskRunning}
+              scrollBack={state.scrollBack}
+              suggestions={suggestions}
+              suggestionIndex={Math.min(slashIndex, Math.max(0, suggestions.length - 1))}
+              maxSuggestionRows={maxSuggestionRows}
+            />
+          </Box>
         </Box>
       </Box>
     </Box>

@@ -191,13 +191,17 @@ export const Transcript = React.memo(function Transcript(props: {
   height: number;
   scrollBack: number;
   showThinking: boolean;
+  /** Rows on the bottom covered by an overlay (for example, slash suggestions). */
+  bottomInset?: number;
   onMaxScrollBack?: (max: number) => void;
 }): React.ReactElement {
-  const viewportRef = React.useRef<DOMElement>(null);
   const contentRef = React.useRef<DOMElement>(null);
-  const viewport = useBoxMetrics(viewportRef);
   const content = useBoxMetrics(contentRef);
-  const viewportHeight = viewport.hasMeasured ? viewport.clientHeight : props.height;
+  // Keep the scroll model anchored to the full transcript area even when an
+  // overlay covers its bottom rows. Changing the measured height here would
+  // move the transcript as the overlay appears and disappears.
+  const viewportHeight = props.height;
+  const visibleHeight = Math.max(1, props.height - (props.bottomInset ?? 0));
   const window = transcriptWindow(
     props.items,
     props.width,
@@ -218,19 +222,14 @@ export const Transcript = React.memo(function Transcript(props: {
   const bodyWidth = Math.max(20, props.width - 4);
 
   React.useEffect(() => {
-    // Metrics are zero until Ink completes the first layout pass.
-    if (!viewport.hasMeasured) return;
     props.onMaxScrollBack?.(maxScrollBack);
-  }, [maxScrollBack, props.onMaxScrollBack, viewport.hasMeasured]);
+  }, [maxScrollBack, props.onMaxScrollBack]);
 
   return (
     <Box
-      ref={viewportRef}
       flexDirection="column"
-      flexGrow={1}
-      flexShrink={1}
       minHeight={0}
-      height={props.height}
+      height={visibleHeight}
       overflow="hidden"
     >
       <Box ref={contentRef} flexDirection="column" flexShrink={0} paddingX={1} marginTop={-offset}>

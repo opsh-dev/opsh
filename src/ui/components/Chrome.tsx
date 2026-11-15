@@ -71,10 +71,15 @@ export function InputBar(props: {
   scrollBack: number;
   suggestions: Suggestion[];
   suggestionIndex: number;
+  maxSuggestionRows?: number;
 }): React.ReactElement {
   const available = promptTextWidth(props.width);
   const inputView = visibleMultilineInput(props.input, props.cursor, available, props.maxInputLines);
-  const suggestionView = suggestionWindow(props.suggestions, props.suggestionIndex, 8);
+  const suggestionView = suggestionWindow(
+    props.suggestions,
+    props.suggestionIndex,
+    props.maxSuggestionRows ?? 8,
+  );
   const selectedSuggestion = Math.min(props.suggestionIndex, Math.max(0, props.suggestions.length - 1));
   const labelWidth = Math.min(
     18,
