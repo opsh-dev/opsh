@@ -139,7 +139,7 @@ Defaults live in code. `config.yaml` and `./opsh.yaml` are deep-merged, then val
 
 ## TUI rendering
 
-The TUI renders a full-height layout: a one-line header, sidebar, transcript viewport, and prompt. The transcript is measured with Ink's layout metrics and scrolled with `contentOffsetY`; it clips overflow instead of pushing the prompt off screen. The prompt has a max-height input window and a single status line showing target, approval policy, and model. Mouse wheel events are parsed from SGR sequences because Ink exposes no mouse API; all normal keyboard input is forwarded unchanged.
+The TUI renders a full-height layout: a one-line header, sidebar, transcript viewport, and prompt. The transcript is virtualized: only the items overlapping the viewport (plus one item of overscan) are mounted, using cached height estimates from the same word-wrapping rules Ink applies. The content is scrolled with a negative top margin and clipped with `overflow="hidden"`, so typing cost stays proportional to the visible window instead of the whole session history. Ink's 30fps default is raised to 60fps and incremental repainting is enabled, so prompt echo keeps up with typing without redrawing unchanged lines. The prompt has a max-height input window and a single status line showing target, approval policy, and model. Mouse wheel events are parsed from SGR sequences because Ink exposes no mouse API; all normal keyboard input is forwarded unchanged.
 
 ## Testing
 

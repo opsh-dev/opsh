@@ -3,9 +3,10 @@ import { Text } from 'ink';
 import { inlineTokens, parseMarkdown } from '../markdown.js';
 
 function Inline(props: { text: string }): React.ReactElement {
+  const tokens = React.useMemo(() => inlineTokens(props.text), [props.text]);
   return (
     <>
-      {inlineTokens(props.text).map((token, index) => {
+      {tokens.map((token, index) => {
         switch (token.kind) {
           case 'bold':
             return (
@@ -48,8 +49,11 @@ function Inline(props: { text: string }): React.ReactElement {
  * Render assistant/plan text with light Markdown styling. Every line is a
  * single Text node so Ink can wrap long content at the available width.
  */
-export function MarkdownText(props: { text: string; width: number }): React.ReactElement {
-  const lines = parseMarkdown(props.text);
+export const MarkdownText = React.memo(function MarkdownText(props: {
+  text: string;
+  width: number;
+}): React.ReactElement {
+  const lines = React.useMemo(() => parseMarkdown(props.text), [props.text]);
   const ruleWidth = Math.max(8, Math.min(props.width - 4, 60));
 
   return (
@@ -101,4 +105,4 @@ export function MarkdownText(props: { text: string; width: number }): React.Reac
       })}
     </>
   );
-}
+});

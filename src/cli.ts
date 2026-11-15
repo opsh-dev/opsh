@@ -299,6 +299,13 @@ async function startTui(): Promise<void> {
     // terminal scrollback, so the wheel cannot reveal the shell behind opsh;
     // transcript scrolling is handled inside the app instead.
     alternateScreen: true,
+    // Ink defaults to 30fps, which makes prompt echo feel laggy even on an
+    // empty transcript. 60fps roughly halves input latency; the transcript is
+    // virtualized, so the per-frame cost stays bounded.
+    maxFps: 60,
+    // Only repaint changed lines. This cuts writes during typing and streaming
+    // substantially and reduces flicker on slower terminals.
+    incrementalRendering: true,
     // Ctrl+J is the portable newline binding. Kitty-aware terminals also let
     // the TUI distinguish Shift+Enter from Enter.
     kittyKeyboard: { mode: 'auto' },

@@ -3,6 +3,7 @@ import { Box, Text, useBoxMetrics, type DOMElement } from 'ink';
 import type { TranscriptItem } from '../AppController.js';
 import { countLabel, formatDuration, formatStatus, statusTone, type Tone } from '../format.js';
 import { MarkdownText } from './Markdown.js';
+import { clipLines, transcriptWindow } from '../transcriptLayout.js';
 
 function toneColor(tone: Tone | undefined): string {
   if (tone === 'error') return 'red';
@@ -27,12 +28,6 @@ function lineCount(text: string): number {
   return text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n').length;
 }
 
-function clipLines(text: string, maxLines: number, note: (remaining: number) => string): string {
-  const lines = text.replace(/\r\n/g, '\n').split('\n');
-  if (lines.length <= maxLines) return lines.join('\n');
-  return `${lines.slice(0, maxLines).join('\n')}\n${note(lines.length - maxLines)}`;
-}
-
 function outputStatusLabel(item: Extract<TranscriptItem, { kind: 'host-output' }>): string {
   switch (item.status) {
     case 'running':
@@ -52,7 +47,7 @@ function outputStatusLabel(item: Extract<TranscriptItem, { kind: 'host-output' }
   }
 }
 
-function HostOutput(props: {
+const HostOutput = React.memo(function HostOutput(props: {
   item: Extract<TranscriptItem, { kind: 'host-output' }>;
 }): React.ReactElement {
   const { item } = props;
@@ -117,9 +112,11 @@ function HostOutput(props: {
       </Box>
     </Box>
   );
-}
+});
 
-function Notice(props: { item: Extract<TranscriptItem, { kind: 'notice' }> }): React.ReactElement {
+const Notice = React.memo(function Notice(props: {
+  item: Extract<TranscriptItem, { kind: 'notice' }>;
+}): React.ReactElement {
   const { item } = props;
   const color = toneColor(item.tone);
   const lines = item.text.replace(/\r\n/g, '\n').split('\n');
@@ -138,9 +135,9 @@ function Notice(props: { item: Extract<TranscriptItem, { kind: 'notice' }> }): R
       </Box>
     </Box>
   );
-}
+});
 
-function ThinkingBlock(props: {
+const ThinkingBlock = React.memo(function ThinkingBlock(props: {
   item: Extract<TranscriptItem, { kind: 'thinking' }>;
   show: boolean;
 }): React.ReactElement | null {
@@ -165,9 +162,11 @@ function ThinkingBlock(props: {
       </Box>
     </Box>
   );
-}
+});
 
-function ToolLine(props: { item: Extract<TranscriptItem, { kind: 'tool' }> }): React.ReactElement {
+const ToolLine = React.memo(function ToolLine(props: {
+  item: Extract<TranscriptItem, { kind: 'tool' }>;
+}): React.ReactElement {
   const { item } = props;
   const match = /^(read-only|modifying|destructive):\s*([\s\S]*)$/.exec(item.text);
   const risk = item.risk ?? match?.[1];
@@ -184,9 +183,9 @@ function ToolLine(props: { item: Extract<TranscriptItem, { kind: 'tool' }> }): R
       <Text> {summary}</Text>
     </Text>
   );
-}
+});
 
-export function Transcript(props: {
+export const Transcript = React.memo(function Transcript(props: {
   items: TranscriptItem[];
   width: number;
   height: number;
@@ -199,22 +198,31 @@ export function Transcript(props: {
   const viewport = useBoxMetrics(viewportRef);
   const content = useBoxMetrics(contentRef);
   const viewportHeight = viewport.hasMeasured ? viewport.clientHeight : props.height;
-  const contentHeight = content.hasMeasured ? content.height : 0;
-  const maxScrollBack = Math.max(0, contentHeight - viewportHeight);
-  const scrollBack = Math.min(Math.max(0, props.scrollBack), maxScrollBack);
-  const contentOffsetY = maxScrollBack - scrollBack;
+  const window = transcriptWindow(
+    props.items,
+    props.width,
+    viewportHeight,
+    props.scrollBack,
+    props.showThinking,
+  );
+  const maxScrollBack = window.maxScrollBack;
+  let offset = window.offset;
+  if (content.hasMeasured) {
+    // Estimated heights can drift by a line. Never let the rendered window
+    // fall short of the viewport; at the bottom, align the true last line.
+    offset = window.atBottom
+      ? Math.max(0, content.height - viewportHeight)
+      : Math.min(offset, Math.max(0, content.height - viewportHeight));
+  }
+  const rendered = props.items.slice(window.start, window.end);
   const bodyWidth = Math.max(20, props.width - 4);
 
   React.useEffect(() => {
-    // Metrics are zero until Ink completes the first layout pass. Reporting
-    // that initial zero would reset a scroll position that was just restored.
-    if (!viewport.hasMeasured || !content.hasMeasured) return;
+    // Metrics are zero until Ink completes the first layout pass.
+    if (!viewport.hasMeasured) return;
     props.onMaxScrollBack?.(maxScrollBack);
-  }, [maxScrollBack, content.hasMeasured, props.onMaxScrollBack, viewport.hasMeasured]);
+  }, [maxScrollBack, props.onMaxScrollBack, viewport.hasMeasured]);
 
-  // The viewport keeps a fixed height and clips the content. The content box
-  // itself must not shrink, otherwise its measured height would be the
-  // viewport height and line-based scrolling would be impossible.
   return (
     <Box
       ref={viewportRef}
@@ -224,9 +232,8 @@ export function Transcript(props: {
       minHeight={0}
       height={props.height}
       overflow="hidden"
-      contentOffsetY={contentOffsetY}
     >
-      <Box ref={contentRef} flexDirection="column" flexShrink={0} paddingX={1}>
+      <Box ref={contentRef} flexDirection="column" flexShrink={0} paddingX={1} marginTop={-offset}>
         {props.items.length === 0 ? (
           <Box flexDirection="column" marginTop={1}>
             <Text bold color="cyan">
@@ -238,7 +245,7 @@ export function Transcript(props: {
             </Text>
           </Box>
         ) : null}
-        {props.items.map((item) => {
+        {rendered.map((item) => {
           switch (item.kind) {
             case 'user':
               return (
@@ -364,4 +371,4 @@ export function Transcript(props: {
       </Box>
     </Box>
   );
-}
+});

@@ -10,7 +10,7 @@ function formatTokens(tokens: number): string {
   return String(tokens);
 }
 
-export function Header(props: {
+export const Header = React.memo(function Header(props: {
   width: number;
   connected: number;
   total: number;
@@ -43,7 +43,7 @@ export function Header(props: {
       </Text>
     </Box>
   );
-}
+});
 
 const PROMPT_ACCENT = 'cyan';
 

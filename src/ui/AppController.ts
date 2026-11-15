@@ -775,9 +775,12 @@ export class AppController implements Approver, SshSecretPrompts {
         this.streamingThinkingId = itemId;
       }
       transcript.push(item);
+    } else {
+      const index = transcript.indexOf(existing!);
+      item = { ...item, text: item.text + text };
+      transcript[index] = item;
     }
 
-    item.text += text;
     this.update({ transcript });
   }
 

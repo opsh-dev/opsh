@@ -11,7 +11,7 @@ const STATUS_STYLE: Record<HostView['status'], { icon: string; color: string }> 
   disconnected: { icon: '○', color: 'gray' },
 };
 
-export function Sidebar(props: {
+export const Sidebar = React.memo(function Sidebar(props: {
   hosts: HostView[];
   targetHosts: string[];
   index: number;
@@ -76,4 +76,4 @@ export function Sidebar(props: {
       ))}
     </Box>
   );
-}
+});
