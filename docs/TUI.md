@@ -184,6 +184,8 @@ Bare names match host names. Target expressions support `tag:`, `group:`, `name:
 
 The target set is fixed for the task and enforced for every tool call. Disconnected hosts appear as `skipped`, never silently replaced.
 
+When the selected set contains every configured host, the prompt status shows `all hosts N/N`, even if the expression was an explicit list or tag. The original expression is still kept internally, so hosts added later are not included automatically; use `/status` to see the exact expression.
+
 ## Direct commands
 
 Use `/run` when you already know the command and do not need the model:

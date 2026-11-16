@@ -206,7 +206,9 @@ export function resolveTarget(expression: string, hosts: HostConfig[]): TargetRe
 }
 
 export function targetCountLabel(expression: string, selectedCount: number, totalCount: number): string {
-  if (expression === 'all') return `[target: all ${selectedCount}/${totalCount} hosts]`;
+  if (expression === 'all' || (totalCount > 0 && selectedCount === totalCount)) {
+    return `[target: all ${selectedCount}/${totalCount} hosts]`;
+  }
   const shown = expression.length <= 28 ? ` · ${expression}` : '';
   return `[target: ${selectedCount}/${totalCount} hosts${shown}]`;
 }

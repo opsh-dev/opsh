@@ -1523,7 +1523,10 @@ export class AppController implements Approver, SshSecretPrompts {
           return;
         case '/target':
           if (!arg) {
-            this.notice(`Current target: ${this.state.targetExpression} (${this.state.targetHosts.length} hosts)`);
+            const expression = this.allHostsTargeted() ? 'all' : this.state.targetExpression;
+            this.notice(
+              `Current target: ${expression} (${this.state.targetHosts.length}/${this.hostConfigs.length} hosts)`,
+            );
             return;
           }
           this.applyTarget(arg);
@@ -1634,6 +1637,10 @@ export class AppController implements Approver, SshSecretPrompts {
     }
   }
 
+  private allHostsTargeted(): boolean {
+    return this.hostConfigs.length > 0 && this.state.targetHosts.length === this.hostConfigs.length;
+  }
+
   private applyTarget(expression: string): void {
     const resolved = resolveTarget(expression, this.hostConfigs);
     if (resolved.missingTerms.length) {
@@ -1648,7 +1655,11 @@ export class AppController implements Approver, SshSecretPrompts {
       targetHosts: resolved.hosts.map((host) => host.name),
       targetLabel: targetCountLabel(resolved.expression, resolved.hosts.length, this.hostConfigs.length),
     });
-    this.notice(`Target set: ${resolved.expression} → ${resolved.hosts.length}/${this.hostConfigs.length} hosts`, 'success');
+    const label =
+      this.hostConfigs.length > 0 && resolved.hosts.length === this.hostConfigs.length
+        ? 'all hosts'
+        : resolved.expression;
+    this.notice(`Target set: ${label} → ${resolved.hosts.length}/${this.hostConfigs.length} hosts`, 'success');
   }
 
   private showHosts(): void {

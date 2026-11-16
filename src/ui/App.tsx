@@ -43,6 +43,9 @@ function isEnter(key: { return: boolean }, input: string): boolean {
 export function App(props: { controller: AppController }): React.ReactElement {
   const { controller } = props;
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
+  const allHostsTargeted =
+    state.targetExpression === 'all' ||
+    (state.hosts.length > 0 && state.targetHosts.length === state.hosts.length);
   const app = useApp();
   const { columns, rows } = useWindowSize();
   const { stdout } = useStdout();
@@ -169,8 +172,10 @@ export function App(props: { controller: AppController }): React.ReactElement {
 
   useEffect(() => {
     if (!state.ready || !controller.terminalTitleEnabled()) return;
-    writeTerminalTitle(opshTerminalTitle(state.targetExpression, state.targetHosts));
-  }, [controller, state.ready, state.targetExpression, state.targetHosts]);
+    writeTerminalTitle(
+      opshTerminalTitle(allHostsTargeted ? 'all' : state.targetExpression, state.targetHosts),
+    );
+  }, [controller, state.ready, allHostsTargeted, state.targetExpression, state.targetHosts]);
 
   useInput((input, key) => {
     if (state.exitRequested) return;
@@ -527,14 +532,13 @@ export function App(props: { controller: AppController }): React.ReactElement {
       ? `${state.targetExpression.slice(0, 23)}…`
       : state.targetExpression;
   const showTargetExpression = transcriptWidth >= 64;
-  const targetStatus =
-    state.targetExpression === 'all'
-      ? `all hosts ${state.targetHosts.length}/${state.hosts.length}`
-      : `target ${state.targetHosts.length}/${state.hosts.length}${
-          state.targetExpression === 'manual' || !showTargetExpression
-            ? ''
-            : ` · ${targetExpression}`
-        }`;
+  const targetStatus = allHostsTargeted
+    ? `all hosts ${state.targetHosts.length}/${state.hosts.length}`
+    : `target ${state.targetHosts.length}/${state.hosts.length}${
+        state.targetExpression === 'manual' || !showTargetExpression
+          ? ''
+          : ` · ${targetExpression}`
+      }`;
 
   return (
     <Box flexDirection="column" width={appWidth} height={rows} overflow="hidden">

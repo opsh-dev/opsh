@@ -53,4 +53,9 @@ describe('target resolution', () => {
     expect(targetCountLabel('tag:web', 2, 5)).toContain('2/5');
     expect(targetCountLabel('all', 5, 5)).toContain('all');
   });
+
+  it('shows all when an expression covers every host', () => {
+    expect(targetCountLabel('web-01,db-01', 2, 2)).toBe('[target: all 2/2 hosts]');
+    expect(targetCountLabel('tag:web', 2, 5)).toBe('[target: 2/5 hosts · tag:web]');
+  });
 });
