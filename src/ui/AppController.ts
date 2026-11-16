@@ -361,7 +361,6 @@ export class AppController implements Approver, SshSecretPrompts {
   private directUserItemId?: string;
   private secretAbortHandler?: () => void;
   private seenHostErrors = new Set<string>();
-  private selectionSidebarState?: { hidden: boolean; focus: 'input' | 'sidebar' };
   private transcriptView?: TranscriptView;
   private inputView?: InputView;
   private toastTimer?: ReturnType<typeof setTimeout>;
@@ -1907,33 +1906,11 @@ export class AppController implements Approver, SshSecretPrompts {
   }
 
   setSidebarHidden(hidden: boolean): void {
-    if (!hidden && this.selectionSidebarState) {
-      this.notice('Sidebar stays hidden during selection mode. Press Ctrl+G to restore it.');
-      return;
-    }
     if (this.state.sidebarHidden === hidden) return;
     this.update({
       sidebarHidden: hidden,
       ...(hidden && this.state.focus === 'sidebar' ? { focus: 'input' as const } : {}),
     });
-  }
-
-  /** Hide the sidebar for native text selection and remember how it looked. */
-  enterSelectionMode(): void {
-    if (this.selectionSidebarState) return;
-    this.selectionSidebarState = {
-      hidden: this.state.sidebarHidden,
-      focus: this.state.focus,
-    };
-    this.setSidebarHidden(true);
-  }
-
-  /** Restore the sidebar after native text selection ends. */
-  exitSelectionMode(): void {
-    const saved = this.selectionSidebarState;
-    if (!saved) return;
-    this.selectionSidebarState = undefined;
-    this.update({ sidebarHidden: saved.hidden, focus: saved.focus });
   }
 
   sidebarMove(delta: number): void {

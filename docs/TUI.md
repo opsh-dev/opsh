@@ -53,7 +53,6 @@ Mouse reporting is enabled for the wheel and for selecting text:
 - A temporary toast in the top-right corner confirms the copy. It auto-dismisses and never becomes a transcript entry.
 - Hold `Shift` while dragging to use the terminal's native selection instead. On some macOS terminals, hold `Option`.
 - Press `Esc` or click elsewhere to clear a selection.
-- If a terminal still needs native selection, press `Ctrl+G` to release mouse capture. The sidebar hides automatically while selection mode is active, and is restored when you press `Ctrl+G` again. While selection mode is active, `Ctrl+B` and `/sidebar show` are ignored so the sidebar stays out of the selection area.
 
 The TUI uses the alternate screen, so copy text while `opsh` is running; after exit, the original terminal screen is restored.
 
@@ -79,10 +78,9 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Ctrl+P` | Open the command palette |
 | `Ctrl+O` | Collapse or expand the newest host section |
 | `Ctrl+T` | Show or hide model reasoning |
-| `Ctrl+B` | Show or hide the hosts sidebar; ignored during `Ctrl+G` selection mode |
+| `Ctrl+B` | Show or hide the hosts sidebar |
 | `PgUp` / `PgDn` | Scroll the transcript or a long approval/plan by a page |
 | `Ctrl+Home` / `Ctrl+End` | Transcript top / follow new output |
-| `Ctrl+G` | Release mouse capture for native terminal selection; hides the sidebar while released |
 | `Ctrl+X` | Clear the prompt |
 | `Ctrl+C` | Stop the running task |
 | `/exit`, `/quit` | Exit opsh |

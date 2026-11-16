@@ -19,7 +19,6 @@ import { completionChoices } from './completions.js';
 import { buildTranscriptModel } from './transcriptLines.js';
 import { groupTranscript } from './transcriptLayout.js';
 import { KEY_BINDINGS } from './help.js';
-import { MOUSE_TRACKING_OFF, MOUSE_TRACKING_ON } from './mouse.js';
 import { opshTerminalTitle, writeTerminalTitle } from './terminalTitle.js';
 import { theme } from './theme.js';
 
@@ -50,7 +49,6 @@ export function App(props: { controller: AppController }): React.ReactElement {
   const { columns, rows } = useWindowSize();
   const { stdout } = useStdout();
   const [slashIndex, setSlashIndex] = useState(0);
-  const [mouseCapture, setMouseCapture] = useState(true);
   const argumentChoices = React.useMemo(
     () => completionChoices(state.hosts, controller.availableModelIds()),
     [state.hosts, controller],
@@ -198,23 +196,6 @@ export function App(props: { controller: AppController }): React.ReactElement {
       controller.setInput('');
       return;
     }
-    if (key.ctrl && (input === 'g' || input === 'G')) {
-      controller.clearSelection();
-      const next = !mouseCapture;
-      process.stdout.write(next ? MOUSE_TRACKING_ON : MOUSE_TRACKING_OFF);
-      setMouseCapture(next);
-      if (next) {
-        controller.exitSelectionMode();
-        controller.showNotice('Mouse capture enabled. Drag to select and copy text; the wheel scrolls.');
-      } else {
-        controller.enterSelectionMode();
-        controller.showNotice(
-          'Mouse capture disabled and sidebar hidden for native selection. Drag with the terminal, then press Ctrl+G to restore.',
-        );
-      }
-      return;
-    }
-
     // Palette takes precedence.
     if (state.palette) {
       if (key.escape || (key.ctrl && input === 'p')) controller.closePalette();

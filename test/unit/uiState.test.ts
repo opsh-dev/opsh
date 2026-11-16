@@ -172,43 +172,4 @@ describe('sidebar visibility', () => {
     controller.toggleFocus();
     expect(controller.getSnapshot().focus).toBe('input');
   });
-
-  it('hides the sidebar during selection mode and restores it', () => {
-    const controller = new AppController();
-    controller.toggleFocus();
-    expect(controller.getSnapshot().focus).toBe('sidebar');
-
-    controller.enterSelectionMode();
-    expect(controller.getSnapshot().sidebarHidden).toBe(true);
-    expect(controller.getSnapshot().focus).toBe('input');
-
-    controller.exitSelectionMode();
-    expect(controller.getSnapshot().sidebarHidden).toBe(false);
-    expect(controller.getSnapshot().focus).toBe('sidebar');
-  });
-
-  it('keeps a sidebar hidden before selection mode hidden afterwards', () => {
-    const controller = new AppController();
-    controller.setSidebarHidden(true);
-
-    controller.enterSelectionMode();
-    expect(controller.getSnapshot().sidebarHidden).toBe(true);
-
-    controller.exitSelectionMode();
-    expect(controller.getSnapshot().sidebarHidden).toBe(true);
-  });
-
-  it('does not show the sidebar while selection mode is active', () => {
-    const controller = new AppController();
-    controller.enterSelectionMode();
-
-    controller.toggleSidebar();
-    expect(controller.getSnapshot().sidebarHidden).toBe(true);
-
-    controller.setSidebarHidden(false);
-    expect(controller.getSnapshot().sidebarHidden).toBe(true);
-
-    controller.exitSelectionMode();
-    expect(controller.getSnapshot().sidebarHidden).toBe(false);
-  });
 });
