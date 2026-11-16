@@ -1,6 +1,8 @@
 import { Anthropic } from '@anthropic-ai/sdk';
 import type { LlmModelConfig } from '../config/types.js';
 import { anthropicEffortParams } from './effort.js';
+import { LLMError, debugLog, isRetryableStatus } from './http.js';
+import { resolveModel } from './presets.js';
 import type {
   LLMContentBlock,
   LLMMessage,
@@ -8,7 +10,29 @@ import type {
   LLMRequest,
   LLMResponse,
   LLMStreamEvent,
+  LLMUsage,
 } from './types.js';
+
+const CACHE_CONTROL = { type: 'ephemeral' as const };
+
+export function buildAnthropicSystem(
+  system: string,
+  promptCaching: boolean,
+): string | Anthropic.TextBlockParam[] {
+  return promptCaching ? [{ type: 'text', text: system, cache_control: CACHE_CONTROL }] : system;
+}
+
+export function buildAnthropicTools(
+  request: LLMRequest,
+  promptCaching: boolean,
+): Anthropic.Tool[] {
+  return request.tools.map((tool, index) => ({
+    name: tool.name,
+    description: tool.description,
+    input_schema: tool.input_schema,
+    ...(promptCaching && index === request.tools.length - 1 ? { cache_control: CACHE_CONTROL } : {}),
+  })) as unknown as Anthropic.Tool[];
+}
 
 function contentToAnthropic(content: LLMContentBlock[]): Anthropic.ContentBlockParam[] {
   return content.map((block): Anthropic.ContentBlockParam => {
@@ -31,31 +55,62 @@ function contentToAnthropic(content: LLMContentBlock[]): Anthropic.ContentBlockP
   });
 }
 
-function messagesToAnthropic(messages: LLMMessage[]): Anthropic.MessageParam[] {
-  return messages.map((message) => ({
+export function buildAnthropicMessages(
+  messages: LLMMessage[],
+  promptCaching: boolean,
+): Anthropic.MessageParam[] {
+  const mapped = messages.map((message) => ({
     role: message.role,
     content: contentToAnthropic(message.content),
   }));
+  if (!promptCaching || mapped.length === 0) return mapped;
+  // Cache the prefix up to the newest block. System and tools carry the other
+  // breakpoints; Anthropic allows up to four.
+  const last = mapped[mapped.length - 1]!;
+  const blocks = last.content as Anthropic.ContentBlockParam[];
+  const tail = blocks[blocks.length - 1];
+  if (tail && (tail.type === 'text' || tail.type === 'tool_result')) {
+    blocks[blocks.length - 1] = { ...tail, cache_control: CACHE_CONTROL } as Anthropic.ContentBlockParam;
+  }
+  return mapped;
+}
+
+export function anthropicUsageOf(usage: Anthropic.Usage): LLMUsage {
+  const cacheRead = usage.cache_read_input_tokens ?? 0;
+  const cacheWrite = usage.cache_creation_input_tokens ?? 0;
+  const result: LLMUsage = {
+    inputTokens: (usage.input_tokens ?? 0) + cacheRead + cacheWrite,
+    outputTokens: usage.output_tokens ?? 0,
+  };
+  if (cacheRead > 0) result.cacheReadTokens = cacheRead;
+  if (cacheWrite > 0) result.cacheWriteTokens = cacheWrite;
+  return result;
 }
 
 export class AnthropicProvider implements LLMProvider {
   readonly name: string;
   readonly model: string;
+  private readonly config: LlmModelConfig;
   private readonly client: Anthropic;
+  private readonly promptCaching: boolean;
 
-  constructor(private readonly config: LlmModelConfig) {
-    this.name = config.provider;
-    this.model = config.model;
-    const env = config.apiKeyEnv ?? 'ANTHROPIC_API_KEY';
+  constructor(config: LlmModelConfig) {
+    this.config = resolveModel(config);
+    this.name = this.config.provider;
+    this.model = this.config.model;
+    this.promptCaching = this.config.promptCaching ?? true;
+    const env = this.config.apiKeyEnv ?? 'ANTHROPIC_API_KEY';
     const apiKey = process.env[env] ?? (env !== 'ANTHROPIC_API_KEY' ? process.env.ANTHROPIC_API_KEY : undefined);
     if (!apiKey) {
       throw new Error(
-        `opsh: model "${config.id}" needs an Anthropic API key in environment variable ${env} (or ANTHROPIC_API_KEY). opsh never writes API keys to disk.`,
+        `opsh: model "${this.config.id}" needs an Anthropic API key in environment variable ${env} (or ANTHROPIC_API_KEY). opsh never writes API keys to disk.`,
       );
     }
     this.client = new Anthropic({
       apiKey,
-      ...(config.baseURL ? { baseURL: config.baseURL } : {}),
+      ...(this.config.baseURL ? { baseURL: this.config.baseURL } : {}),
+      maxRetries: this.config.maxRetries ?? 2,
+      timeout: this.config.requestTimeoutMs ?? 120_000,
     });
   }
 
@@ -64,15 +119,31 @@ export class AnthropicProvider implements LLMProvider {
     onEvent: (event: LLMStreamEvent) => void,
     signal?: AbortSignal,
   ): Promise<LLMResponse> {
+    const maxTokens = Math.min(request.maxTokens, this.config.maxOutputTokens ?? request.maxTokens);
+    const temperature =
+      this.config.temperature === null
+        ? undefined
+        : this.config.temperature ?? request.temperature;
+    const tools = buildAnthropicTools(request, this.promptCaching);
+
+    debugLog('request', {
+      provider: this.name,
+      model: this.model,
+      tools: tools.length,
+      maxTokens,
+      promptCaching: this.promptCaching,
+      stream: true,
+    });
+
     try {
       const stream = this.client.messages.stream(
         {
           model: this.model,
-          max_tokens: request.maxTokens,
-          system: request.system,
-          messages: messagesToAnthropic(request.messages),
-          tools: request.tools as unknown as Anthropic.Tool[],
-          ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
+          max_tokens: maxTokens,
+          system: buildAnthropicSystem(request.system, this.promptCaching),
+          messages: buildAnthropicMessages(request.messages, this.promptCaching),
+          ...(tools.length > 0 ? { tools } : {}),
+          ...(temperature !== undefined ? { temperature } : {}),
           ...anthropicEffortParams(request.reasoningEffort),
         },
         signal ? { signal } : undefined,
@@ -99,15 +170,26 @@ export class AnthropicProvider implements LLMProvider {
       return {
         content,
         stopReason: message.stop_reason ?? null,
-        usage: {
-          inputTokens: message.usage.input_tokens ?? 0,
-          outputTokens: message.usage.output_tokens ?? 0,
-        },
+        usage: anthropicUsageOf(message.usage),
       };
     } catch (error) {
-      if (signal?.aborted) throw new Error('opsh: LLM request cancelled');
+      if (signal?.aborted) {
+        throw new LLMError('opsh: LLM request cancelled', {
+          provider: this.name,
+          model: this.model,
+          retryable: false,
+          cause: error,
+        });
+      }
+      const status = (error as { status?: number }).status;
       const message = error instanceof Error ? error.message : String(error);
-      throw new Error(`opsh: Anthropic request failed (${this.model}): ${message}`);
+      throw new LLMError(`opsh: Anthropic request failed (${this.model}): ${message}`, {
+        provider: this.name,
+        model: this.model,
+        ...(status !== undefined ? { status } : {}),
+        retryable: status === undefined ? true : isRetryableStatus(status),
+        cause: error,
+      });
     }
   }
 }

@@ -115,6 +115,8 @@ async function setup(options: SetupOptions) {
     maxCostUsd: 10,
     inputCostPerMTok: 0,
     outputCostPerMTok: 0,
+    cacheReadCostPerMTok: 0,
+    cacheWriteCostPerMTok: 0,
     confirmThreshold: options.confirmThreshold ?? 1,
     confirmMultiHost: true,
     planFirst: options.planFirst ?? true,
@@ -459,6 +461,56 @@ describe('agent loop', () => {
     expect(task.usage).toEqual({ inputTokens: 0, outputTokens: 0, costUsd: 0 });
     const audit = await fs.readFile(path.join(setupResult.dir, 'audit.jsonl'), 'utf8');
     expect(audit).toContain('"command":"uptime"');
+  });
+
+  it('prices cached input separately from uncached input', async () => {
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [
+        {
+          ...textResponse('done'),
+          usage: {
+            inputTokens: 1000,
+            outputTokens: 100,
+            cacheReadTokens: 400,
+            cacheWriteTokens: 100,
+          },
+        },
+      ],
+    });
+    setupResult.agent.setPricing(3, 15, 0.3, 3.75);
+    const task = await setupResult.agent.runTask({
+      prompt: 'check',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+    // 500 uncached * 3 + 400 cached * 0.3 + 100 cache-write * 3.75 + 100 out * 15
+    expect(task.usage.costUsd).toBeCloseTo(0.003495, 9);
+    expect(task.usage.cacheReadTokens).toBe(400);
+    expect(task.usage.cacheWriteTokens).toBe(100);
+  });
+
+  it('uses provider-reported cost when present', async () => {
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [
+        {
+          ...textResponse('done'),
+          usage: { inputTokens: 1000, outputTokens: 100, costUsd: 0.0123 },
+        },
+      ],
+    });
+    setupResult.agent.setPricing(3, 15, 0.3, 3.75);
+    const task = await setupResult.agent.runTask({
+      prompt: 'check',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+    expect(task.usage.costUsd).toBeCloseTo(0.0123, 9);
   });
 
   it('still applies risk approval to a direct destructive command', async () => {

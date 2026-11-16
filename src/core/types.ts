@@ -117,7 +117,13 @@ export interface TaskRecord {
   toolCalls: ToolCallRecord[];
   summary?: string;
   iterations: number;
-  usage: { inputTokens: number; outputTokens: number; costUsd: number };
+  usage: {
+    inputTokens: number;
+    outputTokens: number;
+    costUsd: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+  };
   status: 'running' | 'completed' | 'cancelled' | 'failed';
 }
 

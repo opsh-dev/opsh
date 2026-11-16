@@ -72,7 +72,13 @@ export class TranscriptStream {
         break;
       case 'usage':
         this.deps.update({
-          usage: { inputTokens: event.inputTokens, outputTokens: event.outputTokens, costUsd: event.costUsd },
+          usage: {
+            inputTokens: event.inputTokens,
+            outputTokens: event.outputTokens,
+            costUsd: event.costUsd,
+            ...(event.cacheReadTokens ? { cacheReadTokens: event.cacheReadTokens } : {}),
+            ...(event.cacheWriteTokens ? { cacheWriteTokens: event.cacheWriteTokens } : {}),
+          },
         });
         break;
       case 'notice':

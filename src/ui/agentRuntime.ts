@@ -243,10 +243,15 @@ export class AgentRuntime {
     const config = this.deps.config();
     if (!config) throw new Error('opsh is not initialized');
     try {
-      this.provider = this.activeModel ? createProvider(this.activeModel) : undefined;
+      this.provider = this.activeModel ? createProvider(this.activeModel, config.llm) : undefined;
     } catch (error) {
       this.provider = undefined;
     }
+    const pricing = modelPricing(this.activeModel, config.llm);
+    const maxTokens = Math.min(
+      config.llm.maxTokens,
+      this.activeModel?.maxOutputTokens ?? config.llm.maxTokens,
+    );
     this.agent = new AgentEngine({
       ...(this.provider ? { provider: this.provider } : {}),
       executor: this.deps.executor(),
@@ -255,15 +260,17 @@ export class AgentRuntime {
       hosts: this.deps.hosts(),
       getStatus: (host) => this.deps.manager().status(host),
       maxToolIterations: config.app.maxToolIterations,
-      maxTokens: config.llm.maxTokens,
+      maxTokens,
       temperature: config.llm.temperature,
       ...(toReasoningEffort(this.deps.getState().effort)
         ? { reasoningEffort: toReasoningEffort(this.deps.getState().effort)! }
         : {}),
       maxTokensPerTask: config.llm.maxTokensPerTask,
       maxCostUsd: config.llm.maxCostUsd,
-      inputCostPerMTok: modelPricing(this.activeModel, config.llm).inputPerMTok,
-      outputCostPerMTok: modelPricing(this.activeModel, config.llm).outputPerMTok,
+      inputCostPerMTok: pricing.inputPerMTok,
+      outputCostPerMTok: pricing.outputPerMTok,
+      cacheReadCostPerMTok: pricing.cacheReadPerMTok,
+      cacheWriteCostPerMTok: pricing.cacheWritePerMTok,
       confirmThreshold: config.app.confirmThreshold,
       ...this.approvalPolicy(),
       prepareHosts: (hosts, signal) => this.prepareTargetHosts(hosts, signal),
@@ -279,7 +286,7 @@ export class AgentRuntime {
       throw new Error('opsh: no AI model is selected. Add llm.models entries in config.yaml, then use /model <id>.');
     }
     try {
-      this.provider = createProvider(this.activeModel);
+      this.provider = createProvider(this.activeModel, this.deps.config().llm);
       agent.setProvider(this.provider);
     } catch (error) {
       throw error;
@@ -347,7 +354,7 @@ export class AgentRuntime {
     let provider: LLMProvider | undefined;
     let providerWarning: string | undefined;
     try {
-      provider = createProvider(model);
+      provider = createProvider(model, config.llm);
     } catch (error) {
       const message = (error as Error).message;
       if (/API key/i.test(message)) {
@@ -362,7 +369,12 @@ export class AgentRuntime {
     if (provider) this.agent?.setProvider(provider);
     else this.agent?.clearProvider();
     const pricing = modelPricing(model, config.llm);
-    this.agent?.setPricing(pricing.inputPerMTok, pricing.outputPerMTok);
+    this.agent?.setPricing(
+      pricing.inputPerMTok,
+      pricing.outputPerMTok,
+      pricing.cacheReadPerMTok,
+      pricing.cacheWritePerMTok,
+    );
     const effort = this.effortByModel[model.id] ?? 'default';
     this.agent?.setReasoningEffort(effort);
     this.deps.update({ modelId: model.id, modelLabel: modelDisplay(model), effort });

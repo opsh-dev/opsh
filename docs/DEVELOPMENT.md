@@ -60,7 +60,7 @@ Unit tests cover:
 - secret redaction;
 - reconnect backoff;
 - known-hosts and SSH config parsing;
-- model registry, OpenAI-compatible provider behavior, and mouse parsing;
+- model registry, provider presets, OpenAI-compatible/Responses/Gemini providers, retry and usage accounting, and mouse parsing;
 - the agent loop with a scripted provider, including target escapes, plan gating, denials, skipped hosts, and secret leakage.
 
 Integration tests start real `sshd` processes with generated keys. They verify key auth, concurrent channels, multiple hosts, jump hosts, host-key refusal, auth failure, SFTP read/write, and remote timeout kills.

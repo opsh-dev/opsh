@@ -12,7 +12,14 @@ export type AgentEvent =
   | { type: 'thinking-text'; text: string }
   | { type: 'tool-event'; event: ToolStreamEvent }
   | { type: 'plan'; plan: TaskPlan }
-  | { type: 'usage'; inputTokens: number; outputTokens: number; costUsd: number }
+  | {
+      type: 'usage';
+      inputTokens: number;
+      outputTokens: number;
+      costUsd: number;
+      cacheReadTokens?: number;
+      cacheWriteTokens?: number;
+    }
   | { type: 'notice'; message: string }
   | { type: 'error'; message: string }
   | { type: 'task-end'; task: TaskRecord };
@@ -32,6 +39,8 @@ export interface AgentEngineOptions {
   maxCostUsd: number;
   inputCostPerMTok: number;
   outputCostPerMTok: number;
+  cacheReadCostPerMTok: number;
+  cacheWriteCostPerMTok: number;
   confirmThreshold: number;
   confirmMultiHost: boolean;
   planFirst: boolean;

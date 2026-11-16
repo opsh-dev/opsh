@@ -1,7 +1,10 @@
 import type { LlmConfig, LlmModelConfig } from '../config/types.js';
 import type { LLMProvider } from './types.js';
 import { AnthropicProvider } from './anthropic.js';
+import { GeminiProvider } from './gemini.js';
 import { OpenAICompatibleProvider } from './openai.js';
+import { OpenAIResponsesProvider } from './openaiResponses.js';
+import { resolveModel } from './presets.js';
 
 /**
  * Return configured models. If llm.models is empty, the legacy single-model
@@ -44,30 +47,55 @@ export function modelDisplay(model: LlmModelConfig | undefined): string {
 
 export function modelApiKeyEnv(model: LlmModelConfig | undefined): string | undefined {
   if (!model) return undefined;
-  if (model.apiKeyEnv) return model.apiKeyEnv;
-  if (model.provider === 'anthropic') return 'ANTHROPIC_API_KEY';
-  if (model.provider === 'openai') return 'OPENAI_API_KEY';
+  const resolved = resolveModel(model);
+  if (resolved.apiKeyEnv) return resolved.apiKeyEnv;
+  if (resolved.provider === 'anthropic') return 'ANTHROPIC_API_KEY';
+  if (resolved.provider === 'openai' || resolved.provider === 'openai-responses') return 'OPENAI_API_KEY';
+  if (resolved.provider === 'gemini') return 'GEMINI_API_KEY';
   return undefined;
 }
 
-export function modelPricing(
-  model: LlmModelConfig | undefined,
-  llm: LlmConfig,
-): { inputPerMTok: number; outputPerMTok: number } {
+export interface ModelPricing {
+  inputPerMTok: number;
+  outputPerMTok: number;
+  cacheReadPerMTok: number;
+  cacheWritePerMTok: number;
+}
+
+export function modelPricing(model: LlmModelConfig | undefined, llm: LlmConfig): ModelPricing {
+  const resolved = model ? resolveModel(model, llm) : undefined;
+  const inputPerMTok = resolved?.inputCostPerMTok ?? llm.inputCostPerMTok;
   return {
-    inputPerMTok: model?.inputCostPerMTok ?? llm.inputCostPerMTok,
-    outputPerMTok: model?.outputCostPerMTok ?? llm.outputCostPerMTok,
+    inputPerMTok,
+    outputPerMTok: resolved?.outputCostPerMTok ?? llm.outputCostPerMTok,
+    cacheReadPerMTok: resolved?.cacheReadCostPerMTok ?? llm.cacheReadCostPerMTok ?? inputPerMTok,
+    cacheWritePerMTok: resolved?.cacheWriteCostPerMTok ?? llm.cacheWriteCostPerMTok ?? inputPerMTok,
   };
 }
 
-export function createProvider(model: LlmModelConfig): LLMProvider {
-  switch (model.provider) {
+/** Compact capability string for /model listings. */
+export function modelCapabilities(model: LlmModelConfig): string {
+  const parts: string[] = [];
+  if (model.contextWindow) parts.push(`${Math.round(model.contextWindow / 1000)}k ctx`);
+  if (model.supportsTools === false) parts.push('no tools');
+  if (model.supportsThinking) parts.push('thinking');
+  if (model.supportsVision) parts.push('vision');
+  return parts.join(' · ');
+}
+
+export function createProvider(model: LlmModelConfig, llm?: LlmConfig): LLMProvider {
+  const resolved = resolveModel(model, llm);
+  switch (resolved.provider) {
     case 'anthropic':
-      return new AnthropicProvider(model);
+      return new AnthropicProvider(resolved);
     case 'openai':
     case 'openai-compatible':
-      return new OpenAICompatibleProvider(model);
+      return new OpenAICompatibleProvider(resolved);
+    case 'openai-responses':
+      return new OpenAIResponsesProvider(resolved);
+    case 'gemini':
+      return new GeminiProvider(resolved);
     default:
-      throw new Error(`opsh: unsupported LLM provider "${String((model as { provider?: unknown }).provider)}"`);
+      throw new Error(`opsh: unsupported LLM provider "${String((resolved as { provider?: unknown }).provider)}"`);
   }
 }

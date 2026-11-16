@@ -132,16 +132,31 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
         signal,
       );
 
-      task.usage.inputTokens += response.usage.inputTokens;
-      task.usage.outputTokens += response.usage.outputTokens;
-      task.usage.costUsd =
-        (task.usage.inputTokens / 1_000_000) * runtime.inputCostPerMTok +
-        (task.usage.outputTokens / 1_000_000) * runtime.outputCostPerMTok;
+      const usage = response.usage;
+      task.usage.inputTokens += usage.inputTokens;
+      task.usage.outputTokens += usage.outputTokens;
+      if (usage.cacheReadTokens) {
+        task.usage.cacheReadTokens = (task.usage.cacheReadTokens ?? 0) + usage.cacheReadTokens;
+      }
+      if (usage.cacheWriteTokens) {
+        task.usage.cacheWriteTokens = (task.usage.cacheWriteTokens ?? 0) + usage.cacheWriteTokens;
+      }
+      const cacheRead = usage.cacheReadTokens ?? 0;
+      const cacheWrite = usage.cacheWriteTokens ?? 0;
+      const uncachedInput = Math.max(0, usage.inputTokens - cacheRead - cacheWrite);
+      const estimatedCost =
+        (uncachedInput / 1_000_000) * runtime.inputCostPerMTok +
+        (cacheRead / 1_000_000) * runtime.cacheReadCostPerMTok +
+        (cacheWrite / 1_000_000) * runtime.cacheWriteCostPerMTok +
+        (usage.outputTokens / 1_000_000) * runtime.outputCostPerMTok;
+      task.usage.costUsd += usage.costUsd ?? estimatedCost;
       runtime.emit({
         type: 'usage',
         inputTokens: task.usage.inputTokens,
         outputTokens: task.usage.outputTokens,
         costUsd: task.usage.costUsd,
+        ...(task.usage.cacheReadTokens ? { cacheReadTokens: task.usage.cacheReadTokens } : {}),
+        ...(task.usage.cacheWriteTokens ? { cacheWriteTokens: task.usage.cacheWriteTokens } : {}),
       });
       if (task.usage.inputTokens + task.usage.outputTokens > options.maxTokensPerTask) {
         throw new UserError(
@@ -177,6 +192,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
           toolResults.push({
             type: 'tool_result',
             tool_use_id: toolUse.id,
+            tool_name: toolUse.name,
             content: 'Cancelled by operator before execution.',
             is_error: true,
           });
@@ -192,6 +208,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
           toolResults.push({
             type: 'tool_result',
             tool_use_id: toolUse.id,
+            tool_name: toolUse.name,
             content:
               'BLOCKED: a plan is required before running or writing on a multi-host target. Call propose_plan first.',
             is_error: true,
@@ -220,6 +237,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
         toolResults.push({
           type: 'tool_result',
           tool_use_id: toolUse.id,
+          tool_name: toolUse.name,
           content: toolResultForModel(result, options.redactor),
           ...(result.ok ? {} : { is_error: true }),
         });

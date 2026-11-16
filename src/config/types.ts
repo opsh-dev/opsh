@@ -41,19 +41,39 @@ export interface AppConfig {
   redactionPatterns: string[];
 }
 
-export type LlmProviderKind = 'anthropic' | 'openai' | 'openai-compatible';
+export type LlmProviderKind = 'anthropic' | 'openai' | 'openai-compatible' | 'openai-responses' | 'gemini';
 
 export interface LlmModelConfig {
   id: string;
   label?: string;
   provider: LlmProviderKind;
   model: string;
+  /** Named base URL / key / token-field defaults for common providers. */
+  preset?: string;
   apiKeyEnv?: string;
   baseURL?: string;
+  /** Send the key in this header instead of `Authorization: Bearer`. */
+  apiKeyHeader?: string;
+  /** Extra request headers. Values are sent as-is; keep secrets in apiKeyEnv. */
+  headers?: Record<string, string>;
   streamUsage?: boolean;
   maxTokensField?: 'max_tokens' | 'max_completion_tokens';
+  /** `null` omits the temperature field (some reasoning models reject it). */
+  temperature?: number | null;
+  maxOutputTokens?: number;
+  contextWindow?: number;
+  supportsTools?: boolean;
+  supportsVision?: boolean;
+  supportsThinking?: boolean;
+  /** Anthropic prompt caching. Defaults to the global llm.promptCaching. */
+  promptCaching?: boolean;
+  requestTimeoutMs?: number;
+  maxRetries?: number;
+  retryBaseDelayMs?: number;
   inputCostPerMTok?: number;
   outputCostPerMTok?: number;
+  cacheReadCostPerMTok?: number;
+  cacheWriteCostPerMTok?: number;
 }
 
 export interface LlmConfig {
@@ -69,7 +89,13 @@ export interface LlmConfig {
   maxCostUsd: number;
   inputCostPerMTok: number;
   outputCostPerMTok: number;
+  cacheReadCostPerMTok?: number;
+  cacheWriteCostPerMTok?: number;
   temperature: number;
+  requestTimeoutMs: number;
+  maxRetries: number;
+  retryBaseDelayMs: number;
+  promptCaching: boolean;
 }
 
 export interface SshConfig {

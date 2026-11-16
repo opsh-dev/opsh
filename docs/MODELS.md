@@ -26,16 +26,43 @@ llm:
 | --- | --- | --- |
 | `id` | yes | Unique selector used by `/model`; letters, numbers, dot, underscore, dash. |
 | `label` | no | Display name in the UI. |
-| `provider` | yes | `anthropic`, `openai`, or `openai-compatible`. |
+| `provider` | yes | `anthropic`, `openai`, `openai-compatible`, `openai-responses`, or `gemini`. |
+| `preset` | no | Named defaults for a common provider (see below). |
 | `model` | yes | Model name served by the provider. |
 | `apiKeyEnv` | no | Environment variable containing the API key. |
 | `baseURL` | for `openai-compatible` | API root, usually ending in `/v1`. |
+| `apiKeyHeader` | no | Send the key in this header instead of `Authorization: Bearer` (for example `api-key` for Azure). |
+| `headers` | no | Extra request headers, for gateways. Keep secrets in `apiKeyEnv`. |
+| `temperature` | no | Per-model temperature; `null` omits the field for models that reject it. |
+| `maxOutputTokens` | no | Per-model output cap; `maxTokens` is clamped to this. |
+| `contextWindow` | no | Context size shown in `/model`. |
+| `supportsThinking` / `supportsVision` | no | Capability hints shown in `/model`. |
+| `promptCaching` | no | Anthropic prompt caching; defaults to `llm.promptCaching`. |
+| `requestTimeoutMs` / `maxRetries` | no | Per-model overrides for the global transport settings. |
 | `streamUsage` | no | Set `false` if the server rejects `stream_options`. |
 | `maxTokensField` | no | `max_tokens` (default) or `max_completion_tokens`. |
 | `inputCostPerMTok` | no | Per-model input price. Overrides the global price. |
 | `outputCostPerMTok` | no | Per-model output price. Overrides the global price. |
+| `cacheReadCostPerMTok` / `cacheWriteCostPerMTok` | no | Cached-input prices; omitted values fall back to the input price. |
 
 Global request and task limits such as `maxTokens`, `maxTokensPerTask`, and `maxCostUsd` are covered in [Configuration](CONFIGURATION.md).
+
+## Presets
+
+Presets fill `baseURL`, `apiKeyEnv`, token-field, and capability defaults so common providers need less configuration. Explicit model fields always win.
+
+```yaml
+llm:
+  models:
+    - id: deepseek
+      provider: openai-compatible
+      preset: deepseek
+      model: deepseek-chat
+```
+
+Available presets: `openrouter`, `deepseek`, `groq`, `mistral`, `xai`, `together`, `fireworks`, `cerebras`, `ollama`, `vllm`, `lmstudio`, `gemini`, `gemini-compatible`, `azure-openai`, `azure-openai-responses`.
+
+For presets with local defaults (`ollama`, `vllm`, `lmstudio`), override `baseURL` when the server is not on localhost.
 
 ## Known providers
 
@@ -64,6 +91,48 @@ llm:
 ```
 
 If `apiKeyEnv` is omitted, `OPENAI_API_KEY` is used.
+
+### OpenAI Responses
+
+Use `provider: openai-responses` for the `/v1/responses` API (GPT-5 and newer reasoning models):
+
+```yaml
+llm:
+  models:
+    - id: gpt5
+      provider: openai-responses
+      model: gpt-5
+      baseURL: https://api.openai.com/v1
+      apiKeyEnv: OPENAI_API_KEY
+```
+
+The Responses adapter supports streaming text, reasoning summaries (shown as thinking deltas), function calls, and usage details.
+
+For Azure, add `preset: azure-openai-responses` (which sets `apiKeyHeader: api-key` and `AZURE_OPENAI_API_KEY`) and point `baseURL` at the Azure resource endpoint.
+
+### Gemini
+
+Native Gemini support uses `generateContent` with tool calling and thinking budgets:
+
+```yaml
+llm:
+  models:
+    - id: gemini
+      provider: gemini
+      model: gemini-2.5-pro
+      apiKeyEnv: GEMINI_API_KEY
+```
+
+If `apiKeyEnv` is omitted, `GEMINI_API_KEY` or `GOOGLE_API_KEY` is used. Set `reasoningEffort` via `/effort` to map to a Gemini thinking budget (`low` 1024, `medium` 4096, `high` 8192).
+
+Gemini also exposes an OpenAI-compatible endpoint. Use `preset: gemini-compatible` if you prefer the compatible path:
+
+```yaml
+    - id: gemini-compat
+      provider: openai-compatible
+      preset: gemini-compatible
+      model: gemini-2.5-pro
+```
 
 ## Custom and local inference
 
@@ -152,7 +221,9 @@ Provider mapping:
 | Provider | Request field |
 | --- | --- |
 | `openai`, `openai-compatible` | `reasoning_effort` |
+| `openai-responses` | `reasoning.effort` |
 | `anthropic` | `output_config.effort` |
+| `gemini` | `generationConfig.thinkingConfig.thinkingBudget` |
 
 Not every model supports these fields. An unsupported server may ignore the field or reject the request; switch back to `default` if that happens. Effort increases latency and token usage, which can also increase cost.
 
@@ -174,6 +245,8 @@ What is available depends on the provider:
 | `anthropic` | Streaming thinking deltas and signed thinking blocks. Blocks are preserved for tool follow-up turns. |
 | `openai`, `openai-compatible` | A `reasoning_content` or `reasoning` string when the server exposes one (common with local vLLM, DeepSeek, and Ollama-compatible endpoints). |
 | OpenAI reasoning models | Raw chain-of-thought is normally hidden by the API; the UI may show nothing unless the server returns a reasoning field. |
+| `openai-responses` | Reasoning summaries from the Responses stream. |
+| `gemini` | Thought parts; signatures are preserved when Gemini returns them. |
 
 Reasoning is redacted before display and is not written to task history. It can still be verbose and may increase transcript noise, which is why it is opt-in.
 
@@ -183,8 +256,14 @@ Reasoning is redacted before display and is not written to task history. It can 
 - `streamUsage: false` avoids sending `stream_options` to servers that reject it. Token usage is then approximated from text length for task caps.
 - `maxTokensField: max_completion_tokens` is for servers that reject `max_tokens`.
 - The model must support OpenAI-style tool/function calls to drive the agent loop. A chat-only model can be selected, but it cannot run remote commands; `/run` remains available.
-- `opsh` enforces a per-request output cap and a per-task token/cost cap. It does not enforce a per-model context window; that is the inference server's responsibility.
+- `opsh` enforces a per-request output cap and a per-task token/cost cap. `contextWindow` is informational; the inference server still enforces its own limit.
+- Transient `408`, `409`, `425`, `429`, and `5xx` responses and network failures are retried with exponential backoff. Tune this with `llm.maxRetries`, `llm.retryBaseDelayMs`, and `llm.requestTimeoutMs`.
+- Anthropic prompt caching is enabled by default (`llm.promptCaching: true`). Cache reads and writes are counted separately and priced with `cacheReadCostPerMTok` / `cacheWriteCostPerMTok` when set.
 - Set per-model prices to `0` for local inference so cost caps do not treat local tokens as spend.
+
+## Debug logging
+
+Set `OPSH_LLM_DEBUG=1` to write one JSON line per provider request/response to stderr, with the provider, model, status, attempt, tool count, and token caps. Prompts, response bodies, and API keys are never logged. This is useful when diagnosing retries or a provider that rejects `stream_options`/`max_tokens`.
 
 ## Troubleshooting
 

@@ -10,11 +10,15 @@ export interface LLMToolUseBlock {
   id: string;
   name: string;
   input: Record<string, unknown>;
+  /** Provider opaque signature (Gemini thought signatures) preserved across turns. */
+  thought_signature?: string;
 }
 
 export interface LLMToolResultBlock {
   type: 'tool_result';
   tool_use_id: string;
+  /** Tool name, needed by protocols (notably Gemini) that correlate by name. */
+  tool_name?: string;
   content: string;
   is_error?: boolean;
 }
@@ -56,8 +60,17 @@ export interface LLMToolDefinition {
 }
 
 export interface LLMUsage {
+  /** Total input tokens, including cached input where the provider reports it. */
   inputTokens: number;
   outputTokens: number;
+  /** Input tokens served from a provider cache (a subset of inputTokens). */
+  cacheReadTokens?: number;
+  /** Input tokens written to a provider cache (a subset of inputTokens). */
+  cacheWriteTokens?: number;
+  /** Output tokens spent on reasoning, when the provider reports them separately. */
+  reasoningTokens?: number;
+  /** Provider-reported cost, when available (for example OpenRouter). */
+  costUsd?: number;
 }
 
 export interface LLMRequest {

@@ -55,7 +55,7 @@ Inside the TUI, use `/model`, `/target`, `/run`, and `/help`.
 - Classifies command risk and asks for approval before modifying or destructive actions.
 - Redacts secrets before transcripts, task history, audit entries, and LLM requests.
 - Records every executed command in an append-only JSONL audit log.
-- Works with Anthropic, OpenAI, and OpenAI-compatible local endpoints such as Ollama, LM Studio, llama.cpp, and vLLM.
+- Works with Anthropic, OpenAI (Chat Completions and Responses), Gemini, and OpenAI-compatible endpoints such as OpenRouter, DeepSeek, Groq, Ollama, LM Studio, llama.cpp, and vLLM. Provider presets fill base URLs and key variables.
 - Provides a full-screen TUI with line-based transcript scrolling, optional model-reasoning display, and direct `/run` commands when no model is needed.
 
 ## Documentation

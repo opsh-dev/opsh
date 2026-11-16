@@ -1,7 +1,14 @@
 import type { LlmModelConfig, OpshConfig } from '../config/types.js';
 import type { AuditEntry, HostView } from '../core/types.js';
 import { EFFORT_SETTINGS } from '../llm/effort.js';
-import { availableModels, modelApiKeyEnv, modelDisplay } from '../llm/registry.js';
+import {
+  availableModels,
+  modelApiKeyEnv,
+  modelCapabilities,
+  modelDisplay,
+  modelPricing,
+} from '../llm/registry.js';
+import { resolveModel } from '../llm/presets.js';
 import type { LLMMessage } from '../llm/types.js';
 import { APPROVAL_MODES, type ApprovalMode } from '../safety/modes.js';
 import { tailAuditFile } from '../safety/audit.js';
@@ -83,7 +90,12 @@ export class Reporter {
       ['context', countLabel(this.deps.contextMessages().length, 'message')],
       ['target', `${state.targetExpression} (${state.targetHosts.length}/${this.deps.hostCount()} hosts)`],
       ['hosts', `${connected}/${this.deps.hostCount()} connected`],
-      ['tokens', `${usage.inputTokens} in / ${usage.outputTokens} out · $${usage.costUsd.toFixed(4)}`],
+      [
+        'tokens',
+        `${usage.inputTokens} in / ${usage.outputTokens} out${
+          usage.cacheReadTokens ? ` · ${usage.cacheReadTokens} cached` : ''
+        } · $${usage.costUsd.toFixed(4)}`,
+      ],
     ];
     const width = Math.max(...rows.map(([label]) => label.length));
     this.deps.report('Status', rows.map(([label, value]) => `${label.padEnd(width)}  ${value}`).join('\n'));
@@ -172,25 +184,45 @@ export class Reporter {
     const models = availableModels(this.deps.config().llm);
     if (models.length === 0) {
       this.deps.notice(
-        'No models configured. Add entries under llm.models in ~/.config/opsh/config.yaml (Anthropic, OpenAI, or an OpenAI-compatible local endpoint).',
+        'No models configured. Add entries under llm.models in ~/.config/opsh/config.yaml (Anthropic, OpenAI, Gemini, or an OpenAI-compatible endpoint).',
         'warn',
       );
       return;
     }
     const activeModel = this.deps.activeModel();
-    const idWidth = Math.max(2, ...models.map((model) => model.id.length));
-    const providerWidth = Math.max(8, ...models.map((model) => model.provider.length));
-    const modelWidth = Math.max(5, ...models.map((model) => model.model.length));
-    const header = `  ${'ID'.padEnd(idWidth)}  ${'PROVIDER'.padEnd(providerWidth)}  ${'MODEL'.padEnd(modelWidth)}  KEY`;
-    const lines = models.map((model) => {
+    const config = this.deps.config();
+    const resolved = models.map((model) => resolveModel(model, config.llm));
+    const idWidth = Math.max(2, ...resolved.map((model) => model.id.length));
+    const providerWidth = Math.max(8, ...resolved.map((model) => model.provider.length));
+    const modelWidth = Math.max(5, ...resolved.map((model) => model.model.length));
+    const infoOf = (model: (typeof resolved)[number]): string => {
+      const pricing = modelPricing(model, config.llm);
+      const caps = modelCapabilities(model);
+      return `${caps ? `${caps} · ` : ''}$${pricing.inputPerMTok}/$${pricing.outputPerMTok}`;
+    };
+    const infoWidth = Math.max(8, ...resolved.map(infoOf).map((text) => text.length));
+    const header = `  ${'ID'.padEnd(idWidth)}  ${'PROVIDER'.padEnd(providerWidth)}  ${'MODEL'.padEnd(modelWidth)}  KEY     ${'CAPS · $/MTok'.padEnd(infoWidth)}`;
+    const lines: string[] = [header];
+    models.forEach((_raw, index) => {
+      const model = resolved[index]!;
       const active = model.id === activeModel?.id ? '*' : ' ';
       const keyEnv = modelApiKeyEnv(model);
-      const keyState = keyEnv ? (process.env[keyEnv] ? 'set' : `missing (${keyEnv})`) : 'none';
-      return `${active} ${model.id.padEnd(idWidth)}  ${model.provider.padEnd(providerWidth)}  ${model.model.padEnd(modelWidth)}  ${keyState}${
-        model.baseURL ? `  ${model.baseURL}` : ''
-      }`;
+      const keyState = keyEnv ? (process.env[keyEnv] ? 'set' : 'missing') : 'none';
+      lines.push(
+        `${active} ${model.id.padEnd(idWidth)}  ${model.provider.padEnd(providerWidth)}  ${model.model.padEnd(modelWidth)}  ${keyState.padEnd(7)}  ${infoOf(model)}`,
+      );
+      const details = [
+        keyEnv && !process.env[keyEnv] ? `key: ${keyEnv} (missing)` : '',
+        model.baseURL ?? '',
+      ].filter(Boolean);
+      if (details.length > 0) lines.push(`    ${' '.repeat(idWidth + providerWidth + modelWidth + 4)}${details.join(' · ')}`);
     });
-    this.deps.report('Models', [header, ...lines].join('\n'), 'info', 'Switch with /model <id>.');
+    this.deps.report(
+      'Models',
+      lines.join('\n'),
+      'info',
+      'Switch with /model <id>. Presets fill baseURL/apiKeyEnv; see docs/MODELS.md.',
+    );
   }
 
   async showAudit(): Promise<void> {

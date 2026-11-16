@@ -16,6 +16,7 @@ import {
 } from './paths.js';
 import type { LoadedConfig, OpshConfig, RiskRule } from './types.js';
 import { deepMerge, UserError } from '../util/misc.js';
+import { PROVIDER_PRESETS } from '../llm/presets.js';
 
 const authSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('agent') }).strict(),
@@ -30,18 +31,52 @@ const authSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('keyboard-interactive') }).strict(),
 ]);
 
+const providerKindSchema = z.enum([
+  'anthropic',
+  'openai',
+  'openai-compatible',
+  'openai-responses',
+  'gemini',
+]);
+
 const llmModelSchema = z
   .object({
     id: z.string().min(1).regex(/^[A-Za-z0-9._-]+$/, 'use only letters, numbers, dot, underscore, or dash'),
     label: z.string().min(1).optional(),
-    provider: z.enum(['anthropic', 'openai', 'openai-compatible']),
+    provider: providerKindSchema,
     model: z.string().min(1),
+    preset: z
+      .string()
+      .min(1)
+      .superRefine((value, ctx) => {
+        if (!Object.hasOwn(PROVIDER_PRESETS, value)) {
+          ctx.addIssue({
+            code: 'custom',
+            message: `unknown model preset "${value}"; use one of: ${Object.keys(PROVIDER_PRESETS).sort().join(', ')}`,
+          });
+        }
+      })
+      .optional(),
     apiKeyEnv: z.string().min(1).optional(),
     baseURL: z.string().url().optional(),
+    apiKeyHeader: z.string().min(1).optional(),
+    headers: z.record(z.string(), z.string()).optional(),
     streamUsage: z.boolean().optional(),
     maxTokensField: z.enum(['max_tokens', 'max_completion_tokens']).optional(),
+    temperature: z.number().min(0).max(2).nullable().optional(),
+    maxOutputTokens: z.number().int().positive().optional(),
+    contextWindow: z.number().int().positive().optional(),
+    supportsTools: z.boolean().optional(),
+    supportsVision: z.boolean().optional(),
+    supportsThinking: z.boolean().optional(),
+    promptCaching: z.boolean().optional(),
+    requestTimeoutMs: z.number().int().positive().optional(),
+    maxRetries: z.number().int().min(0).max(10).optional(),
+    retryBaseDelayMs: z.number().int().min(0).optional(),
     inputCostPerMTok: z.number().nonnegative().optional(),
     outputCostPerMTok: z.number().nonnegative().optional(),
+    cacheReadCostPerMTok: z.number().nonnegative().optional(),
+    cacheWriteCostPerMTok: z.number().nonnegative().optional(),
   })
   .strict();
 
@@ -49,7 +84,7 @@ const configSchema = z
   .object({
     llm: z
       .object({
-        provider: z.enum(['anthropic', 'openai', 'openai-compatible']),
+        provider: providerKindSchema,
         model: z.string(),
         apiKeyEnv: z.string().min(1),
         baseURL: z.string().url().optional(),
@@ -60,7 +95,13 @@ const configSchema = z
         maxCostUsd: z.number().nonnegative(),
         inputCostPerMTok: z.number().nonnegative(),
         outputCostPerMTok: z.number().nonnegative(),
+        cacheReadCostPerMTok: z.number().nonnegative().optional(),
+        cacheWriteCostPerMTok: z.number().nonnegative().optional(),
         temperature: z.number().min(0).max(2),
+        requestTimeoutMs: z.number().int().positive(),
+        maxRetries: z.number().int().min(0).max(10),
+        retryBaseDelayMs: z.number().int().min(0),
+        promptCaching: z.boolean(),
       })
       .strict(),
     app: z

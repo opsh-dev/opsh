@@ -220,6 +220,82 @@ describe('OpenAI-compatible provider', () => {
     ).toThrow(/OPSH_MISSING_KEY/);
   });
 
+  it('retries transient HTTP failures', async () => {
+    let calls = 0;
+    const baseURL = await startServer((_req, res) => {
+      calls++;
+      if (calls < 3) {
+        res.writeHead(429, { 'retry-after': '0' });
+        res.end('busy');
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+    });
+    const provider = new OpenAICompatibleProvider(
+      model(baseURL, { maxRetries: 2, retryBaseDelayMs: 0 }),
+    );
+    const response = await provider.stream(request, () => undefined);
+    expect(calls).toBe(3);
+    expect(response.content).toEqual([{ type: 'text', text: 'ok' }]);
+  });
+
+  it('accepts bare JSON lines, object tool arguments, and usage details', async () => {
+    const baseURL = await startServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      const chunks = [
+        { choices: [{ delta: { content: 'ok' } }] },
+        {
+          choices: [
+            {
+              delta: {
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: 'call_obj',
+                    function: {
+                      name: 'run_command',
+                      arguments: { hosts: ['web-01'], command: 'df -h' },
+                    },
+                  },
+                ],
+              },
+              finish_reason: 'tool_calls',
+            },
+          ],
+        },
+        {
+          usage: {
+            prompt_tokens: 20,
+            completion_tokens: 5,
+            prompt_tokens_details: { cached_tokens: 8 },
+            completion_tokens_details: { reasoning_tokens: 2 },
+            cost: 0.001,
+          },
+        },
+      ];
+      res.end(chunks.map((chunk) => `${JSON.stringify(chunk)}\n`).join(''));
+    });
+    const provider = new OpenAICompatibleProvider(model(baseURL));
+    const response = await provider.stream(request, () => undefined);
+    expect(response.content).toEqual([
+      { type: 'text', text: 'ok' },
+      {
+        type: 'tool_use',
+        id: 'call_obj',
+        name: 'run_command',
+        input: { hosts: ['web-01'], command: 'df -h' },
+      },
+    ]);
+    expect(response.usage).toEqual({
+      inputTokens: 20,
+      outputTokens: 5,
+      cacheReadTokens: 8,
+      reasoningTokens: 2,
+      costUsd: 0.001,
+    });
+  });
+
   it('requires a baseURL for custom models', () => {
     expect(
       () => new OpenAICompatibleProvider({ id: 'local', provider: 'openai-compatible', model: 'x' }),

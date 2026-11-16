@@ -1,5 +1,7 @@
 import type { LlmModelConfig } from '../config/types.js';
 import { openAIEffortBody } from './effort.js';
+import { LLMError, debugLog, fetchWithRetry } from './http.js';
+import { resolveModel } from './presets.js';
 import type {
   LLMContentBlock,
   LLMMessage,
@@ -8,6 +10,7 @@ import type {
   LLMResponse,
   LLMStreamEvent,
   LLMToolUseBlock,
+  LLMUsage,
 } from './types.js';
 
 type OpenAIMessage =
@@ -18,12 +21,21 @@ type OpenAIMessage =
 interface OpenAIToolCall {
   id: string;
   type: 'function';
-  function: { name: string; arguments: string };
+  function: { name: string; arguments: string | Record<string, unknown> };
 }
 
 interface OpenAIReasoningFields {
   reasoning_content?: string | null;
   reasoning?: string | null;
+}
+
+interface OpenAIUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  cost?: number;
+  prompt_tokens_details?: { cached_tokens?: number };
+  completion_tokens_details?: { reasoning_tokens?: number };
 }
 
 interface OpenAIChunk {
@@ -34,12 +46,12 @@ interface OpenAIChunk {
         index?: number;
         id?: string;
         type?: string;
-        function?: { name?: string; arguments?: string };
+        function?: { name?: string; arguments?: string | Record<string, unknown> };
       }>;
     };
     finish_reason?: string | null;
   }>;
-  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | null;
+  usage?: OpenAIUsage | null;
 }
 
 interface OpenAIToolDelta {
@@ -101,8 +113,9 @@ function toOpenAIMessages(system: string, messages: LLMMessage[]): OpenAIMessage
   return out;
 }
 
-function parseArguments(raw: string): Record<string, unknown> {
-  if (!raw.trim()) return {};
+function parseArguments(raw: unknown): Record<string, unknown> {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw as Record<string, unknown>;
+  if (typeof raw !== 'string' || !raw.trim()) return {};
   try {
     const parsed = JSON.parse(raw) as unknown;
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
@@ -111,11 +124,25 @@ function parseArguments(raw: string): Record<string, unknown> {
   }
 }
 
-function approximateUsage(request: LLMRequest, text: string): { inputTokens: number; outputTokens: number } {
+function approximateUsage(request: LLMRequest, text: string): LLMUsage {
   return {
-    inputTokens: Math.max(1, Math.ceil(JSON.stringify(request.messages).length / 4)),
+    inputTokens: Math.max(1, Math.ceil(JSON.stringify({ system: request.system, messages: request.messages, tools: request.tools }).length / 4)),
     outputTokens: Math.max(1, Math.ceil(text.length / 4)),
   };
+}
+
+function usageOf(usage: OpenAIUsage | null | undefined, request: LLMRequest, text: string): LLMUsage {
+  if (!usage) return approximateUsage(request, text);
+  const result: LLMUsage = {
+    inputTokens: usage.prompt_tokens ?? 0,
+    outputTokens: usage.completion_tokens ?? 0,
+  };
+  const cached = usage.prompt_tokens_details?.cached_tokens;
+  if (cached !== undefined) result.cacheReadTokens = cached;
+  const reasoning = usage.completion_tokens_details?.reasoning_tokens;
+  if (reasoning !== undefined) result.reasoningTokens = reasoning;
+  if (typeof usage.cost === 'number') result.costUsd = usage.cost;
+  return result;
 }
 
 function apiKeyFor(model: LlmModelConfig): string | undefined {
@@ -130,29 +157,47 @@ function apiKeyFor(model: LlmModelConfig): string | undefined {
   return key;
 }
 
+function endpointFor(model: LlmModelConfig): string {
+  const base =
+    model.baseURL ??
+    (model.provider === 'openai' ? 'https://api.openai.com/v1' : undefined);
+  if (!base) {
+    throw new Error(
+      `opsh: model "${model.id}" uses provider ${model.provider} but has no baseURL. Set llm.models[].baseURL or a preset.`,
+    );
+  }
+  const trimmed = base.replace(/\/+$/, '');
+  const [pathname, query] = trimmed.split('?');
+  const path = pathname!.endsWith('/chat/completions') ? pathname! : `${pathname}/chat/completions`;
+  return query ? `${path}?${query}` : path;
+}
+
+function timeoutOf(model: LlmModelConfig): number {
+  return model.requestTimeoutMs ?? 120_000;
+}
+
 export class OpenAICompatibleProvider implements LLMProvider {
   readonly name: string;
   readonly model: string;
+  private readonly config: LlmModelConfig;
   private readonly endpoint: string;
   private readonly headers: Record<string, string>;
 
-  constructor(private readonly config: LlmModelConfig) {
-    this.name = config.provider;
-    this.model = config.model;
-    const base =
-      config.baseURL ??
-      (config.provider === 'openai' ? 'https://api.openai.com/v1' : undefined);
-    if (!base) {
-      throw new Error(
-        `opsh: model "${config.id}" uses provider openai-compatible but has no baseURL. Set llm.models[].baseURL (for example http://127.0.0.1:11434/v1).`,
-      );
-    }
-    this.endpoint = `${base.replace(/\/+$/, '')}/chat/completions`;
-    const key = apiKeyFor(config);
+  constructor(config: LlmModelConfig) {
+    this.config = resolveModel(config);
+    this.name = this.config.provider;
+    this.model = this.config.model;
+    this.endpoint = endpointFor(this.config);
+    const key = apiKeyFor(this.config);
     this.headers = {
       'content-type': 'application/json',
       accept: 'text/event-stream',
-      ...(key ? { authorization: `Bearer ${key}` } : {}),
+      ...(key
+        ? this.config.apiKeyHeader
+          ? { [this.config.apiKeyHeader]: key }
+          : { authorization: `Bearer ${key}` }
+        : {}),
+      ...(this.config.headers ?? {}),
     };
   }
 
@@ -161,49 +206,91 @@ export class OpenAICompatibleProvider implements LLMProvider {
     onEvent: (event: LLMStreamEvent) => void,
     signal?: AbortSignal,
   ): Promise<LLMResponse> {
-    const body = {
+    const maxTokens = Math.min(request.maxTokens, this.config.maxOutputTokens ?? request.maxTokens);
+    const temperature =
+      this.config.temperature === null
+        ? undefined
+        : this.config.temperature ?? request.temperature;
+    const body: Record<string, unknown> = {
       model: this.model,
       messages: toOpenAIMessages(request.system, request.messages),
-      tools: request.tools.map((tool) => ({
-        type: 'function',
-        function: { name: tool.name, description: tool.description, parameters: tool.input_schema },
-      })),
-      tool_choice: 'auto',
-      [this.config.maxTokensField ?? 'max_tokens']: request.maxTokens,
-      ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
+      [this.config.maxTokensField ?? 'max_tokens']: maxTokens,
+      ...(temperature !== undefined ? { temperature } : {}),
       ...openAIEffortBody(request.reasoningEffort),
       stream: true,
       ...(this.config.streamUsage === false ? {} : { stream_options: { include_usage: true } }),
     };
+    if (request.tools.length > 0) {
+      body.tools = request.tools.map((tool) => ({
+        type: 'function',
+        function: { name: tool.name, description: tool.description, parameters: tool.input_schema },
+      }));
+      body.tool_choice = 'auto';
+    }
 
-    let response: Response;
-    try {
-      response = await fetch(this.endpoint, {
+    debugLog('request', {
+      provider: this.name,
+      model: this.model,
+      tools: request.tools.length,
+      maxTokens,
+      stream: true,
+    });
+
+    const { response, signal: requestSignal, cleanup } = await fetchWithRetry(
+      this.endpoint,
+      {
         method: 'POST',
         headers: this.headers,
         body: JSON.stringify(body),
+      },
+      {
+        provider: this.name,
+        model: this.model,
+        maxRetries: this.config.maxRetries ?? 2,
+        baseDelayMs: this.config.retryBaseDelayMs ?? 500,
+        timeoutMs: timeoutOf(this.config),
         ...(signal ? { signal } : {}),
-      });
-    } catch (error) {
-      if (signal?.aborted) throw new Error('opsh: LLM request cancelled');
-      throw new Error(
-        `opsh: cannot reach ${this.config.provider} endpoint ${this.endpoint}: ${(error as Error).message}`,
-      );
-    }
+      },
+    );
 
-    if (!response.ok) {
-      const detail = await response.text().catch(() => '');
-      throw new Error(
-        `opsh: ${this.config.provider} request failed (${this.model}) with HTTP ${response.status}: ${detail.slice(0, 500)}`,
-      );
+    try {
+      try {
+        const contentType = response.headers.get('content-type') ?? '';
+        if (contentType.includes('application/json') || !response.body) {
+          return await this.readNonStreaming(response, request, onEvent);
+        }
+        return await this.readStreaming(response, request, onEvent, requestSignal);
+      } catch (error) {
+        if (error instanceof LLMError) throw error;
+        if (signal?.aborted) {
+          throw new LLMError('opsh: LLM request cancelled', {
+            provider: this.name,
+            model: this.model,
+            retryable: false,
+            cause: error,
+          });
+        }
+        if (requestSignal.aborted) {
+          throw new LLMError(`opsh: ${this.name} request timed out (${timeoutOf(this.config)}ms)`, {
+            provider: this.name,
+            model: this.model,
+            retryable: true,
+            cause: error,
+          });
+        }
+        throw new LLMError(
+          `opsh: ${this.name} stream failed (${this.model}): ${(error as Error).message}`,
+          {
+            provider: this.name,
+            model: this.model,
+            retryable: true,
+            cause: error,
+          },
+        );
+      }
+    } finally {
+      cleanup();
     }
-
-    const contentType = response.headers.get('content-type') ?? '';
-    if (contentType.includes('application/json') || !response.body) {
-      return this.readNonStreaming(response, request, onEvent);
-    }
-
-    return this.readStreaming(response, request, onEvent, signal);
   }
 
   private async readNonStreaming(
@@ -213,10 +300,13 @@ export class OpenAICompatibleProvider implements LLMProvider {
   ): Promise<LLMResponse> {
     const json = (await response.json()) as {
       choices?: Array<{
-        message?: OpenAIReasoningFields & { content?: string | null; tool_calls?: OpenAIToolCall[] };
+        message?: OpenAIReasoningFields & {
+          content?: string | Array<{ type?: string; text?: string }> | null;
+          tool_calls?: OpenAIToolCall[];
+        };
         finish_reason?: string | null;
       }>;
-      usage?: { prompt_tokens?: number; completion_tokens?: number };
+      usage?: OpenAIUsage;
     };
     const choice = json.choices?.[0];
     const reasoning = reasoningOf(choice?.message);
@@ -225,7 +315,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
         onEvent({ type: 'thinking-delta', text: piece });
       }
     }
-    const text = choice?.message?.content ?? '';
+    const text = textOf(choice?.message?.content);
     if (text) {
       for (const piece of text.match(/.{1,80}/gs) ?? [text]) onEvent({ type: 'text-delta', text: piece });
     }
@@ -239,14 +329,10 @@ export class OpenAICompatibleProvider implements LLMProvider {
         input: parseArguments(call.function.arguments),
       });
     }
-    const approx = approximateUsage(request, text);
     return {
       content,
       stopReason: choice?.finish_reason ?? null,
-      usage: {
-        inputTokens: json.usage?.prompt_tokens ?? approx.inputTokens,
-        outputTokens: json.usage?.completion_tokens ?? approx.outputTokens,
-      },
+      usage: usageOf(json.usage, request, text),
     };
   }
 
@@ -254,22 +340,22 @@ export class OpenAICompatibleProvider implements LLMProvider {
     response: Response,
     request: LLMRequest,
     onEvent: (event: LLMStreamEvent) => void,
-    signal?: AbortSignal,
+    signal: AbortSignal,
   ): Promise<LLMResponse> {
     const reader = response.body!.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
     let text = '';
     let finishReason: string | null = null;
-    let usage: { inputTokens: number; outputTokens: number } | undefined;
+    let usage: LLMUsage | undefined;
     const toolMap = new Map<number, OpenAIToolDelta>();
 
     const processLine = (line: string): boolean => {
       const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith(':')) return false;
-      if (!trimmed.startsWith('data:')) return false;
-      const data = trimmed.slice(5).trim();
+      if (!trimmed || trimmed.startsWith(':') || trimmed.startsWith('event:')) return false;
+      const data = trimmed.startsWith('data:') ? trimmed.slice(5).trim() : trimmed;
       if (data === '[DONE]') return true;
+      if (!data.startsWith('{')) return false;
       let chunk: OpenAIChunk;
       try {
         chunk = JSON.parse(data) as OpenAIChunk;
@@ -277,10 +363,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
         return false;
       }
       if (chunk.usage) {
-        usage = {
-          inputTokens: chunk.usage.prompt_tokens ?? 0,
-          outputTokens: chunk.usage.completion_tokens ?? 0,
-        };
+        usage = usageOf(chunk.usage, request, text);
       }
       const choice = chunk.choices?.[0];
       if (!choice) return false;
@@ -297,7 +380,10 @@ export class OpenAICompatibleProvider implements LLMProvider {
         const current = toolMap.get(index) ?? { id: '', name: '', arguments: '' };
         if (delta.id) current.id = delta.id;
         if (delta.function?.name) current.name += delta.function.name;
-        if (delta.function?.arguments) current.arguments += delta.function.arguments;
+        if (typeof delta.function?.arguments === 'string') current.arguments += delta.function.arguments;
+        else if (delta.function?.arguments && typeof delta.function.arguments === 'object') {
+          current.arguments = JSON.stringify(delta.function.arguments);
+        }
         toolMap.set(index, current);
       }
       return false;
@@ -306,7 +392,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
     try {
       let finished = false;
       while (!finished) {
-        if (signal?.aborted) throw new Error('opsh: LLM request cancelled');
+        if (signal.aborted) throw new Error('opsh: LLM request cancelled');
         const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
@@ -340,11 +426,10 @@ export class OpenAICompatibleProvider implements LLMProvider {
       };
       content.push(toolUse);
     }
-    const approx = approximateUsage(request, text);
     return {
       content,
       stopReason: finishReason,
-      usage: usage ?? approx,
+      usage: usage ?? approximateUsage(request, text),
     };
   }
 }

@@ -44,6 +44,10 @@ export const DEFAULT_CONFIG: OpshConfig = {
     inputCostPerMTok: 3,
     outputCostPerMTok: 15,
     temperature: 0,
+    requestTimeoutMs: 120_000,
+    maxRetries: 2,
+    retryBaseDelayMs: 500,
+    promptCaching: true,
   },
   ssh: {
     knownHostsFile: defaultKnownHostsPath(),
@@ -294,6 +298,18 @@ llm:
   #    provider: openai
   #    model: <model-name>
   #    apiKeyEnv: OPSH_OPENAI_API_KEY
+  #  - id: deepseek
+  #    provider: openai-compatible
+  #    preset: deepseek               # fills baseURL and apiKeyEnv
+  #    model: deepseek-chat
+  #  - id: gpt5
+  #    provider: openai-responses
+  #    model: gpt-5
+  #    apiKeyEnv: OPENAI_API_KEY
+  #  - id: gemini
+  #    provider: gemini
+  #    model: gemini-2.5-pro
+  #    apiKeyEnv: GEMINI_API_KEY
   #  - id: local
   #    provider: openai-compatible
   #    model: <served-model-name>
@@ -308,7 +324,14 @@ llm:
   # Set these to your provider's current per-million-token prices for cost accounting.
   inputCostPerMTok: 3
   outputCostPerMTok: 15
+  # Optional cache prices; omitted values fall back to the input rate.
+  # cacheReadCostPerMTok: 0.3
+  # cacheWriteCostPerMTok: 3.75
   temperature: 0
+  requestTimeoutMs: 120000
+  maxRetries: 2
+  retryBaseDelayMs: 500
+  promptCaching: true
 
 app:
   connectMode: lazy          # eager at startup | lazy on first task

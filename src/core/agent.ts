@@ -35,6 +35,8 @@ export class AgentEngine implements AgentRuntime {
   currentOnEvent?: (event: AgentEvent) => void;
   inputCostPerMTok: number;
   outputCostPerMTok: number;
+  cacheReadCostPerMTok: number;
+  cacheWriteCostPerMTok: number;
   reasoningEffort?: ReasoningEffort;
   readOnly = false;
 
@@ -43,6 +45,8 @@ export class AgentEngine implements AgentRuntime {
     this.provider = options.provider;
     this.inputCostPerMTok = options.inputCostPerMTok;
     this.outputCostPerMTok = options.outputCostPerMTok;
+    this.cacheReadCostPerMTok = options.cacheReadCostPerMTok;
+    this.cacheWriteCostPerMTok = options.cacheWriteCostPerMTok;
     this.reasoningEffort = options.reasoningEffort;
     this.options.executor.setEventHandlers({
       onEvent: (event) => this.toolEvent(event),
@@ -60,9 +64,16 @@ export class AgentEngine implements AgentRuntime {
     this.provider = undefined;
   }
 
-  setPricing(inputPerMTok: number, outputPerMTok: number): void {
+  setPricing(
+    inputPerMTok: number,
+    outputPerMTok: number,
+    cacheReadPerMTok = inputPerMTok,
+    cacheWritePerMTok = inputPerMTok,
+  ): void {
     this.inputCostPerMTok = inputPerMTok;
     this.outputCostPerMTok = outputPerMTok;
+    this.cacheReadCostPerMTok = cacheReadPerMTok;
+    this.cacheWriteCostPerMTok = cacheWritePerMTok;
   }
 
   setApprovalPolicy(confirmMultiHost: boolean, planFirst: boolean): void {

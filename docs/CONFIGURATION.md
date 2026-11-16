@@ -53,6 +53,10 @@ llm:
   inputCostPerMTok: 3
   outputCostPerMTok: 15
   temperature: 0
+  requestTimeoutMs: 120000
+  maxRetries: 2
+  retryBaseDelayMs: 500
+  promptCaching: true
 
 app:
   connectMode: lazy
@@ -106,8 +110,14 @@ Model entries and provider details are covered in [Models](MODELS.md). Global fi
 | `inputCostPerMTok` | `3` | Fallback input price per million tokens. |
 | `outputCostPerMTok` | `15` | Fallback output price per million tokens. |
 | `temperature` | `0` | Sampling temperature, 0–2. |
+| `cacheReadCostPerMTok` | input price | Cached-input price per million tokens. |
+| `cacheWriteCostPerMTok` | input price | Cache-write price per million tokens. |
+| `requestTimeoutMs` | `120000` | Total request timeout, including the stream. |
+| `maxRetries` | `2` | Retries for `408`, `409`, `425`, `429`, `5xx`, and network failures. |
+| `retryBaseDelayMs` | `500` | Base delay for exponential backoff. |
+| `promptCaching` | `true` | Anthropic prompt-cache breakpoints on system, tools, and newest message. |
 
-Per-model pricing fields override the global prices. Set local prices to `0`.
+Per-model pricing, timeout, retry, and caching fields override the global values. Set local prices to `0`.
 
 Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, and optional `llm.baseURL`) are still accepted when `llm.models` is empty. They appear as a model with id `default`.
 

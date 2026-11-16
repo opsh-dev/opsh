@@ -13,6 +13,8 @@ export interface AgentRuntime {
   currentOnEvent?: (event: AgentEvent) => void;
   readonly inputCostPerMTok: number;
   readonly outputCostPerMTok: number;
+  readonly cacheReadCostPerMTok: number;
+  readonly cacheWriteCostPerMTok: number;
   readonly reasoningEffort?: ReasoningEffort;
   readOnly: boolean;
   emit(event: AgentEvent): void;

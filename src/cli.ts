@@ -9,6 +9,7 @@ import { importSshConfig } from './config/sshConfig.js';
 import { configDir, hostsPath, rulesDir, auditPath, statePath } from './config/paths.js';
 import { loadState, saveState } from './config/state.js';
 import { availableModels, findModel, modelApiKeyEnv, modelDisplay, pickInitialModel } from './llm/registry.js';
+import { resolveModel } from './llm/presets.js';
 import { tailAuditFile } from './safety/audit.js';
 import { terminalTitleSequence } from './ui/terminalTitle.js';
 import { debounceResize } from './ui/debouncedStdout.js';
@@ -179,7 +180,8 @@ async function cmdModels(args: string[]): Promise<void> {
     );
     return;
   }
-  for (const model of models) {
+  for (const raw of models) {
+    const model = resolveModel(raw, loaded.config.llm);
     const keyEnv = modelApiKeyEnv(model);
     const keyState = keyEnv ? (process.env[keyEnv] ? 'key=set' : `key=MISSING(${keyEnv})`) : 'key=none';
     process.stdout.write(

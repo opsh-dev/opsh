@@ -33,7 +33,13 @@ export interface UIState {
   approvalLocked: boolean;
   /** Show model reasoning blocks in the transcript. */
   showThinking: boolean;
-  usage: { inputTokens: number; outputTokens: number; costUsd: number };
+  usage: {
+    inputTokens: number;
+    outputTokens: number;
+    costUsd: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+  };
   lastAuditPath: string;
   exitRequested: boolean;
   /** Lines scrolled up from the bottom of the transcript. 0 follows new output. */
