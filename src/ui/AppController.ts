@@ -2148,8 +2148,18 @@ export class AppController implements Approver, SshSecretPrompts {
       if (event.action === 'release') {
         const offset = this.clampInputOffset(event, input) ?? inputSelection.focus;
         const range = { anchor: inputSelection.anchor, focus: offset };
-        this.update({ inputSelection: undefined, inputCursor: offset });
-        this.copyText(extractTextSelection(this.state.input, range));
+        const text = extractTextSelection(this.state.input, range);
+        if (!text.trim()) {
+          this.update({ inputSelection: undefined, inputCursor: offset });
+          return;
+        }
+        // Keep the highlight after copying. A later press/release without a
+        // drag (a click) clears it.
+        this.update({
+          inputSelection: { anchor: inputSelection.anchor, focus: offset },
+          inputCursor: offset,
+        });
+        this.copyText(text);
         return;
       }
     }
@@ -2173,8 +2183,15 @@ export class AppController implements Approver, SshSecretPrompts {
     if (event.action === 'release') {
       const point = this.clampPoint(event, view) ?? selection.focus;
       const range: SelectionRange = { anchor: selection.anchor, focus: point };
-      this.update({ selection: undefined });
-      this.copyText(extractSelection(view.lines, range));
+      const text = extractSelection(view.lines, range);
+      if (!text.trim()) {
+        this.update({ selection: undefined });
+        return;
+      }
+      // Keep the highlight after copying. A later press/release without a
+      // drag (a click) clears it.
+      this.update({ selection: { anchor: selection.anchor, focus: point } });
+      this.copyText(text);
     }
   }
 

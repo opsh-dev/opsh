@@ -48,7 +48,7 @@ When you are scrolled up, the prompt shows `scrolled ↑ N line(s) · Ctrl+End t
 
 Mouse reporting is enabled for the wheel and for selecting text:
 
-- Drag across the transcript to select text. Release the mouse button to copy the selection. The same works inside the prompt before you send it; clicking the prompt also positions the cursor there. The copy uses OSC 52 (which works over SSH) and falls back to the platform clipboard helper when one is available.
+- Drag across the transcript to select text. Release the mouse button to copy the selection. The selection stays highlighted after the copy; a single left click or `Esc` clears it. The same works inside the prompt before you send it; clicking the prompt also positions the cursor there. The copy uses OSC 52 (which works over SSH) and falls back to the platform clipboard helper when one is available.
 - Selection is logical, not grid-based: wrapped rows are joined without adding newlines, and rails, borders, and other UI chrome are left out. This is the same model OpenCode uses, so copied text matches the message rather than the screen layout.
 - A temporary toast in the top-right corner confirms the copy. It auto-dismisses and never becomes a transcript entry.
 - Hold `Shift` while dragging to use the terminal's native selection instead. On some macOS terminals, hold `Option`.

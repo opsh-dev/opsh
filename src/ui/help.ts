@@ -15,7 +15,7 @@ export const KEY_BINDINGS: readonly KeyBinding[] = [
   { keys: 'Backspace/Delete', description: 'Delete text before/at the prompt, host-form, or plan cursor' },
   { keys: 'Ctrl+A / Ctrl+E', description: 'Prompt start / end' },
   { keys: '/', description: 'Show slash command and argument suggestions' },
-  { keys: 'Drag', description: 'Select transcript or prompt text and copy it on release (Shift+drag for native selection)' },
+  { keys: 'Drag', description: 'Select transcript or prompt text; copies on release and stays selected until click/Esc (Shift+drag for native selection)' },
   { keys: 'Space', description: 'Toggle the selected host in the target set' },
   { keys: 'c / x / r', description: 'Connect / disconnect / reconnect the selected host' },
   { keys: 'a / e / d', description: 'Add / edit / delete the selected host' },

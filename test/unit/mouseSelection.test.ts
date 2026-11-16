@@ -1,4 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('../../src/ui/clipboard.js', () => ({
+  copyToClipboard: vi.fn().mockResolvedValue(undefined),
+}));
+
 import { AppController } from '../../src/ui/AppController.js';
 import { buildTranscriptModel } from '../../src/ui/transcriptLines.js';
 import { groupTranscript } from '../../src/ui/transcriptLayout.js';
@@ -61,6 +66,36 @@ describe('mouse selection mapping', () => {
       ctrl: false,
     });
     expect(controller.getSnapshot().selection).toBeUndefined();
+  });
+
+  it('keeps a dragged transcript selection after release and clears it on click', () => {
+    const controller = setup();
+    controller.handleMouseEvent({ action: 'press', button: 'left', x: 14, y: 4, ...mouse });
+    controller.handleMouseEvent({ action: 'drag', button: 'left', x: 19, y: 4, ...mouse });
+    controller.handleMouseEvent({ action: 'release', button: 'left', x: 19, y: 4, ...mouse });
+    expect(controller.getSnapshot().selection).toEqual({
+      anchor: { line: 1, column: 2 },
+      focus: { line: 1, column: 7 },
+    });
+
+    controller.handleMouseEvent({ action: 'press', button: 'left', x: 14, y: 4, ...mouse });
+    controller.handleMouseEvent({ action: 'release', button: 'left', x: 14, y: 4, ...mouse });
+    expect(controller.getSnapshot().selection).toBeUndefined();
+  });
+
+  it('keeps a dragged prompt selection after release and clears it on click', () => {
+    const controller = setup();
+    controller.setInput('hello world');
+    controller.setInputView({ left: 0, top: 10, width: 20, lines: 1, startLine: 0 });
+    controller.handleMouseEvent({ action: 'press', button: 'left', x: 4, y: 11, ...mouse });
+    controller.handleMouseEvent({ action: 'drag', button: 'left', x: 9, y: 11, ...mouse });
+    controller.handleMouseEvent({ action: 'release', button: 'left', x: 9, y: 11, ...mouse });
+    expect(controller.getSnapshot().inputSelection).toEqual({ anchor: 0, focus: 5 });
+    expect(controller.getSnapshot().inputCursor).toBe(5);
+
+    controller.handleMouseEvent({ action: 'press', button: 'left', x: 9, y: 11, ...mouse });
+    controller.handleMouseEvent({ action: 'release', button: 'left', x: 9, y: 11, ...mouse });
+    expect(controller.getSnapshot().inputSelection).toBeUndefined();
   });
 
   it('maps prompt coordinates to code-point offsets', () => {
