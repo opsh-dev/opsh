@@ -8,6 +8,7 @@ function spanProps(span: RenderSpan): {
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;
+  strikethrough?: boolean;
   dimColor?: boolean;
   inverse?: boolean;
 } {
@@ -16,6 +17,7 @@ function spanProps(span: RenderSpan): {
     ...(span.bold ? { bold: true } : {}),
     ...(span.italic ? { italic: true } : {}),
     ...(span.underline ? { underline: true } : {}),
+    ...(span.strikethrough ? { strikethrough: true } : {}),
     ...(span.dimColor ? { dimColor: true } : {}),
     ...(span.inverse ? { inverse: true } : {}),
   };

@@ -3,6 +3,7 @@ import stringWidth from 'string-width';
 import {
   inlineTokens,
   parseMarkdown,
+  type InlineToken,
   type MarkdownLine,
   type TableAlign,
 } from './markdown.js';
@@ -18,6 +19,7 @@ export interface SpanStyle {
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;
+  strikethrough?: boolean;
   dimColor?: boolean;
   inverse?: boolean;
   chrome?: boolean;
@@ -167,31 +169,45 @@ export function padSpans(spans: readonly RenderSpan[], width: number): RenderSpa
     : [...spans];
 }
 
-function styledInline(text: string, base: SpanStyle = {}): RenderSpan[] {
+function renderInline(tokens: readonly InlineToken[], base: SpanStyle = {}): RenderSpan[] {
   const spans: RenderSpan[] = [];
-  for (const token of inlineTokens(text)) {
+  for (const token of tokens) {
+    const style: SpanStyle = {
+      ...base,
+      ...(token.bold ? { bold: true } : {}),
+      ...(token.italic ? { italic: true } : {}),
+    };
     switch (token.kind) {
       case 'bold':
-        spans.push(span(token.text, { ...base, bold: true }));
+        spans.push(span(token.text, { ...style, bold: true }));
         break;
       case 'italic':
-        spans.push(span(token.text, { ...base, italic: true }));
+        spans.push(span(token.text, { ...style, italic: true }));
         break;
       case 'code':
-        spans.push(span(token.text, { ...base, color: base.color ?? theme.success }));
+        spans.push(span(token.text, { ...style, color: base.color ?? theme.success }));
+        break;
+      case 'strike':
+        spans.push(span(token.text, { ...style, strikethrough: true, dimColor: true }));
         break;
       case 'link':
-        spans.push(span(token.text, { ...base, color: base.color ?? theme.accent, underline: true }));
+        spans.push(
+          span(token.text, { ...style, color: base.color ?? theme.accent, underline: true }),
+        );
         if (token.href && token.href !== token.text) {
           spans.push(span(` (${token.href})`, { ...base, color: theme.faint }));
         }
         break;
       default:
-        spans.push(span(token.text, base));
+        spans.push(span(token.text, style));
         break;
     }
   }
   return spans;
+}
+
+function styledInline(text: string, base: SpanStyle = {}): RenderSpan[] {
+  return renderInline(inlineTokens(text), base);
 }
 
 type TableLine = Extract<MarkdownLine, { kind: 'table' }>;
@@ -321,19 +337,20 @@ function markdownSpans(line: MarkdownLine, width: number): RenderSpan[] {
     case 'code':
       return [span('│ ', { color: theme.border, chrome: true }), span(line.text || ' ')];
     case 'heading':
-      return [
-        span(line.text, { bold: true, color: line.level <= 2 ? theme.purple : theme.text }),
-      ];
+      return renderInline(line.inline, {
+        bold: true,
+        color: line.level <= 2 ? theme.purple : theme.text,
+      });
     case 'bullet':
       return [
         span(' '.repeat(line.indent)),
-        span('• ', { color: theme.accent }),
-        ...styledInline(line.text),
+        span(line.marker, { color: line.marker.startsWith('☑') ? theme.success : theme.accent }),
+        ...renderInline(line.inline),
       ];
     case 'quote':
       return [
         span('│ ', { color: theme.border, chrome: true }),
-        ...styledInline(line.text, { color: theme.muted }),
+        ...renderInline(line.inline, { color: theme.muted }),
       ];
     case 'rule': {
       const ruleWidth = Math.max(8, Math.min(width - 4, 60));
@@ -342,7 +359,7 @@ function markdownSpans(line: MarkdownLine, width: number): RenderSpan[] {
     case 'table':
       return [];
     default:
-      return styledInline(line.text);
+      return renderInline(line.inline);
   }
 }
 

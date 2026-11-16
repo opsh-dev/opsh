@@ -74,7 +74,7 @@ export function buildUser(item: Extract<TranscriptItem, { kind: 'user' }>, width
   ];
 }
 
-/** Assistant text with the same light Markdown used by the old renderer. */
+/** Assistant text: GFM parsed by marked, rendered as terminal spans. */
 export function buildAssistant(
   item: Extract<TranscriptItem, { kind: 'assistant' }>,
   width: number,

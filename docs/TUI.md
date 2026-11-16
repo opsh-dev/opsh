@@ -18,7 +18,7 @@
 ## Transcript
 
 - Prompts and replies are stacked as separate blocks with an indented body, so wrapped text stays visually attached to its label. Tool calls and their host results form one block. Top-level blocks are separated by one blank line; consecutive notices stay compact as a log run.
-- Assistant replies, plans, and summaries get light Markdown styling: headings, bullets, quotes, rules, inline code, emphasis, fenced code blocks, and pipe tables with column alignment. Tables shrink and wrap cells to fit the transcript width. Raw prompts are shown verbatim.
+- Assistant replies, plans, and summaries get light Markdown styling: headings, ordered/unordered/task lists, blockquotes, rules, inline code, emphasis, strikethrough, links, fenced code blocks, and GFM pipe tables with column alignment. Parsing uses `marked`; rendering stays a terminal-specific span model, so tables shrink and wrap cells to fit the transcript width and selection/copy geometry stays exact. Raw prompts are shown verbatim.
 - Tool calls render as a block header with a friendly label (`shell`, `read`, `write`), a colored risk badge (`read-only`, `modifying`, `destructive`), the command or path once, and a host count. Each host result is a nested section inside the same block.
 - Model reasoning appears as a dim `◇ thinking` block when the provider exposes it. It is hidden by default; show it with `/thinking show` or `Ctrl+T`. While hidden, a single `◇ thinking…` line indicates active reasoning.
 - Slash-command output appears in a `You` block: the exact command line first, then the table or report text. `/run` uses the same block shape with its per-host results.

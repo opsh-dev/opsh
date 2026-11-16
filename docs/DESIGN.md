@@ -62,6 +62,8 @@ src/ui/
 
 The render layer (`transcript*`, `renderLine`, `markdown`, components) depends only on `types.ts` and `state.ts`, never on `AppController`. Keep that direction: types and pure logic at the bottom, the controller facade above them, React at the top.
 
+`markdown.ts` uses `marked` only as a CommonMark/GFM lexer. Do not use `marked.parse()`: the terminal renderer needs styled `RenderSpan` rows, width fitting, and selection/copy geometry, not HTML. `renderLine.ts` owns that layer, and `transcriptLayout.ts` derives block height from the same wrapped rows so scroll geometry cannot drift from what is drawn.
+
 ## State
 
 ### Connections

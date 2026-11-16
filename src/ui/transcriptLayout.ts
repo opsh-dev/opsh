@@ -1,7 +1,7 @@
 import wrapAnsi from 'wrap-ansi';
 import type { TranscriptItem } from './types.js';
 import { countLabel, formatDuration, formatStatus } from './format.js';
-import { parseMarkdown } from './markdown.js';
+import { markdownLines } from './renderLine.js';
 
 export type ToolItem = Extract<TranscriptItem, { kind: 'tool' }>;
 export type HostOutputItem = Extract<TranscriptItem, { kind: 'host-output' }>;
@@ -224,34 +224,12 @@ export function clipLines(text: string, maxLines: number, note: (remaining: numb
   return `${lines.slice(0, maxLines).join('\n')}\n${note(lines.length - maxLines)}`;
 }
 
-/** Height of Markdown text. Each Markdown line is rendered as its own Text node. */
+/**
+ * Height of Markdown text. Derived from the same pre-wrapped rows the
+ * transcript draws, so tables that wrap never desynchronize scroll geometry.
+ */
 function markdownHeight(text: string, width: number): number {
-  let total = 0;
-  for (const line of parseMarkdown(text)) {
-    switch (line.kind) {
-      case 'blank':
-      case 'rule':
-        total += 1;
-        break;
-      case 'bullet':
-        total += wrappedHeight('• '.padStart(line.indent + 2) + line.text, width);
-        break;
-      case 'quote':
-        total += wrappedHeight(`│ ${line.text}`, width);
-        break;
-      case 'code':
-        total += wrappedHeight(`│ ${line.text}`, width);
-        break;
-      case 'table':
-        // Approximate: top border, header, separator, body rows, bottom border.
-        total += Math.max(1, line.rows.length + 4);
-        break;
-      default:
-        total += wrappedHeight(line.text, width);
-        break;
-    }
-  }
-  return Math.max(1, total);
+  return Math.max(1, markdownLines(text, width).length);
 }
 
 export function toolGroupHeight(group: ToolGroup, width: number): number {
