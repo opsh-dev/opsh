@@ -74,9 +74,9 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   const selectedSuggestion = suggestions[Math.min(slashIndex, suggestions.length - 1)];
 
   // Header is a one-line bar with a rule underneath. InputBar has top and
-  // bottom rules plus one status row; input lines and slash suggestions grow
-  // inside it. Leave the last terminal column unused for terminals that wrap
-  // when a frame writes the final cell.
+  // bottom rules, a prompt row, a spacer, and one status row; input lines and
+  // slash suggestions grow inside it. Leave the last terminal column unused
+  // for terminals that wrap when a frame writes the final cell.
   const {
     appWidth,
     sidebarWidth,

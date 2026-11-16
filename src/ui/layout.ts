@@ -26,7 +26,9 @@ export function computeLayout(columns: number, rows: number, sidebarHidden = fal
   const promptWidth = promptTextWidth(transcriptWidth);
   const headerHeight = 2;
   const contentHeight = Math.max(1, rows - headerHeight);
-  const bodyHeight = Math.max(1, rows - headerHeight - 4);
+  // Input bar: top rule, prompt row, spacer, status row, bottom rule.
+  const inputBarHeight = 5;
+  const bodyHeight = Math.max(1, rows - headerHeight - inputBarHeight);
   const maxInputLines = Math.max(1, Math.min(8, bodyHeight + 1));
   return {
     appWidth,

@@ -155,6 +155,8 @@ export function InputBar(props: {
           {props.editor}
         </box>
       </box>
+      {/* Keep the status row from crowding the cursor line. */}
+      <box height={1} flexShrink={0} />
       <box flexDirection="row" justifyContent="space-between">
         <box flexGrow={1} flexShrink={1} minWidth={0} marginRight={1}>
           <text selectable={false} wrapMode="none" truncate>

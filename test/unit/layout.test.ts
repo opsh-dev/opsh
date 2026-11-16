@@ -18,4 +18,9 @@ describe('TUI layout', () => {
   it('keeps the transcript at least 12 columns wide', () => {
     expect(computeLayout(10, 20).transcriptWidth).toBe(12);
   });
+
+  it('reserves the full input bar height, including the spacer row', () => {
+    const layout = computeLayout(100, 30);
+    expect(layout.bodyHeight).toBe(30 - layout.headerHeight - 5);
+  });
 });
