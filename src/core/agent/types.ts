@@ -1,0 +1,60 @@
+import type { HostConfig } from '../../config/types.js';
+import type { ConnectionStatus, TaskPlan, TaskRecord } from '../types.js';
+import type { LLMProvider } from '../../llm/types.js';
+import type { ReasoningEffort } from '../../llm/effort.js';
+import type { ApprovalManager } from '../../safety/approval.js';
+import type { Redactor } from '../../safety/redaction.js';
+import type { ToolExecutor, ToolStreamEvent } from '../../tools/executor.js';
+
+export type AgentEvent =
+  | { type: 'task-start'; task: TaskRecord }
+  | { type: 'assistant-text'; text: string }
+  | { type: 'thinking-text'; text: string }
+  | { type: 'tool-event'; event: ToolStreamEvent }
+  | { type: 'plan'; plan: TaskPlan }
+  | { type: 'usage'; inputTokens: number; outputTokens: number; costUsd: number }
+  | { type: 'notice'; message: string }
+  | { type: 'error'; message: string }
+  | { type: 'task-end'; task: TaskRecord };
+
+export interface AgentEngineOptions {
+  provider?: LLMProvider;
+  executor: ToolExecutor;
+  approvals: ApprovalManager;
+  redactor: Redactor;
+  hosts: HostConfig[];
+  getStatus?: (host: string) => ConnectionStatus;
+  maxToolIterations: number;
+  maxTokens: number;
+  temperature: number;
+  reasoningEffort?: ReasoningEffort;
+  maxTokensPerTask: number;
+  maxCostUsd: number;
+  inputCostPerMTok: number;
+  outputCostPerMTok: number;
+  confirmThreshold: number;
+  confirmMultiHost: boolean;
+  planFirst: boolean;
+  prepareHosts?: (hosts: string[], signal: AbortSignal) => Promise<void>;
+  tasksDir: string;
+  onEvent?: (event: AgentEvent) => void;
+}
+
+export interface RunTaskOptions {
+  prompt: string;
+  targetExpression: string;
+  targetHosts: string[];
+  signal?: AbortSignal;
+  onEvent?: (event: AgentEvent) => void;
+}
+
+export interface DirectCommandOptions {
+  command: string;
+  prompt?: string;
+  targetExpression: string;
+  targetHosts: string[];
+  sudo?: boolean;
+  timeout?: number;
+  signal?: AbortSignal;
+  onEvent?: (event: AgentEvent) => void;
+}

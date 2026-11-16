@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { TranscriptItem } from '../../src/ui/AppController.js';
+import type { TranscriptItem } from '../../src/ui/types.js';
 import {
   extractSelection,
   extractTextSelection,

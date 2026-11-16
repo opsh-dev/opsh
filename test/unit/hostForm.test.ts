@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { AppController } from '../../src/ui/AppController.js';
 import {
-  AppController,
   hostFormFields,
   type HostFormValues,
   type Interaction,
-} from '../../src/ui/AppController.js';
+} from '../../src/ui/types.js';
 
 function hostForm(controller: AppController): Extract<Interaction, { type: 'host-form' }> {
   const interaction = controller.getSnapshot().interaction;

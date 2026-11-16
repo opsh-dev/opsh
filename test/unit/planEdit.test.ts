@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { AppController, type Interaction } from '../../src/ui/AppController.js';
+import { AppController } from '../../src/ui/AppController.js';
+import type { Interaction } from '../../src/ui/types.js';
 import type { ApprovalRequest } from '../../src/core/types.js';
 
 function approvalForm(controller: AppController): Extract<Interaction, { type: 'approval' }> {

@@ -1,0 +1,133 @@
+import type { ApprovalRequest } from '../core/types.js';
+import type { ApprovalMode } from '../safety/modes.js';
+
+/** One rendered entry in the transcript. */
+export type TranscriptItem =
+  | { id: string; kind: 'user'; text: string; at: number }
+  | { id: string; kind: 'assistant'; text: string; at: number; streaming?: boolean; taskId?: string }
+  | { id: string; kind: 'thinking'; text: string; at: number; streaming?: boolean; taskId?: string }
+  | { id: string; kind: 'notice'; text: string; at: number; tone?: 'info' | 'warn' | 'error' | 'success' }
+  | {
+      id: string;
+      kind: 'command';
+      command: string;
+      text: string;
+      at: number;
+      tone?: 'info' | 'warn' | 'error' | 'success';
+      footer?: string;
+      format?: 'text' | 'markdown';
+    }
+  | { id: string; kind: 'tool'; text: string; at: number; risk?: string; tool?: string; hosts?: string[]; byUser?: boolean; userCommand?: string }
+  | { id: string; kind: 'plan'; text: string; at: number; status: string }
+  | {
+      id: string;
+      kind: 'host-output';
+      at: number;
+      host: string;
+      command: string;
+      stdout: string;
+      stderr: string;
+      status: 'running' | 'ok' | 'failed' | 'timeout' | 'skipped' | 'blocked';
+      exitCode: number | null;
+      durationMs: number;
+      collapsed: boolean;
+      /** Tool call this result belongs to, used to group results into one block. */
+      toolId?: string;
+      skippedReason?: string;
+      error?: string;
+    }
+  | { id: string; kind: 'summary'; text: string; at: number; status: string }
+  | {
+      id: string;
+      kind: 'report';
+      title: string;
+      text: string;
+      at: number;
+      tone?: 'info' | 'warn' | 'error' | 'success';
+      footer?: string;
+    }
+  | { id: string; kind: 'audit'; text: string; at: number };
+
+export interface HostFormValues {
+  name: string;
+  address: string;
+  port: string;
+  user: string;
+  auth: string;
+  keyPath: string;
+  tags: string;
+  group: string;
+  proxyJump: string;
+}
+
+export const HOST_AUTH_OPTIONS = [
+  'agent',
+  'key',
+  'password',
+  'keyboard-interactive',
+] as const;
+
+export type HostAuthOption = (typeof HOST_AUTH_OPTIONS)[number];
+
+export const HOST_FORM_KEYS: Array<keyof HostFormValues> = [
+  'name',
+  'address',
+  'port',
+  'user',
+  'auth',
+  'keyPath',
+  'tags',
+  'group',
+  'proxyJump',
+];
+
+/** Fields shown for the selected auth method. `key path` only applies to key auth. */
+export function hostFormFields(auth: string): Array<keyof HostFormValues> {
+  return HOST_FORM_KEYS.filter((key) => key !== 'keyPath' || auth === 'key');
+}
+
+/** A modal interaction that is waiting for the operator. */
+export type Interaction =
+  | {
+      type: 'approval';
+      request: ApprovalRequest;
+      mode: 'decide' | 'edit-plan' | 'answer';
+      draft: string;
+      /** Cursor position in `draft`, measured in Unicode code points. */
+      draftCursor: number;
+      /** First visible wrapped line in the scrollable detail view. */
+      detailScroll: number;
+      /** Selected answer option. The final index is the custom-answer entry. */
+      answerIndex: number;
+      /** True when the operator is typing a custom answer instead of choosing an option. */
+      answerCustom: boolean;
+      answer: string;
+    }
+  | { type: 'confirm'; title: string; detail: string; action: 'delete-host'; host: string }
+  | { type: 'confirm'; title: string; detail: string; action: 'set-mode'; mode: ApprovalMode }
+  | { type: 'secret'; title: string; label: string; host: string; value: string }
+  | {
+      type: 'host-form';
+      mode: 'add' | 'edit';
+      originalName?: string;
+      values: HostFormValues;
+      fieldIndex: number;
+      /** Cursor position in the active field, measured in Unicode code points. */
+      cursor: number;
+      /** Private keys found under ~/.ssh, offered as key-path choices. */
+      keyOptions?: string[];
+    };
+
+export interface PendingInteraction {
+  public: Interaction;
+  resolve: (result: InteractionResult) => void;
+}
+
+export interface InteractionResult {
+  approved?: boolean;
+  editedText?: string;
+  answer?: string;
+  secret?: string;
+  form?: HostFormValues;
+  originalName?: string;
+}

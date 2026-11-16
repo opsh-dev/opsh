@@ -15,6 +15,19 @@ export function formatStatus(status: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+const TONE_RANK: Record<Tone, number> = { info: 0, success: 1, warn: 2, error: 3 };
+
+/**
+ * Transcript tones describe severity, not command category: info is neutral
+ * output, a displayed state, or a no-op; success is a requested state change
+ * that completed; warn is a partial/degraded result or a condition that needs
+ * attention; error is a failure. Commands that emit several messages keep the
+ * strongest tone so a failure never looks like a success.
+ */
+export function strongerTone(current: Tone, next: Tone): Tone {
+  return TONE_RANK[next] > TONE_RANK[current] ? next : current;
+}
+
 /** Map a status to the transcript tone used for its badge. */
 export function statusTone(status: string): Tone {
   if (status === 'ok' || status === 'approved' || status === 'completed') return 'success';

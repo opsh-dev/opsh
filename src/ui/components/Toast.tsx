@@ -1,6 +1,6 @@
 import React from 'react';
 import { Box, Text } from 'ink';
-import type { ToastState } from '../AppController.js';
+import type { ToastState } from '../state.js';
 import { theme } from '../theme.js';
 
 function toneColor(tone: ToastState['tone']): string {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { AppController, type TranscriptItem } from '../../src/ui/AppController.js';
+import { AppController } from '../../src/ui/AppController.js';
+import type { TranscriptItem } from '../../src/ui/types.js';
 
 function lastCommand(controller: AppController): Extract<TranscriptItem, { kind: 'command' }> | undefined {
   return [...controller.getSnapshot().transcript]

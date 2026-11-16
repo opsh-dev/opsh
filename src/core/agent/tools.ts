@@ -1,0 +1,55 @@
+import type { LLMToolUseBlock } from '../../llm/types.js';
+import type { TaskRecord } from '../types.js';
+import type { ToolResult } from '../../tools/executor.js';
+import type { AgentRuntime } from './runtime.js';
+import type { RunTaskOptions } from './types.js';
+
+export function executeTool(
+  runtime: AgentRuntime,
+  toolUse: LLMToolUseBlock,
+  task: TaskRecord,
+  targetSet: Set<string>,
+  run: RunTaskOptions,
+  signal: AbortSignal,
+): Promise<ToolResult> | ToolResult {
+  const context = {
+    taskId: task.id,
+    prompt: run.prompt,
+    targetExpression: run.targetExpression,
+    targetHosts: run.targetHosts,
+    targetSet,
+    signal,
+    ...(task.plan ? { plan: task.plan } : {}),
+  };
+  const executor = runtime.options.executor;
+  switch (toolUse.name) {
+    case 'run_command':
+      return executor.runCommand(toolUse.input, context);
+    case 'read_file':
+      return executor.readFile(toolUse.input, context);
+    case 'write_file':
+      if (runtime.readOnly) {
+        return {
+          tool: 'write_file',
+          ok: false,
+          summary:
+            'BLOCKED: this session is read-only. Switch to another approval policy to write files.',
+          results: [],
+        };
+      }
+      return executor.writeFile(toolUse.input, context);
+    case 'ask_user':
+      return executor.askUser(toolUse.input, context);
+    case 'propose_plan':
+      return executor.proposePlan(toolUse.input, context);
+    case 'summarize':
+      return executor.summarize(toolUse.input, context);
+    default:
+      return {
+        tool: toolUse.name,
+        ok: false,
+        summary: `Unknown tool "${toolUse.name}".`,
+        results: [],
+      };
+  }
+}

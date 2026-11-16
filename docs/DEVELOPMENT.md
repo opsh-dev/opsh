@@ -28,12 +28,17 @@ Node.js 20 or newer is required. The TUI requires an interactive terminal; non-i
 src/
   cli.ts          CLI entry point and TUI launcher
   config/         XDG paths, config/hosts validation, SSH import, rules
-  core/           target resolution, task model, agent loop
+  core/           target resolution, task model, agent facade
+    agent/        task loop, direct commands, tool dispatch, system prompt
   ssh/            ssh2 connection manager, jump hosts, known hosts
   llm/            provider interface, registry, Anthropic/OpenAI-compatible
   safety/         risk classifier, approvals, redaction, audit, sudo
-  tools/          command/file/ask/plan/summarize tools, target enforcement
-  ui/             Ink components, controller, theme palette, mouse/selection, layout
+  tools/          tool facade, target enforcement
+    executor/     run_command, read/write file, ask/plan/summarize handlers
+  ui/             Ink components and controller facade
+    components/   transcript, chrome, sidebar, modal, palette, toast
+    transcript*   block grouping, wrapping, styled lines
+    *Controller   selection, interactions, navigation, hosts, agent runtime
 test/
   unit/
   integration/    real OpenSSH fixtures and Docker fixture
@@ -41,6 +46,8 @@ docs/             user and developer documentation
 ```
 
 The engine (`src/core`, `src/tools`, `src/safety`, `src/ssh`, `src/llm`) must not import from `src/ui`. Tests exercise the engine without a terminal.
+
+In `src/ui`, keep the dependency direction one-way: `types.ts`/`state.ts` → pure rendering and controllers → `AppController.ts` → `App.tsx`. Render modules must import types from `types.ts`/`state.ts`, not from the controller. When a controller file grows a new reason to change, split that reason into its own module and delegate from the facade rather than adding another block to `AppController`.
 
 ## Tests
 

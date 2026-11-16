@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { completionChoices } from '../../src/ui/completions.js';
-import { PALETTE_COMMANDS } from '../../src/ui/AppController.js';
+import { PALETTE_COMMANDS } from '../../src/ui/palette.js';
 import { host } from './fixtures.js';
 
 const views = [

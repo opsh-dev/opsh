@@ -6,7 +6,7 @@ import {
   type HostAuthOption,
   type HostFormValues,
   type Interaction,
-} from '../AppController.js';
+} from '../types.js';
 import { splitAtCursor, splitCaret } from '../input.js';
 import {
   approvalDialogLayout,

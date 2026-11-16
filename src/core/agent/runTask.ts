@@ -1,0 +1,266 @@
+import type { LLMContentBlock, LLMMessage, LLMToolUseBlock } from '../../llm/types.js';
+import { toolsForMode } from '../../tools/definitions.js';
+import { toolResultForModel, type ToolResult } from '../../tools/executor.js';
+import { newTaskId, UserError } from '../../util/misc.js';
+import type { TaskPlan, TaskRecord } from '../types.js';
+import type { AgentRuntime } from './runtime.js';
+import { buildSystemPrompt } from './systemPrompt.js';
+import type { RunTaskOptions } from './types.js';
+
+export function textFrom(content: LLMContentBlock[]): string {
+  return content
+    .filter((block): block is Extract<LLMContentBlock, { type: 'text' }> => block.type === 'text')
+    .map((block) => block.text)
+    .join('\n')
+    .trim();
+}
+
+export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promise<TaskRecord> {
+  const { options } = runtime;
+  const provider = runtime.provider;
+  if (!provider) {
+    throw new UserError(
+      'opsh: no LLM provider is configured. Add a model under llm.models and select it with /model, or use /run for a direct command.',
+    );
+  }
+  const onEvent = run.onEvent;
+  const task: TaskRecord = {
+    id: newTaskId(),
+    prompt: options.redactor.redact(run.prompt),
+    targetExpression: run.targetExpression,
+    targetHosts: run.targetHosts,
+    startedAt: new Date().toISOString(),
+    commandResults: [],
+    toolCalls: [],
+    iterations: 0,
+    usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+    status: 'running',
+  };
+  runtime.currentTask = task;
+  runtime.currentOnEvent = onEvent;
+  options.approvals.resetTask(task.id);
+  runtime.readOnly = options.approvals.getProfile() === 'read-only';
+  runtime.emit({ type: 'task-start', task });
+
+  const targetSet = new Set(run.targetHosts);
+  const abort = new AbortController();
+  const onAbort = (): void => abort.abort();
+  run.signal?.addEventListener('abort', onAbort, { once: true });
+  const signal = abort.signal;
+
+  if (run.targetHosts.length === 0) {
+    task.status = 'failed';
+    task.summary = 'The target set is empty. Select hosts with /target or Space in the sidebar.';
+    return runtime.finish(task, signal, run.signal, onAbort);
+  }
+
+  try {
+    if (options.prepareHosts) {
+      await options.prepareHosts(run.targetHosts, signal);
+    }
+    if (options.getStatus) {
+      const connectedCount = run.targetHosts.filter((name) => options.getStatus!(name) === 'connected').length;
+      if (connectedCount === 0) {
+        task.status = 'cancelled';
+        task.summary =
+          'All hosts in the target set are disconnected. Nothing was executed. Connect hosts with /connect or the sidebar, then retry.';
+        return runtime.finish(task, signal, run.signal, onAbort);
+      }
+    }
+    if (options.confirmMultiHost && run.targetHosts.length > options.confirmThreshold) {
+      const confirmation = await options.approvals.confirmTargetSet(
+        task.id,
+        run.targetHosts,
+        run.targetExpression,
+        signal,
+      );
+      if (!confirmation.approved) {
+        task.status = 'cancelled';
+        task.summary = `Target set was not approved: ${confirmation.reason ?? 'denied'}`;
+        return runtime.finish(task, signal, run.signal, onAbort);
+      }
+    }
+
+    const system = buildSystemPrompt({
+      targetExpression: run.targetExpression,
+      targetHosts: run.targetHosts,
+      hosts: options.hosts,
+      ...(options.getStatus ? { getStatus: options.getStatus } : {}),
+      planFirst: options.planFirst,
+      readOnly: runtime.readOnly,
+    });
+
+    const userContent: LLMContentBlock[] = [
+      {
+        type: 'text',
+        text: options.redactor.redact(run.prompt),
+      },
+    ];
+    const messages: LLMMessage[] = [...runtime.history, { role: 'user', content: userContent }];
+    let finalSummary: string | undefined;
+    let planApproved = false;
+    let lastText = '';
+
+    while (task.iterations < options.maxToolIterations) {
+      if (signal.aborted) {
+        task.status = 'cancelled';
+        task.summary = 'Task cancelled by the operator.';
+        break;
+      }
+      task.iterations++;
+      const response = await provider.stream(
+        {
+          system,
+          messages,
+          tools: toolsForMode(runtime.readOnly),
+          maxTokens: options.maxTokens,
+          temperature: options.temperature,
+          ...(runtime.reasoningEffort ? { reasoningEffort: runtime.reasoningEffort } : {}),
+        },
+        (streamEvent) => {
+          if (streamEvent.type === 'text-delta') {
+            const safeText = options.redactor.redact(streamEvent.text);
+            lastText += safeText;
+            runtime.emit({ type: 'assistant-text', text: safeText });
+          } else if (streamEvent.type === 'thinking-delta') {
+            runtime.emit({
+              type: 'thinking-text',
+              text: options.redactor.redact(streamEvent.text),
+            });
+          }
+        },
+        signal,
+      );
+
+      task.usage.inputTokens += response.usage.inputTokens;
+      task.usage.outputTokens += response.usage.outputTokens;
+      task.usage.costUsd =
+        (task.usage.inputTokens / 1_000_000) * runtime.inputCostPerMTok +
+        (task.usage.outputTokens / 1_000_000) * runtime.outputCostPerMTok;
+      runtime.emit({
+        type: 'usage',
+        inputTokens: task.usage.inputTokens,
+        outputTokens: task.usage.outputTokens,
+        costUsd: task.usage.costUsd,
+      });
+      if (task.usage.inputTokens + task.usage.outputTokens > options.maxTokensPerTask) {
+        throw new UserError(
+          `opsh: task token cap reached (${task.usage.inputTokens + task.usage.outputTokens} > ${options.maxTokensPerTask}).`,
+        );
+      }
+      if (options.maxCostUsd > 0 && task.usage.costUsd > options.maxCostUsd) {
+        throw new UserError(`opsh: task cost cap reached ($${task.usage.costUsd.toFixed(4)} > $${options.maxCostUsd}).`);
+      }
+
+      const assistantText = options.redactor.redact(textFrom(response.content));
+      if (assistantText) lastText = assistantText;
+      const safeAssistantContent: LLMContentBlock[] = response.content.map((block) => {
+        if (block.type === 'text') return { type: 'text', text: options.redactor.redact(block.text) };
+        if (block.type === 'tool_use') {
+          return { ...block, input: options.redactor.redactObject(block.input) };
+        }
+        // Thinking blocks carry provider signatures. Do not alter them; they
+        // are not persisted in task history, only passed back to the model.
+        return block;
+      });
+      messages.push({ role: 'assistant', content: safeAssistantContent });
+      const toolUses = response.content.filter((block): block is LLMToolUseBlock => block.type === 'tool_use');
+      if (toolUses.length === 0) {
+        finalSummary = assistantText || lastText || 'Task complete.';
+        break;
+      }
+
+      const toolResults: LLMContentBlock[] = [];
+      let shouldStop = false;
+      for (const toolUse of toolUses) {
+        if (signal.aborted) {
+          toolResults.push({
+            type: 'tool_result',
+            tool_use_id: toolUse.id,
+            content: 'Cancelled by operator before execution.',
+            is_error: true,
+          });
+          shouldStop = true;
+          break;
+        }
+        if (
+          options.planFirst &&
+          run.targetHosts.length > 1 &&
+          !planApproved &&
+          (toolUse.name === 'run_command' || toolUse.name === 'write_file')
+        ) {
+          toolResults.push({
+            type: 'tool_result',
+            tool_use_id: toolUse.id,
+            content:
+              'BLOCKED: a plan is required before running or writing on a multi-host target. Call propose_plan first.',
+            is_error: true,
+          });
+          continue;
+        }
+
+        let result: ToolResult;
+        try {
+          result = await runtime.executeTool(toolUse, task, targetSet, run, signal);
+        } catch (error) {
+          const message = options.redactor.redact(error instanceof Error ? error.message : String(error));
+          result = {
+            tool: toolUse.name,
+            ok: false,
+            summary: message,
+            results: [],
+          };
+        }
+        task.toolCalls.push({
+          id: toolUse.id,
+          name: toolUse.name,
+          input: options.redactor.redactObject(toolUse.input),
+          result,
+        });
+        toolResults.push({
+          type: 'tool_result',
+          tool_use_id: toolUse.id,
+          content: toolResultForModel(result, options.redactor),
+          ...(result.ok ? {} : { is_error: true }),
+        });
+        if (toolUse.name === 'propose_plan') {
+          const plan = (result.data as { plan?: TaskPlan } | undefined)?.plan;
+          if (plan?.status === 'approved' || plan?.status === 'edited') planApproved = true;
+          if (plan?.status === 'rejected') {
+            task.plan = plan;
+            task.status = 'cancelled';
+            task.summary = 'Plan rejected by the operator.';
+            shouldStop = true;
+            break;
+          }
+          if (plan) task.plan = plan;
+        }
+        if (toolUse.name === 'summarize' && result.ok) {
+          finalSummary = result.summary;
+          shouldStop = true;
+          break;
+        }
+      }
+      if (shouldStop) break;
+      messages.push({ role: 'user', content: toolResults });
+    }
+
+    if (task.iterations >= options.maxToolIterations && !finalSummary && task.status === 'running') {
+      throw new UserError(`opsh: tool-call iteration cap reached (${options.maxToolIterations}).`);
+    }
+    if (task.status === 'running') {
+      task.status = signal.aborted ? 'cancelled' : 'completed';
+      task.summary = signal.aborted ? 'Task cancelled by the operator.' : finalSummary ?? lastText ?? 'Task complete.';
+      task.endedAt = new Date().toISOString();
+    }
+  } catch (error) {
+    task.status = signal.aborted ? 'cancelled' : 'failed';
+    task.endedAt = new Date().toISOString();
+    task.summary = signal.aborted
+      ? 'Task cancelled by the operator.'
+      : options.redactor.redact(error instanceof Error ? error.message : String(error));
+    runtime.emit({ type: 'error', message: task.summary });
+  }
+
+  return runtime.finish(task, signal, run.signal, onAbort);
+}

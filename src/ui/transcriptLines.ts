@@ -1,4 +1,4 @@
-import type { TranscriptItem } from './AppController.js';
+import type { TranscriptItem } from './types.js';
 import { blankLine, type RenderLine } from './renderLine.js';
 import {
   buildAssistant,

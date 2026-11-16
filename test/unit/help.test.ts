@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { KEY_BINDINGS } from '../../src/ui/help.js';
-import { PALETTE_COMMANDS } from '../../src/ui/AppController.js';
+import { PALETTE_COMMANDS } from '../../src/ui/palette.js';
 
 describe('help overlay', () => {
   it('lists the main shortcuts with descriptions', () => {

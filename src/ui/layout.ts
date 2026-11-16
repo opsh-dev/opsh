@@ -1,0 +1,44 @@
+import { promptTextWidth } from './input.js';
+
+/** Pure geometry for the main TUI frame. */
+export interface AppLayout {
+  appWidth: number;
+  requestedSidebar: number;
+  maxSidebar: number;
+  sidebarWidth: number;
+  paneGap: number;
+  transcriptWidth: number;
+  promptWidth: number;
+  headerHeight: number;
+  contentHeight: number;
+  bodyHeight: number;
+  maxInputLines: number;
+}
+
+export function computeLayout(columns: number, rows: number, sidebarHidden = false): AppLayout {
+  const appWidth = Math.max(1, columns - 1);
+  const requestedSidebar = Math.min(32, Math.max(21, Math.floor(appWidth * 0.25)));
+  const maxSidebar = Math.max(0, appWidth - 41);
+  const sidebarWidth =
+    sidebarHidden || maxSidebar < 18 ? 0 : Math.min(requestedSidebar, maxSidebar);
+  const paneGap = sidebarWidth > 0 ? 1 : 0;
+  const transcriptWidth = Math.max(12, appWidth - sidebarWidth - paneGap);
+  const promptWidth = promptTextWidth(transcriptWidth);
+  const headerHeight = 2;
+  const contentHeight = Math.max(1, rows - headerHeight);
+  const bodyHeight = Math.max(1, rows - headerHeight - 4);
+  const maxInputLines = Math.max(1, Math.min(8, bodyHeight + 1));
+  return {
+    appWidth,
+    requestedSidebar,
+    maxSidebar,
+    sidebarWidth,
+    paneGap,
+    transcriptWidth,
+    promptWidth,
+    headerHeight,
+    contentHeight,
+    bodyHeight,
+    maxInputLines,
+  };
+}

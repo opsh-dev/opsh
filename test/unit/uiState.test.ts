@@ -1,5 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { AppController } from '../../src/ui/AppController.js';
+import { UIStore } from '../../src/ui/store.js';
+import { TranscriptStream } from '../../src/ui/transcriptStream.js';
+
+function makeStream(store: UIStore): TranscriptStream {
+  return new TranscriptStream({
+    getState: () => store.getSnapshot(),
+    update: (patch) => store.update(patch),
+    addTranscript: (item) => store.addTranscript(item),
+    nextTranscriptId: () => store.nextTranscriptId(),
+    notice: (text, tone) => store.notice(text, tone),
+    error: (text) => store.error(text),
+    auditPath: () => '',
+    tasksDir: () => '',
+  });
+}
 
 describe('session context controls', () => {
   it('reports an empty context before the first task', async () => {
@@ -47,40 +62,39 @@ describe('thinking display', () => {
 
 describe('streaming text', () => {
   it('keeps the first chunk of assistant and thinking messages', () => {
-    const controller = new AppController();
-    const handle = (event: unknown) =>
-      (controller as unknown as { handleAgentEvent: (event: unknown) => void }).handleAgentEvent(event);
+    const store = new UIStore();
+    const stream = makeStream(store);
+    const handle = (event: unknown) => stream.handleAgentEvent(event as never);
 
     handle({ type: 'assistant-text', text: 'I' });
     handle({ type: 'assistant-text', text: "'ll check." });
-    const assistant = controller.getSnapshot().transcript.find((item) => item.kind === 'assistant');
+    const assistant = store.getSnapshot().transcript.find((item) => item.kind === 'assistant');
     expect(assistant?.text).toBe("I'll check.");
 
     handle({ type: 'thinking-text', text: 'Plan' });
     handle({ type: 'thinking-text', text: 'ning' });
-    const thinking = controller.getSnapshot().transcript.find((item) => item.kind === 'thinking');
+    const thinking = store.getSnapshot().transcript.find((item) => item.kind === 'thinking');
     expect(thinking?.text).toBe('Planning');
   });
 });
 
 describe('direct commands', () => {
   it('replaces the /run prompt with a user-owned command block', () => {
-    const controller = new AppController();
-    const internal = controller as unknown as {
-      addTranscript: (item: unknown) => void;
-      directUserItemId?: string;
-      handleToolEvent: (event: unknown) => void;
-    };
-    internal.addTranscript({ id: 'u1', kind: 'user', text: '/run hostname -I', at: 0 });
-    internal.directUserItemId = 'u1';
-    internal.handleToolEvent({
-      type: 'tool-start',
-      name: 'run_command',
-      summary: 'read-only: hostname -I',
-      hosts: ['node1'],
+    const store = new UIStore();
+    const stream = makeStream(store);
+    store.addTranscript({ id: 'u1', kind: 'user', text: '/run hostname -I', at: 0 });
+    stream.setDirectUserItem('u1');
+    stream.handleAgentEvent({
+      type: 'tool-event',
+      event: {
+        type: 'tool-start',
+        name: 'run_command',
+        summary: 'read-only: hostname -I',
+        hosts: ['node1'],
+      },
     });
 
-    const transcript = controller.getSnapshot().transcript;
+    const transcript = store.getSnapshot().transcript;
     expect(transcript).toHaveLength(1);
     expect(transcript[0]).toMatchObject({
       kind: 'tool',
@@ -93,6 +107,15 @@ describe('direct commands', () => {
 });
 
 describe('slash command blocks', () => {
+  it('routes a submitted slash command through the dispatcher', async () => {
+    const controller = new AppController();
+    controller.setInput('/status');
+    controller.submitInput();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const transcript = controller.getSnapshot().transcript;
+    expect(transcript.some((item) => item.kind === 'command' && item.command === '/status')).toBe(true);
+  });
+
   it('wraps /hosts output in a You command block', async () => {
     const controller = new AppController();
     await controller.handleSlash('/hosts');

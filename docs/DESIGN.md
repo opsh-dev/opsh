@@ -24,17 +24,43 @@ Non-goals: a shell sandbox, full shell-language semantic analysis, or protection
 CLI (src/cli.ts)
   ├─ subcommands: hosts import/list/add/remove, models list/use,
   │               audit tail, config validate
-  └─ TUI (src/ui/App.tsx, AppController.ts)
+  └─ TUI (src/ui/App.tsx → AppController.ts)
         │
-        ├─ core/agent.ts        agent loop, plan gate, caps, history
+        ├─ core/agent.ts        agent facade: provider, context, persistence
+        │    └─ core/agent/     task loop, direct path, tool dispatch, system prompt
         ├─ core/target.ts       target expression parser/resolver
-        ├─ tools/executor.ts    target enforcement, parallel execution
+        ├─ tools/executor.ts    tool facade: validation, audit, events
+        │    └─ tools/executor/ per-tool handlers (commands, files, agent tools)
         ├─ safety/              classifier, approvals, redaction, audit, sudo
         ├─ ssh/manager.ts       connection state, reconnect, sessions
         └─ llm/                 provider interface, registry, providers
 ```
 
 `ToolExecutor` is the only path from the agent to the remote side. `ConnectionManager` is the only path to SSH. The sidebar can request connect/disconnect actions, but command execution always goes through the safety gate.
+
+### UI module layout
+
+`AppController` is a facade. It wires collaborators and exposes the small API the React components and tests call; the behavior lives in focused modules:
+
+```text
+src/ui/
+  types.ts                 transcript items, interactions, host-form values
+  state.ts                 UIState snapshot and view geometry
+  store.ts                 external store, transcript append, toasts, command folding
+  selectionController.ts   mouse hit testing and copy-on-release
+  interactionController.ts approval/plan/secret/host-form queue
+  navigationController.ts  focus, sidebar, prompt editing, scrolling, palette
+  hostController.ts        add/edit/delete/import and (dis)connect
+  agentRuntime.ts          provider, active model, effort, prompt/direct runs
+  commands.ts              slash-command router
+  reports.ts               /status, /hosts, /models, /policy, /context, /audit
+  bootstrap.ts             config/host/SSH/tool construction
+  transcriptStream.ts      agent and tool events → transcript items
+  keys.ts                  keyboard routing hook
+  layout.ts                pure frame geometry
+```
+
+The render layer (`transcript*`, `renderLine`, `markdown`, components) depends only on `types.ts` and `state.ts`, never on `AppController`. Keep that direction: types and pure logic at the bottom, the controller facade above them, React at the top.
 
 ## State
 

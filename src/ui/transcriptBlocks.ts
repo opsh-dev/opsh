@@ -1,4 +1,4 @@
-import type { TranscriptItem } from './AppController.js';
+import type { TranscriptItem } from './types.js';
 import { countLabel, formatDuration, formatStatus } from './format.js';
 import {
   indentLines,
