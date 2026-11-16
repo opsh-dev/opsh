@@ -89,10 +89,15 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   } = computeLayout(columns, rows, state.sidebarHidden);
   const totalInputLines = Math.max(1, wrappedLineCount(state.input, promptWidth));
   const inputRows = Math.max(1, Math.min(maxInputLines, totalInputLines));
-  const maxSuggestionRows = Math.max(1, Math.min(8, bodyHeight + 1 - inputRows));
+  // The open menu adds a row of separation below itself, so it needs one more
+  // row of clearance than the prompt alone.
+  const maxSuggestionRows = Math.max(1, Math.min(8, bodyHeight - inputRows - 1));
   const suggestionRows =
     suggestions.length > 0 ? Math.min(suggestions.length, maxSuggestionRows) : 0;
-  const transcriptInset = Math.max(0, suggestionRows + inputRows - 1);
+  const transcriptInset = Math.max(
+    0,
+    suggestionRows + inputRows - 1 + (suggestionRows > 0 ? 1 : 0),
+  );
   const visibleItems = React.useMemo(
     () =>
       state.showThinking

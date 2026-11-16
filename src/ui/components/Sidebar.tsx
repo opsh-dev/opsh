@@ -63,9 +63,12 @@ export const Sidebar = React.memo(function Sidebar(props: {
     );
   });
 
-  const footer = props.width < 30
-    ? ['c/x/r connect', 'a/e/d edit', 'space target', 'tab focus']
-    : ['space target · tab focus', 'c/x/r connect', 'a/e/d add/edit/delete'];
+  // Keep the footer at four lines at every width so its rule lines up with the
+  // top rule of the prompt bar instead of drifting up by a row. The key column
+  // is padded so the descriptions line up.
+  const footer: Array<[string, string]> = props.width < 30
+    ? [['c/x/r', 'connect'], ['a/e/d', 'edit'], ['space', 'target'], ['tab', 'focus']]
+    : [['c/x/r', 'connect'], ['a/e/d', 'add/edit/delete'], ['space', 'target'], ['tab', 'focus']];
   const maxRows = Math.max(1, props.height - 2 - footer.length);
   const overflow = rows.length > maxRows;
   const visible = rows.slice(0, overflow ? Math.max(1, maxRows - 1) : maxRows);
@@ -102,9 +105,10 @@ export const Sidebar = React.memo(function Sidebar(props: {
       {overflow ? <text fg={theme.faint}>… more hosts</text> : null}
       <box flexGrow={1} />
       <text fg={theme.border}>{'─'.repeat(ruleWidth)}</text>
-      {footer.map((line) => (
-        <text key={line} fg={theme.faint}>
-          {line}
+      {footer.map(([keys, action]) => (
+        <text key={keys} wrapMode="none" truncate>
+          <span fg={theme.muted}>{keys.padEnd(6)}</span>
+          <span fg={theme.faint}>{action}</span>
         </text>
       ))}
     </box>

@@ -122,72 +122,84 @@ export function InputBar(props: {
       flexDirection="column"
       border={['top', 'bottom']}
       borderColor={props.focused ? theme.accent : theme.border}
-      paddingX={1}
       flexShrink={0}
     >
       {props.suggestions.length > 0 ? (
-        <box flexDirection="column">
+        <box
+          flexDirection="column"
+          backgroundColor={theme.panel}
+          marginBottom={1}
+          flexShrink={0}
+        >
           {suggestionView.items.map((entry, offset) => {
             const index = suggestionView.start + offset;
             const selected = index === selectedSuggestion;
             return (
-              <text
+              <box
                 key={`${entry.kind}-${entry.label}`}
-                fg={selected ? theme.accent : undefined}
-                wrapMode="none"
-                truncate
+                paddingX={1}
+                backgroundColor={selected ? theme.border : undefined}
+                flexShrink={0}
               >
-                {selected ? '› ' : '  '}
-                <span attributes={textAttributes({ bold: selected })} fg={theme.text}>
-                  {entry.label.padEnd(labelWidth)}
-                </span>
-                <span fg={theme.muted}> {entry.description}</span>
-              </text>
+                <text
+                  fg={selected ? theme.accent : undefined}
+                  wrapMode="none"
+                  truncate
+                >
+                  {selected ? '› ' : '  '}
+                  <span attributes={textAttributes({ bold: selected })} fg={theme.text}>
+                    {entry.label.padEnd(labelWidth)}
+                  </span>
+                  <span fg={theme.muted}> {entry.description}</span>
+                </text>
+              </box>
             );
           })}
         </box>
       ) : null}
-      <box flexDirection="row" height={props.inputRows} flexShrink={0} minWidth={0}>
-        <text selectable={false} fg={props.focused ? theme.accent : theme.faint}>
-          ❯{' '}
-        </text>
-        <box flexGrow={1} flexShrink={1} minWidth={0}>
-          {props.editor}
-        </box>
-      </box>
-      {/* Keep the status row from crowding the cursor line. */}
-      <box height={1} flexShrink={0} />
-      <box flexDirection="row" justifyContent="space-between">
-        <box flexGrow={1} flexShrink={1} minWidth={0} marginRight={1}>
-          <text selectable={false} wrapMode="none" truncate>
-            <span fg={theme.info}>{props.targetLabel}</span>
-            <span fg={theme.faint}> · </span>
-            <span
-              fg={yolo ? theme.text : policyColor(props.approvalMode)}
-              bg={yolo ? theme.error : undefined}
-              attributes={textAttributes({ bold: yolo })}
-            >
-              {props.approvalMode}
-              {props.approvalLocked ? ' (locked)' : ''}
-            </span>
-            <span fg={theme.faint}> · </span>
-            <span fg={theme.muted}>{props.modelLabel}</span>
-            {props.effort !== 'default' && props.width >= 64 ? (
-              <>
-                <span fg={theme.faint}> (</span>
-                <span fg={theme.yellow}>{props.effort}</span>
-                <span fg={theme.faint}>)</span>
-              </>
-            ) : null}
+      <box flexDirection="column" paddingX={1} flexShrink={0}>
+        <box flexDirection="row" height={props.inputRows} flexShrink={0} minWidth={0}>
+          <text selectable={false} fg={props.focused ? theme.accent : theme.faint}>
+            ❯{' '}
           </text>
+          <box flexGrow={1} flexShrink={1} minWidth={0}>
+            {props.editor}
+          </box>
         </box>
-        {shownStatus ? (
-          <box flexShrink={0} width={Math.min(shownStatus.length, statusWidth)}>
-            <text selectable={false} fg={theme.faint} wrapMode="none" truncate>
-              {shownStatus}
+        {/* Keep the status row from crowding the cursor line. */}
+        <box height={1} flexShrink={0} />
+        <box flexDirection="row" justifyContent="space-between">
+          <box flexGrow={1} flexShrink={1} minWidth={0} marginRight={1}>
+            <text selectable={false} wrapMode="none" truncate>
+              <span fg={theme.info}>{props.targetLabel}</span>
+              <span fg={theme.faint}> · </span>
+              <span
+                fg={yolo ? theme.text : policyColor(props.approvalMode)}
+                bg={yolo ? theme.error : undefined}
+                attributes={textAttributes({ bold: yolo })}
+              >
+                {props.approvalMode}
+                {props.approvalLocked ? ' (locked)' : ''}
+              </span>
+              <span fg={theme.faint}> · </span>
+              <span fg={theme.muted}>{props.modelLabel}</span>
+              {props.effort !== 'default' && props.width >= 64 ? (
+                <>
+                  <span fg={theme.faint}> (</span>
+                  <span fg={theme.yellow}>{props.effort}</span>
+                  <span fg={theme.faint}>)</span>
+                </>
+              ) : null}
             </text>
           </box>
-        ) : null}
+          {shownStatus ? (
+            <box flexShrink={0} width={Math.min(shownStatus.length, statusWidth)}>
+              <text selectable={false} fg={theme.faint} wrapMode="none" truncate>
+                {shownStatus}
+              </text>
+            </box>
+          ) : null}
+        </box>
       </box>
     </box>
   );
