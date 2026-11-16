@@ -123,7 +123,6 @@ describe('architecture boundaries', () => {
       'ui/interactionController',
       'ui/navigationController',
       'ui/reports',
-      'ui/selectionController',
       'ui/store',
       'ui/transcriptStream',
     ];
@@ -136,7 +135,7 @@ describe('architecture boundaries', () => {
 
   it('keeps the controller layer free of React and OpenTUI', async () => {
     const sources = await scanSources();
-    const frameworkFiles = new Set(['ui/App', 'ui/keys']);
+    const frameworkFiles = new Set(['ui/App', 'ui/clipboard', 'ui/keys']);
     const found: string[] = [];
     for (const source of sources) {
       if (!source.id.startsWith('ui/')) continue;
@@ -156,7 +155,7 @@ describe('architecture boundaries', () => {
     }
     expect(
       found,
-      'only App.tsx, keys.ts, and components may import React or OpenTUI',
+      'only App.tsx, clipboard.ts, keys.ts, and components may import React or OpenTUI',
     ).toEqual([]);
   });
 });

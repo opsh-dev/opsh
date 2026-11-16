@@ -1,7 +1,6 @@
 import React from 'react';
 import { OPSH_VERSION } from '../../config/defaults.js';
-import { inputSegments, promptTextWidth, splitCaret, visibleMultilineInput } from '../input.js';
-import { normalizeTextSelection, type TextSelectionRange } from '../selection.js';
+import { promptTextWidth, splitCaret, visibleMultilineInput } from '../input.js';
 import { suggestionWindow, type Suggestion } from '../slash.js';
 import { policyColor, theme } from '../theme.js';
 import { Caret } from './Caret.js';
@@ -66,24 +65,6 @@ export const Header = React.memo(function Header(props: {
   );
 });
 
-function highlightedText(
-  text: string,
-  absoluteStart: number,
-  selection: { start: number; end: number },
-): React.ReactNode {
-  const chars = Array.from(text);
-  const from = Math.max(0, Math.min(chars.length, selection.start - absoluteStart));
-  const to = Math.max(0, Math.min(chars.length, selection.end - absoluteStart));
-  if (to <= from) return text;
-  return (
-    <>
-      {chars.slice(0, from).join('')}
-      <span fg={theme.background} bg={theme.text}>{chars.slice(from, to).join('')}</span>
-      {chars.slice(to).join('')}
-    </>
-  );
-}
-
 export function InputBar(props: {
   width: number;
   input: string;
@@ -100,15 +81,9 @@ export function InputBar(props: {
   suggestions: Suggestion[];
   suggestionIndex: number;
   maxSuggestionRows?: number;
-  inputSelection?: TextSelectionRange;
 }): React.ReactNode {
   const available = promptTextWidth(props.width);
   const inputView = visibleMultilineInput(props.input, props.cursor, available, props.maxInputLines);
-  const segments = inputSegments(props.input, available);
-  const textSelection = props.inputSelection
-    ? normalizeTextSelection(props.inputSelection)
-    : undefined;
-  const selecting = Boolean(textSelection && textSelection.end > textSelection.start);
   const suggestionView = suggestionWindow(
     props.suggestions,
     props.suggestionIndex,
@@ -182,21 +157,17 @@ export function InputBar(props: {
           const prefix = index === 0 ? (inputView.startLine === 0 ? '❯ ' : '… ') : '  ';
           const atCursor = props.focused && line.cursor;
           const caret = atCursor ? splitCaret(line.after) : undefined;
-          const segment = segments[inputView.startLine + index];
-          const lineStart = segment?.start ?? 0;
           return (
             <box key={`${inputView.startLine + index}-${index}`} flexDirection="row">
               <text selectable={false} fg={props.focused ? theme.accent : theme.faint}>{prefix}</text>
-              {selecting && textSelection ? (
-                <text selectable={false}>{highlightedText(line.before + line.after, lineStart, textSelection)}</text>
-              ) : atCursor && caret ? (
-                <text selectable={false}>
+              {atCursor && caret ? (
+                <text selectionBg={theme.accent} selectionFg={theme.background}>
                   {line.before}
                   <Caret key={`${props.cursor}-${index}`} char={caret.caret} />
                   {caret.rest}
                 </text>
               ) : (
-                <text selectable={false}>
+                <text selectionBg={theme.accent} selectionFg={theme.background}>
                   {line.before}
                   {line.after}
                 </text>

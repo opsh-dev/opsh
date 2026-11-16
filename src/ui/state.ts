@@ -3,8 +3,6 @@ import type { EffortSetting } from '../llm/effort.js';
 import type { HostView } from '../core/types.js';
 import type { Tone } from './format.js';
 import type { PaletteView } from './help.js';
-import type { RenderLine } from './renderLine.js';
-import type { SelectionRange, TextSelectionRange } from './selection.js';
 import type { Interaction, TranscriptItem } from './types.js';
 
 export interface UIState {
@@ -46,10 +44,6 @@ export interface UIState {
   scrollBack: number;
   /** Maximum line offset reported by the transcript after layout. */
   maxScrollBack: number;
-  /** Active mouse text selection in the transcript. */
-  selection?: SelectionRange;
-  /** Active mouse text selection in the prompt, in code points. */
-  inputSelection?: TextSelectionRange;
   /** Transient top-right notification. */
   toast?: ToastState;
 }
@@ -59,31 +53,6 @@ export interface ToastState {
   text: string;
   tone: Tone;
   at: number;
-}
-
-export interface TranscriptView {
-  lines: RenderLine[];
-  /** 0-based terminal column where the transcript pane starts. */
-  left: number;
-  /** 0-based terminal row where the transcript pane starts. */
-  top: number;
-  width: number;
-  height: number;
-  /** First transcript row currently visible. */
-  topLine: number;
-}
-
-export interface InputView {
-  /** 0-based terminal column where the prompt pane starts. */
-  left: number;
-  /** 0-based terminal row where the first visible prompt text row starts. */
-  top: number;
-  /** Prompt text width in code points. */
-  width: number;
-  /** Number of visible prompt text rows. */
-  lines: number;
-  /** First visual prompt line in the wrapped input. */
-  startLine: number;
 }
 
 export function initialUIState(): UIState {

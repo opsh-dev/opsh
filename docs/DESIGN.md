@@ -45,9 +45,9 @@ CLI (src/cli.ts)
 ```text
 src/ui/
   types.ts                 transcript items, interactions, host-form values
-  state.ts                 UIState snapshot and view geometry
+  state.ts                 UIState snapshot
   store.ts                 external store, transcript append, toasts, command folding
-  selectionController.ts   mouse hit testing and copy-on-release
+  clipboard.ts             OpenTUI native clipboard service adapter
   interactionController.ts approval/plan/secret/host-form queue
   navigationController.ts  focus, sidebar, prompt editing, scrolling, palette
   hostController.ts        add/edit/delete/import and (dis)connect
@@ -62,7 +62,7 @@ src/ui/
 
 The render layer (`transcript*`, `renderLine`, `markdown`, components) depends only on `types.ts` and `state.ts`, never on `AppController`. Keep that direction: types and pure logic at the bottom, the controller facade above them, React at the top.
 
-`markdown.ts` uses `marked` only as a CommonMark/GFM lexer. Do not use `marked.parse()`: the terminal renderer needs styled `RenderSpan` rows, width fitting, and selection/copy geometry, not HTML. `renderLine.ts` owns that layer, and `transcriptLayout.ts` derives block height from the same wrapped rows so scroll geometry cannot drift from what is drawn.
+`markdown.ts` uses `marked` only as a CommonMark/GFM lexer. Do not use `marked.parse()`: the terminal renderer needs styled `RenderSpan` rows and width fitting, not HTML. `renderLine.ts` owns that layer, and `transcriptLayout.ts` derives block height from the same wrapped rows so scroll geometry cannot drift from what is drawn.
 
 ## State
 
@@ -167,7 +167,7 @@ Defaults live in code. `config.yaml` and `./opsh.yaml` are deep-merged, then val
 
 ## TUI rendering
 
-The TUI renders a full-height layout: a one-line header, sidebar, transcript viewport, and prompt. The transcript is flattened into pre-wrapped terminal rows, with a per-block cache so unchanged messages are not rebuilt. Scrolling slices the visible rows and clips with `overflow="hidden"`. The same rows back mouse selection: terminal coordinates map to logical text, soft-wrapped rows are joined when copied, and rails, borders, and UI chrome are skipped. The prompt has its own wrapped segments and uses the same copy-on-select path. This gives OpenCode-style copy-on-select, where the clipboard receives the message rather than the terminal grid. The sidebar, transcript, approvals, and palette share one content rectangle; the prompt sits in an absolutely positioned footer with the same width, and transient panels overlay the transcript rather than shrinking it. One right-hand column is left unused because some terminals wrap or scroll when a frame writes the final cell. OpenTUI renders at a 60fps target and repaints only damaged cells; unchanged frames emit no output. `UIStore` coalesces subscriber notifications to one per frame so token streams cannot starve input. The prompt has a max-height input window and a single status line showing target, approval policy, and model. OpenTUI parses mouse wheel, button, drag, and release events; `App.tsx` maps them to opsh's 1-based selection model.
+The TUI renders a full-height layout: a one-line header, sidebar, transcript viewport, and prompt. The transcript is flattened into pre-wrapped terminal rows, with a per-block cache so unchanged messages are not rebuilt. Scrolling slices the visible rows and clips with `overflow="hidden"`. OpenTUI owns text selection: transcript rows and prompt text are selectable, the renderer paints the highlight, and `useSelectionHandler` copies the finished selection on mouse release. `App.tsx` only maps a prompt click to a text-cursor offset. `createOpshClipboard` wraps OpenTUI's clipboard service: the native host clipboard is used locally and OSC 52 is used through the renderer over SSH. The sidebar, transcript, approvals, and palette share one content rectangle; the prompt sits in an absolutely positioned footer with the same width, and transient panels overlay the transcript rather than shrinking it. One right-hand column is left unused because some terminals wrap or scroll when a frame writes the final cell. OpenTUI renders at a 60fps target and repaints only damaged cells; unchanged frames emit no output. `UIStore` coalesces subscriber notifications to one per frame so token streams cannot starve input. The prompt has a max-height input window and a single status line showing target, approval policy, and model.
 
 ## Testing
 

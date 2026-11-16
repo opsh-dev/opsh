@@ -9,11 +9,7 @@ import {
 } from './markdown.js';
 import { theme } from './theme.js';
 
-/**
- * A styled run inside one terminal row. `chrome` marks decoration (rails,
- * borders, icons, labels) that must not be copied or highlighted when the
- * operator drags over it.
- */
+/** A styled run inside one terminal row. `chrome` marks UI decoration. */
 export interface SpanStyle {
   color?: string;
   bold?: boolean;
@@ -29,12 +25,7 @@ export interface RenderSpan extends SpanStyle {
   text: string;
 }
 
-/**
- * One already-wrapped terminal row. `soft` marks a continuation produced by
- * wrapping a longer logical line, so selection can join it without inserting a
- * newline. This is what makes copied text match the source instead of the
- * terminal grid.
- */
+/** One already-wrapped terminal row. `soft` marks a wrapped continuation. */
 export interface RenderLine {
   spans: RenderSpan[];
   soft?: boolean;

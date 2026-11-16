@@ -273,6 +273,33 @@ export function inputOffsetAt(
   return segment.start + offset;
 }
 
+/** The prompt text viewport, in OpenTUI's global zero-based cell coordinates. */
+export interface PromptMouseView {
+  left: number;
+  top: number;
+  width: number;
+  lines: number;
+  startLine: number;
+}
+
+/**
+ * Map a mouse click in the prompt to a code-point cursor offset. Native
+ * OpenTUI selection owns highlighting and copying; this only places the
+ * blinking text cursor when the prompt is clicked.
+ */
+export function inputOffsetFromMouse(
+  text: string,
+  x: number,
+  y: number,
+  view: PromptMouseView,
+): number | undefined {
+  const line = y - view.top;
+  if (line < 0 || line >= view.lines) return undefined;
+  if (x < view.left || x >= view.left + view.width + 3) return undefined;
+  const column = Math.max(0, Math.min(view.width, x - view.left - 3));
+  return inputOffsetAt(text, view.width, view.startLine + line, column);
+}
+
 /**
  * Find the visual line containing a cursor offset. A wrap boundary belongs to
  * the next visual line, while a logical newline belongs to the previous line.

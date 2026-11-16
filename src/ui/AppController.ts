@@ -11,9 +11,8 @@ import { availableModels, modelApiKeyEnv, modelDisplay } from '../llm/registry.j
 import { resolveTarget, targetCountLabel } from '../core/target.js';
 import type { PaletteView } from './help.js';
 import { countLabel, type Tone } from './format.js';
-import type { InputView, TranscriptView, UIState } from './state.js';
+import type { UIState } from './state.js';
 import { UIStore } from './store.js';
-import { SelectionController } from './selectionController.js';
 import { InteractionController } from './interactionController.js';
 import { dispatchSlash } from './commands.js';
 import { Reporter } from './reports.js';
@@ -31,15 +30,10 @@ import type {
   HostView,
 } from '../core/types.js';
 import type { SshSecretPrompts } from '../ssh/connection.js';
-import type { MouseEvent } from './mouse.js';
 
 export class AppController implements Approver, SshSecretPrompts {
   private store = new UIStore();
-  private selection = new SelectionController({
-    getState: () => this.state,
-    update: (patch: Partial<UIState>) => this.update(patch),
-    showToast: (text, tone, durationMs) => this.showToast(text, tone, durationMs),
-  });
+  private clipboard?: (text: string) => Promise<void>;
   private nav = new NavigationController({
     getState: () => this.state,
     update: (patch) => this.update(patch),
@@ -331,8 +325,6 @@ export class AppController implements Approver, SshSecretPrompts {
       transcript: [],
       scrollBack: 0,
       maxScrollBack: 0,
-      selection: undefined,
-      inputSelection: undefined,
     });
     this.notice(
       'Session reset. Transcript and agent context cleared. Audit log and task history files are unaffected.',
@@ -536,29 +528,26 @@ export class AppController implements Approver, SshSecretPrompts {
     this.nav.scrollTranscript(delta);
   }
 
-  /** The renderer publishes its current geometry for mouse hit testing. */
-  setTranscriptView(view: TranscriptView): void {
-    this.selection.setTranscriptView(view);
+  /** The TUI installs OpenTUI's native clipboard service for a running renderer. */
+  setClipboard(writer: ((text: string) => Promise<void>) | undefined): void {
+    this.clipboard = writer;
   }
 
-  setInputView(view: InputView): void {
-    this.selection.setInputView(view);
-  }
-
-  setClipboardWriter(writer: ((text: string) => boolean) | undefined): void {
-    this.selection.setClipboardWriter(writer);
-  }
-
+  /** Copy an OpenTUI native selection without blocking its event stack. */
   copySelection(text: string): void {
-    this.selection.copy(text);
-  }
-
-  clearSelection(): void {
-    this.selection.clear();
-  }
-
-  handleMouseEvent(event: MouseEvent): void {
-    this.selection.handle(event);
+    if (!text.trim()) return;
+    const write = this.clipboard;
+    if (!write) {
+      this.showToast('Clipboard is not ready', 'error', 5000);
+      return;
+    }
+    void Promise.resolve()
+      .then(() => write(text))
+      .then(
+        () => this.showToast('Copied to clipboard', 'success'),
+        (error) =>
+          this.showToast(`Clipboard copy failed: ${(error as Error).message}`, 'error', 5000),
+      );
   }
 
   toggleLastOutput(): void {

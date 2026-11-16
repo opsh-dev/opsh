@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { MouseEvent as OpenTuiMouseEvent } from '@opentui/core';
 import { useRenderer, useSelectionHandler, useTerminalDimensions } from '@opentui/react';
 import { AppController } from './AppController.js';
+import { createOpshClipboard } from './clipboard.js';
 import { PALETTE_COMMANDS } from './palette.js';
 import { Header, InputBar } from './components/Chrome.js';
 import { Sidebar } from './components/Sidebar.js';
@@ -9,7 +10,7 @@ import { Transcript } from './components/Transcript.js';
 import { Modal } from './components/Modal.js';
 import { Toast } from './components/Toast.js';
 import { Palette } from './components/Palette.js';
-import { visibleMultilineInput } from './input.js';
+import { inputOffsetFromMouse, visibleMultilineInput } from './input.js';
 import { slashSuggestions } from './slash.js';
 import { completionChoices } from './completions.js';
 import { buildTranscriptModel } from './transcriptLines.js';
@@ -18,7 +19,6 @@ import { computeLayout } from './layout.js';
 import { useKeyBindings } from './keys.js';
 import { opshTerminalTitle } from './terminalTitle.js';
 import { textAttributes } from './components/style.js';
-import { toOpshMouse } from './opentuiInput.js';
 
 export function App(props: { controller: AppController; onExit: () => void }): React.ReactNode {
   const { controller, onExit } = props;
@@ -29,8 +29,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   const renderer = useRenderer();
   const { width: columns, height: rows } = useTerminalDimensions();
   const [slashIndex, setSlashIndex] = useState(0);
-  const [selecting, setSelecting] = useState(false);
-  const frozenTranscript = useRef<typeof state.transcript | null>(null);
+  const previousInput = useRef(state.input);
   const argumentChoices = React.useMemo(
     () => completionChoices(state.hosts, controller.availableModelIds()),
     [state.hosts, controller],
@@ -51,7 +50,6 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     paneGap,
     transcriptWidth,
     promptWidth,
-    headerHeight,
     contentHeight,
     bodyHeight,
     maxInputLines,
@@ -64,14 +62,12 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   const suggestionRows =
     suggestions.length > 0 ? Math.min(suggestions.length, maxSuggestionRows) : 0;
   const transcriptInset = Math.max(0, suggestionRows + inputView.lines.length - 1);
-  const transcriptSource =
-    selecting && frozenTranscript.current ? frozenTranscript.current : state.transcript;
   const visibleItems = React.useMemo(
     () =>
       state.showThinking
-        ? transcriptSource
-        : transcriptSource.filter((item) => item.kind !== 'thinking' || item.streaming),
-    [transcriptSource, state.showThinking],
+        ? state.transcript
+        : state.transcript.filter((item) => item.kind !== 'thinking' || item.streaming),
+    [state.transcript, state.showThinking],
   );
   const blocks = React.useMemo(() => groupTranscript(visibleItems), [visibleItems]);
   const model = React.useMemo(
@@ -82,7 +78,6 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   const clampedScrollBack = Math.max(0, Math.min(maxScrollBack, state.scrollBack));
   const topLine = maxScrollBack - clampedScrollBack;
   const visibleBodyHeight = Math.max(1, bodyHeight - transcriptInset);
-  const overlayOpen = Boolean(state.interaction || state.palette);
   // The prompt is absolutely positioned at the bottom of the content area.
   // Its rows are: top border, suggestions, input lines, status, bottom border.
   const inputBarHeight = suggestionRows + inputView.lines.length + 3;
@@ -93,54 +88,24 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   }, [controller, maxScrollBack]);
 
   useEffect(() => {
-    // Publish the committed transcript geometry for mouse hit testing.
-    controller.setTranscriptView({
-      lines: model.lines,
-      left: sidebarWidth + paneGap,
-      top: headerHeight,
-      width: transcriptWidth,
-      height: overlayOpen ? 0 : visibleBodyHeight,
-      topLine,
-    });
-  }, [
-    controller,
-    model.lines,
-    sidebarWidth,
-    paneGap,
-    headerHeight,
-    transcriptWidth,
-    overlayOpen,
-    visibleBodyHeight,
-    topLine,
-  ]);
-
-  useEffect(() => {
-    controller.setInputView({
-      left: sidebarWidth + paneGap,
-      top: inputLinesTop,
-      width: promptWidth,
-      lines: overlayOpen ? 0 : inputView.lines.length,
-      startLine: inputView.startLine,
-    });
-  }, [
-    controller,
-    sidebarWidth,
-    paneGap,
-    inputLinesTop,
-    promptWidth,
-    overlayOpen,
-    inputView.lines.length,
-    inputView.startLine,
-  ]);
-
-  useEffect(() => {
     setSlashIndex(0);
   }, [state.input]);
 
   useEffect(() => {
-    controller.setClipboardWriter((text) => renderer.copyToClipboardOSC52(text));
-    return () => controller.setClipboardWriter(undefined);
+    const clipboard = createOpshClipboard(renderer);
+    controller.setClipboard((text) => clipboard.writeText(text));
+    return () => {
+      controller.setClipboard(undefined);
+      void clipboard.dispose();
+    };
   }, [controller, renderer]);
+
+  useEffect(() => {
+    if (previousInput.current === state.input) return;
+    previousInput.current = state.input;
+    // Editing the prompt invalidates a native highlight over the old text.
+    if (renderer.hasSelection) renderer.clearSelection();
+  }, [renderer, state.input]);
 
   useEffect(() => {
     if (state.exitRequested) onExit();
@@ -155,9 +120,11 @@ export function App(props: { controller: AppController; onExit: () => void }): R
 
   useSelectionHandler((selection) => {
     try {
-      if (selection.isStart && selection.behavior === 'cell') return;
+      // OpenTUI emits the selection when the drag finishes. A plain click
+      // leaves a zero-length selection and must stay a click.
+      const { anchor, focus } = selection;
+      if (selection.isDragging || (anchor.x === focus.x && anchor.y === focus.y)) return;
       const text = selection.getSelectedText();
-      // copyToClipboard() leaves the event stack before touching the renderer.
       if (text.trim()) controller.copySelection(text);
     } catch (error) {
       // A selection copy failure must never terminate the TUI.
@@ -192,9 +159,18 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     );
   }
 
-  const handleMouse = (event: OpenTuiMouseEvent): void => {
-    const translated = toOpshMouse(event);
-    if (translated) controller.handleMouseEvent(translated);
+  const handlePromptMouseDown = (event: OpenTuiMouseEvent): void => {
+    if (event.button !== 0) return;
+    const offset = inputOffsetFromMouse(state.input, event.x, event.y, {
+      left: sidebarWidth + paneGap,
+      top: inputLinesTop,
+      width: promptWidth,
+      lines: inputView.lines.length,
+      startLine: inputView.startLine,
+    });
+    if (offset === undefined) return;
+    controller.setFocus('input');
+    controller.setInputCursor(offset);
   };
   const handleScroll = (event: OpenTuiMouseEvent): void => {
     if (!event.scroll) return;
@@ -216,17 +192,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       }`;
 
   return (
-    <box
-      flexDirection="column"
-      width={appWidth}
-      height={rows}
-      overflow="hidden"
-      onMouseUp={() => {
-        if (!selecting) return;
-        setSelecting(false);
-        frozenTranscript.current = null;
-      }}
-    >
+    <box flexDirection="column" width={appWidth} height={rows} overflow="hidden">
       <Header width={appWidth} connected={connected} total={state.hosts.length} usage={state.usage} />
       <box flexDirection="row" flexGrow={1} flexShrink={1} minHeight={0}>
         {sidebarWidth > 0 ? (
@@ -254,11 +220,6 @@ export function App(props: { controller: AppController; onExit: () => void }): R
             flexShrink={0}
             minHeight={0}
             overflow="hidden"
-            onMouseDown={(event) => {
-              if (event.button !== 0) return;
-              frozenTranscript.current = state.transcript;
-              setSelecting(true);
-            }}
             onMouseScroll={handleScroll}
           >
             {state.palette ? (
@@ -281,9 +242,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
               left={0}
               width={transcriptWidth}
               flexDirection="column"
-              onMouseDown={handleMouse}
-              onMouseDrag={handleMouse}
-              onMouseUp={handleMouse}
+              onMouseDown={handlePromptMouseDown}
             >
               <InputBar
                 width={transcriptWidth}
@@ -301,7 +260,6 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 suggestions={suggestions}
                 suggestionIndex={Math.min(slashIndex, Math.max(0, suggestions.length - 1))}
                 maxSuggestionRows={maxSuggestionRows}
-                inputSelection={state.inputSelection}
               />
             </box>
           )}

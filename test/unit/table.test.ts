@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import stringWidth from 'string-width';
 import { markdownLines } from '../../src/ui/renderLine.js';
-import { extractSelection } from '../../src/ui/selection.js';
 
 const table = ['| Name | Status |', '| :--- | ---: |', '| web-01 | ok |'].join('\n');
 
@@ -33,18 +32,5 @@ describe('Markdown table rendering', () => {
     const rows = texts(8);
     expect(rows[0]).toContain('|');
     expect(rows.join('\n')).toContain('web-01');
-  });
-
-  it('copies table cells without the border characters', () => {
-    const lines = markdownLines(table, 40);
-    const text = extractSelection(lines, {
-      anchor: { line: 0, column: 0 },
-      focus: { line: lines.length - 1, column: 40 },
-    });
-    expect(text).toContain('Name');
-    expect(text).toContain('Status');
-    expect(text).toContain('web-01');
-    expect(text).toContain('ok');
-    expect(text).not.toContain('│');
   });
 });

@@ -13,6 +13,7 @@ import {
   splitCaret,
   visibleInput,
   inputOffsetAt,
+  inputOffsetFromMouse,
   inputSegments,
   visibleMultilineInput,
 } from '../../src/ui/input.js';
@@ -176,5 +177,15 @@ describe('prompt segment offsets', () => {
 
   it('accounts for hard newlines between visual rows', () => {
     expect(inputOffsetAt('a\nb', 10, 1, 0)).toBe(2);
+  });
+
+  it('maps a mouse click in the prompt to a cursor offset', () => {
+    const view = { left: 10, top: 5, width: 20, lines: 2, startLine: 0 };
+    expect(inputOffsetFromMouse('hello world', 13, 5, view)).toBe(0);
+    expect(inputOffsetFromMouse('hello world', 18, 5, view)).toBe(5);
+    expect(inputOffsetFromMouse('a\nb', 13, 6, { ...view, startLine: 1 })).toBe(2);
+    expect(inputOffsetFromMouse('hello', 13, 4, view)).toBeUndefined();
+    expect(inputOffsetFromMouse('hello', 13, 7, view)).toBeUndefined();
+    expect(inputOffsetFromMouse('hello', 9, 5, view)).toBeUndefined();
   });
 });

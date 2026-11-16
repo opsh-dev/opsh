@@ -58,12 +58,7 @@ export function useKeyBindings(
     if (state.exitRequested) return;
 
     if (key.escape && !state.interaction && !state.palette) {
-      const hadNativeSelection = context.clearNativeSelection?.() ?? false;
-      if (state.selection || state.inputSelection) {
-        controller.clearSelection();
-        return;
-      }
-      if (hadNativeSelection) return;
+      if (context.clearNativeSelection?.()) return;
     }
 
     if (key.ctrl && (input === 'c' || input === 'C')) {

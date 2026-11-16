@@ -88,14 +88,13 @@ export class NavigationController {
   }
 
   setInput(input: string, cursor = textLength(input)): void {
-    this.deps.update({ input, inputCursor: clampCursor(input, cursor), inputSelection: undefined });
+    this.deps.update({ input, inputCursor: clampCursor(input, cursor) });
   }
 
   setInputCursor(cursor: number): void {
     const state = this.deps.getState();
     this.deps.update({
       inputCursor: clampCursor(state.input, cursor),
-      inputSelection: undefined,
     });
   }
 
@@ -103,7 +102,6 @@ export class NavigationController {
     const state = this.deps.getState();
     this.deps.update({
       inputCursor: moveCursor(state.input, state.inputCursor, delta),
-      inputSelection: undefined,
     });
   }
 
@@ -111,26 +109,25 @@ export class NavigationController {
     const state = this.deps.getState();
     this.deps.update({
       inputCursor: moveCursorVisualLine(state.input, state.inputCursor, delta, width),
-      inputSelection: undefined,
     });
   }
 
   insertInput(text: string): void {
     const state = this.deps.getState();
     const next = insertTextAtCursor(state.input, state.inputCursor, text);
-    this.deps.update({ input: next.text, inputCursor: next.cursor, inputSelection: undefined });
+    this.deps.update({ input: next.text, inputCursor: next.cursor });
   }
 
   backspaceInput(): void {
     const state = this.deps.getState();
     const next = backspaceAtCursor(state.input, state.inputCursor);
-    this.deps.update({ input: next.text, inputCursor: next.cursor, inputSelection: undefined });
+    this.deps.update({ input: next.text, inputCursor: next.cursor });
   }
 
   deleteInput(): void {
     const state = this.deps.getState();
     const next = deleteAtCursor(state.input, state.inputCursor);
-    this.deps.update({ input: next.text, inputCursor: next.cursor, inputSelection: undefined });
+    this.deps.update({ input: next.text, inputCursor: next.cursor });
   }
 
   submitInput(): void {
@@ -138,7 +135,7 @@ export class NavigationController {
     if (!input.trim()) return;
     this.inputHistory.push(input);
     this.historyIndex = -1;
-    this.deps.update({ input: '', inputCursor: 0, scrollBack: 0, inputSelection: undefined });
+    this.deps.update({ input: '', inputCursor: 0, scrollBack: 0 });
     this.deps.runPrompt(input);
   }
 
@@ -185,8 +182,6 @@ export class NavigationController {
       palette: true,
       paletteView: view,
       paletteIndex: 0,
-      selection: undefined,
-      inputSelection: undefined,
     });
   }
 

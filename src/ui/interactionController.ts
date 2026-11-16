@@ -67,8 +67,6 @@ export class InteractionController {
     this.activeInteraction = pending;
     this.deps.update({
       interaction: pending.public,
-      selection: undefined,
-      inputSelection: undefined,
     });
   }
 
