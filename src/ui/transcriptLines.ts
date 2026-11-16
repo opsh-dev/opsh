@@ -21,8 +21,6 @@ import { blockGapBefore, type TranscriptBlock } from './transcriptLayout.js';
 
 export interface TranscriptModel {
   lines: RenderLine[];
-  /** Rendered height of each block, including its leading gap and trailing pad. */
-  heights: number[];
 }
 
 interface CacheEntry {
@@ -34,6 +32,7 @@ interface CacheEntry {
 }
 
 const cache = new WeakMap<object, CacheEntry>();
+const BLANK_LINE = blankLine();
 
 function sameOutputs(
   cached: readonly TranscriptItem[] | undefined,
@@ -118,19 +117,16 @@ export function buildTranscriptModel(
   showThinking: boolean,
 ): TranscriptModel {
   if (blocks.length === 0) {
-    return { lines: buildWelcome(width), heights: [] };
+    return { lines: buildWelcome(width) };
   }
   const lines: RenderLine[] = [];
-  const heights: number[] = [];
   blocks.forEach((block, index) => {
     const gap = blockGapBefore(index > 0 ? blocks[index - 1] : undefined, block);
-    if (gap > 0) lines.push(blankLine());
-    const blockRows = blockLines(block, width, showThinking);
-    lines.push(...blockRows);
-    heights.push(gap + blockRows.length + (index === blocks.length - 1 ? 1 : 0));
+    if (gap > 0) lines.push(BLANK_LINE);
+    lines.push(...blockLines(block, width, showThinking));
   });
   // Trailing pad matches the old one-line margin below the last block so the
   // prompt does not sit directly against the final row.
-  lines.push(blankLine());
-  return { lines, heights };
+  lines.push(BLANK_LINE);
+  return { lines };
 }

@@ -1,7 +1,7 @@
 import React from 'react';
-import { Box, Text } from 'ink';
 import type { ToastState } from '../state.js';
 import { theme } from '../theme.js';
+import { textAttributes } from './style.js';
 
 function toneColor(tone: ToastState['tone']): string {
   if (tone === 'error') return theme.error;
@@ -21,10 +21,10 @@ function toneIcon(tone: ToastState['tone']): string {
 export const Toast = React.memo(function Toast(props: {
   toast: ToastState;
   maxWidth: number;
-}): React.ReactElement {
+}): React.ReactNode {
   const color = toneColor(props.toast.tone);
   return (
-    <Box
+    <box
       position="absolute"
       top={2}
       right={1}
@@ -35,12 +35,12 @@ export const Toast = React.memo(function Toast(props: {
       paddingX={1}
       flexShrink={0}
     >
-      <Text wrap="truncate-end">
-        <Text bold color={color}>
+      <text wrapMode="none" truncate>
+        <span attributes={textAttributes({ bold: true })} fg={color}>
           {toneIcon(props.toast.tone)}{' '}
-        </Text>
-        <Text color={theme.text}>{props.toast.text}</Text>
-      </Text>
-    </Box>
+        </span>
+        <span fg={theme.text}>{props.toast.text}</span>
+      </text>
+    </box>
   );
 });

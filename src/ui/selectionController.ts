@@ -1,4 +1,4 @@
-import { copyToClipboard } from './clipboard.js';
+import { copyToClipboard, type OscClipboardWriter } from './clipboard.js';
 import { inputOffsetAt } from './input.js';
 import type { MouseEvent } from './mouse.js';
 import type { InputView, TranscriptView, UIState } from './state.js';
@@ -23,6 +23,7 @@ export interface SelectionDeps {
 export class SelectionController {
   private transcriptView?: TranscriptView;
   private inputView?: InputView;
+  private clipboardWriter?: OscClipboardWriter;
 
   constructor(private readonly deps: SelectionDeps) {}
 
@@ -33,6 +34,11 @@ export class SelectionController {
 
   setInputView(view: InputView): void {
     this.inputView = view;
+  }
+
+  /** Route OSC 52 through the renderer so it cannot interleave with a frame. */
+  setClipboardWriter(writer: OscClipboardWriter | undefined): void {
+    this.clipboardWriter = writer;
   }
 
   clear(): void {
@@ -179,9 +185,14 @@ export class SelectionController {
     return inputOffsetAt(input, view.width, view.startLine + line, column);
   }
 
+  /** Copy text selected by OpenTUI's native selection. */
+  copy(text: string): void {
+    this.copyText(text);
+  }
+
   private copyText(text: string): void {
     if (!text.trim()) return;
-    void copyToClipboard(text).then(
+    void copyToClipboard(text, this.clipboardWriter).then(
       () => this.deps.showToast('Copied to clipboard', 'success'),
       (error) =>
         this.deps.showToast(`Clipboard copy failed: ${(error as Error).message}`, 'error', 5000),

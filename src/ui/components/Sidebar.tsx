@@ -1,7 +1,7 @@
 import React from 'react';
-import { Box, Text } from 'ink';
 import type { HostView } from '../../core/types.js';
 import { theme } from '../theme.js';
+import { textAttributes } from './style.js';
 
 const STATUS_STYLE: Record<HostView['status'], { icon: string; color: string }> = {
   connected: { icon: '●', color: theme.success },
@@ -23,18 +23,18 @@ export const Sidebar = React.memo(function Sidebar(props: {
   focused: boolean;
   width: number;
   height: number;
-}): React.ReactElement {
+}): React.ReactNode {
   const rows: React.ReactNode[] = [];
   let lastGroup: string | undefined;
   props.hosts.forEach((view, index) => {
     const group = view.host.group ?? view.host.tags[0] ?? 'ungrouped';
     if (group !== lastGroup) {
-      if (lastGroup !== undefined) rows.push(<Text key={`gap-${group}-${index}`}> </Text>);
+      if (lastGroup !== undefined) rows.push(<text key={`gap-${group}-${index}`}> </text>);
       const groupWidth = Math.max(4, props.width - 3);
       rows.push(
-        <Text key={`g-${group}-${index}`} color={theme.faint} bold>
+        <text key={`g-${group}-${index}`} fg={theme.faint} attributes={textAttributes({ bold: true })}>
           {group.length > groupWidth ? `${group.slice(0, groupWidth - 1)}…` : group}
-        </Text>,
+        </text>,
       );
       lastGroup = group;
     }
@@ -45,18 +45,21 @@ export const Sidebar = React.memo(function Sidebar(props: {
     const nameWidth = Math.max(4, props.width - 9 - reconnect.length);
     const name = view.host.name.length > nameWidth ? `${view.host.name.slice(0, nameWidth - 1)}…` : view.host.name;
     rows.push(
-      <Text key={view.host.name}>
-        <Text color={cursor ? theme.accent : theme.faint}>{cursor ? '›' : ' '}</Text>
+      <text key={view.host.name} wrapMode="none" truncate>
+        <span fg={cursor ? theme.accent : theme.faint}>{cursor ? '›' : ' '}</span>
         {' '}
-        <Text color={style.color}>{style.icon}</Text>
+        <span fg={style.color}>{style.icon}</span>
         {' '}
-        <Text color={selected ? theme.accent : theme.faint}>{selected ? '▌' : ' '}</Text>
+        <span fg={selected ? theme.accent : theme.faint}>{selected ? '▌' : ' '}</span>
         {' '}
-        <Text bold={selected || cursor} color={selected || cursor ? theme.text : theme.muted}>
+        <span
+          attributes={textAttributes({ bold: selected || cursor })}
+          fg={selected || cursor ? theme.text : theme.muted}
+        >
           {name}
-        </Text>
-        <Text color={theme.faint}>{reconnect}</Text>
-      </Text>,
+        </span>
+        <span fg={theme.faint}>{reconnect}</span>
+      </text>,
     );
   });
 
@@ -69,44 +72,41 @@ export const Sidebar = React.memo(function Sidebar(props: {
   const ruleWidth = Math.max(1, props.width - 3);
 
   return (
-    <Box
+    <box
       flexDirection="column"
       width={props.width}
       height={props.height}
       flexShrink={0}
-      borderStyle="single"
-      borderTop={false}
-      borderBottom={false}
-      borderLeft={false}
+      border={['right']}
       borderColor={props.focused ? theme.accent : theme.border}
       paddingX={1}
       overflow="hidden"
     >
-      <Box justifyContent="space-between">
-        <Text bold color={theme.muted}>
+      <box flexDirection="row" justifyContent="space-between">
+        <text attributes={textAttributes({ bold: true })} fg={theme.muted}>
           HOSTS
-        </Text>
-        <Text>
-          <Text color={theme.text}>{props.targetHosts.length}</Text>
-          <Text color={theme.faint}>/{props.hosts.length}</Text>
-        </Text>
-      </Box>
+        </text>
+        <text>
+          <span fg={theme.text}>{props.targetHosts.length}</span>
+          <span fg={theme.faint}>/{props.hosts.length}</span>
+        </text>
+      </box>
       {visible.length ? (
         visible
       ) : (
         <>
-          <Text color={theme.muted}>No hosts yet.</Text>
-          <Text color={theme.faint}>Press a to add one.</Text>
+          <text fg={theme.muted}>No hosts yet.</text>
+          <text fg={theme.faint}>Press a to add one.</text>
         </>
       )}
-      {overflow ? <Text color={theme.faint}>… more hosts</Text> : null}
-      <Box flexGrow={1} />
-      <Text color={theme.border}>{'─'.repeat(ruleWidth)}</Text>
+      {overflow ? <text fg={theme.faint}>… more hosts</text> : null}
+      <box flexGrow={1} />
+      <text fg={theme.border}>{'─'.repeat(ruleWidth)}</text>
       {footer.map((line) => (
-        <Text key={line} color={theme.faint}>
+        <text key={line} fg={theme.faint}>
           {line}
-        </Text>
+        </text>
       ))}
-    </Box>
+    </box>
   );
 });

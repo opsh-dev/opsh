@@ -92,9 +92,9 @@ export function sliceSpans(
 }
 
 /**
- * Wrap styled spans to `width` display columns. The result mirrors Ink's own
- * wrapping (`wrapAnsi` with trim:false and hard:true), but produces one row per
- * line so selection can map pointer coordinates to characters exactly.
+ * Wrap styled spans to `width` display columns. The result uses `wrapAnsi` with
+ * trim:false and hard:true, but produces one row per line so selection can map
+ * pointer coordinates to characters exactly.
  */
 export function wrapLine(spans: readonly RenderSpan[], width: number): RenderLine[] {
   const budget = Math.max(1, Math.trunc(width));

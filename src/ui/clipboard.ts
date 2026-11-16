@@ -35,16 +35,10 @@ function clipboardCommands(): ClipboardCommand[] {
 
 /**
  * OSC 52 lets the terminal emulator own the clipboard, which is the only
- * reliable path when opsh runs over SSH. tmux and screen need a passthrough
- * wrapper around the sequence.
+ * reliable path when opsh runs over SSH. The TUI supplies the writer so the
+ * sequence goes through OpenTUI instead of racing its frame output.
  */
-function osc52(text: string): string {
-  const base64 = Buffer.from(text, 'utf8').toString('base64');
-  const sequence = `\x1b]52;c;${base64}\x07`;
-  return process.env['TMUX'] || process.env['STY']
-    ? `\x1bPtmux;\x1b${sequence}\x1b\\`
-    : sequence;
-}
+export type OscClipboardWriter = (text: string) => boolean;
 
 function writeNative(command: ClipboardCommand, text: string): Promise<boolean> {
   return new Promise((resolve) => {
@@ -79,10 +73,14 @@ function writeNative(command: ClipboardCommand, text: string): Promise<boolean> 
  * Copy text using OSC 52 and the platform clipboard helper. OSC 52 is written
  * first because it works over SSH even when no local helper is installed.
  */
-export async function copyToClipboard(text: string): Promise<void> {
+export async function copyToClipboard(
+  text: string,
+  writeOsc52?: OscClipboardWriter,
+): Promise<void> {
   if (!text) return;
-  const wroteOsc52 = Boolean(process.stdout.isTTY);
-  if (wroteOsc52) process.stdout.write(osc52(text));
+  // Leave the input/selection event stack before touching the native renderer.
+  await Promise.resolve();
+  const wroteOsc52 = writeOsc52 ? writeOsc52(text) : false;
   for (const command of clipboardCommands()) {
     if (await writeNative(command, text)) return;
   }

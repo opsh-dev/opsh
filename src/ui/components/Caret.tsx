@@ -1,5 +1,4 @@
 import React from 'react';
-import { Text } from 'ink';
 import { theme } from '../theme.js';
 
 const BLINK_MS = 500;
@@ -11,7 +10,7 @@ const BLINK_MS = 500;
  */
 export const Caret = React.memo(function Caret(props: {
   char?: string;
-}): React.ReactElement {
+}): React.ReactNode {
   const [visible, setVisible] = React.useState(true);
   React.useEffect(() => {
     const id = setInterval(() => setVisible((value) => !value), BLINK_MS);
@@ -19,10 +18,10 @@ export const Caret = React.memo(function Caret(props: {
   }, []);
   const char = props.char ?? ' ';
   return visible ? (
-    <Text backgroundColor={theme.accent} color={theme.background}>
+    <span bg={theme.accent} fg={theme.background}>
       {char}
-    </Text>
+    </span>
   ) : (
-    <Text>{char}</Text>
+    <span>{char}</span>
   );
 });

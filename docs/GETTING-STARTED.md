@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Node.js 20 or newer.
+- Node.js 26.4 or newer (OpenTUI uses Node's FFI).
 - OpenSSH and `ssh-agent` (or key files) for host authentication.
 - A terminal at least 80 columns wide.
 

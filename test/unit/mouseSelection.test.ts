@@ -4,6 +4,7 @@ vi.mock('../../src/ui/clipboard.js', () => ({
   copyToClipboard: vi.fn().mockResolvedValue(undefined),
 }));
 
+import { copyToClipboard } from '../../src/ui/clipboard.js';
 import { AppController } from '../../src/ui/AppController.js';
 import { buildTranscriptModel } from '../../src/ui/transcriptLines.js';
 import { groupTranscript } from '../../src/ui/transcriptLayout.js';
@@ -66,6 +67,16 @@ describe('mouse selection mapping', () => {
       ctrl: false,
     });
     expect(controller.getSnapshot().selection).toBeUndefined();
+  });
+
+  it('routes the clipboard through the renderer writer when one is installed', () => {
+    const controller = setup();
+    const writer = () => true;
+    controller.setClipboardWriter(writer);
+    controller.handleMouseEvent({ action: 'press', button: 'left', x: 14, y: 4, ...mouse });
+    controller.handleMouseEvent({ action: 'drag', button: 'left', x: 19, y: 4, ...mouse });
+    controller.handleMouseEvent({ action: 'release', button: 'left', x: 19, y: 4, ...mouse });
+    expect(copyToClipboard).toHaveBeenLastCalledWith(expect.any(String), writer);
   });
 
   it('keeps a dragged transcript selection after release and clears it on click', () => {

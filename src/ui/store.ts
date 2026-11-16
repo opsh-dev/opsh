@@ -14,6 +14,11 @@ export class UIStore {
   private transcriptCounter = 0;
   private toastTimer?: ReturnType<typeof setTimeout>;
   private toastCounter = 0;
+  private notifyTimer?: ReturnType<typeof setTimeout>;
+  private lastNotify = 0;
+
+  /** Limit React work to the renderer's frame budget during token streams. */
+  private static readonly NOTIFY_MS = 24;
 
   constructor() {
     this.state = initialUIState();
@@ -28,7 +33,39 @@ export class UIStore {
 
   update(patch: Partial<UIState>): void {
     this.state = { ...this.state, ...patch };
+    this.scheduleNotify();
+  }
+
+  /**
+   * Notify subscribers at most once per frame. State stays synchronous, so
+   * controller reads (and tests) see the latest snapshot immediately.
+   */
+  private scheduleNotify(): void {
+    if (this.notifyTimer) return;
+    const elapsed = Date.now() - this.lastNotify;
+    if (elapsed >= UIStore.NOTIFY_MS) {
+      this.notify();
+      return;
+    }
+    const timer = setTimeout(() => {
+      this.notifyTimer = undefined;
+      this.notify();
+    }, UIStore.NOTIFY_MS - elapsed);
+    timer.unref?.();
+    this.notifyTimer = timer;
+  }
+
+  private notify(): void {
+    this.lastNotify = Date.now();
     for (const listener of this.listeners) listener();
+  }
+
+  /** Publish a pending coalesced update immediately, for example before exit. */
+  flush(): void {
+    if (!this.notifyTimer) return;
+    clearTimeout(this.notifyTimer);
+    this.notifyTimer = undefined;
+    this.notify();
   }
 
   nextTranscriptId(): string {

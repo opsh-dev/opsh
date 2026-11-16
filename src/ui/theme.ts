@@ -1,7 +1,7 @@
 /**
  * UI palette. The values follow opencode's dark theme: a warm primary accent,
  * a narrow set of semantic colors, and muted grays for everything secondary.
- * Ink/chalk degrade these hex values on terminals without truecolor support.
+ * OpenTUI degrades these hex values on terminals without truecolor support.
  */
 export const theme = {
   background: '#0a0a0a',

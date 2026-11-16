@@ -1,5 +1,7 @@
 import type { Dispatch, SetStateAction } from 'react';
-import { useInput } from 'ink';
+import { decodePasteBytes } from '@opentui/core';
+import { useKeyboard, usePaste } from '@opentui/react';
+import { normalizeKey } from './keymap.js';
 import type { AppController } from './AppController.js';
 import {
   approvalDialogLayout,
@@ -34,6 +36,8 @@ export interface KeyBindingContext {
   suggestions: readonly Suggestion[];
   selectedSuggestion?: Suggestion;
   setSlashIndex: Dispatch<SetStateAction<number>>;
+  /** Clear an OpenTUI native selection; returns whether one existed. */
+  clearNativeSelection?: () => boolean;
 }
 
 /**
@@ -41,6 +45,7 @@ export interface KeyBindingContext {
  * suggestions, sidebar navigation, and prompt editing. Kept out of `App.tsx`
  * so the JSX stays a layout description.
  */
+
 export function useKeyBindings(
   controller: AppController,
   state: UIState,
@@ -48,17 +53,17 @@ export function useKeyBindings(
 ): void {
   const { transcriptWidth, contentHeight, rows, promptWidth, suggestions, selectedSuggestion, setSlashIndex } = context;
 
-  useInput((input, key) => {
+  useKeyboard((event) => {
+    const { input, key } = normalizeKey(event);
     if (state.exitRequested) return;
 
-    if (
-      key.escape &&
-      (state.selection || state.inputSelection) &&
-      !state.interaction &&
-      !state.palette
-    ) {
-      controller.clearSelection();
-      return;
+    if (key.escape && !state.interaction && !state.palette) {
+      const hadNativeSelection = context.clearNativeSelection?.() ?? false;
+      if (state.selection || state.inputSelection) {
+        controller.clearSelection();
+        return;
+      }
+      if (hadNativeSelection) return;
     }
 
     if (key.ctrl && (input === 'c' || input === 'C')) {
@@ -357,5 +362,26 @@ export function useKeyBindings(
     if (input && input !== '\r' && input !== '\n' && !key.ctrl && !key.meta) {
       controller.insertInput(input.replace(/\r/g, '\n'));
     }
+  });
+
+  usePaste((event) => {
+    if (state.exitRequested || state.palette) return;
+    const text = decodePasteBytes(event.bytes).replace(/\r/g, '\n');
+    if (!text) return;
+    const interaction = state.interaction;
+    if (interaction) {
+      if (interaction.type === 'approval') {
+        if (interaction.mode === 'edit-plan') controller.approvalDraftInsert(text);
+        else if (interaction.mode === 'answer' && interaction.answerCustom) {
+          controller.setApprovalAnswer(appendText(interaction.answer, text));
+        }
+      } else if (interaction.type === 'secret') {
+        controller.setSecretValue(appendText(interaction.value, text));
+      } else if (interaction.type === 'host-form') {
+        controller.hostFormInsert(text);
+      }
+      return;
+    }
+    if (state.focus === 'input') controller.insertInput(text);
   });
 }

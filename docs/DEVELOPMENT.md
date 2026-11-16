@@ -9,7 +9,7 @@ npm run build     # tsc to dist/
 npm run typecheck
 ```
 
-Node.js 20 or newer is required. The TUI requires an interactive terminal; non-interactive use is limited to CLI subcommands such as `hosts`, `models`, `audit`, and `config`.
+Node.js 26.4 or newer is required; OpenTUI uses Node's FFI. The TUI requires an interactive terminal; non-interactive use is limited to CLI subcommands such as `hosts`, `models`, `audit`, and `config`.
 
 ## Scripts
 
@@ -35,7 +35,7 @@ src/
   safety/         risk classifier, approvals, redaction, audit, sudo
   tools/          tool facade, target enforcement
     executor/     run_command, read/write file, ask/plan/summarize handlers
-  ui/             Ink components and controller facade
+  ui/             OpenTUI components and controller facade
     components/   transcript, chrome, sidebar, modal, palette, toast
     transcript*   block grouping, wrapping, styled lines
     *Controller   selection, interactions, navigation, hosts, agent runtime
@@ -49,7 +49,7 @@ The engine (`src/core`, `src/tools`, `src/safety`, `src/ssh`, `src/llm`) must no
 
 In `src/ui`, keep the dependency direction one-way: `types.ts`/`state.ts` → pure rendering and controllers → `AppController.ts` → `App.tsx`. Render modules must import types from `types.ts`/`state.ts`, not from the controller. When a controller file grows a new reason to change, split that reason into its own module and delegate from the facade rather than adding another block to `AppController`.
 
-`test/unit/architecture.test.ts` enforces these boundaries: the engine must not import `src/ui`, render modules and `types.ts`/`state.ts` must not import the controller, and only `App.tsx`, `keys.ts`, and `components/` may import React or Ink.
+`test/unit/architecture.test.ts` enforces these boundaries: the engine must not import `src/ui`, render modules and `types.ts`/`state.ts` must not import the controller, and only `App.tsx`, `keys.ts`, and `components/` may import React or OpenTUI.
 
 ## Tests
 
@@ -78,9 +78,9 @@ See [the Docker fixture README](../test/integration/docker/README.md) for the fu
 
 ## TUI notes
 
-- The TUI uses Ink's alternate screen. The terminal's scrollback is not used while the app runs.
-- The prompt is fixed-height. The transcript viewport is measured with `useBoxMetrics` and scrolled with `contentOffsetY`.
-- Mouse wheel, button, drag, and release events are parsed from SGR sequences in `src/ui/mouse.ts` because Ink has no mouse API. Normal input is forwarded through a pass-through stream. Selection uses the wrapped transcript rows in `src/ui/transcriptLines.ts`; `src/ui/selection.ts` extracts logical text (joining soft wraps and skipping UI decoration) and produces the inverse-video highlight.
+- The TUI uses OpenTUI's alternate screen. The terminal's scrollback is not used while the app runs.
+- The prompt has a max-height input window. The transcript viewport is a fixed-height box; wheel and PageUp/PageDown update `scrollBack`, and `App.tsx` slices the visible rows.
+- OpenTUI parses mouse wheel, button, drag, and release events; `App.tsx` maps them to the 1-based model in `src/ui/mouse.ts`. Selection uses the wrapped transcript rows in `src/ui/transcriptLines.ts`; `src/ui/selection.ts` extracts logical text (joining soft wraps and skipping UI decoration) and produces the inverse-video highlight.
 - When changing layout code, keep the prompt and header `flexShrink={0}` and leave shrinking to the transcript viewport.
 - Test rendering changes manually in a real terminal; unit tests cannot validate ANSI layout.
 

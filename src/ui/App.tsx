@@ -1,5 +1,6 @@
-import React, { useEffect, useState, useSyncExternalStore } from 'react';
-import { Box, Text, useApp, useStdout, useWindowSize } from 'ink';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { MouseEvent as OpenTuiMouseEvent } from '@opentui/core';
+import { useRenderer, useSelectionHandler, useTerminalDimensions } from '@opentui/react';
 import { AppController } from './AppController.js';
 import { PALETTE_COMMANDS } from './palette.js';
 import { Header, InputBar } from './components/Chrome.js';
@@ -15,18 +16,21 @@ import { buildTranscriptModel } from './transcriptLines.js';
 import { groupTranscript } from './transcriptLayout.js';
 import { computeLayout } from './layout.js';
 import { useKeyBindings } from './keys.js';
-import { opshTerminalTitle, writeTerminalTitle } from './terminalTitle.js';
+import { opshTerminalTitle } from './terminalTitle.js';
+import { textAttributes } from './components/style.js';
+import { toOpshMouse } from './opentuiInput.js';
 
-export function App(props: { controller: AppController }): React.ReactElement {
-  const { controller } = props;
+export function App(props: { controller: AppController; onExit: () => void }): React.ReactNode {
+  const { controller, onExit } = props;
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const allHostsTargeted =
     state.targetExpression === 'all' ||
     (state.hosts.length > 0 && state.targetHosts.length === state.hosts.length);
-  const app = useApp();
-  const { columns, rows } = useWindowSize();
-  const { stdout } = useStdout();
+  const renderer = useRenderer();
+  const { width: columns, height: rows } = useTerminalDimensions();
   const [slashIndex, setSlashIndex] = useState(0);
+  const [selecting, setSelecting] = useState(false);
+  const frozenTranscript = useRef<typeof state.transcript | null>(null);
   const argumentChoices = React.useMemo(
     () => completionChoices(state.hosts, controller.availableModelIds()),
     [state.hosts, controller],
@@ -39,9 +43,8 @@ export function App(props: { controller: AppController }): React.ReactElement {
 
   // Header is a one-line bar with a rule underneath. InputBar has top and
   // bottom rules plus one status row; input lines and slash suggestions grow
-  // inside it. Leave the last terminal column unused. A few terminals wrap or
-  // scroll when a frame writes the final cell, which clips the top border on
-  // the first paint.
+  // inside it. Leave the last terminal column unused for terminals that wrap
+  // when a frame writes the final cell.
   const {
     appWidth,
     sidebarWidth,
@@ -61,12 +64,14 @@ export function App(props: { controller: AppController }): React.ReactElement {
   const suggestionRows =
     suggestions.length > 0 ? Math.min(suggestions.length, maxSuggestionRows) : 0;
   const transcriptInset = Math.max(0, suggestionRows + inputView.lines.length - 1);
+  const transcriptSource =
+    selecting && frozenTranscript.current ? frozenTranscript.current : state.transcript;
   const visibleItems = React.useMemo(
     () =>
       state.showThinking
-        ? state.transcript
-        : state.transcript.filter((item) => item.kind !== 'thinking' || item.streaming),
-    [state.transcript, state.showThinking],
+        ? transcriptSource
+        : transcriptSource.filter((item) => item.kind !== 'thinking' || item.streaming),
+    [transcriptSource, state.showThinking],
   );
   const blocks = React.useMemo(() => groupTranscript(visibleItems), [visibleItems]);
   const model = React.useMemo(
@@ -133,23 +138,32 @@ export function App(props: { controller: AppController }): React.ReactElement {
   }, [state.input]);
 
   useEffect(() => {
-    // Some terminals report their dimensions just after the process starts.
-    // Re-read once the event loop settles so the first frame is not laid out
-    // for the fallback size until the user happens to resize the window.
-    const id = setTimeout(() => stdout.emit('resize'), 150);
-    return () => clearTimeout(id);
-  }, [stdout]);
+    controller.setClipboardWriter((text) => renderer.copyToClipboardOSC52(text));
+    return () => controller.setClipboardWriter(undefined);
+  }, [controller, renderer]);
 
   useEffect(() => {
-    if (state.exitRequested) app.exit();
-  }, [state.exitRequested, app]);
+    if (state.exitRequested) onExit();
+  }, [state.exitRequested, onExit]);
 
   useEffect(() => {
     if (!state.ready || !controller.terminalTitleEnabled()) return;
-    writeTerminalTitle(
+    renderer.setTerminalTitle(
       opshTerminalTitle(allHostsTargeted ? 'all' : state.targetExpression, state.targetHosts),
     );
-  }, [controller, state.ready, allHostsTargeted, state.targetExpression, state.targetHosts]);
+  }, [renderer, controller, state.ready, allHostsTargeted, state.targetExpression, state.targetHosts]);
+
+  useSelectionHandler((selection) => {
+    try {
+      if (selection.isStart && selection.behavior === 'cell') return;
+      const text = selection.getSelectedText();
+      // copyToClipboard() leaves the event stack before touching the renderer.
+      if (text.trim()) controller.copySelection(text);
+    } catch (error) {
+      // A selection copy failure must never terminate the TUI.
+      controller.showToast(`Copy failed: ${(error as Error).message}`, 'error', 5000);
+    }
+  });
 
   useKeyBindings(controller, state, {
     transcriptWidth,
@@ -159,19 +173,33 @@ export function App(props: { controller: AppController }): React.ReactElement {
     suggestions,
     ...(selectedSuggestion ? { selectedSuggestion } : {}),
     setSlashIndex,
+    clearNativeSelection: () => {
+      if (!renderer.hasSelection) return false;
+      renderer.clearSelection();
+      return true;
+    },
   });
 
   if (state.startupError) {
     return (
-      <Box flexDirection="column" padding={1}>
-        <Text bold color="red">
+      <box flexDirection="column" padding={1}>
+        <text attributes={textAttributes({ bold: true })} fg="red">
           opsh could not start
-        </Text>
-        <Text>{state.startupError}</Text>
-        <Text dimColor>Run "opsh --help" for usage. Config: ~/.config/opsh/config.yaml</Text>
-      </Box>
+        </text>
+        <text>{state.startupError}</text>
+        <text fg="#808080">Run "opsh --help" for usage. Config: ~/.config/opsh/config.yaml</text>
+      </box>
     );
   }
+
+  const handleMouse = (event: OpenTuiMouseEvent): void => {
+    const translated = toOpshMouse(event);
+    if (translated) controller.handleMouseEvent(translated);
+  };
+  const handleScroll = (event: OpenTuiMouseEvent): void => {
+    if (!event.scroll) return;
+    controller.scrollTranscript(event.scroll.direction === 'up' ? 3 : -3);
+  };
 
   const connected = state.hosts.filter((host) => host.status === 'connected').length;
   const targetExpression =
@@ -188,9 +216,19 @@ export function App(props: { controller: AppController }): React.ReactElement {
       }`;
 
   return (
-    <Box flexDirection="column" width={appWidth} height={rows} overflow="hidden">
+    <box
+      flexDirection="column"
+      width={appWidth}
+      height={rows}
+      overflow="hidden"
+      onMouseUp={() => {
+        if (!selecting) return;
+        setSelecting(false);
+        frozenTranscript.current = null;
+      }}
+    >
       <Header width={appWidth} connected={connected} total={state.hosts.length} usage={state.usage} />
-      <Box flexDirection="row" flexGrow={1} flexShrink={1} minHeight={0}>
+      <box flexDirection="row" flexGrow={1} flexShrink={1} minHeight={0}>
         {sidebarWidth > 0 ? (
           <Sidebar
             hosts={state.hosts}
@@ -201,8 +239,8 @@ export function App(props: { controller: AppController }): React.ReactElement {
             height={contentHeight}
           />
         ) : null}
-        {paneGap > 0 ? <Box width={paneGap} flexShrink={0} /> : null}
-        <Box
+        {paneGap > 0 ? <box width={paneGap} flexShrink={0} /> : null}
+        <box
           flexDirection="column"
           width={transcriptWidth}
           flexGrow={0}
@@ -210,12 +248,18 @@ export function App(props: { controller: AppController }): React.ReactElement {
           minHeight={0}
           position="relative"
         >
-          <Box
+          <box
             flexDirection="column"
             height={contentHeight}
             flexShrink={0}
             minHeight={0}
             overflow="hidden"
+            onMouseDown={(event) => {
+              if (event.button !== 0) return;
+              frozenTranscript.current = state.transcript;
+              setSelecting(true);
+            }}
+            onMouseScroll={handleScroll}
           >
             {state.palette ? (
               <Palette
@@ -227,16 +271,20 @@ export function App(props: { controller: AppController }): React.ReactElement {
             ) : state.interaction ? (
               <Modal interaction={state.interaction} width={transcriptWidth} height={contentHeight} />
             ) : (
-              <Transcript
-                lines={model.lines}
-                height={visibleBodyHeight}
-                topLine={topLine}
-                selection={state.selection}
-              />
+              <Transcript lines={model.lines} height={visibleBodyHeight} topLine={topLine} />
             )}
-          </Box>
+          </box>
           {state.interaction || state.palette ? null : (
-            <Box position="absolute" bottom={0} left={0} width={transcriptWidth} flexDirection="column">
+            <box
+              position="absolute"
+              bottom={0}
+              left={0}
+              width={transcriptWidth}
+              flexDirection="column"
+              onMouseDown={handleMouse}
+              onMouseDrag={handleMouse}
+              onMouseUp={handleMouse}
+            >
               <InputBar
                 width={transcriptWidth}
                 input={state.input}
@@ -255,13 +303,13 @@ export function App(props: { controller: AppController }): React.ReactElement {
                 maxSuggestionRows={maxSuggestionRows}
                 inputSelection={state.inputSelection}
               />
-            </Box>
+            </box>
           )}
-        </Box>
-      </Box>
+        </box>
+      </box>
       {state.toast ? (
         <Toast toast={state.toast} maxWidth={Math.min(60, Math.max(12, appWidth - 6))} />
       ) : null}
-    </Box>
+    </box>
   );
 }

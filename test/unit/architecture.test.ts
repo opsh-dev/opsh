@@ -134,7 +134,7 @@ describe('architecture boundaries', () => {
     expect(found, 'types.ts and state.ts must not import controllers').toEqual([]);
   });
 
-  it('keeps the controller layer free of React and Ink', async () => {
+  it('keeps the controller layer free of React and OpenTUI', async () => {
     const sources = await scanSources();
     const frameworkFiles = new Set(['ui/App', 'ui/keys']);
     const found: string[] = [];
@@ -145,8 +145,10 @@ describe('architecture boundaries', () => {
         if (
           specifier === 'react' ||
           specifier.startsWith('react/') ||
-          specifier === 'ink' ||
-          specifier.startsWith('ink/')
+          specifier === '@opentui/core' ||
+          specifier.startsWith('@opentui/core/') ||
+          specifier === '@opentui/react' ||
+          specifier.startsWith('@opentui/react/')
         ) {
           found.push(`${source.id} imports ${specifier}`);
         }
@@ -154,7 +156,7 @@ describe('architecture boundaries', () => {
     }
     expect(
       found,
-      'only App.tsx, keys.ts, and components may import React or Ink',
+      'only App.tsx, keys.ts, and components may import React or OpenTUI',
     ).toEqual([]);
   });
 });

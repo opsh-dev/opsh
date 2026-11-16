@@ -545,6 +545,14 @@ export class AppController implements Approver, SshSecretPrompts {
     this.selection.setInputView(view);
   }
 
+  setClipboardWriter(writer: ((text: string) => boolean) | undefined): void {
+    this.selection.setClipboardWriter(writer);
+  }
+
+  copySelection(text: string): void {
+    this.selection.copy(text);
+  }
+
   clearSelection(): void {
     this.selection.clear();
   }

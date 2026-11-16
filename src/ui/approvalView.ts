@@ -90,7 +90,7 @@ export function answerChoiceLayout(
 
   const labels = [...options, CUSTOM_ANSWER_LABEL];
   const textWidth = Math.max(1, Math.trunc(width));
-  // Use the same wrap-ansi options as Ink's default `wrap` mode so the
+  // Use the same wrap-ansi options as the terminal renderer so the
   // measured height matches what is rendered.
   const heights = labels.map(
     (label) => wrapAnsi(`  ${label}`, textWidth, { trim: false, hard: true }).split('\n').length,

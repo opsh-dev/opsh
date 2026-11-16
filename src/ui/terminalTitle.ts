@@ -42,13 +42,3 @@ export function opshTerminalTitle(targetExpression: string, targetHosts: readonl
   if (chars.length <= MAX_TITLE_LENGTH) return title;
   return `${chars.slice(0, MAX_TITLE_LENGTH - 1).join('')}…`;
 }
-
-/** Update the tab/window title when stdout is a terminal. */
-export function writeTerminalTitle(title: string): void {
-  if (!process.stdout.isTTY) return;
-  try {
-    process.stdout.write(terminalTitleSequence(title));
-  } catch {
-    // Title support is best-effort.
-  }
-}
