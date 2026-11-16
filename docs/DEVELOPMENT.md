@@ -49,6 +49,8 @@ The engine (`src/core`, `src/tools`, `src/safety`, `src/ssh`, `src/llm`) must no
 
 In `src/ui`, keep the dependency direction one-way: `types.ts`/`state.ts` → pure rendering and controllers → `AppController.ts` → `App.tsx`. Render modules must import types from `types.ts`/`state.ts`, not from the controller. When a controller file grows a new reason to change, split that reason into its own module and delegate from the facade rather than adding another block to `AppController`.
 
+`test/unit/architecture.test.ts` enforces these boundaries: the engine must not import `src/ui`, render modules and `types.ts`/`state.ts` must not import the controller, and only `App.tsx`, `keys.ts`, and `components/` may import React or Ink.
+
 ## Tests
 
 Unit tests cover:
