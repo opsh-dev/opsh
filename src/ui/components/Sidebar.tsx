@@ -42,13 +42,15 @@ export const Sidebar = React.memo(function Sidebar(props: {
     const selected = props.targetHosts.includes(view.host.name);
     const cursor = props.focused && index === props.index;
     const reconnect = view.status === 'reconnecting' && view.attempt > 0 ? ` ${view.attempt}` : '';
-    const nameWidth = Math.max(4, props.width - 7 - reconnect.length);
+    const nameWidth = Math.max(4, props.width - 9 - reconnect.length);
     const name = view.host.name.length > nameWidth ? `${view.host.name.slice(0, nameWidth - 1)}…` : view.host.name;
     rows.push(
       <Text key={view.host.name}>
-        <Text color={cursor || selected ? theme.accent : theme.faint}>{cursor ? '›' : selected ? '▌' : ' '}</Text>
+        <Text color={cursor ? theme.accent : theme.faint}>{cursor ? '›' : ' '}</Text>
         {' '}
         <Text color={style.color}>{style.icon}</Text>
+        {' '}
+        <Text color={selected ? theme.accent : theme.faint}>{selected ? '▌' : ' '}</Text>
         {' '}
         <Text bold={selected || cursor} color={selected || cursor ? theme.text : theme.muted}>
           {name}

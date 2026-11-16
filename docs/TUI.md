@@ -214,4 +214,4 @@ Each tool call renders as one block, with a section per host result:
 - `Ctrl+O` collapses or expands the newest host section.
 - The transcript is line-scrollable, including within one long command output. A host result that arrives without a tool call still renders as a standalone block.
 
-The hosts sidebar shows group headings, connection-status glyphs, a `▌` mark for targeted hosts, a `›` cursor on the focused row, and `… more hosts` when the list is taller than the pane. Its footer uses shorter labels on narrow terminals. Editing a host updates it in place, so the row keeps its position and the selection stays on the same host.
+The hosts sidebar shows group headings, connection-status glyphs, a `›` cursor on the focused row, and a `▌` target mark immediately before targeted host names. The markers use separate columns, so both can show at once without one hiding the other or drifting away from the name. It also shows `… more hosts` when the list is taller than the pane. Its footer uses shorter labels on narrow terminals. Editing a host updates it in place, so the row keeps its position and the selection stays on the same host.
