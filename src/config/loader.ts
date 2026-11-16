@@ -4,7 +4,6 @@ import YAML from 'yaml';
 import { z } from 'zod';
 import { DEFAULT_CONFIG, DEFAULT_RISK_RULES, CONFIG_TEMPLATE } from './defaults.js';
 import {
-  auditPath,
   configDir,
   configPath,
   dataDir,
@@ -14,7 +13,7 @@ import {
   rulesDir,
   tasksDir,
 } from './paths.js';
-import type { LoadedConfig, OpshConfig, RiskRule } from './types.js';
+import type { HostConfig, HostsFile, LoadedConfig, OpshConfig, RiskRule } from './types.js';
 import { deepMerge, UserError } from '../util/misc.js';
 import { PROVIDER_PRESETS } from '../llm/presets.js';
 
@@ -151,7 +150,7 @@ const configSchema = z
   })
   .strict();
 
-export const hostSchema = z
+const hostSchema = z
   .object({
     name: z.string().min(1),
     address: z.string().min(1),
@@ -180,14 +179,14 @@ function formatZodError(error: z.ZodError, file: string): UserError {
   return new UserError(`opsh: invalid config in ${file}\n${lines.join('\n')}`);
 }
 
-export async function ensureDirectories(): Promise<void> {
+async function ensureDirectories(): Promise<void> {
   await fs.mkdir(configDir(), { recursive: true });
   await fs.mkdir(rulesDir(), { recursive: true });
   await fs.mkdir(dataDir(), { recursive: true });
   await fs.mkdir(tasksDir(), { recursive: true });
 }
 
-export async function ensureDefaultRules(): Promise<void> {
+async function ensureDefaultRules(): Promise<void> {
   const file = path.join(rulesDir(), '00-builtin.yaml');
   try {
     await fs.access(file);
@@ -316,7 +315,7 @@ export async function loadConfig(options: { cwd?: string; initialize?: boolean }
   return { config, configFile: userFile, projectFile: projectRaw !== undefined ? projectFile : undefined, warnings };
 }
 
-export async function loadHostsFile(configFile = configPath()): Promise<import('./types.js').HostsFile> {
+export async function loadHostsFile(): Promise<HostsFile> {
   let raw: unknown;
   try {
     raw = YAML.parse(await fs.readFile(hostsPath(), 'utf8')) ?? { version: 1, hosts: [] };
@@ -336,7 +335,7 @@ export async function loadHostsFile(configFile = configPath()): Promise<import('
   return parsed.data;
 }
 
-export async function saveHostsFile(hosts: import('./types.js').HostConfig[]): Promise<void> {
+export async function saveHostsFile(hosts: HostConfig[]): Promise<void> {
   const body = YAML.stringify({ version: 1, hosts });
   const tmp = `${hostsPath()}.tmp`;
   await fs.writeFile(
@@ -348,16 +347,16 @@ export async function saveHostsFile(hosts: import('./types.js').HostConfig[]): P
 }
 
 export function mergeHosts(
-  base: import('./types.js').HostConfig[],
-  override: import('./types.js').HostConfig[] | undefined,
-): import('./types.js').HostConfig[] {
+  base: HostConfig[],
+  override: HostConfig[] | undefined,
+): HostConfig[] {
   if (!override?.length) return base;
   const byName = new Map(base.map((host) => [host.name, host]));
   for (const host of override) byName.set(host.name, host);
   return [...byName.values()];
 }
 
-export async function loadProjectHosts(configFile = configPath()): Promise<import('./types.js').HostConfig[]> {
+export async function loadProjectHosts(): Promise<HostConfig[]> {
   const file = projectConfigPath();
   let raw: unknown;
   try {
@@ -424,6 +423,3 @@ export async function loadRiskRules(): Promise<RiskRule[]> {
   return rules;
 }
 
-export function configSummary(config: OpshConfig): string {
-  return `${config.llm.provider}/${config.llm.model || '(no model)'}`;
-}

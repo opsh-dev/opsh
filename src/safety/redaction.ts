@@ -1,7 +1,7 @@
 import { DEFAULT_REDACTION_PATTERNS } from '../config/defaults.js';
 import { UserError } from '../util/misc.js';
 
-export const REDACTED = '[REDACTED]';
+const REDACTED = '[REDACTED]';
 
 export class Redactor {
   private readonly patterns: RegExp[];

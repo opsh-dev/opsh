@@ -69,7 +69,7 @@ export const HOST_AUTH_OPTIONS = [
 
 export type HostAuthOption = (typeof HOST_AUTH_OPTIONS)[number];
 
-export const HOST_FORM_KEYS: Array<keyof HostFormValues> = [
+const HOST_FORM_KEYS: Array<keyof HostFormValues> = [
   'name',
   'address',
   'port',
@@ -93,8 +93,6 @@ export type Interaction =
       request: ApprovalRequest;
       mode: 'decide' | 'edit-plan' | 'answer';
       draft: string;
-      /** Cursor position in `draft`, measured in Unicode code points. */
-      draftCursor: number;
       /** First visible wrapped line in the scrollable detail view. */
       detailScroll: number;
       /** Selected answer option. The final index is the custom-answer entry. */
@@ -112,8 +110,6 @@ export type Interaction =
       originalName?: string;
       values: HostFormValues;
       fieldIndex: number;
-      /** Cursor position in the active field, measured in Unicode code points. */
-      cursor: number;
       /** Private keys found under ~/.ssh, offered as key-path choices. */
       keyOptions?: string[];
     };

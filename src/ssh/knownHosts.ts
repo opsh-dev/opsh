@@ -4,7 +4,7 @@ import { createHash, createHmac } from 'node:crypto';
 import type { HostKeyPolicy } from '../config/types.js';
 import { expandHome } from '../config/paths.js';
 
-export type HostKeyStatus = 'match' | 'mismatch' | 'unknown';
+type HostKeyStatus = 'match' | 'mismatch' | 'unknown';
 
 export interface HostKeyVerification {
   status: HostKeyStatus;

@@ -60,7 +60,7 @@ Unit tests cover:
 - secret redaction;
 - reconnect backoff;
 - known-hosts and SSH config parsing;
-- model registry, provider presets, OpenAI-compatible/Responses/Gemini providers, retry and usage accounting, GFM parsing via `marked` with terminal span rendering, and prompt mouse mapping;
+- model registry, provider presets, OpenAI-compatible/Responses/Gemini providers, retry and usage accounting, native Markdown rendering, prompt and modal editor state, and transcript grouping;
 - the agent loop with a scripted provider, including target escapes, plan gating, denials, skipped hosts, and secret leakage.
 
 Integration tests start real `sshd` processes with generated keys. They verify key auth, concurrent channels, multiple hosts, jump hosts, host-key refusal, auth failure, SFTP read/write, and remote timeout kills.
@@ -80,7 +80,7 @@ See [the Docker fixture README](../test/integration/docker/README.md) for the fu
 
 - The TUI uses OpenTUI's alternate screen. The terminal's scrollback is not used while the app runs.
 - The prompt has a max-height input window. The transcript viewport is a fixed-height box; wheel and PageUp/PageDown update `scrollBack`, and `App.tsx` slices the visible rows.
-- OpenTUI owns mouse selection. Transcript rows and prompt text are selectable; `useSelectionHandler` copies the finished native selection, and `App.tsx` only maps a prompt click to a cursor offset. Do not reintroduce coordinate-based highlighting or copy extraction in application code.
+- OpenTUI owns selection, Markdown rendering, scrolling, text editing, diffs, and list widgets. Keep application code to transcript grouping, controller state, slash completion, and submit routing. Do not reintroduce coordinate-based selection, a custom Markdown parser, or manual text wrapping.
 - When changing layout code, keep the prompt and header `flexShrink={0}` and leave shrinking to the transcript viewport.
 - Test rendering changes manually in a real terminal; unit tests cannot validate ANSI layout.
 

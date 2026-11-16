@@ -1,15 +1,15 @@
 import os from 'node:os';
 import path from 'node:path';
 
-export function homeDir(): string {
+function homeDir(): string {
   return process.env.HOME || os.homedir();
 }
 
-export function xdgConfigHome(): string {
+function xdgConfigHome(): string {
   return process.env.XDG_CONFIG_HOME || path.join(homeDir(), '.config');
 }
 
-export function xdgDataHome(): string {
+function xdgDataHome(): string {
   return process.env.XDG_DATA_HOME || path.join(homeDir(), '.local', 'share');
 }
 

@@ -1,9 +1,7 @@
 import React from 'react';
 import { OPSH_VERSION } from '../../config/defaults.js';
-import { promptTextWidth, splitCaret, visibleMultilineInput } from '../input.js';
 import { suggestionWindow, type Suggestion } from '../slash.js';
 import { policyColor, theme } from '../theme.js';
-import { Caret } from './Caret.js';
 import { textAttributes } from './style.js';
 
 function formatTokens(tokens: number): string {
@@ -67,9 +65,9 @@ export const Header = React.memo(function Header(props: {
 
 export function InputBar(props: {
   width: number;
-  input: string;
-  cursor: number;
-  maxInputLines: number;
+  editor: React.ReactNode;
+  inputRows: number;
+  totalInputLines: number;
   focused: boolean;
   targetLabel: string;
   modelLabel: string;
@@ -82,8 +80,6 @@ export function InputBar(props: {
   suggestionIndex: number;
   maxSuggestionRows?: number;
 }): React.ReactNode {
-  const available = promptTextWidth(props.width);
-  const inputView = visibleMultilineInput(props.input, props.cursor, available, props.maxInputLines);
   const suggestionView = suggestionWindow(
     props.suggestions,
     props.suggestionIndex,
@@ -111,16 +107,15 @@ export function InputBar(props: {
   } else if (props.scrollBack > 0) {
     status = `scrolled ↑ ${props.scrollBack} line(s) · Ctrl+End to follow`;
     compactStatus = `↑ ${props.scrollBack} lines · Ctrl+End`;
-  } else if (inputView.totalLines > inputView.lines.length) {
-    status = `lines ${inputView.startLine + 1}-${inputView.endLine}/${inputView.totalLines} · ↑/↓ lines`;
-    compactStatus = `lines ${inputView.startLine + 1}-${inputView.endLine}/${inputView.totalLines} · ↑/↓`;
-  } else if (props.focused && inputView.totalLines > 1) {
+  } else if (props.totalInputLines > props.inputRows) {
+    status = `input · ${props.inputRows}/${props.totalInputLines} lines · ↑/↓ move`;
+    compactStatus = `input ${props.inputRows}/${props.totalInputLines}`;
+  } else if (props.focused && props.totalInputLines > 1) {
     status = '↑/↓ lines · Ctrl+J newline';
     compactStatus = '↑/↓ lines · Ctrl+J';
   }
   const statusWidth = Math.max(14, Math.floor((props.width - 2) * 0.42));
   const shownStatus = status.length <= statusWidth ? status : compactStatus;
-  const placeholder = props.input.length === 0 && props.focused;
 
   return (
     <box
@@ -152,30 +147,13 @@ export function InputBar(props: {
           })}
         </box>
       ) : null}
-      <box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
-        {inputView.lines.map((line, index) => {
-          const prefix = index === 0 ? (inputView.startLine === 0 ? '❯ ' : '… ') : '  ';
-          const atCursor = props.focused && line.cursor;
-          const caret = atCursor ? splitCaret(line.after) : undefined;
-          return (
-            <box key={`${inputView.startLine + index}-${index}`} flexDirection="row">
-              <text selectable={false} fg={props.focused ? theme.accent : theme.faint}>{prefix}</text>
-              {atCursor && caret ? (
-                <text selectionBg={theme.accent} selectionFg={theme.background}>
-                  {line.before}
-                  <Caret key={`${props.cursor}-${index}`} char={caret.caret} />
-                  {caret.rest}
-                </text>
-              ) : (
-                <text selectionBg={theme.accent} selectionFg={theme.background}>
-                  {line.before}
-                  {line.after}
-                </text>
-              )}
-              {placeholder && index === 0 ? <text selectable={false} fg={theme.faint}>Ask anything…</text> : null}
-            </box>
-          );
-        })}
+      <box flexDirection="row" height={props.inputRows} flexShrink={0} minWidth={0}>
+        <text selectable={false} fg={props.focused ? theme.accent : theme.faint}>
+          ❯{' '}
+        </text>
+        <box flexGrow={1} flexShrink={1} minWidth={0}>
+          {props.editor}
+        </box>
       </box>
       <box flexDirection="row" justifyContent="space-between">
         <box flexGrow={1} flexShrink={1} minWidth={0} marginRight={1}>

@@ -14,11 +14,6 @@ export class AutoApprover implements Approver {
   }
 }
 
-export class DenyApprover implements Approver {
-  async requestApproval(): Promise<ApprovalDecision> {
-    return { approved: false, source: 'user' };
-  }
-}
 
 export interface ApprovalManagerOptions {
   config: ApprovalConfig;
@@ -133,7 +128,6 @@ export class ApprovalManager {
   }
 
   async approveCommand(
-    taskId: string,
     command: string,
     risk: RiskLevel,
     hosts: string[],
@@ -184,7 +178,7 @@ export class ApprovalManager {
     };
   }
 
-  async approvePlan(taskId: string, plan: string, signal?: AbortSignal): Promise<ApprovalDecision> {
+  async approvePlan(plan: string, signal?: AbortSignal): Promise<ApprovalDecision> {
     if (this.profile === 'yolo') {
       return { approved: true, source: 'auto' };
     }
@@ -203,7 +197,6 @@ export class ApprovalManager {
   }
 
   async approveWrite(
-    taskId: string,
     host: string,
     path: string,
     diff: string,

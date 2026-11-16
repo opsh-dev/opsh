@@ -5,27 +5,25 @@ import { normalizeKey } from './keymap.js';
 import type { AppController } from './AppController.js';
 import {
   approvalDialogLayout,
-  approvalDialogWidth,
   approvalDetailText,
-  answerChoiceLayout,
   answerChoiceMaxRows,
 } from './approvalView.js';
-import { textLength, wrappedLineCount } from './input.js';
+import { wrappedLineCount } from './input.js';
 import type { Suggestion } from './slash.js';
 import type { UIState } from './state.js';
 
-export function appendText(text: string, input: string): string {
+function isEnter(key: { return: boolean }, input: string): boolean {
+  return key.return || input === '\r' || input === '\n';
+}
+
+function appendText(text: string, input: string): string {
   return text + input.replace(/\r/g, '\n');
 }
 
-export function backspaceText(text: string): string {
+function backspaceText(text: string): string {
   const chars = [...text];
   chars.pop();
   return chars.join('');
-}
-
-export function isEnter(key: { return: boolean }, input: string): boolean {
-  return key.return || input === '\r' || input === '\n';
 }
 
 export interface KeyBindingContext {
@@ -38,6 +36,10 @@ export interface KeyBindingContext {
   setSlashIndex: Dispatch<SetStateAction<number>>;
   /** Clear an OpenTUI native selection; returns whether one existed. */
   clearNativeSelection?: () => boolean;
+  /** Scroll the native transcript viewport. Positive values scroll up. */
+  scrollTranscript?: (delta: number) => void;
+  /** Jump the native transcript viewport to an edge. */
+  scrollTranscriptTo?: (edge: 'top' | 'bottom') => void;
 }
 
 /**
@@ -56,26 +58,37 @@ export function useKeyBindings(
   useKeyboard((event) => {
     const { input, key } = normalizeKey(event);
     if (state.exitRequested) return;
+    // Global handlers run before the focused OpenTUI editor. Claim app
+    // shortcuts so they do not also edit or move inside the native textarea.
+    const consume = (): void => event.preventDefault();
 
     if (key.escape && !state.interaction && !state.palette) {
-      if (context.clearNativeSelection?.()) return;
+      if (context.clearNativeSelection?.()) {
+        consume();
+        return;
+      }
     }
 
     if (key.ctrl && (input === 'c' || input === 'C')) {
+      consume();
       controller.ctrlC();
       return;
     }
     if (key.ctrl && (input === 'x' || input === 'X')) {
+      consume();
       controller.setInput('');
       return;
     }
     // Palette takes precedence.
     if (state.palette) {
-      if (key.escape || (key.ctrl && input === 'p')) controller.closePalette();
-      else if (key.tab || key.leftArrow || key.rightArrow) controller.togglePaletteView();
-      else if (key.upArrow) controller.paletteMove(-1);
-      else if (key.downArrow) controller.paletteMove(1);
-      else if (isEnter(key, input)) controller.choosePalette();
+      if (key.escape || (key.ctrl && input === 'p')) {
+        consume();
+        controller.closePalette();
+      } else if (key.tab || key.leftArrow || key.rightArrow) {
+        consume();
+        controller.togglePaletteView();
+      }
+      // Up/down and Enter belong to the focused native <select>.
       return;
     }
 
@@ -86,16 +99,9 @@ export function useKeyBindings(
         const answerSelecting =
           interaction.mode === 'answer' && !interaction.answerCustom && answerOptions > 0;
         const multiHost = interaction.request.kind === 'multi-host';
-        const dialogWidth = approvalDialogWidth(transcriptWidth);
         const answerRows =
           interaction.mode === 'answer'
-            ? answerChoiceLayout(
-                interaction.request.options ?? [],
-                interaction.answerCustom,
-                interaction.answerIndex,
-                Math.max(10, dialogWidth - 4),
-                answerChoiceMaxRows(contentHeight, { multiHost }),
-              ).rows
+            ? answerChoiceMaxRows(contentHeight, { multiHost })
             : 0;
         const layout = approvalDialogLayout(
           transcriptWidth,
@@ -132,41 +138,38 @@ export function useKeyBindings(
           }
         }
         if (interaction.mode === 'edit-plan') {
-          if (key.escape) controller.setApprovalMode('decide');
-          else if (key.ctrl && (input === 's' || input === 'S')) controller.submitApprovalAnswer();
-          else if (isEnter(key, input)) controller.approvalDraftInsert('\n');
-          else if (key.upArrow) controller.approvalDraftMoveLine(-1);
-          else if (key.downArrow) controller.approvalDraftMoveLine(1);
-          else if (key.leftArrow) controller.approvalDraftMoveCursor(-1);
-          else if (key.rightArrow) controller.approvalDraftMoveCursor(1);
-          else if (key.home) controller.approvalDraftLineStart();
-          else if (key.end) controller.approvalDraftLineEnd();
-          else if (key.backspace) controller.approvalDraftBackspace();
-          else if (key.delete) controller.approvalDraftDelete();
-          else if (input && input !== '\r' && input !== '\n' && !key.ctrl && !key.meta) controller.approvalDraftInsert(input);
+          if (key.escape) {
+            consume();
+            controller.setApprovalMode('decide');
+          } else if (key.ctrl && (input === 's' || input === 'S')) {
+            consume();
+            controller.submitApprovalAnswer();
+          }
+          // Text editing belongs to the native <textarea>.
           return;
         }
         if (interaction.mode === 'answer') {
           const options = interaction.request.options ?? [];
           if (!interaction.answerCustom && options.length > 0) {
-            if (key.escape) controller.respondApproval(false);
-            else if (key.upArrow) controller.answerMove(-1);
-            else if (key.downArrow) controller.answerMove(1);
-            else if (isEnter(key, input)) controller.chooseAnswer();
-            else if (key.pageUp || key.pageDown) {
+            if (key.escape) {
+              consume();
+              controller.respondApproval(false);
+            } else if (key.pageUp || key.pageDown) {
+              consume();
               controller.scrollApprovalDetail(
                 key.pageUp ? -layout.viewport.rows : layout.viewport.rows,
                 layout.maxScroll,
               );
             }
+            // Up/down and Enter belong to the native <select>.
             return;
           }
           if (key.escape) {
+            consume();
             if (options.length > 0) controller.backToAnswerChoices();
             else controller.respondApproval(false);
-          } else if (isEnter(key, input)) controller.submitApprovalAnswer();
-          else if (key.backspace || key.delete) controller.setApprovalAnswer(backspaceText(interaction.answer));
-          else if (input && input !== '\r' && input !== '\n' && !key.ctrl && !key.meta) controller.setApprovalAnswer(appendText(interaction.answer, input));
+          }
+          // Custom answer editing belongs to the native <input>.
           return;
         }
         if (input === 'y' || input === 'Y') controller.respondApproval(true);
@@ -182,52 +185,66 @@ export function useKeyBindings(
         return;
       }
       if (interaction.type === 'secret') {
-        if (key.escape) controller.cancelInteraction();
-        else if (isEnter(key, input)) controller.submitSecret();
-        else if (key.backspace || key.delete) controller.setSecretValue(backspaceText(interaction.value));
-        else if (input && input !== '\r' && input !== '\n' && !key.ctrl && !key.meta) controller.setSecretValue(appendText(interaction.value, input));
+        if (key.escape) {
+          consume();
+          controller.cancelInteraction();
+        } else if (isEnter(key, input)) {
+          consume();
+          controller.submitSecret();
+        } else if (key.backspace || key.delete) {
+          consume();
+          controller.setSecretValue(backspaceText(interaction.value));
+        } else if (input && input !== '\r' && input !== '\n' && !key.ctrl && !key.meta) {
+          consume();
+          controller.setSecretValue(appendText(interaction.value, input));
+        }
         return;
       }
       if (interaction.type === 'host-form') {
-        if (key.escape) controller.cancelInteraction();
-        else if (key.tab) controller.hostFormNext(key.shift ? -1 : 1);
-        else if (key.upArrow) {
+        if (key.escape) {
+          consume();
+          controller.cancelInteraction();
+        } else if (key.tab) {
+          consume();
+          controller.hostFormNext(key.shift ? -1 : 1);
+        } else if (key.upArrow) {
+          consume();
           if (!controller.hostFormKeyPathMove(-1)) controller.hostFormNext(-1);
         } else if (key.downArrow) {
+          consume();
           if (!controller.hostFormKeyPathMove(1)) controller.hostFormNext(1);
-        }
-        else if (isEnter(key, input)) {
+        } else if (isEnter(key, input)) {
+          consume();
           const values = interaction.values;
           controller.cancelInteraction();
           controller.saveHostForm(interaction.mode, interaction.originalName, values);
         } else if (key.leftArrow) {
-          if (!controller.hostFormCycleAuth(-1)) controller.hostFormMoveCursor(-1);
+          if (controller.hostFormCycleAuth(-1)) consume();
         } else if (key.rightArrow) {
-          if (!controller.hostFormCycleAuth(1)) controller.hostFormMoveCursor(1);
-        } else if (key.home) controller.hostFormSetCursor(0);
-        else if (key.end) controller.hostFormSetCursor(Number.MAX_SAFE_INTEGER);
-        else if (key.backspace) controller.hostFormBackspace();
-        else if (key.delete) controller.hostFormDelete();
-        else if (input && input !== '\r' && input !== '\n' && !key.ctrl && !key.meta) {
-          controller.hostFormInsert(input);
+          if (controller.hostFormCycleAuth(1)) consume();
         }
+        // Field editing belongs to the native <input>.
         return;
       }
     }
 
     if (key.ctrl && (input === 'p' || input === 'P')) {
+      consume();
       controller.openPalette();
       return;
     }
     if (key.ctrl && (input === 'o' || input === 'O')) {
+      consume();
       controller.toggleLastOutput();
       return;
     }
     if (key.ctrl && (input === 't' || input === 'T')) {
+      consume();
       controller.toggleThinking();
       return;
     }
     if (key.ctrl && (input === 'b' || input === 'B')) {
+      consume();
       controller.toggleSidebar();
       return;
     }
@@ -239,36 +256,44 @@ export function useKeyBindings(
           ? state.input === selectedSuggestion.label
           : state.input === selectedSuggestion.insert;
       if (key.tab || (key.return && !completed)) {
+        consume();
         controller.setInput(selectedSuggestion.insert);
         return;
       }
       if (key.upArrow) {
+        consume();
         setSlashIndex((index) => (index + suggestions.length - 1) % suggestions.length);
         return;
       }
       if (key.downArrow) {
+        consume();
         setSlashIndex((index) => (index + 1) % suggestions.length);
         return;
       }
     }
     const page = Math.max(1, rows - 9);
     if (key.pageUp) {
-      controller.scrollTranscript(page);
+      consume();
+      context.scrollTranscript?.(page);
       return;
     }
     if (key.pageDown) {
-      controller.scrollTranscript(-page);
+      consume();
+      context.scrollTranscript?.(-page);
       return;
     }
     if (key.home && key.ctrl) {
-      controller.scrollTranscript(Number.MAX_SAFE_INTEGER);
+      consume();
+      context.scrollTranscriptTo?.('top');
       return;
     }
     if (key.end && key.ctrl) {
-      controller.scrollTranscript(-Number.MAX_SAFE_INTEGER);
+      consume();
+      context.scrollTranscriptTo?.('bottom');
       return;
     }
     if (key.tab) {
+      consume();
       controller.toggleFocus();
       return;
     }
@@ -283,100 +308,42 @@ export function useKeyBindings(
       else if (input === 'a') controller.openHostForm('add');
       else if (input === 'e') controller.openHostForm('edit');
       else if (input === 'd') controller.requestDeleteHost();
-      else if (key.home) controller.scrollTranscript(Number.MAX_SAFE_INTEGER);
-      else if (key.end) controller.scrollTranscript(-Number.MAX_SAFE_INTEGER);
+      else if (key.home) context.scrollTranscriptTo?.('top');
+      else if (key.end) context.scrollTranscriptTo?.('bottom');
       else if (key.escape) controller.setFocus('input');
       return;
     }
 
-    if (key.return && (key.shift || key.meta)) {
-      controller.insertInput('\n');
-      return;
-    }
-    if (key.return) {
-      controller.submitInput();
-      return;
-    }
-    if (input === '\n' || input.includes('\n')) {
-      // Ctrl+J and pasted multiline text insert a newline instead of submitting.
-      controller.insertInput(input.replace(/\r/g, '\n'));
-      return;
-    }
-    if (key.backspace) {
-      controller.backspaceInput();
-      return;
-    }
-    if (key.delete) {
-      controller.deleteInput();
-      return;
-    }
     if (key.ctrl && (input === 'u' || input === 'U')) {
+      consume();
       controller.setInput('');
       return;
     }
-    if (key.ctrl && (input === 'a' || input === 'A')) {
-      controller.setInputCursor(0);
-      return;
-    }
-    if (key.ctrl && (input === 'e' || input === 'E')) {
-      controller.setInputCursor(textLength(state.input));
-      return;
-    }
-    if (key.home) {
-      controller.setInputCursor(0);
-      return;
-    }
-    if (key.end) {
-      controller.setInputCursor(textLength(state.input));
-      return;
-    }
-    if (key.leftArrow) {
-      controller.moveInputCursor(-1);
-      return;
-    }
-    if (key.rightArrow) {
-      controller.moveInputCursor(1);
-      return;
-    }
+    // Everything else in the prompt is native <textarea> editing: printable
+    // characters, cursor movement, selection, backspace/delete, undo, and
+    // paste. Enter submits through the textarea keybinding.
     if (key.upArrow) {
-      if (state.input.includes('\n') || wrappedLineCount(state.input, promptWidth) > 1) {
-        controller.moveInputCursorLine(-1, promptWidth);
-      } else {
-        controller.history(-1);
-      }
+      if (state.input.includes('\n') || wrappedLineCount(state.input, promptWidth) > 1) return;
+      consume();
+      controller.history(-1);
       return;
     }
     if (key.downArrow) {
-      if (state.input.includes('\n') || wrappedLineCount(state.input, promptWidth) > 1) {
-        controller.moveInputCursorLine(1, promptWidth);
-      } else {
-        controller.history(1);
-      }
+      if (state.input.includes('\n') || wrappedLineCount(state.input, promptWidth) > 1) return;
+      consume();
+      controller.history(1);
       return;
-    }
-    if (input && input !== '\r' && input !== '\n' && !key.ctrl && !key.meta) {
-      controller.insertInput(input.replace(/\r/g, '\n'));
     }
   });
 
   usePaste((event) => {
+    // Native textarea/input elements own paste for the prompt, plan, answer,
+    // and host form. The masked secret prompt is rendered by opsh, so it
+    // consumes paste here.
     if (state.exitRequested || state.palette) return;
-    const text = decodePasteBytes(event.bytes).replace(/\r/g, '\n');
-    if (!text) return;
     const interaction = state.interaction;
-    if (interaction) {
-      if (interaction.type === 'approval') {
-        if (interaction.mode === 'edit-plan') controller.approvalDraftInsert(text);
-        else if (interaction.mode === 'answer' && interaction.answerCustom) {
-          controller.setApprovalAnswer(appendText(interaction.answer, text));
-        }
-      } else if (interaction.type === 'secret') {
-        controller.setSecretValue(appendText(interaction.value, text));
-      } else if (interaction.type === 'host-form') {
-        controller.hostFormInsert(text);
-      }
-      return;
-    }
-    if (state.focus === 'input') controller.insertInput(text);
+    if (!interaction || interaction.type !== 'secret') return;
+    const text = decodePasteBytes(event.bytes).replace(/\r/g, '\n');
+    if (text) controller.setSecretValue(appendText(interaction.value, text));
   });
 }

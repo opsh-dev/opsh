@@ -22,7 +22,7 @@ export interface HostConfig {
   connect?: 'eager' | 'lazy';
 }
 
-export interface ReconnectConfig {
+interface ReconnectConfig {
   enabled: boolean;
   initialDelayMs: number;
   maxDelayMs: number;
@@ -41,7 +41,7 @@ export interface AppConfig {
   redactionPatterns: string[];
 }
 
-export type LlmProviderKind = 'anthropic' | 'openai' | 'openai-compatible' | 'openai-responses' | 'gemini';
+type LlmProviderKind = 'anthropic' | 'openai' | 'openai-compatible' | 'openai-responses' | 'gemini';
 
 export interface LlmModelConfig {
   id: string;
@@ -118,7 +118,7 @@ export interface AuditConfig {
   path: string;
 }
 
-export interface UiConfig {
+interface UiConfig {
   color: boolean;
   /** Set the terminal tab/window title while the TUI is running. */
   terminalTitle: boolean;

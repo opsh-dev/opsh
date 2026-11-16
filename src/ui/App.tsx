@@ -1,5 +1,11 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { MouseEvent as OpenTuiMouseEvent } from '@opentui/core';
+import {
+  SyntaxStyle,
+  type KeyBinding,
+  type MouseEvent as OpenTuiMouseEvent,
+  type ScrollBoxRenderable,
+  type TextareaRenderable,
+} from '@opentui/core';
 import { useRenderer, useSelectionHandler, useTerminalDimensions } from '@opentui/react';
 import { AppController } from './AppController.js';
 import { createOpshClipboard } from './clipboard.js';
@@ -10,15 +16,22 @@ import { Transcript } from './components/Transcript.js';
 import { Modal } from './components/Modal.js';
 import { Toast } from './components/Toast.js';
 import { Palette } from './components/Palette.js';
-import { inputOffsetFromMouse, visibleMultilineInput } from './input.js';
+import { wrappedLineCount } from './input.js';
 import { slashSuggestions } from './slash.js';
 import { completionChoices } from './completions.js';
-import { buildTranscriptModel } from './transcriptLines.js';
-import { groupTranscript } from './transcriptLayout.js';
+import { groupTranscript } from './transcriptModel.js';
 import { computeLayout } from './layout.js';
 import { useKeyBindings } from './keys.js';
 import { opshTerminalTitle } from './terminalTitle.js';
 import { textAttributes } from './components/style.js';
+import { theme } from './theme.js';
+
+const PROMPT_KEY_BINDINGS: KeyBinding[] = [
+  { name: 'return', action: 'submit' },
+  { name: 'return', shift: true, action: 'newline' },
+  { name: 'return', meta: true, action: 'newline' },
+  { name: 'j', ctrl: true, action: 'newline' },
+];
 
 export function App(props: { controller: AppController; onExit: () => void }): React.ReactNode {
   const { controller, onExit } = props;
@@ -27,9 +40,29 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     state.targetExpression === 'all' ||
     (state.hosts.length > 0 && state.targetHosts.length === state.hosts.length);
   const renderer = useRenderer();
+  const [syntaxStyle] = React.useState(() =>
+    SyntaxStyle.fromStyles(
+      {
+        default: { fg: theme.text },
+        keyword: { fg: theme.purple, bold: true },
+        string: { fg: theme.success },
+        number: { fg: theme.warning },
+        comment: { fg: theme.faint, italic: true },
+        'markup.heading': { fg: theme.accent, bold: true },
+        'markup.bold': { bold: true },
+        'markup.italic': { italic: true },
+        'markup.link': { fg: theme.info, underline: true },
+        'markup.raw': { fg: theme.yellow },
+      },
+      renderer.nativeScene,
+    ),
+  );
+  React.useEffect(() => () => syntaxStyle.destroy(), [syntaxStyle]);
   const { width: columns, height: rows } = useTerminalDimensions();
   const [slashIndex, setSlashIndex] = useState(0);
   const previousInput = useRef(state.input);
+  const inputEditor = useRef<TextareaRenderable>(null);
+  const transcriptScroll = useRef<ScrollBoxRenderable>(null);
   const argumentChoices = React.useMemo(
     () => completionChoices(state.hosts, controller.availableModelIds()),
     [state.hosts, controller],
@@ -54,14 +87,12 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     bodyHeight,
     maxInputLines,
   } = computeLayout(columns, rows, state.sidebarHidden);
-  const inputView = visibleMultilineInput(state.input, state.inputCursor, promptWidth, maxInputLines);
-  const maxSuggestionRows = Math.max(
-    1,
-    Math.min(8, bodyHeight + 1 - inputView.lines.length),
-  );
+  const totalInputLines = Math.max(1, wrappedLineCount(state.input, promptWidth));
+  const inputRows = Math.max(1, Math.min(maxInputLines, totalInputLines));
+  const maxSuggestionRows = Math.max(1, Math.min(8, bodyHeight + 1 - inputRows));
   const suggestionRows =
     suggestions.length > 0 ? Math.min(suggestions.length, maxSuggestionRows) : 0;
-  const transcriptInset = Math.max(0, suggestionRows + inputView.lines.length - 1);
+  const transcriptInset = Math.max(0, suggestionRows + inputRows - 1);
   const visibleItems = React.useMemo(
     () =>
       state.showThinking
@@ -70,22 +101,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     [state.transcript, state.showThinking],
   );
   const blocks = React.useMemo(() => groupTranscript(visibleItems), [visibleItems]);
-  const model = React.useMemo(
-    () => buildTranscriptModel(blocks, transcriptWidth, state.showThinking),
-    [blocks, transcriptWidth, state.showThinking],
-  );
-  const maxScrollBack = Math.max(0, model.lines.length - bodyHeight);
-  const clampedScrollBack = Math.max(0, Math.min(maxScrollBack, state.scrollBack));
-  const topLine = maxScrollBack - clampedScrollBack;
   const visibleBodyHeight = Math.max(1, bodyHeight - transcriptInset);
-  // The prompt is absolutely positioned at the bottom of the content area.
-  // Its rows are: top border, suggestions, input lines, status, bottom border.
-  const inputBarHeight = suggestionRows + inputView.lines.length + 3;
-  const inputLinesTop = rows - inputBarHeight + 1 + suggestionRows;
-
-  useEffect(() => {
-    controller.setMaxScrollBack(maxScrollBack);
-  }, [controller, maxScrollBack]);
 
   useEffect(() => {
     setSlashIndex(0);
@@ -108,6 +124,15 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   }, [renderer, state.input]);
 
   useEffect(() => {
+    const editor = inputEditor.current;
+    if (!editor || editor.plainText === state.input) return;
+    // Controller-driven updates (history, slash completion, /clear, submit)
+    // replace the native buffer and leave the cursor at the end.
+    editor.setText(state.input);
+    editor.gotoBufferEnd();
+  }, [state.input]);
+
+  useEffect(() => {
     if (state.exitRequested) onExit();
   }, [state.exitRequested, onExit]);
 
@@ -117,6 +142,33 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       opshTerminalTitle(allHostsTargeted ? 'all' : state.targetExpression, state.targetHosts),
     );
   }, [renderer, controller, state.ready, allHostsTargeted, state.targetExpression, state.targetHosts]);
+
+  const syncScrollBack = React.useCallback((): void => {
+    const box = transcriptScroll.current;
+    if (!box) return;
+    const max = Math.max(0, Math.round(box.scrollHeight) - visibleBodyHeight);
+    const scrollBack = Math.max(0, Math.min(max, max - Math.round(box.scrollTop)));
+    if (scrollBack !== state.scrollBack) controller.update({ scrollBack });
+  }, [controller, state.scrollBack, visibleBodyHeight]);
+
+  useEffect(() => {
+    const box = transcriptScroll.current;
+    if (!box) return;
+    const bar = box.verticalScrollBar;
+    bar.on('change', syncScrollBack);
+    return () => {
+      bar.off('change', syncScrollBack);
+    };
+  }, [syncScrollBack]);
+
+  const scrollTranscript = (delta: number): void => {
+    transcriptScroll.current?.scrollBy(-delta);
+    syncScrollBack();
+  };
+  const scrollTranscriptTo = (edge: 'top' | 'bottom'): void => {
+    transcriptScroll.current?.scrollTo(edge === 'top' ? 0 : Number.POSITIVE_INFINITY);
+    syncScrollBack();
+  };
 
   useSelectionHandler((selection) => {
     try {
@@ -145,6 +197,8 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       renderer.clearSelection();
       return true;
     },
+    scrollTranscript,
+    scrollTranscriptTo,
   });
 
   if (state.startupError) {
@@ -160,21 +214,11 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   }
 
   const handlePromptMouseDown = (event: OpenTuiMouseEvent): void => {
-    if (event.button !== 0) return;
-    const offset = inputOffsetFromMouse(state.input, event.x, event.y, {
-      left: sidebarWidth + paneGap,
-      top: inputLinesTop,
-      width: promptWidth,
-      lines: inputView.lines.length,
-      startLine: inputView.startLine,
-    });
-    if (offset === undefined) return;
-    controller.setFocus('input');
-    controller.setInputCursor(offset);
+    if (event.button === 0) controller.setFocus('input');
   };
-  const handleScroll = (event: OpenTuiMouseEvent): void => {
-    if (!event.scroll) return;
-    controller.scrollTranscript(event.scroll.direction === 'up' ? 3 : -3);
+  const handleInputChange = (): void => {
+    const editor = inputEditor.current;
+    if (editor && editor.plainText !== state.input) controller.setInput(editor.plainText);
   };
 
   const connected = state.hosts.filter((host) => host.status === 'connected').length;
@@ -220,7 +264,6 @@ export function App(props: { controller: AppController; onExit: () => void }): R
             flexShrink={0}
             minHeight={0}
             overflow="hidden"
-            onMouseScroll={handleScroll}
           >
             {state.palette ? (
               <Palette
@@ -228,11 +271,41 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 index={state.paletteIndex}
                 width={Math.min(92, Math.max(12, transcriptWidth - 4))}
                 height={contentHeight}
+                onChange={(index) => controller.setPaletteIndex(index)}
+                onSelect={(index) => {
+                  controller.setPaletteIndex(index);
+                  controller.choosePalette();
+                }}
               />
             ) : state.interaction ? (
-              <Modal interaction={state.interaction} width={transcriptWidth} height={contentHeight} />
+              <Modal
+                interaction={state.interaction}
+                width={transcriptWidth}
+                height={contentHeight}
+                onDetailScroll={(offset) => controller.setApprovalDetailScroll(offset)}
+                onDraftChange={(text) => controller.setApprovalDraft(text)}
+                onAnswerIndexChange={(index) => controller.setAnswerIndex(index)}
+                onChooseAnswer={(index) => {
+                  controller.setAnswerIndex(index);
+                  controller.chooseAnswer();
+                }}
+                onAnswerChange={(value) => controller.setApprovalAnswer(value)}
+                onSubmitAnswer={() => controller.submitApprovalAnswer()}
+                onHostValueChange={(value) => controller.hostFormSetValue(value)}
+              />
             ) : (
-              <Transcript lines={model.lines} height={visibleBodyHeight} topLine={topLine} />
+              <scrollbox
+                ref={transcriptScroll}
+                height={visibleBodyHeight}
+                flexShrink={0}
+                stickyScroll
+                stickyStart="bottom"
+                scrollY
+                verticalScrollbarOptions={{ visible: false }}
+                horizontalScrollbarOptions={{ visible: false }}
+              >
+                <Transcript blocks={blocks} syntaxStyle={syntaxStyle} />
+              </scrollbox>
             )}
           </box>
           {state.interaction || state.palette ? null : (
@@ -246,9 +319,27 @@ export function App(props: { controller: AppController; onExit: () => void }): R
             >
               <InputBar
                 width={transcriptWidth}
-                input={state.input}
-                cursor={state.inputCursor}
-                maxInputLines={maxInputLines}
+                inputRows={inputRows}
+                totalInputLines={totalInputLines}
+                editor={
+                  <textarea
+                    ref={inputEditor}
+                    width={promptWidth}
+                    height={inputRows}
+                    focused={state.focus === 'input'}
+                    wrapMode="word"
+                    keyBindings={PROMPT_KEY_BINDINGS}
+                    placeholder={state.input.length === 0 && state.focus === 'input' ? 'Ask anything…' : undefined}
+                    placeholderColor={theme.faint}
+                    textColor={theme.text}
+                    focusedTextColor={theme.text}
+                    cursorColor={theme.accent}
+                    selectionBg={theme.accent}
+                    selectionFg={theme.background}
+                    onContentChange={handleInputChange}
+                    onSubmit={() => controller.submitInput()}
+                  />
+                }
                 focused={state.focus === 'input'}
                 targetLabel={targetStatus}
                 modelLabel={state.modelId || state.modelLabel}

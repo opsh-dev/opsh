@@ -370,22 +370,3 @@ ui:
   terminalTitle: true        # set the tab title to opsh · target while the TUI runs
   thinking: false            # show model reasoning in the transcript
 `;
-
-export const HOSTS_TEMPLATE = `# opsh hosts. Passwords and passphrases are NEVER stored here.
-# Auth types: agent, key, password, keyboard-interactive.
-# Password auth prompts at connection time; the password stays in memory only.
-version: 1
-hosts: []
-# Example:
-# hosts:
-#   - name: web-01
-#     address: 10.20.0.11
-#     port: 22
-#     user: deploy
-#     auth:
-#       type: key
-#       keyPath: ~/.ssh/id_ed25519
-#     tags: [web, prod]
-#     group: eu-west
-#     # proxyJump: bastion
-`;

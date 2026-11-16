@@ -1,6 +1,6 @@
 import type { LLMToolDefinition } from '../llm/types.js';
 
-export const TOOL_DEFINITIONS: LLMToolDefinition[] = [
+const TOOL_DEFINITIONS: LLMToolDefinition[] = [
   {
     name: 'propose_plan',
     description:

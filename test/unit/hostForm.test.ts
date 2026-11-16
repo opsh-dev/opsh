@@ -33,9 +33,7 @@ describe('host form editing', () => {
     controller.hostFormCycleAuth(1);
     expect(values(controller).auth).toBe('keyboard-interactive');
 
-    controller.hostFormInsert('x');
-    controller.hostFormBackspace();
-    controller.hostFormDelete();
+    controller.hostFormSetValue('x');
     expect(values(controller).auth).toBe('keyboard-interactive');
 
     controller.hostFormCycleAuth(1);
@@ -71,7 +69,7 @@ describe('host form editing', () => {
 
     controller.hostFormNext(1);
     expect(hostForm(controller).fieldIndex).toBe(5);
-    controller.hostFormInsert('~/.ssh/id');
+    controller.hostFormSetValue('~/.ssh/id');
     expect(values(controller).keyPath).toBe('~/.ssh/id');
 
     controller.hostFormNext(-1);
@@ -80,54 +78,24 @@ describe('host form editing', () => {
 
     controller.hostFormNext(1);
     expect(hostForm(controller).fieldIndex).toBe(5);
-    controller.hostFormInsert('web,prod');
+    controller.hostFormSetValue('web,prod');
     expect(values(controller).tags).toBe('web,prod');
     expect(values(controller).keyPath).toBe('~/.ssh/id');
   });
 
-  it('inserts and deletes at the field cursor', () => {
+  it('sets field values from native inputs', () => {
     const controller = new AppController();
     controller.openHostForm('add');
 
-    controller.hostFormInsert('web');
+    controller.hostFormSetValue('web');
     expect(values(controller).name).toBe('web');
-    expect(hostForm(controller).cursor).toBe(3);
-
-    controller.hostFormMoveCursor(-1);
-    expect(hostForm(controller).cursor).toBe(2);
-
-    controller.hostFormInsert('X');
-    expect(values(controller).name).toBe('weXb');
-
-    controller.hostFormBackspace();
-    expect(values(controller).name).toBe('web');
-
-    controller.hostFormDelete();
-    expect(values(controller).name).toBe('we');
-
-    controller.hostFormSetCursor(0);
-    controller.hostFormInsert('Z');
-    expect(values(controller).name).toBe('Zwe');
-  });
-
-  it('moves between fields and places the cursor at the end', () => {
-    const controller = new AppController();
-    controller.openHostForm('add');
-    controller.hostFormInsert('web');
 
     controller.hostFormNext(1);
-    expect(hostForm(controller).fieldIndex).toBe(1);
-    expect(hostForm(controller).cursor).toBe(0);
-
-    controller.hostFormInsert('10.0.0.1');
+    controller.hostFormSetValue('10.0.0.1');
     expect(values(controller).address).toBe('10.0.0.1');
-    expect(hostForm(controller).cursor).toBe(8);
 
     controller.hostFormNext(-1);
     expect(hostForm(controller).fieldIndex).toBe(0);
-    expect(hostForm(controller).cursor).toBe(3);
-
-    controller.hostFormNext(-1);
-    expect(hostForm(controller).fieldIndex).toBe(0);
+    expect(values(controller).name).toBe('web');
   });
 });

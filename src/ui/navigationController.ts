@@ -1,14 +1,5 @@
 import { targetCountLabel } from '../core/target.js';
 import type { Tone } from './format.js';
-import {
-  backspaceAtCursor,
-  clampCursor,
-  deleteAtCursor,
-  insertTextAtCursor,
-  moveCursor,
-  moveCursorVisualLine,
-  textLength,
-} from './input.js';
 import { PALETTE_COMMANDS } from './palette.js';
 import { KEY_BINDINGS, type PaletteView } from './help.js';
 import type { UIState } from './state.js';
@@ -87,47 +78,8 @@ export class NavigationController {
     return state.hosts[state.sidebarIndex]?.host.name;
   }
 
-  setInput(input: string, cursor = textLength(input)): void {
-    this.deps.update({ input, inputCursor: clampCursor(input, cursor) });
-  }
-
-  setInputCursor(cursor: number): void {
-    const state = this.deps.getState();
-    this.deps.update({
-      inputCursor: clampCursor(state.input, cursor),
-    });
-  }
-
-  moveInputCursor(delta: number): void {
-    const state = this.deps.getState();
-    this.deps.update({
-      inputCursor: moveCursor(state.input, state.inputCursor, delta),
-    });
-  }
-
-  moveInputCursorLine(delta: number, width: number): void {
-    const state = this.deps.getState();
-    this.deps.update({
-      inputCursor: moveCursorVisualLine(state.input, state.inputCursor, delta, width),
-    });
-  }
-
-  insertInput(text: string): void {
-    const state = this.deps.getState();
-    const next = insertTextAtCursor(state.input, state.inputCursor, text);
-    this.deps.update({ input: next.text, inputCursor: next.cursor });
-  }
-
-  backspaceInput(): void {
-    const state = this.deps.getState();
-    const next = backspaceAtCursor(state.input, state.inputCursor);
-    this.deps.update({ input: next.text, inputCursor: next.cursor });
-  }
-
-  deleteInput(): void {
-    const state = this.deps.getState();
-    const next = deleteAtCursor(state.input, state.inputCursor);
-    this.deps.update({ input: next.text, inputCursor: next.cursor });
+  setInput(input: string): void {
+    this.deps.update({ input });
   }
 
   submitInput(): void {
@@ -135,7 +87,7 @@ export class NavigationController {
     if (!input.trim()) return;
     this.inputHistory.push(input);
     this.historyIndex = -1;
-    this.deps.update({ input: '', inputCursor: 0, scrollBack: 0 });
+    this.deps.update({ input: '', scrollBack: 0 });
     this.deps.runPrompt(input);
   }
 
@@ -146,23 +98,6 @@ export class NavigationController {
     this.setInput(this.inputHistory[this.historyIndex] ?? '');
   }
 
-  setMaxScrollBack(max: number): void {
-    const state = this.deps.getState();
-    const nextMax = Math.max(0, Math.floor(max));
-    const delta = nextMax - state.maxScrollBack;
-    // While the user is scrolled up, keep the same content anchored in the
-    // viewport as new output arrives. At the bottom (scrollBack 0) we follow.
-    let scrollBack = state.scrollBack > 0 && delta !== 0 ? state.scrollBack + delta : state.scrollBack;
-    scrollBack = Math.max(0, Math.min(nextMax, scrollBack));
-    if (nextMax === state.maxScrollBack && scrollBack === state.scrollBack) return;
-    this.deps.update({ maxScrollBack: nextMax, scrollBack });
-  }
-
-  scrollTranscript(delta: number): void {
-    const state = this.deps.getState();
-    const max = state.maxScrollBack;
-    this.deps.update({ scrollBack: Math.max(0, Math.min(max, state.scrollBack + delta)) });
-  }
 
   toggleLastOutput(): void {
     const transcript = [...this.deps.getState().transcript];
@@ -195,6 +130,14 @@ export class NavigationController {
     this.deps.update({ palette: true, paletteView: view, paletteIndex: 0 });
   }
 
+  setPaletteIndex(index: number): void {
+    const state = this.deps.getState();
+    const length =
+      state.paletteView === 'commands' ? PALETTE_COMMANDS.length : KEY_BINDINGS.length;
+    const next = Math.max(0, Math.min(Math.max(0, length - 1), Math.trunc(index)));
+    if (next !== state.paletteIndex) this.deps.update({ paletteIndex: next });
+  }
+
   paletteMove(delta: number): void {
     const state = this.deps.getState();
     const length =
@@ -221,6 +164,6 @@ export class NavigationController {
       return;
     }
     const input = entry.needsArg ? `${entry.command} ` : entry.command;
-    this.deps.update({ palette: false, focus: 'input', input, inputCursor: textLength(input) });
+    this.deps.update({ palette: false, focus: 'input', input });
   }
 }

@@ -22,7 +22,6 @@ import { AgentRuntime } from './agentRuntime.js';
 import { NavigationController } from './navigationController.js';
 import { createServices } from './bootstrap.js';
 import type { HostFormValues, TranscriptItem } from './types.js';
-import { textLength } from './input.js';
 import type {
   ApprovalDecision,
   ApprovalRequest,
@@ -324,7 +323,6 @@ export class AppController implements Approver, SshSecretPrompts {
     this.update({
       transcript: [],
       scrollBack: 0,
-      maxScrollBack: 0,
     });
     this.notice(
       'Session reset. Transcript and agent context cleared. Audit log and task history files are unaffected.',
@@ -484,32 +482,8 @@ export class AppController implements Approver, SshSecretPrompts {
     return this.nav.selectedHostName();
   }
 
-  setInput(input: string, cursor = textLength(input)): void {
-    this.nav.setInput(input, cursor);
-  }
-
-  setInputCursor(cursor: number): void {
-    this.nav.setInputCursor(cursor);
-  }
-
-  moveInputCursor(delta: number): void {
-    this.nav.moveInputCursor(delta);
-  }
-
-  moveInputCursorLine(delta: number, width: number): void {
-    this.nav.moveInputCursorLine(delta, width);
-  }
-
-  insertInput(text: string): void {
-    this.nav.insertInput(text);
-  }
-
-  backspaceInput(): void {
-    this.nav.backspaceInput();
-  }
-
-  deleteInput(): void {
-    this.nav.deleteInput();
+  setInput(input: string): void {
+    this.nav.setInput(input);
   }
 
   submitInput(): void {
@@ -520,13 +494,6 @@ export class AppController implements Approver, SshSecretPrompts {
     this.nav.history(delta);
   }
 
-  setMaxScrollBack(max: number): void {
-    this.nav.setMaxScrollBack(max);
-  }
-
-  scrollTranscript(delta: number): void {
-    this.nav.scrollTranscript(delta);
-  }
 
   /** The TUI installs OpenTUI's native clipboard service for a running renderer. */
   setClipboard(writer: ((text: string) => Promise<void>) | undefined): void {
@@ -566,6 +533,10 @@ export class AppController implements Approver, SshSecretPrompts {
     this.nav.togglePaletteView();
   }
 
+  setPaletteIndex(index: number): void {
+    this.nav.setPaletteIndex(index);
+  }
+
   paletteMove(delta: number): void {
     this.nav.paletteMove(delta);
   }
@@ -587,6 +558,10 @@ export class AppController implements Approver, SshSecretPrompts {
     this.dialogs.submitApprovalAnswer();
   }
 
+  setAnswerIndex(index: number): void {
+    this.dialogs.setAnswerIndex(index);
+  }
+
   answerMove(delta: number): void {
     this.dialogs.answerMove(delta);
   }
@@ -599,36 +574,16 @@ export class AppController implements Approver, SshSecretPrompts {
     this.dialogs.backToAnswerChoices();
   }
 
-  approvalDraftInsert(text: string): void {
-    this.dialogs.approvalDraftInsert(text);
-  }
-
-  approvalDraftBackspace(): void {
-    this.dialogs.approvalDraftBackspace();
-  }
-
-  approvalDraftDelete(): void {
-    this.dialogs.approvalDraftDelete();
-  }
-
-  approvalDraftMoveCursor(delta: number): void {
-    this.dialogs.approvalDraftMoveCursor(delta);
-  }
-
-  approvalDraftMoveLine(delta: number): void {
-    this.dialogs.approvalDraftMoveLine(delta);
-  }
-
-  approvalDraftLineStart(): void {
-    this.dialogs.approvalDraftLineStart();
-  }
-
-  approvalDraftLineEnd(): void {
-    this.dialogs.approvalDraftLineEnd();
+  setApprovalDraft(text: string): void {
+    this.dialogs.setApprovalDraft(text);
   }
 
   scrollApprovalDetail(delta: number, maxScroll: number): void {
     this.dialogs.scrollApprovalDetail(delta, maxScroll);
+  }
+
+  setApprovalDetailScroll(offset: number): void {
+    this.dialogs.setApprovalDetailScroll(offset);
   }
 
   setApprovalAnswer(answer: string): void {
@@ -675,24 +630,8 @@ export class AppController implements Approver, SshSecretPrompts {
     return this.dialogs.hostFormKeyPathMove(delta);
   }
 
-  hostFormInsert(text: string): void {
-    this.dialogs.hostFormInsert(text);
-  }
-
-  hostFormBackspace(): void {
-    this.dialogs.hostFormBackspace();
-  }
-
-  hostFormDelete(): void {
-    this.dialogs.hostFormDelete();
-  }
-
-  hostFormMoveCursor(delta: number): void {
-    this.dialogs.hostFormMoveCursor(delta);
-  }
-
-  hostFormSetCursor(position: number): void {
-    this.dialogs.hostFormSetCursor(position);
+  hostFormSetValue(value: string): void {
+    this.dialogs.hostFormSetValue(value);
   }
 
   // Host management --------------------------------------------------------------

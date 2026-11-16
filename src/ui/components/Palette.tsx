@@ -1,25 +1,29 @@
 import React from 'react';
 import { PALETTE_COMMANDS } from '../palette.js';
 import { KEY_BINDINGS } from '../help.js';
-import { suggestionWindow } from '../slash.js';
 import { theme } from '../theme.js';
 import { textAttributes } from './style.js';
-
-const PALETTE_COMMAND_WIDTH = Math.max(...PALETTE_COMMANDS.map((entry) => entry.command.length));
-const PALETTE_KEY_WIDTH = Math.max(...KEY_BINDINGS.map((entry) => entry.keys.length));
 
 export function Palette(props: {
   view: 'commands' | 'keys';
   index: number;
   width: number;
   height: number;
+  onChange: (index: number) => void;
+  onSelect: (index: number) => void;
 }): React.ReactNode {
-  const rows = Math.max(1, props.height - 5);
-  const commands = suggestionWindow(PALETTE_COMMANDS, props.index, rows);
-  const keys = suggestionWindow(KEY_BINDINGS, props.index, rows);
-  const total = props.view === 'commands' ? PALETTE_COMMANDS.length : KEY_BINDINGS.length;
-  const visible = props.view === 'commands' ? commands.items.length : keys.items.length;
-  const counter = total > visible ? ` · ${props.index + 1}/${total}` : '';
+  const options =
+    props.view === 'commands'
+      ? PALETTE_COMMANDS.map((entry) => ({
+          name: entry.command,
+          description: entry.description,
+        }))
+      : KEY_BINDINGS.map((entry) => ({
+          name: entry.keys,
+          description: entry.description,
+        }));
+  const total = options.length;
+  const counter = total > 1 ? ` · ${props.index + 1}/${total}` : '';
 
   return (
     <box flexDirection="column" height={props.height} justifyContent="center" alignItems="center">
@@ -51,26 +55,23 @@ export function Palette(props: {
             Keys
           </text>
         </box>
-        {props.view === 'commands'
-          ? commands.items.map((entry, offset) => {
-              const index = commands.start + offset;
-              const selected = index === props.index;
-              return (
-                <text key={entry.command} wrapMode="none" truncate>
-                  <span fg={selected ? theme.accent : theme.faint}>{selected ? '› ' : '  '}</span>
-                  <span attributes={textAttributes({ bold: selected })} fg={theme.text}>
-                    {entry.command.padEnd(PALETTE_COMMAND_WIDTH)}
-                  </span>
-                  <span fg={theme.muted}> {entry.description}</span>
-                </text>
-              );
-            })
-          : keys.items.map((entry) => (
-              <text key={entry.keys} wrapMode="none" truncate>
-                <span fg={theme.info}>{entry.keys.padEnd(PALETTE_KEY_WIDTH)}</span>
-                <span fg={theme.muted}> {entry.description}</span>
-              </text>
-            ))}
+        <select
+          options={options}
+          selectedIndex={props.index}
+          focused
+          height={Math.max(1, props.height - 8)}
+          showDescription
+          showScrollIndicator={false}
+          backgroundColor="transparent"
+          textColor={theme.text}
+          focusedTextColor={theme.text}
+          selectedBackgroundColor={theme.accent}
+          selectedTextColor={theme.background}
+          descriptionColor={theme.muted}
+          selectedDescriptionColor={theme.background}
+          onChange={props.onChange}
+          onSelect={props.onSelect}
+        />
         <text fg={theme.faint}>
           {props.view === 'commands'
             ? `↑/↓ select · Enter insert · Tab keys${counter}`

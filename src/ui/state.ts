@@ -16,8 +16,6 @@ export interface UIState {
   sidebarHidden: boolean;
   sidebarIndex: number;
   input: string;
-  /** Cursor position in `input`, measured in Unicode code points. */
-  inputCursor: number;
   modelId: string;
   modelLabel: string;
   effort: EffortSetting;
@@ -42,8 +40,6 @@ export interface UIState {
   exitRequested: boolean;
   /** Lines scrolled up from the bottom of the transcript. 0 follows new output. */
   scrollBack: number;
-  /** Maximum line offset reported by the transcript after layout. */
-  maxScrollBack: number;
   /** Transient top-right notification. */
   toast?: ToastState;
 }
@@ -66,7 +62,6 @@ export function initialUIState(): UIState {
     sidebarHidden: false,
     sidebarIndex: 0,
     input: '',
-    inputCursor: 0,
     modelId: '',
     modelLabel: '(no model configured)',
     effort: 'default',
@@ -82,6 +77,5 @@ export function initialUIState(): UIState {
     lastAuditPath: '',
     exitRequested: false,
     scrollBack: 0,
-    maxScrollBack: 0,
   };
 }

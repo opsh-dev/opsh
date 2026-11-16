@@ -9,7 +9,7 @@
 - Usage is hidden while it is zero. Cost is hidden on narrow terminals.
 - The prompt status line below the input shows the target, approval policy, model, and, when set, the reasoning effort in parentheses after the model (for example `deepseek-vllm (high)`).
 - The prompt shows `Ask anything…` while it is empty and focused. Narrow panes shorten the target expression and hide the effort suffix before truncating the model name.
-- The prompt uses a blinking block caret that sits on the character at the insertion point; at the end of a line it sits on a space. Host forms, the plan editor, and answer/secret prompts use the same caret.
+- The prompt is an OpenTUI textarea: the cursor, wrapping, selection, undo, and paste are native. The plan editor and host-form fields use native textareas/inputs, and answer choices use a native select. The secret prompt is still masked by opsh because OpenTUI has no password input.
 - Hints on the right side of that line appear only when relevant: running, scrolled, multiline, or slash completion.
 - `/status` shows the detailed input/output token split and cost.
 - Terminal resize events are debounced for 100 ms. Width changes and height growth keep the current frame while you drag and reflow once you stop. A height reduction flushes immediately, because terminals can discard rows right away and would otherwise show a blank area for the whole timeout.
@@ -18,7 +18,7 @@
 ## Transcript
 
 - Prompts and replies are stacked as separate blocks with an indented body, so wrapped text stays visually attached to its label. Tool calls and their host results form one block. Top-level blocks are separated by one blank line; consecutive notices stay compact as a log run.
-- Assistant replies, plans, and summaries get light Markdown styling: headings, ordered/unordered/task lists, blockquotes, rules, inline code, emphasis, strikethrough, links, fenced code blocks, and GFM pipe tables with column alignment. Parsing uses `marked`; rendering stays a terminal-specific span model, so tables shrink and wrap cells to fit the transcript width and selection/copy geometry stays exact. Raw prompts are shown verbatim.
+- Assistant replies, plans, summaries, and reports use OpenTUI's native Markdown renderable: headings, lists, blockquotes, rules, inline code, emphasis, links, fenced code blocks, and GFM tables are parsed and wrapped by OpenTUI. Raw prompts are shown verbatim.
 - Tool calls render as a block header with a friendly label (`shell`, `read`, `write`), a colored risk badge (`read-only`, `modifying`, `destructive`), the command or path once, and a host count. Each host result is a nested section inside the same block.
 - Model reasoning appears as a dim `◇ thinking` block when the provider exposes it. It is hidden by default; show it with `/thinking show` or `Ctrl+T`. While hidden, a single `◇ thinking…` line indicates active reasoning.
 - Slash-command output appears in a `You` block: the exact command line first, then the table or report text. `/run` uses the same block shape with its per-host results.
@@ -39,16 +39,16 @@ When one command emits several messages, the strongest tone wins, so a failure n
 
 ## Scrolling and selection
 
-- Mouse wheel: 3 lines per notch.
+- Mouse wheel: native scrollbox scrolling.
 - `PgUp` / `PgDn`: one page.
 - `Ctrl+Home` / `Ctrl+End`: top of the transcript / follow new output.
 - `Home` / `End` also scroll the transcript when the sidebar is focused.
 
-When you are scrolled up, the prompt shows `scrolled ↑ N line(s) · Ctrl+End to follow`. New output does not move the content you are reading; at the bottom, the transcript follows new output automatically.
+When you are scrolled up, the prompt shows `scrolled ↑ N line(s) · Ctrl+End to follow`. The native scrollbox keeps your position while new output arrives; at the bottom, it sticks to new output automatically.
 
 Mouse reporting is enabled for the wheel and for selecting text:
 
-- Drag across the transcript or prompt to select text. Release the mouse button to copy the finished selection. OpenTUI paints the highlight natively; clicking the prompt also positions the cursor there.
+- Drag across the transcript or prompt to select text. OpenTUI paints the highlight and owns cursor placement; release the mouse button to copy the finished selection.
 - The copy uses OpenTUI's clipboard service: the native host clipboard locally, and OSC 52 through the renderer when opsh runs over SSH.
 - A temporary toast in the top-right corner confirms the copy. It auto-dismisses and never becomes a transcript entry.
 - Press `Esc`, click elsewhere, or edit the prompt to clear a selection. In terminals that support it, hold `Shift` while dragging to use the terminal's own selection instead.

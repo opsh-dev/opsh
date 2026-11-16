@@ -4,12 +4,12 @@ export interface SlashCommand {
   needsArg?: boolean;
 }
 
-export interface ArgumentChoice {
+interface ArgumentChoice {
   value: string;
   description: string;
 }
 
-export interface ArgumentSpec {
+interface ArgumentSpec {
   values: readonly ArgumentChoice[];
   /** Accept comma-separated values and hide values already present. */
   multiple?: boolean;

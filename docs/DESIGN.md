@@ -60,9 +60,9 @@ src/ui/
   layout.ts                pure frame geometry
 ```
 
-The render layer (`transcript*`, `renderLine`, `markdown`, components) depends only on `types.ts` and `state.ts`, never on `AppController`. Keep that direction: types and pure logic at the bottom, the controller facade above them, React at the top.
+The render layer (`transcriptModel`, components) depends only on `types.ts` and `state.ts`, never on `AppController`. Keep that direction: types and pure logic at the bottom, the controller facade above them, React at the top.
 
-`markdown.ts` uses `marked` only as a CommonMark/GFM lexer. Do not use `marked.parse()`: the terminal renderer needs styled `RenderSpan` rows and width fitting, not HTML. `renderLine.ts` owns that layer, and `transcriptLayout.ts` derives block height from the same wrapped rows so scroll geometry cannot drift from what is drawn.
+Transcript blocks are rendered with OpenTUI's native `<markdown>`, `<diff>`, and text renderables inside a native `<scrollbox>`. Do not reintroduce a custom Markdown parser or pre-wrapped row model; OpenTUI owns parsing, wrapping, syntax highlighting, tables, and scrolling.
 
 ## State
 
@@ -167,7 +167,7 @@ Defaults live in code. `config.yaml` and `./opsh.yaml` are deep-merged, then val
 
 ## TUI rendering
 
-The TUI renders a full-height layout: a one-line header, sidebar, transcript viewport, and prompt. The transcript is flattened into pre-wrapped terminal rows, with a per-block cache so unchanged messages are not rebuilt. Scrolling slices the visible rows and clips with `overflow="hidden"`. OpenTUI owns text selection: transcript rows and prompt text are selectable, the renderer paints the highlight, and `useSelectionHandler` copies the finished selection on mouse release. `App.tsx` only maps a prompt click to a text-cursor offset. `createOpshClipboard` wraps OpenTUI's clipboard service: the native host clipboard is used locally and OSC 52 is used through the renderer over SSH. The sidebar, transcript, approvals, and palette share one content rectangle; the prompt sits in an absolutely positioned footer with the same width, and transient panels overlay the transcript rather than shrinking it. One right-hand column is left unused because some terminals wrap or scroll when a frame writes the final cell. OpenTUI renders at a 60fps target and repaints only damaged cells; unchanged frames emit no output. `UIStore` coalesces subscriber notifications to one per frame so token streams cannot starve input. The prompt has a max-height input window and a single status line showing target, approval policy, and model.
+The TUI renders a full-height layout: a one-line header, sidebar, transcript viewport, and prompt. Transcript blocks use OpenTUI's native Markdown, code, table, diff, and text renderables inside a native scrollbox. OpenTUI owns selection, highlighting, wheel scrolling, and sticky-bottom follow. The prompt is a native OpenTUI textarea with native cursor movement, wrapping, selection, undo, and paste; opsh only adds slash completion, history, and submit routing. Approval plans use a native textarea, write approvals use a native diff, and answer/host-form fields use native inputs/selects. The sidebar stays custom because grouping, connection glyphs, target markers, and reconnect counts do not map cleanly to a native select. `createOpshClipboard` wraps OpenTUI's clipboard service: the native host clipboard is used locally and OSC 52 is used through the renderer over SSH. One right-hand column is left unused because some terminals wrap or scroll when a frame writes the final cell. OpenTUI renders at a 60fps target and repaints only damaged cells; unchanged frames emit no output. `UIStore` coalesces subscriber notifications to one per frame so token streams cannot starve input.
 
 ## Testing
 

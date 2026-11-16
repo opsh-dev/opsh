@@ -136,7 +136,7 @@ export async function writeFile(
       '',
       { context: 3 },
     );
-    const approval = await options.approvals.approveWrite(context.taskId, host, path, diff, context.signal);
+    const approval = await options.approvals.approveWrite(host, path, diff, context.signal);
     if (!approval.approved) {
       runtime.emit({ type: 'blocked', name: 'write_file', reason: approval.reason ?? 'Write denied', hosts: [host] });
       return {

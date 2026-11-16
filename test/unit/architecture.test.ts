@@ -93,14 +93,9 @@ describe('architecture boundaries', () => {
   it('keeps render modules independent of the controller', async () => {
     const sources = await scanSources();
     const renderIds = [
-      'ui/markdown',
-      'ui/renderLine',
       'ui/theme',
       'ui/format',
-      'ui/transcriptBlocks',
-      'ui/transcriptLayout',
-      'ui/transcriptLines',
-      'ui/transcriptPanels',
+      'ui/transcriptModel',
     ];
     const found = violations(
       sources,

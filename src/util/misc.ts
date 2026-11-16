@@ -5,9 +5,6 @@ export function newTaskId(): string {
   return `task_${ts}_${randomBytes(4).toString('hex')}`;
 }
 
-export function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 /** Run an async mapper with a fixed concurrency limit. Preserves input order. */
 export async function mapLimit<T, R>(

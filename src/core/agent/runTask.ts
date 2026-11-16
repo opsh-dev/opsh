@@ -7,7 +7,7 @@ import type { AgentRuntime } from './runtime.js';
 import { buildSystemPrompt } from './systemPrompt.js';
 import type { RunTaskOptions } from './types.js';
 
-export function textFrom(content: LLMContentBlock[]): string {
+function textFrom(content: LLMContentBlock[]): string {
   return content
     .filter((block): block is Extract<LLMContentBlock, { type: 'text' }> => block.type === 'text')
     .map((block) => block.text)
