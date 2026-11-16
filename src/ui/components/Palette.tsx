@@ -34,7 +34,7 @@ export function Palette(props: {
           </text>
           <text fg={theme.faint}>esc close</text>
         </box>
-        <box>
+        <box flexDirection="row">
           <text
             attributes={textAttributes({
               bold: true,

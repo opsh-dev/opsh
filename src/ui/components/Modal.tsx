@@ -333,7 +333,13 @@ export function Modal(props: {
         }
         const selectedIndex = Math.max(0, keyOptions.indexOf(value));
         const keyView = suggestionWindow(keyOptions, selectedIndex, 2);
-        const inputWidth = Math.max(8, approvalDialogWidth(props.width) - FORM_LABEL_WIDTH - 6);
+        // Dialog content width is the border box minus borders (2) and
+        // horizontal padding (2). The label occupies the two-cell marker,
+        // the padded label, the colon, and one space.
+        const inputWidth = Math.max(
+          4,
+          approvalDialogWidth(props.width) - FORM_LABEL_WIDTH - 8,
+        );
         return (
           <box key={field.key} flexDirection="column">
             <box flexDirection="row">
