@@ -1,6 +1,12 @@
 import React from 'react';
 import { Box, Text } from 'ink';
-import { HOST_AUTH_OPTIONS, hostFormFields, type HostFormValues, type Interaction } from '../AppController.js';
+import {
+  HOST_AUTH_OPTIONS,
+  hostFormFields,
+  type HostAuthOption,
+  type HostFormValues,
+  type Interaction,
+} from '../AppController.js';
 import { splitAtCursor, splitCaret } from '../input.js';
 import {
   approvalDialogLayout,
@@ -61,6 +67,27 @@ const FORM_FIELDS: Array<{ key: keyof HostFormValues; label: string }> = [
 ];
 
 const FORM_LABEL_WIDTH = Math.max(...FORM_FIELDS.map((field) => field.label.length));
+
+/** What the active host-form field expects, shown below the fields. */
+const FIELD_HELP: Record<keyof HostFormValues, string> = {
+  name: 'required · unique host name used by /target and the sidebar',
+  address: 'required · hostname or IP address',
+  port: 'SSH port · default 22 · 1-65535',
+  user: 'required · SSH login user · defaults to your local username',
+  auth: 'required · SSH authentication method',
+  keyPath: 'required for key auth · ↑/↓ pick a discovered key or type a path',
+  tags: 'optional · comma-separated tags for /target tag:<name>',
+  group: 'optional · sidebar group heading',
+  proxyJump: 'optional · jump host: host, user@host, or user@host:port',
+};
+
+/** What the selected SSH auth method does, shown while `auth` is focused. */
+const AUTH_HELP: Record<HostAuthOption, string> = {
+  agent: 'uses keys loaded in ssh-agent; no key path',
+  key: 'reads a private key file; set key path below',
+  password: 'prompts for the account password; never stored',
+  'keyboard-interactive': 'prompts for OTP/MFA; never stored',
+};
 
 export function Modal(props: {
   interaction: Interaction;
@@ -217,7 +244,19 @@ export function Modal(props: {
   const visibleFields = new Set(hostFormFields(interaction.values.auth));
   const fields = FORM_FIELDS.filter((field) => visibleFields.has(field.key));
   const activeField = fields[interaction.fieldIndex]?.key;
+  const activeLabel = activeField
+    ? FORM_FIELDS.find((field) => field.key === activeField)?.label ?? activeField
+    : '';
   const keyOptions = interaction.keyOptions ?? [];
+  const authHelp = AUTH_HELP[interaction.values.auth as HostAuthOption];
+  const fieldHelp =
+    activeField === 'auth'
+      ? `${interaction.values.auth} · ${authHelp} · ←/→ to change`
+      : activeField === 'keyPath' && keyOptions.length === 0
+        ? 'required for key auth · type a private key path; no keys found in ~/.ssh'
+        : activeField
+          ? FIELD_HELP[activeField]
+          : '';
   return (
     <Dialog width={props.width} height={props.height} color={theme.accent}>
       <Text bold color={theme.accent}>
@@ -237,7 +276,6 @@ export function Modal(props: {
                 <Text bold={active} color={active ? theme.text : undefined}>
                   {active ? `‹ ${value} ›` : value}
                 </Text>
-                {active ? <Text color={theme.faint}>  ←/→ change</Text> : null}
               </Text>
               {active ? (
                 <Text>
@@ -277,9 +315,7 @@ export function Modal(props: {
                 ) : null}
                 {view ? <Text>{caret ? caret.rest : view.after}</Text> : null}
               </Text>
-              {active && keyOptions.length === 0 ? (
-                <Text color={theme.faint}>{'  '}type a path; no keys found in ~/.ssh</Text>
-              ) : null}
+
               {active && keyOptions.length > 0 ? (
                 <Text>
                   {'  '}
@@ -323,14 +359,9 @@ export function Modal(props: {
           </Text>
         );
       })}
-      <Text color={theme.faint}>
-        {activeField === 'auth'
-          ? '↑/↓ or Tab/Shift+Tab field · ←/→ choose auth · Enter save · Esc cancel'
-          : activeField === 'keyPath' && keyOptions.length > 0
-            ? '↑/↓ choose key · type custom path · Tab/Shift+Tab move · Enter save · Esc cancel'
-            : '↑/↓ or Tab/Shift+Tab field · ←/→ cursor · Home/End · Enter save · Esc cancel'}
-      </Text>
-      <Text color={theme.faint}>auth: choose with ←/→ (agent, key, password, keyboard-interactive) · tags: comma separated</Text>
+      <Text> </Text>
+      <Text color={theme.muted}>{activeField ? `${activeLabel}: ${fieldHelp}` : ''}</Text>
+      <Text color={theme.faint}>Enter save · Esc cancel</Text>
       <Text color={theme.faint}>Passwords are never stored here.</Text>
     </Dialog>
   );

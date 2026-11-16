@@ -87,11 +87,13 @@ Project-local `hosts:` entries in `./opsh.yaml` are merged over `hosts.yaml` by 
 
 Use `a`, `e`, and `d` in the sidebar to add, edit, and delete hosts. Editing updates the host in place: the row keeps its position and the sidebar selection stays on the same host, including when the name changes. Existing connections for that host are closed so the new configuration is used next time.
 
-In the host form, the `auth` field is a selector rather than a free-text field. Focus it with `↑`/`↓` or `Tab`, then use `←`/`→` to choose `agent`, `key`, `password`, or `keyboard-interactive`. Typing into `auth` is ignored; use the arrow keys.
+In the host form, the `auth` field is a selector rather than a free-text field. Focus it with `↑`/`↓` or `Tab`, then use `←`/`→` to choose `agent`, `key`, `password`, or `keyboard-interactive`. Typing into `auth` is ignored; use the arrow keys. While the field is focused, the help line explains the selected method: `agent` uses keys already loaded in `ssh-agent`, `key` reads a private key file, `password` prompts for the account password at connect time, and `keyboard-interactive` prompts for OTP/MFA challenges. Password and keyboard-interactive secrets are never stored.
 
 `key path` is shown and navigable only when `auth` is `key`. It disappears for the other auth methods, and field navigation skips it automatically.
 
 When `key path` is focused, opsh offers the private keys it finds under `~/.ssh`. Use `↑`/`↓` to choose one, or type a custom path. Selecting `key` auth with an empty key path pre-fills the first detected key.
+
+The line below the fields describes the focused field: whether it is required or optional, what it expects, and any special keys such as `←`/`→` for `auth` or `↑`/`↓` for `key path`.
 
 The list follows the configured order: `hosts.yaml` order, with project `opsh.yaml` entries merged in by name. `opsh` does not alphabetically sort hosts, so a deliberate order (for example a primary host first) is preserved. Group headings follow the first host that uses each group.
 
