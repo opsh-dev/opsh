@@ -20,7 +20,7 @@
     "operations"
   ],
   "author": "",
-  "license": "ISC",
+  "license": "MIT",
   "type": "module",
   "bin": {
     "opsh": "./dist/cli.js"

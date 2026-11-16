@@ -1,12 +1,25 @@
 <p align="center">
-  <img src="docs/assets/opsh-icon2.svg" width="75" height="75" alt="opsh icon">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/opsh-logo.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/opsh-logo-light.svg">
+    <img src="docs/assets/opsh-logo-light.svg" width="300" alt="opsh">
+  </picture>
 </p>
 
-<h1 align="center">opsh</h1>
+<p align="center">
+  <strong>Operator Shell</strong> — a terminal AI assistant for Linux servers.<br>
+  Describe an operational task, choose the hosts it may touch, review the plan,<br>
+  and watch commands run over SSH with per-host output.
+</p>
 
-<p align="center"><strong>Operator Shell</strong> — a terminal AI assistant for Linux servers.</p>
+<p align="center">
+  <img alt="Node.js 20+" src="https://img.shields.io/badge/node-%E2%89%A520-3c873a?style=flat-square">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square">
+</p>
 
-Describe an operational task, choose the hosts it may touch, review the plan, and watch commands run over SSH with per-host output.
+<p align="center">
+  <img src="docs/assets/terminal-mock.png" width="900" alt="opsh TUI showing a transcript, host output, and the prompt">
+</p>
 
 > [!WARNING]
 > `opsh` executes real commands with the remote user's privileges. Review every plan and approval. Read [SECURITY.md](SECURITY.md) before using it on production hosts.
@@ -32,7 +45,7 @@ opsh models use <id>
 opsh config validate
 ```
 
-Minimal local model example:
+Minimal local model:
 
 ```yaml
 llm:
@@ -40,23 +53,23 @@ llm:
   models:
     - id: local
       provider: openai-compatible
+      preset: ollama
       model: <served-model-name>
-      baseURL: http://127.0.0.1:11434/v1
       inputCostPerMTok: 0
       outputCostPerMTok: 0
 ```
 
-Inside the TUI, use `/model`, `/target`, `/run`, and `/help`.
+Inside the TUI, use `/model`, `/target`, `/run`, and `/help`. Press `Ctrl+P` for the command palette and key reference.
 
 ## What it does
 
 - Runs commands over SSH on one host or many, with per-host output and timeouts.
-- Enforces the selected target set for every tool call.
+- Constrains every tool call to the selected target set.
 - Classifies command risk and asks for approval before modifying or destructive actions.
 - Redacts secrets before transcripts, task history, audit entries, and LLM requests.
 - Records every executed command in an append-only JSONL audit log.
-- Works with Anthropic, OpenAI (Chat Completions and Responses), Gemini, and OpenAI-compatible endpoints such as OpenRouter, DeepSeek, Groq, Ollama, LM Studio, llama.cpp, and vLLM. Provider presets fill base URLs and key variables.
-- Provides a full-screen TUI with line-based transcript scrolling, optional model-reasoning display, and direct `/run` commands when no model is needed.
+- Works with Anthropic, OpenAI (Chat Completions and Responses), Gemini, and OpenAI-compatible endpoints such as OpenRouter, DeepSeek, Groq, Ollama, LM Studio, llama.cpp, and vLLM. Provider presets fill in base URLs and key variables.
+- Provides a full-screen TUI with mouse selection, line-based transcript scrolling, optional model-reasoning display, and direct `/run` commands when no model is needed.
 
 ## Documentation
 
@@ -79,4 +92,4 @@ Full documentation index: [docs/README.md](docs/README.md).
 
 ## License
 
-ISC.
+Released under the [MIT License](LICENSE).
