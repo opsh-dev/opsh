@@ -8,6 +8,7 @@ import { loadState, saveState } from './config/state.js';
 import { availableModels, findModel, modelApiKeyEnv, modelDisplay, pickInitialModel } from './llm/registry.js';
 import { resolveModel } from './llm/presets.js';
 import { tailAuditFile } from './safety/audit.js';
+import { installResizeFastPath } from './ui/resize.js';
 import type { AuthMethod, HostConfig } from './config/types.js';
 
 const HELP = `opsh ${OPSH_VERSION} — Operator Shell
@@ -284,6 +285,9 @@ async function startTui(): Promise<void> {
       useMouse: true,
       targetFps: 60,
       maxFps: 60,
+      // OpenTUI coalesces SIGWINCH itself. Width-only drags keep the current
+      // frame; installResizeFastPath below flushes height changes.
+      debounceDelay: 100,
       autoFocus: false,
       exitOnCtrlC: false,
       // Ctrl+J is the portable newline binding. Kitty-aware terminals also let
@@ -303,6 +307,11 @@ async function startTui(): Promise<void> {
     renderer.setTerminalTitle('opsh');
   }
 
+  // Keep OpenTUI's 100 ms debounce for width-only changes, but apply height
+  // changes immediately so shrinking does not hide the prompt and growing
+  // does not leave an empty strip while the debounce expires.
+  const stopResizeFastPath = installResizeFastPath(renderer);
+
   const root = createRoot(renderer);
   const exited = new Promise<void>((resolve) => {
     root.render(React.createElement(App, { controller, onExit: resolve }));
@@ -311,6 +320,7 @@ async function startTui(): Promise<void> {
   try {
     await exited;
   } finally {
+    stopResizeFastPath();
     if (controller.terminalTitleEnabled()) {
       try {
         renderer.setTerminalTitle('');

@@ -12,7 +12,7 @@
 - The prompt is an OpenTUI textarea: the cursor, wrapping, selection, undo, and paste are native. The plan editor and host-form fields use native textareas/inputs, and answer choices use a native select. The secret prompt is still masked by opsh because OpenTUI has no password input.
 - Hints on the right side of that line appear only when relevant: running, scrolled, multiline, or slash completion.
 - `/status` shows the detailed input/output token split and cost.
-- Terminal resize events are debounced for 100 ms. Width changes and height growth keep the current frame while you drag and reflow once you stop. A height reduction flushes immediately, because terminals can discard rows right away and would otherwise show a blank area for the whole timeout.
+- OpenTUI debounces `SIGWINCH` for 100 ms (`debounceDelay` in the renderer config), so horizontal drags keep the current frame and reflow once the terminal has been quiet. opsh flushes height changes immediately: shrinking discards bottom rows and growing leaves a blank strip, so waiting for the debounce would look like flicker. Width-only changes stay debounced.
 - On narrow terminals the header drops the operator-shell label below 72 columns and the version/host labels below 50. The hosts sidebar shrinks with the window and hides when fewer than 40 columns would remain for the transcript (around 60 columns total), so the prompt stays usable.
 
 ## Transcript
