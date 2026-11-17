@@ -73,6 +73,9 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Space` | Toggle the selected host in the target set |
 | `c` / `x` / `r` | Connect / disconnect / reconnect the selected host |
 | `a` / `e` / `d` | Add / edit / delete the selected host |
+| `g` | Open the group picker to rename, delete, or move a group up/down |
+| `m` | Move the selected host to another group |
+| `n` | Create a group |
 | `Enter` | Send input; save a host form; choose an answer; add a line in the plan editor |
 | `Ctrl+J` | Insert a newline in the prompt (portable) |
 | `Shift+Enter` | Insert a newline on terminals that report modified Enter |
@@ -216,4 +219,4 @@ Each tool call renders as one block, with a section per host result:
 - `Ctrl+O` collapses or expands the newest host section.
 - The transcript is line-scrollable, including within one long command output. A host result that arrives without a tool call still renders as a standalone block.
 
-The hosts sidebar shows group headings, connection-status glyphs, a `›` cursor on the focused row, and a `▌` target mark immediately before targeted host names. The markers use separate columns, so both can show at once without one hiding the other or drifting away from the name. The list windows around the cursor, so the selected host stays visible; an overflow counter shows how many hosts are hidden above and below (`… ↑8 · ↓1`), and decorative gaps between groups are dropped before hosts are hidden. Targeted hosts always show the `▌` marker in the target accent color; host names brighten only when the set is a subset of all hosts. Its footer always shows four keyboard hints with an aligned key column (shorter labels on narrow terminals), and its rule lines up with the prompt's top rule. Editing a host updates it in place, so the row keeps its position and the selection stays on the same host.
+The hosts sidebar shows group headings, connection-status glyphs, a `›` cursor on the focused row, and a `▌` target mark immediately before targeted host names. The markers use separate columns, so both can show at once without one hiding the other or drifting away from the name. The list windows around the cursor, so the selected host stays visible; an overflow counter shows how many hosts are hidden above and below (`… ↑8 · ↓1`), and decorative gaps between groups are dropped before hosts are hidden. Targeted hosts always show the `▌` marker in the target accent color; host names brighten only when the set is a subset of all hosts. Its footer keeps the same four hint rows at every width, aligned with the prompt's top rule: connect, host actions, target, and group actions. The rule above the footer carries the `tab focus` hint. Editing a host updates it in place, so the row keeps its position and the selection stays on the same host.

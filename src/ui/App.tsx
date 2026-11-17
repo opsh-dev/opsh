@@ -23,10 +23,13 @@ import {
   hostMenuItems,
   type SidebarMenuState,
 } from './components/SidebarMenu.js';
+import { groupOrder, hostGroup, UNGROUPED } from '../core/group.js';
 
 type OpenSidebarMenu =
   | { kind: 'host'; host: string; index: number; x: number; y: number }
   | { kind: 'group'; group: string; x: number; y: number }
+  | { kind: 'groups'; x: number; y: number }
+  | { kind: 'move-host'; host: string; x: number; y: number }
   | { kind: 'collection'; x: number; y: number };
 import { wrappedLineCount } from './input.js';
 import { slashSuggestions } from './slash.js';
@@ -217,6 +220,30 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     },
     sidebarMenuOpen: sidebarMenu !== null,
     closeSidebarMenu: () => setSidebarMenu(null),
+    openGroupPicker: () => {
+      if (state.interaction || state.palette) return;
+      const groups = groupOrder(
+        state.hosts.map((view) => view.host),
+        state.groups,
+      ).filter((group) => group !== UNGROUPED);
+      if (groups.length === 0) {
+        controller.showToast('No groups yet · press n to create one', 'info', 3000);
+        return;
+      }
+      controller.setFocus('sidebar');
+      setSidebarMenu({ kind: 'groups', x: 2, y: 5 });
+    },
+    openMoveHostMenu: () => {
+      if (state.interaction || state.palette) return;
+      const host = state.hosts[state.sidebarIndex]?.host;
+      if (!host) return;
+      controller.setFocus('sidebar');
+      setSidebarMenu({ kind: 'move-host', host: host.name, x: 2, y: 5 });
+    },
+    createGroupPrompt: () => {
+      if (state.interaction || state.palette) return;
+      controller.openGroupPrompt('create');
+    },
     scrollTranscript,
     scrollTranscriptTo,
   });
@@ -310,9 +337,40 @@ export function App(props: { controller: AppController; onExit: () => void }): R
         case 'rename-group':
           controller.openGroupPrompt('rename', menu.group);
           break;
+        case 'move-group-up':
+          controller.shiftGroup(menu.group, -1);
+          break;
+        case 'move-group-down':
+          controller.shiftGroup(menu.group, 1);
+          break;
         case 'delete-group':
           controller.requestDeleteGroup(menu.group);
           break;
+      }
+      return;
+    }
+    if (menu.kind === 'groups') {
+      const groups = groupOrder(
+        state.hosts.map((view) => view.host),
+        state.groups,
+      ).filter((group) => group !== UNGROUPED);
+      const group = groups[index];
+      if (group) {
+        setSidebarMenu({ kind: 'group', group, x: menu.x, y: menu.y });
+      }
+      return;
+    }
+    if (menu.kind === 'move-host') {
+      const groups = groupOrder(
+        state.hosts.map((view) => view.host),
+        state.groups,
+      );
+      const group = groups[index];
+      if (group) {
+        controller.moveHostToGroup(
+          menu.host,
+          group === UNGROUPED ? null : group,
+        );
       }
       return;
     }
@@ -329,12 +387,33 @@ export function App(props: { controller: AppController; onExit: () => void }): R
         break;
     }
   };
+  const menuGroups =
+    sidebarMenu?.kind === 'groups' || sidebarMenu?.kind === 'move-host'
+      ? groupOrder(
+          state.hosts.map((view) => view.host),
+          state.groups,
+        )
+      : [];
+  const currentMenuHost =
+    sidebarMenu?.kind === 'move-host'
+      ? state.hosts.find((view) => view.host.name === sidebarMenu.host)?.host
+      : undefined;
   const menuItems = sidebarMenu
     ? sidebarMenu.kind === 'host'
       ? hostMenuItems(state.targetHosts.includes(sidebarMenu.host))
       : sidebarMenu.kind === 'group'
         ? groupMenuItems()
-        : collectionMenuItems()
+        : sidebarMenu.kind === 'groups'
+          ? menuGroups
+              .filter((group) => group !== UNGROUPED)
+              .map((group) => ({ id: 'pick-group' as const, label: group, hint: '' }))
+          : sidebarMenu.kind === 'move-host'
+            ? menuGroups.map((group) => ({
+                id: 'move-host' as const,
+                label: group,
+                hint: currentMenuHost && hostGroup(currentMenuHost) === group ? 'current' : '',
+              }))
+            : collectionMenuItems()
     : [];
   const menuView: SidebarMenuState | null = sidebarMenu
     ? {
@@ -343,7 +422,11 @@ export function App(props: { controller: AppController; onExit: () => void }): R
             ? sidebarMenu.host
             : sidebarMenu.kind === 'group'
               ? sidebarMenu.group
-              : 'HOSTS',
+              : sidebarMenu.kind === 'groups'
+                ? 'Groups'
+                : sidebarMenu.kind === 'move-host'
+                  ? `Move ${sidebarMenu.host}`
+                  : 'HOSTS',
         x: sidebarMenu.x,
         y: sidebarMenu.y,
       }
@@ -507,8 +590,9 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       {state.toast ? (
         <Toast toast={state.toast} maxWidth={Math.min(60, Math.max(12, appWidth - 6))} />
       ) : null}
-      {menuView ? (
+      {menuView && sidebarMenu ? (
         <SidebarMenu
+          key={`${sidebarMenu.kind}:${menuView.title}`}
           menu={menuView}
           items={menuItems}
           appWidth={appWidth}

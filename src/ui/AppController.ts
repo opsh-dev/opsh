@@ -679,6 +679,10 @@ export class AppController implements Approver, SshSecretPrompts {
     this.hostsUi.moveGroup(source, target);
   }
 
+  shiftGroup(source: string, delta: -1 | 1): void {
+    this.hostsUi.shiftGroup(source, delta);
+  }
+
   private async persistHosts(): Promise<void> {
     try {
       await saveHostsFile(this.hostConfigs, this.groups);

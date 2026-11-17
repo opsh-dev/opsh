@@ -39,6 +39,10 @@ export interface KeyBindingContext {
   /** A sidebar context menu is open; its native <select> owns navigation keys. */
   sidebarMenuOpen?: boolean;
   closeSidebarMenu?: () => void;
+  /** Sidebar keyboard actions for groups. */
+  openGroupPicker?: () => void;
+  openMoveHostMenu?: () => void;
+  createGroupPrompt?: () => void;
   /** Scroll the native transcript viewport. Positive values scroll up. */
   scrollTranscript?: (delta: number) => void;
   /** Jump the native transcript viewport to an edge. */
@@ -330,6 +334,9 @@ export function useKeyBindings(
       else if (input === 'a') controller.openHostForm('add');
       else if (input === 'e') controller.openHostForm('edit');
       else if (input === 'd') controller.requestDeleteHost();
+      else if (input === 'g') context.openGroupPicker?.();
+      else if (input === 'm') context.openMoveHostMenu?.();
+      else if (input === 'n') context.createGroupPrompt?.();
       else if (key.home) context.scrollTranscriptTo?.('top');
       else if (key.end) context.scrollTranscriptTo?.('bottom');
       else if (key.escape) controller.setFocus('input');

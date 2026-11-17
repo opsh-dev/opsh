@@ -279,6 +279,16 @@ export class HostController {
     this.deps.notice(`Moved group ${source} ${placement}.`, 'success');
   }
 
+  shiftGroup(source: string, delta: -1 | 1): void {
+    const order = groupOrder(this.deps.hosts(), this.deps.groups()).filter(
+      (group) => group !== UNGROUPED,
+    );
+    const index = order.indexOf(source);
+    if (index < 0) return;
+    const neighbor = order[index + delta];
+    if (neighbor) this.moveGroup(source, neighbor);
+  }
+
   async hostImport(): Promise<void> {
     const imported = await importSshConfig();
     if (!imported.hosts.length) {

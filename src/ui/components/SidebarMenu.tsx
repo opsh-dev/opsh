@@ -11,8 +11,12 @@ type SidebarMenuAction =
   | 'delete'
   | 'target'
   | 'new-group'
+  | 'pick-group'
+  | 'move-host'
   | 'rename-group'
   | 'delete-group'
+  | 'move-group-up'
+  | 'move-group-down'
   | 'import-hosts';
 
 export interface SidebarMenuItem {
@@ -44,6 +48,8 @@ export function groupMenuItems(): SidebarMenuItem[] {
   return [
     { id: 'add', label: 'Add host here', hint: 'a' },
     { id: 'rename-group', label: 'Rename group', hint: '' },
+    { id: 'move-group-up', label: 'Move group up', hint: '↑' },
+    { id: 'move-group-down', label: 'Move group down', hint: '↓' },
     { id: 'delete-group', label: 'Delete group', hint: 'd' },
   ];
 }
@@ -58,7 +64,7 @@ export function collectionMenuItems(): SidebarMenuItem[] {
 }
 
 const MENU_WIDTH = 31;
-const LABEL_WIDTH = 19;
+const LABEL_WIDTH = 17;
 
 /** Sidebar context menu anchored at the right-click position. */
 export function SidebarMenu(props: {
@@ -70,7 +76,8 @@ export function SidebarMenu(props: {
 }): React.ReactNode {
   const [selected, setSelected] = React.useState(0);
   const width = Math.min(MENU_WIDTH, Math.max(12, props.appWidth));
-  const height = props.items.length + 4;
+  const selectHeight = Math.max(1, Math.min(props.items.length, props.rows - 6));
+  const height = selectHeight + 4;
   const left = Math.max(0, Math.min(props.menu.x, props.appWidth - width));
   const top = Math.max(0, Math.min(props.menu.y, props.rows - height));
   const optionAt = (y: number): number => y - top - 2;
@@ -115,9 +122,9 @@ export function SidebarMenu(props: {
         }))}
         selectedIndex={selected}
         focused
-        height={props.items.length}
+        height={selectHeight}
         showDescription={false}
-        showScrollIndicator={false}
+        showScrollIndicator={props.items.length > selectHeight}
         backgroundColor="transparent"
         textColor={theme.text}
         focusedTextColor={theme.text}

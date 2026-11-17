@@ -33,6 +33,8 @@ describe('sidebar context menu', () => {
     expect(groupMenuItems().map((item) => item.id)).toEqual([
       'add',
       'rename-group',
+      'move-group-up',
+      'move-group-down',
       'delete-group',
     ]);
   });

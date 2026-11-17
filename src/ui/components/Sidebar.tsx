@@ -41,11 +41,14 @@ export const Sidebar = React.memo(function Sidebar(props: {
   const entries = buildSidebarEntries(props.hosts, props.groups);
 
   // Keep the footer at four lines at every width so its rule lines up with the
-  // top rule of the prompt bar instead of drifting up by a row. The key column
-  // is padded so the descriptions line up.
-  const footer: Array<[string, string]> = props.width < 30
-    ? [['c/x/r', 'connect'], ['a/e/d', 'edit'], ['space', 'target'], ['tab', 'focus']]
-    : [['c/x/r', 'connect'], ['a/e/d', 'add/edit/delete'], ['space', 'target'], ['tab', 'focus']];
+  // top rule of the prompt bar. One layout avoids the sidebar changing shape
+  // when the terminal width crosses a breakpoint.
+  const footer: Array<[string, string]> = [
+    ['c/x/r', 'connect'],
+    ['a/e/d', 'host'],
+    ['space', 'target'],
+    ['g/m/n', 'group'],
+  ];
 
   // The header and the footer rule take two rows; an overflow counter takes one
   // more. The rest is the host window. The scroll position is remembered so the
@@ -122,6 +125,15 @@ export const Sidebar = React.memo(function Sidebar(props: {
   if (hiddenBelow > 0) more.push(`↓${hiddenBelow}`);
 
   const ruleWidth = Math.max(1, props.width - 3);
+  const ruleHint =
+    ruleWidth >= 'tab focus'.length + 2
+      ? 'tab focus'
+      : ruleWidth >= 'tab'.length + 2
+        ? 'tab'
+        : '';
+  const hintWidth = ruleHint.length > 0 ? ruleHint.length + 2 : 0;
+  const leftRule = Math.max(0, Math.floor((ruleWidth - hintWidth) / 2));
+  const rightRule = Math.max(0, ruleWidth - leftRule - hintWidth);
   // Group drags show an insertion line: reuse the gap row before the target
   // group when possible, otherwise draw one extra row above it.
   const groupDragTarget = dragging === 'group' ? dropHighlight : undefined;
@@ -359,7 +371,11 @@ export const Sidebar = React.memo(function Sidebar(props: {
       ) : null}
       {lineBefore === visible.length ? dropLine('drop-end') : null}
       <box flexGrow={1} />
-      <text fg={theme.border}>{'─'.repeat(ruleWidth)}</text>
+      <text fg={theme.border} wrapMode="none" truncate>
+        <span fg={theme.border}>{'─'.repeat(leftRule)}</span>
+        {ruleHint ? <span fg={theme.faint}> {ruleHint} </span> : null}
+        <span fg={theme.border}>{'─'.repeat(rightRule)}</span>
+      </text>
       {footer.map(([keys, action]) => (
         <text key={keys} wrapMode="none" truncate>
           <span fg={theme.muted}>{keys.padEnd(6)}</span>
