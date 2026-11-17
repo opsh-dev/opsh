@@ -2,6 +2,7 @@ export const PALETTE_COMMANDS: Array<{ command: string; description: string; nee
   { command: '/target', description: 'Set target set (name, list, tag:, group:, all)', needsArg: true },
   { command: '/run', description: 'Run a command directly on the target without the LLM', needsArg: true },
   { command: '/model', description: 'List models or switch with /model <id>', needsArg: true },
+  { command: '/themes', description: 'Preview and apply a color theme' },
   { command: '/effort', description: 'Set reasoning effort (default, low, medium, high)', needsArg: true },
   { command: '/policy', description: 'Show or switch approval policy (read-only, strict, balanced, trusted, yolo)', needsArg: true },
   { command: '/status', description: 'Show mode, model, target, hosts, and usage' },

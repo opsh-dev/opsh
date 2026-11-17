@@ -73,7 +73,7 @@ export function useKeyBindings(
     // shortcuts so they do not also edit or move inside the native textarea.
     const consume = (): void => event.preventDefault();
 
-    if (key.escape && !state.interaction && !state.palette) {
+    if (key.escape && !state.interaction && !state.palette && !state.themeMenu) {
       if (context.clearNativeSelection?.()) {
         consume();
         return;
@@ -96,6 +96,23 @@ export function useKeyBindings(
         context.closeSidebarMenu?.();
       }
       // Up/down and Enter belong to the focused native <select>.
+      return;
+    }
+    if (state.themeMenu) {
+      if (key.escape) {
+        consume();
+        controller.closeThemes();
+      } else if (key.upArrow) {
+        consume();
+        controller.themeMove(-1);
+      } else if (key.downArrow) {
+        consume();
+        controller.themeMove(1);
+      } else if (isEnter(key, input)) {
+        consume();
+        controller.chooseTheme();
+      }
+      // Mouse hover/click is handled by the theme rows themselves.
       return;
     }
     // Palette takes precedence.

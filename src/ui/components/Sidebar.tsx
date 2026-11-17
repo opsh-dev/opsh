@@ -2,18 +2,21 @@ import React, { useRef, useState } from 'react';
 import type { BoxRenderable, MouseEvent as OpenTuiMouseEvent } from '@opentui/core';
 import type { HostView } from '../../core/types.js';
 import { hostGroup, UNGROUPED } from '../../core/group.js';
-import { theme } from '../theme.js';
+import type { ThemePalette } from '../theme.js';
 import { buildSidebarEntries, windowSidebar } from '../sidebarModel.js';
 import { textAttributes } from './style.js';
+import { useTheme } from './ThemeProvider.js';
 
-const STATUS_STYLE: Record<HostView['status'], { icon: string; color: string }> = {
-  connected: { icon: '●', color: theme.success },
-  connecting: { icon: '◐', color: theme.warning },
-  reconnecting: { icon: '◌', color: theme.warning },
-  'auth-failed': { icon: '✗', color: theme.error },
-  error: { icon: '✗', color: theme.error },
-  disconnected: { icon: '○', color: theme.faint },
-};
+function statusStyle(
+  theme: ThemePalette,
+  status: HostView['status'],
+): { icon: string; color: string } {
+  if (status === 'connected') return { icon: '●', color: theme.success };
+  if (status === 'connecting') return { icon: '◐', color: theme.warning };
+  if (status === 'reconnecting') return { icon: '◌', color: theme.warning };
+  if (status === 'auth-failed' || status === 'error') return { icon: '✗', color: theme.error };
+  return { icon: '○', color: theme.faint };
+}
 
 /**
  * Host inventory. The pane is unframed: a single vertical rule separates it
@@ -39,6 +42,7 @@ export const Sidebar = React.memo(function Sidebar(props: {
   onMoveGroup?: (group: string, target: string | null) => void;
   onResize?: (width: number) => void;
 }): React.ReactNode {
+  const theme = useTheme();
   const entries = buildSidebarEntries(props.hosts, props.groups);
 
   // Keep the footer at four lines at every width so its rule lines up with the
@@ -325,7 +329,7 @@ export const Sidebar = React.memo(function Sidebar(props: {
             );
           }
           const view = entry.view;
-          const style = STATUS_STYLE[view.status];
+          const style = statusStyle(theme, view.status);
           const targeted = props.targetHosts.includes(view.host.name);
           const cursor = props.focused && entry.index === props.index;
           const reconnect =

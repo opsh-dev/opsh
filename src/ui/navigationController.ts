@@ -3,6 +3,7 @@ import type { Tone } from './format.js';
 import { PALETTE_COMMANDS } from './palette.js';
 import { KEY_BINDINGS, type PaletteView } from './help.js';
 import type { UIState } from './state.js';
+import { THEMES, type ThemeId } from './theme.js';
 
 export interface NavigationDeps {
   getState: () => UIState;
@@ -10,6 +11,10 @@ export interface NavigationDeps {
   notice: (text: string, tone?: Tone) => void;
   runPrompt: (input: string) => void;
   hostCount: () => number;
+  /** Persist the confirmed theme without touching a live preview. */
+  persistTheme: (theme: ThemeId) => void;
+  persistSidebarWidth: (width: number) => void;
+  persistSidebarHidden: (hidden: boolean) => void;
 }
 
 /**
@@ -46,6 +51,7 @@ export class NavigationController {
       sidebarHidden: hidden,
       ...(hidden && state.focus === 'sidebar' ? { focus: 'input' as const } : {}),
     });
+    this.deps.persistSidebarHidden(hidden);
   }
 
   sidebarMove(delta: number): void {
@@ -60,7 +66,9 @@ export class NavigationController {
 
   setSidebarWidth(width: number): void {
     if (!Number.isFinite(width)) return;
-    this.deps.update({ sidebarWidth: Math.max(1, Math.round(width)) });
+    const next = Math.max(1, Math.round(width));
+    this.deps.update({ sidebarWidth: next });
+    this.deps.persistSidebarWidth(next);
   }
 
   /** Focus the sidebar and move the cursor to a host selected with the mouse. */
@@ -166,6 +174,61 @@ export class NavigationController {
       }
     }
     this.deps.notice('No agent turn or command output blocks to collapse.');
+  }
+
+  /** Open the theme picker at the confirmed theme, without changing it yet. */
+  openThemes(): void {
+    const state = this.deps.getState();
+    const index = Math.max(
+      0,
+      THEMES.findIndex((entry) => entry.id === state.themeId),
+    );
+    this.deps.update({
+      themeMenu: { index },
+      themePreview: undefined,
+      focus: 'input',
+    });
+  }
+
+  closeThemes(): void {
+    // Clearing the preview restores the confirmed theme on the next render.
+    this.deps.update({ themeMenu: undefined, themePreview: undefined });
+  }
+
+  /** Hover/keyboard preview. It applies live but does not change `themeId`. */
+  previewTheme(index: number): void {
+    const state = this.deps.getState();
+    if (!state.themeMenu) return;
+    const next = Math.max(0, Math.min(THEMES.length - 1, Math.trunc(index)));
+    if (next === state.themeMenu.index && state.themePreview === THEMES[next]?.id) return;
+    this.deps.update({
+      themeMenu: { index: next },
+      themePreview: THEMES[next]?.id,
+    });
+  }
+
+  themeMove(delta: number): void {
+    const state = this.deps.getState();
+    if (!state.themeMenu || THEMES.length === 0) return;
+    const next = (state.themeMenu.index + delta + THEMES.length) % THEMES.length;
+    this.previewTheme(next);
+  }
+
+  /** Commit the previewed theme, or the one under the cursor when none was previewed. */
+  chooseTheme(): void {
+    const state = this.deps.getState();
+    if (!state.themeMenu) return;
+    const entry = THEMES[state.themeMenu.index];
+    if (!entry) {
+      this.closeThemes();
+      return;
+    }
+    this.deps.update({
+      themeId: entry.id,
+      themePreview: undefined,
+      themeMenu: undefined,
+    });
+    this.deps.persistTheme(entry.id);
   }
 
   openPalette(view: PaletteView = 'commands'): void {

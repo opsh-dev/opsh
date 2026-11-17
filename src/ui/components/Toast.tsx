@@ -1,9 +1,10 @@
 import React from 'react';
 import type { ToastState } from '../state.js';
-import { theme } from '../theme.js';
+import type { ThemePalette } from '../theme.js';
 import { textAttributes } from './style.js';
+import { useTheme } from './ThemeProvider.js';
 
-function toneColor(tone: ToastState['tone']): string {
+function toneColor(theme: ThemePalette, tone: ToastState['tone']): string {
   if (tone === 'error') return theme.error;
   if (tone === 'warn') return theme.warning;
   if (tone === 'success') return theme.success;
@@ -22,7 +23,8 @@ export const Toast = React.memo(function Toast(props: {
   toast: ToastState;
   maxWidth: number;
 }): React.ReactNode {
-  const color = toneColor(props.toast.tone);
+  const theme = useTheme();
+  const color = toneColor(theme, props.toast.tone);
   return (
     <box
       position="absolute"

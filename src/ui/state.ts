@@ -3,6 +3,7 @@ import type { EffortSetting } from '../llm/effort.js';
 import type { HostView } from '../core/types.js';
 import type { Tone } from './format.js';
 import type { PaletteView } from './help.js';
+import { DEFAULT_THEME_ID, type ThemeId } from './theme.js';
 import type { Interaction, TranscriptItem } from './types.js';
 
 /** Live, per-turn state for the collapsible reasoning and tool trace. */
@@ -45,6 +46,11 @@ export interface UIState {
   palette: boolean;
   paletteView: PaletteView;
   paletteIndex: number;
+  /** Confirmed color theme. Preview selections do not change it until applied. */
+  themeId: ThemeId;
+  /** Theme under the cursor in the /themes menu; applied live but not persisted. */
+  themePreview?: ThemeId;
+  themeMenu?: { index: number };
   taskRunning: boolean;
   approvalMode: ApprovalProfile;
   approvalLocked: boolean;
@@ -90,6 +96,7 @@ export function initialUIState(): UIState {
     palette: false,
     paletteView: 'commands',
     paletteIndex: 0,
+    themeId: DEFAULT_THEME_ID,
     taskRunning: false,
     approvalMode: 'balanced',
     approvalLocked: false,

@@ -59,7 +59,7 @@ llm:
       outputCostPerMTok: 0
 ```
 
-Inside the TUI, use `/model`, `/target`, `/run`, and `/help`. Press `Ctrl+P` for the command palette and key reference.
+Inside the TUI, use `/model`, `/target`, `/run`, `/themes`, and `/help`. Press `Ctrl+P` for the command palette and key reference.
 
 ## What it does
 

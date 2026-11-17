@@ -1,6 +1,6 @@
 import React from 'react';
-import { theme } from '../theme.js';
 import { textAttributes } from './style.js';
+import { useTheme } from './ThemeProvider.js';
 
 type SidebarMenuAction =
   | 'connect'
@@ -72,6 +72,7 @@ export function SidebarMenu(props: {
   rows: number;
   onSelect: (index: number) => void;
 }): React.ReactNode {
+  const theme = useTheme();
   const [selected, setSelected] = React.useState(0);
   const width = Math.min(MENU_WIDTH, Math.max(12, props.appWidth));
   const selectHeight = Math.max(1, Math.min(props.items.length, props.rows - 6));

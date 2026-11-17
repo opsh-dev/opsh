@@ -14,7 +14,7 @@
 - `/status` shows the detailed input/output token split and cost.
 - OpenTUI debounces `SIGWINCH` for 100 ms (`debounceDelay` in the renderer config), so horizontal drags keep the current frame and reflow once the terminal has been quiet. opsh flushes height changes immediately: shrinking discards bottom rows and growing leaves a blank strip, so waiting for the debounce would look like flicker. Width-only changes stay debounced.
 - On narrow terminals the header drops the operator-shell label below 72 columns and the version/host labels below 50. The hosts sidebar shrinks with the window and hides when fewer than 40 columns would remain for the transcript (around 60 columns total), so the prompt stays usable.
-- Drag the sidebar's right divider to resize it, or press `Ctrl+←`/`Ctrl+→` while the sidebar has focus. The width is session-only, minimum 18 columns, and capped at 64 columns or half the frame, whichever is smaller.
+- Drag the sidebar's right divider to resize it, or press `Ctrl+←`/`Ctrl+→` while the sidebar has focus. The width is saved in `state.json`, minimum 18 columns, and capped at 64 columns or half the frame, whichever is smaller.
 
 ## Transcript
 
@@ -77,7 +77,7 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `g` | Open the group picker to rename, delete, or move a group up/down |
 | `m` | Move the selected host to another group |
 | `n` | Create a group |
-| `Ctrl+←/→` | Resize the sidebar while it has focus (session only) |
+| `Ctrl+←/→` | Resize the sidebar while it has focus (saved in `state.json`) |
 | `Enter` | Send input; save a host form; choose an answer; add a line in the plan editor |
 | `Ctrl+J` | Insert a newline in the prompt (portable) |
 | `Shift+Enter` | Insert a newline on terminals that report modified Enter |
@@ -113,6 +113,8 @@ Typing `/` at the start of the prompt shows matching commands. The menu renders 
 
 Every command with output uses the same shape: a `You` prompt box followed by a neutral result rail, matching `/run`. `/status` groups the active policy, model, effort, target, host count, and token usage; `/hosts` aligns host name, status, endpoint, tags, and group; `/model` aligns id, provider, model, key state, and base URL; `/policy` and `/effort` mark the active choice with `*`; `/audit` shows time, host, risk, approval source, exit status, duration, and command. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines. Commands that only change state (`/target`, `/connect`, `/sidebar`, `/model <id>`, `/effort <value>`, `/policy <mode>`, and similar) do not add transcript blocks; their effect appears in the status line, sidebar, or screen. `/help` opens the palette, `/quit` exits, and `/clear`/`/reset` leave no output behind.
 
+`/themes` opens a centered theme picker. Use `↑`/`↓` or hover with the mouse to preview a palette live across the whole TUI; the preview is temporary. Press `Enter` or click a row to apply the theme, or `Esc` to cancel and restore the previous one. The applied theme is saved in `state.json` and restored on the next start. Every panel, dialog, transcript block, native control, and Markdown style follows the active palette.
+
 Argument completion continues after the command: `/policy ` lists `read-only`, `strict`, `balanced`, `trusted`, and `yolo`; `/model ` lists configured model ids; `/effort ` lists `default`, `low`, `medium`, and `high`; `/connect` and `/disconnect` list hosts plus `all`; `/reconnect` lists hosts; and `/target` lists hosts, tags, and groups. Filtering uses the current token, and choosing a value replaces that token. The menu disappears once the command or value is complete, so `Enter` then runs it.
 
 `/target` and `/connect`/`/disconnect` accept comma-separated values. Type a comma after a completed value to reopen the menu; it hides values already chosen in that input. For example, `/target node1,` suggests the remaining hosts, and `/target node1,node2,` narrows further. `all` is exclusive: once chosen, no other values are suggested, and once any other value is chosen, `all` is hidden. Complex target expressions with `AND`, `OR`, or `NOT` stay manual after a space.
@@ -122,6 +124,7 @@ Argument completion continues after the command: `/policy ` lists `read-only`, `
 | `/target <expr>` | Set the target set |
 | `/run [opts] <command>` | Run directly without the LLM |
 | `/model [id]` | List models or switch to one |
+| `/themes` | Preview and apply a color theme |
 | `/effort [level]` | Set reasoning effort: `default`, `low`, `medium`, `high` (saved per model) |
 | `/policy [name]` | List or switch approval policy: `read-only`, `strict`, `balanced`, `trusted`, `yolo` |
 | `/status` | Show policy, model, effort, target, hosts, usage, and context size |

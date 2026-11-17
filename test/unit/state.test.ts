@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { loadState, parseState, saveState } from '../../src/config/state.js';
 
 describe('persisted UI state', () => {
-  it('accepts the active model and valid per-model efforts', () => {
+  it('accepts the active model, valid per-model efforts, and a theme', () => {
     expect(
       parseState({
         activeModel: 'deepseek-vllm',
@@ -15,6 +15,9 @@ describe('persisted UI state', () => {
           broken: 'extreme',
           invalid: 3,
         },
+        theme: 'nord',
+        sidebarWidth: 30.4,
+        sidebarHidden: true,
       }),
     ).toEqual({
       activeModel: 'deepseek-vllm',
@@ -22,14 +25,33 @@ describe('persisted UI state', () => {
         'deepseek-vllm': 'high',
         claude: 'default',
       },
+      theme: 'nord',
+      sidebarWidth: 30,
+      sidebarHidden: true,
     });
   });
 
   it('ignores invalid shapes and empty values', () => {
     expect(parseState(null)).toEqual({});
     expect(parseState('not an object')).toEqual({});
-    expect(parseState({ activeModel: 4, effortByModel: [] })).toEqual({});
-    expect(parseState({ activeModel: '', effortByModel: {} })).toEqual({});
+    expect(
+      parseState({
+        activeModel: 4,
+        effortByModel: [],
+        theme: 7,
+        sidebarWidth: 'wide',
+        sidebarHidden: 'yes',
+      }),
+    ).toEqual({});
+    expect(
+      parseState({
+        activeModel: '',
+        effortByModel: {},
+        theme: '',
+        sidebarWidth: -1,
+        sidebarHidden: false,
+      }),
+    ).toEqual({ sidebarHidden: false });
   });
 
   it('round-trips through state.json', async () => {
@@ -40,10 +62,16 @@ describe('persisted UI state', () => {
       await saveState({
         activeModel: 'deepseek-vllm',
         effortByModel: { 'deepseek-vllm': 'high', claude: 'default' },
+        theme: 'gruvbox',
+        sidebarWidth: 28,
+        sidebarHidden: false,
       });
       await expect(loadState()).resolves.toEqual({
         activeModel: 'deepseek-vllm',
         effortByModel: { 'deepseek-vllm': 'high', claude: 'default' },
+        theme: 'gruvbox',
+        sidebarWidth: 28,
+        sidebarHidden: false,
       });
     } finally {
       if (previous === undefined) delete process.env.XDG_DATA_HOME;

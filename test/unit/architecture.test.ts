@@ -128,6 +128,19 @@ describe('architecture boundaries', () => {
     expect(found, 'types.ts and state.ts must not import controllers').toEqual([]);
   });
 
+  it('keeps UI color literals in the theme module', async () => {
+    const files = await listSources(path.join(SRC, 'ui'));
+    const found: string[] = [];
+    for (const file of files) {
+      if (file.endsWith('/theme.ts')) continue;
+      const source = await fs.readFile(file, 'utf8');
+      if (/#[0-9a-fA-F]{6}\b/.test(source) || /\bfg=["'](?:red|green|blue|yellow|white|black|gray|grey|cyan|magenta)["']/.test(source)) {
+        found.push(moduleId(file));
+      }
+    }
+    expect(found, 'panels must read colors from ui/theme.ts').toEqual([]);
+  });
+
   it('keeps the controller layer free of React and OpenTUI', async () => {
     const sources = await scanSources();
     const frameworkFiles = new Set(['ui/App', 'ui/clipboard', 'ui/keys']);

@@ -1,6 +1,4 @@
 import type { HostConfig, LlmModelConfig, OpshConfig } from '../config/types.js';
-import type { OpshState } from '../config/state.js';
-import { saveState } from '../config/state.js';
 import { tasksDir } from '../config/paths.js';
 import { AgentEngine, type AgentEvent } from '../core/agent.js';
 import { isEffortSetting, toReasoningEffort, type EffortSetting } from '../llm/effort.js';
@@ -18,6 +16,7 @@ import type { Redactor } from '../safety/redaction.js';
 import type { ConnectionManager } from '../ssh/manager.js';
 import type { ToolExecutor } from '../tools/executor.js';
 import type { Tone } from './format.js';
+import type { UiPreferences } from './preferences.js';
 import type { UIState } from './state.js';
 import type { TranscriptStream } from './transcriptStream.js';
 import type { Interaction, TranscriptItem } from './types.js';
@@ -37,6 +36,7 @@ export interface AgentRuntimeDeps {
   redactor: () => Redactor;
   stream: () => TranscriptStream;
   enqueueInteraction: (interaction: Interaction) => void;
+  preferences: () => UiPreferences;
 }
 
 /**
@@ -49,7 +49,6 @@ export class AgentRuntime {
   private provider?: LLMProvider;
   private activeModel?: LlmModelConfig;
   private effortByModel: Record<string, EffortSetting> = {};
-  private stateSave: Promise<void> = Promise.resolve();
   private abortController?: AbortController;
   private modePresetActive = false;
 
@@ -71,9 +70,10 @@ export class AgentRuntime {
     this.agent?.clearContext();
   }
 
-  restore(saved: OpshState): void {
-    this.effortByModel = saved.effortByModel ?? {};
-    this.activeModel = pickInitialModel(this.deps.config().llm, saved.activeModel);
+  restore(): void {
+    const preferences = this.deps.preferences();
+    this.effortByModel = preferences.effortByModel;
+    this.activeModel = pickInitialModel(this.deps.config().llm, preferences.activeModel);
   }
 
   async runPrompt(raw: string): Promise<void> {
@@ -378,7 +378,7 @@ export class AgentRuntime {
     const effort = this.effortByModel[model.id] ?? 'default';
     this.agent?.setReasoningEffort(effort);
     this.deps.update({ modelId: model.id, modelLabel: modelDisplay(model), effort });
-    await this.persistState();
+    this.deps.preferences().setSession(this.activeModel?.id, this.effortByModel);
     if (providerWarning) {
       this.deps.notice(`Active model: ${modelDisplay(model)}. ${providerWarning}`, 'warn');
     }
@@ -398,34 +398,12 @@ export class AgentRuntime {
     this.agent?.setReasoningEffort(effort);
     if (this.activeModel) {
       this.effortByModel[this.activeModel.id] = effort;
-      void this.persistState();
+      this.deps.preferences().setSession(this.activeModel.id, this.effortByModel);
     }
-  }
-
-  private persistState(): Promise<void> {
-    const save = this.stateSave.then(async () => {
-      try {
-        await saveState({
-          ...(this.activeModel ? { activeModel: this.activeModel.id } : {}),
-          ...(Object.keys(this.effortByModel).length > 0
-            ? { effortByModel: { ...this.effortByModel } }
-            : {}),
-        });
-      } catch (error) {
-        this.deps.notice(`Could not persist session state: ${(error as Error).message}`, 'warn');
-      }
-    });
-    this.stateSave = save;
-    return save;
   }
 
   /** Abort a running task. */
   cancel(): void {
     this.abortController?.abort();
-  }
-
-  /** Wait for pending state writes. */
-  async flush(): Promise<void> {
-    await this.stateSave;
   }
 }

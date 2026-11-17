@@ -49,8 +49,9 @@ src/ui/
   store.ts                 external store, transcript append, toasts, command folding
   clipboard.ts             OpenTUI native clipboard service adapter
   interactionController.ts approval/plan/secret/host-form queue
-  navigationController.ts  focus, sidebar, prompt editing, scrolling, palette
+  navigationController.ts  focus, sidebar, prompt editing, scrolling, palette, theme picker
   hostController.ts        add/edit/delete/import and (dis)connect
+  preferences.ts           persisted theme, sidebar layout, model, and effort
   agentRuntime.ts          provider, active model, effort, prompt/direct runs
   commands.ts              slash-command router
   reports.ts               /status, /hosts, /models, /policy, /context, /audit
@@ -60,7 +61,7 @@ src/ui/
   layout.ts                pure frame geometry
 ```
 
-The render layer (`transcriptModel`, components) depends only on `types.ts` and `state.ts`, never on `AppController`. Keep that direction: types and pure logic at the bottom, the controller facade above them, React at the top.
+The render layer (`transcriptModel`, components) depends only on `types.ts` and `state.ts`, never on `AppController`. Keep that direction: types and pure logic at the bottom, the controller facade above them, React at the top. `components/ThemeProvider.tsx` supplies the active palette through React context; panels call `useTheme()` instead of reading a mutable global.
 
 Transcript blocks are rendered with OpenTUI's native `<markdown>`, `<diff>`, and text renderables inside a native `<scrollbox>`. Do not reintroduce a custom Markdown parser or pre-wrapped row model; OpenTUI owns parsing, wrapping, syntax highlighting, tables, and scrolling.
 
@@ -86,7 +87,7 @@ SSH passwords, key passphrases, and sudo passwords live only in memory and are c
 
 `llm.models` is a list of model entries. Each entry carries an id, provider, served model name, optional key environment variable, base URL, stream settings, and per-model pricing. The registry falls back to legacy single-model fields when the list is empty.
 
-`llm.active` is the configuration default. `/model <id>` and `opsh models use <id>` persist an override in `state.json`. Reasoning effort is stored per model in the same file; switching a model restores that model's effort. Switching a model swaps the provider object; agent context and target state are unchanged. Keys are resolved per model at provider construction and are never written to disk.
+`llm.active` is the configuration default. `/model <id>` and `opsh models use <id>` persist an override in `state.json`. Reasoning effort is stored per model in the same file; switching a model restores that model's effort. `/themes` previews palettes live and persists the confirmed theme there as well. `UiPreferences` owns those writes together with the persisted sidebar layout, so concurrent UI and model changes cannot overwrite each other. Switching a model swaps the provider object; agent context and target state are unchanged. Keys are resolved per model at provider construction and are never written to disk.
 
 ### Tasks
 

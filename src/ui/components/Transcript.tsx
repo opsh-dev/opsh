@@ -1,7 +1,7 @@
 import React from 'react';
 import type { SyntaxStyle } from '@opentui/core';
 import type { TranscriptItem } from '../types.js';
-import { riskColor, theme } from '../theme.js';
+import { riskColor, type ThemePalette } from '../theme.js';
 import { countLabel, formatDuration, formatStatus } from '../format.js';
 import {
   blockGapBefore,
@@ -25,8 +25,9 @@ import {
   type TurnBlock,
 } from '../transcriptModel.js';
 import { textAttributes } from './style.js';
+import { useTheme } from './ThemeProvider.js';
 
-function toneColor(tone: string | undefined): string {
+function toneColor(theme: ThemePalette, tone: string | undefined): string {
   if (tone === 'error') return theme.error;
   if (tone === 'warn' || tone === 'warning') return theme.warning;
   if (tone === 'success') return theme.success;
@@ -42,14 +43,14 @@ function statusIcon(status: HostOutputItem['status']): string {
   return '○';
 }
 
-function statusColor(status: HostOutputItem['status']): string {
+function statusColor(theme: ThemePalette, status: HostOutputItem['status']): string {
   if (status === 'ok') return theme.success;
   if (status === 'running' || status === 'timeout') return theme.warning;
   if (status === 'failed' || status === 'blocked') return theme.error;
   return theme.faint;
 }
 
-function railColor(group: ToolGroup): string {
+function railColor(theme: ThemePalette, group: ToolGroup): string {
   const tone = groupTone(group.outputs);
   if (tone === 'error') return theme.error;
   if (tone === 'warning') return theme.warning;
@@ -103,17 +104,19 @@ function useActiveTicker(active: boolean): void {
 
 /** Left accent bar and subtle fill framing the operator's prompt. */
 function UserPrompt(props: { item: Extract<TranscriptItem, { kind: 'user' }> }): React.ReactNode {
+  const theme = useTheme();
   return (
     <Rail color={theme.accent} background={theme.panel}>
       <text attributes={textAttributes({ bold: true })} fg={theme.muted}>You</text>
-      <text wrapMode="word">{props.item.text}</text>
+      <text wrapMode="word" fg={theme.text}>{props.item.text}</text>
     </Rail>
   );
 }
 
 function HostSection(props: { item: HostOutputItem; compact?: boolean }): React.ReactNode {
+  const theme = useTheme();
   const { item } = props;
-  const color = statusColor(item.status);
+  const color = statusColor(theme, item.status);
   const duration = item.durationMs > 0 ? ` · ${formatDuration(item.durationMs)}` : '';
   const lines = hostLineCount(item);
   const hidden = item.collapsed
@@ -125,7 +128,7 @@ function HostSection(props: { item: HostOutputItem; compact?: boolean }): React.
   const tail = props.compact ? hostTailPreview(item) : undefined;
   return (
     <box flexDirection="column" paddingLeft={2}>
-      <text wrapMode="word">
+      <text wrapMode="word" fg={theme.text}>
         <span fg={color}>{statusIcon(item.status)} </span>
         <span attributes={textAttributes({ bold: true })} fg={theme.text}>{item.host}</span>
         <span fg={theme.faint}> · {hostStatusLabel(item)}{duration}{hidden}</span>
@@ -143,7 +146,7 @@ function HostSection(props: { item: HostOutputItem; compact?: boolean }): React.
           {tail && tail.earlier > 0 ? (
             <text fg={theme.faint}>({countLabel(tail.earlier, 'earlier line')})</text>
           ) : null}
-          {tail?.text ? <text wrapMode="word">{tail.text}</text> : null}
+          {tail?.text ? <text wrapMode="word" fg={theme.text}>{tail.text}</text> : null}
           {!tail?.text && item.status !== 'running' && !item.skippedReason && !item.error ? (
             <text fg={theme.faint}>(no output)</text>
           ) : null}
@@ -159,7 +162,7 @@ function HostSection(props: { item: HostOutputItem; compact?: boolean }): React.
           ) : null}
           {item.error ? <text wrapMode="word" fg={theme.error}>{item.error}</text> : null}
           {both ? <text fg={theme.faint}>stdout</text> : null}
-          {stdout ? <text wrapMode="word">{stdout}</text> : null}
+          {stdout ? <text wrapMode="word" fg={theme.text}>{stdout}</text> : null}
           {both ? <text fg={theme.error}>stderr</text> : null}
           {stderr ? <text wrapMode="word" fg={theme.error}>{stderr}</text> : null}
           {!stdout && !stderr && item.status !== 'running' && !item.skippedReason && !item.error ? (
@@ -176,6 +179,7 @@ function ToolGroupBlock(props: {
   syntaxStyle: SyntaxStyle;
   compact?: boolean;
 }): React.ReactNode {
+  const theme = useTheme();
   const { group } = props;
   const parts = toolParts(group.tool);
   const totalHosts = Math.max(group.tool.hosts?.length ?? 0, group.outputs.length);
@@ -195,8 +199,8 @@ function ToolGroupBlock(props: {
           }}
         />
         <box marginTop={1}>
-          <Rail color={railColor(group)}>
-            <text wrapMode="word">{toolStepLine(group)}</text>
+          <Rail color={railColor(theme, group)}>
+            <text wrapMode="word" fg={theme.text}>{toolStepLine(group)}</text>
             {group.outputs.length > 0 ? <text> </text> : null}
             {group.outputs.map((item, index) => (
               <React.Fragment key={item.id}>
@@ -212,15 +216,15 @@ function ToolGroupBlock(props: {
 
   const shellLine = parts.isCommand ? parts.summary : undefined;
   return (
-    <Rail color={railColor(group)}>
-      <text wrapMode="word">
+    <Rail color={railColor(theme, group)}>
+      <text wrapMode="word" fg={theme.text}>
         {props.compact ? (
           <span fg={theme.text}>{toolStepLine(group)}</span>
         ) : (
           <>
             <span fg={theme.muted}>{parts.icon} </span>
             <span attributes={textAttributes({ bold: true })} fg={theme.text}>{parts.label}</span>
-            {parts.risk ? <span fg={riskColor(parts.risk)}>  {parts.risk}</span> : null}
+            {parts.risk ? <span fg={riskColor(theme, parts.risk)}>  {parts.risk}</span> : null}
             {!parts.isCommand && parts.summary ? (
               <span fg={theme.muted}>  {parts.summary}</span>
             ) : null}
@@ -229,7 +233,7 @@ function ToolGroupBlock(props: {
         )}
       </text>
       {shellLine && !props.compact ? (
-        <text wrapMode="word"><span fg={theme.accent}>$ </span>{shellLine}</text>
+        <text wrapMode="word" fg={theme.text}><span fg={theme.accent}>$ </span>{shellLine}</text>
       ) : null}
       {group.outputs.length > 0 ? <text> </text> : null}
       {group.outputs.map((item, index) => (
@@ -243,14 +247,15 @@ function ToolGroupBlock(props: {
 }
 
 function StandaloneHost(props: { item: HostOutputItem }): React.ReactNode {
+  const theme = useTheme();
   const { item } = props;
-  const color = statusColor(item.status);
+  const color = statusColor(theme, item.status);
   const stdout = hostStdout(item);
   const stderr = hostStderr(item);
   const both = Boolean(stdout && stderr);
   return (
     <box flexDirection="column">
-      <text wrapMode="word">
+      <text wrapMode="word" fg={theme.text}>
         <span fg={theme.faint}>{item.collapsed ? '▸ ' : '▾ '}</span>
         <span attributes={textAttributes({ bold: true })} fg={theme.text}>{item.host}</span>
         <span fg={theme.faint}> · </span>
@@ -258,14 +263,14 @@ function StandaloneHost(props: { item: HostOutputItem }): React.ReactNode {
         {item.durationMs > 0 ? <span fg={theme.faint}> · {formatDuration(item.durationMs)}</span> : null}
         {item.collapsed ? <span fg={theme.faint}> · ctrl+o</span> : null}
       </text>
-      <text wrapMode="word"><span fg={theme.accent}>$ </span>{item.command}</text>
+      <text wrapMode="word" fg={theme.text}><span fg={theme.accent}>$ </span>{item.command}</text>
       {item.collapsed ? null : (
         <box flexDirection="column" paddingLeft={2}>
           {item.status === 'running' ? <text fg={theme.warning}>… streaming</text> : null}
           {item.skippedReason ? <text wrapMode="word" fg={theme.faint}>{item.skippedReason}</text> : null}
           {item.error ? <text wrapMode="word" fg={theme.error}>{item.error}</text> : null}
           {both ? <text fg={theme.faint}>stdout</text> : null}
-          {stdout ? <text wrapMode="word">{stdout}</text> : null}
+          {stdout ? <text wrapMode="word" fg={theme.text}>{stdout}</text> : null}
           {both ? <text fg={theme.error}>stderr</text> : null}
           {stderr ? <text wrapMode="word" fg={theme.error}>{stderr}</text> : null}
         </box>
@@ -276,6 +281,7 @@ function StandaloneHost(props: { item: HostOutputItem }): React.ReactNode {
 
 /** A reasoning row inside the expanded execution block. */
 function ReasoningRow(props: { item: ThinkingItem }): React.ReactNode {
+  const theme = useTheme();
   const { item } = props;
   // Reasoning rows stay compact until clicked; their text needs no extra
   // global toggle once the row itself is expanded.
@@ -302,6 +308,7 @@ function ReasoningRow(props: { item: ThinkingItem }): React.ReactNode {
 }
 
 function ToolStep(props: { group: ToolGroup }): React.ReactNode {
+  const theme = useTheme();
   // Tool/command blocks start expanded; clicking the header collapses the
   // per-host output without hiding the whole turn.
   const [expanded, setExpanded] = React.useState(true);
@@ -331,6 +338,7 @@ function ToolStep(props: { group: ToolGroup }): React.ReactNode {
 }
 
 function PlanStep(props: { item: Extract<TranscriptItem, { kind: 'plan' }>; syntaxStyle: SyntaxStyle }): React.ReactNode {
+  const theme = useTheme();
   return (
     <box flexDirection="column">
       <text>
@@ -375,6 +383,7 @@ function TurnSummary(props: {
   turn: AgentTurnBlock;
   onToggleTurn?: (id: string) => void;
 }): React.ReactNode {
+  const theme = useTheme();
   const active = props.turn.finishedAt === undefined;
   useActiveTicker(active);
   const spinner = active
@@ -400,16 +409,17 @@ function CommandSectionView(props: {
   section: CommandResultSection;
   syntaxStyle: SyntaxStyle;
 }): React.ReactNode {
+  const theme = useTheme();
   const { section } = props;
   switch (section.kind) {
     case 'text':
-      return <text wrapMode="word">{section.text}</text>;
+      return <text wrapMode="word" fg={theme.text}>{section.text}</text>;
     case 'markdown':
       return <Markdown content={section.text} syntaxStyle={props.syntaxStyle} />;
     case 'notice':
       return (
         <text wrapMode="word">
-          <span fg={toneColor(section.tone)}>• </span>
+          <span fg={toneColor(theme, section.tone)}>• </span>
           <span fg={section.tone === 'error' ? theme.error : section.tone === 'warn' ? theme.warning : theme.text}>
             {section.text}
           </span>
@@ -418,14 +428,14 @@ function CommandSectionView(props: {
     case 'report':
       return (
         <box flexDirection="column">
-          <text attributes={textAttributes({ bold: true })} fg={toneColor(section.tone)}>
+          <text attributes={textAttributes({ bold: true })} fg={toneColor(theme, section.tone)}>
             {section.title}
           </text>
           <box paddingLeft={2}>
             {section.format === 'markdown' ? (
               <Markdown content={section.text} syntaxStyle={props.syntaxStyle} />
             ) : (
-              <text wrapMode="word">{section.text}</text>
+              <text wrapMode="word" fg={theme.text}>{section.text}</text>
             )}
           </box>
           {section.footer ? <text fg={theme.faint}>{section.footer}</text> : null}
@@ -457,6 +467,7 @@ function CommandTurnView(props: {
   turn: CommandTurnBlock;
   syntaxStyle: SyntaxStyle;
 }): React.ReactNode {
+  const theme = useTheme();
   const { turn } = props;
   return (
     <box flexDirection="column">
@@ -497,6 +508,7 @@ function AgentTurnView(props: {
   finalSyntaxStyle?: SyntaxStyle;
   onToggleTurn?: (id: string) => void;
 }): React.ReactNode {
+  const theme = useTheme();
   const { turn } = props;
   return (
     <box flexDirection="column">
@@ -542,6 +554,7 @@ function Block(props: {
   block: TranscriptBlock;
   syntaxStyle: SyntaxStyle;
 }): React.ReactNode {
+  const theme = useTheme();
   const { block, syntaxStyle } = props;
   if (block.kind === 'tool-group') return <ToolGroupBlock group={block} syntaxStyle={syntaxStyle} />;
 
@@ -567,7 +580,7 @@ function Block(props: {
     case 'notice':
       return (
         <text wrapMode="word">
-          <span fg={toneColor(item.tone)}>• </span>
+          <span fg={toneColor(theme, item.tone)}>• </span>
           <span
             fg={item.tone === 'error' ? theme.error : item.tone === 'warn' ? theme.warning : theme.text}
             attributes={textAttributes({ bold: item.tone === 'error' || item.tone === 'warn' })}
@@ -595,7 +608,7 @@ function Block(props: {
             item.format === 'markdown' ? (
               <Markdown content={item.text} syntaxStyle={syntaxStyle} />
             ) : (
-              <text wrapMode="word" fg={item.tone === 'error' ? theme.error : item.tone === 'warn' ? theme.warning : undefined}>
+              <text wrapMode="word" fg={item.tone === 'error' ? theme.error : item.tone === 'warn' ? theme.warning : theme.text}>
                 {item.text}
               </text>
             )
@@ -621,7 +634,7 @@ function Block(props: {
     case 'report':
       return (
         <box flexDirection="column">
-          <text attributes={textAttributes({ bold: true })} fg={toneColor(item.tone)}>{item.title}</text>
+          <text attributes={textAttributes({ bold: true })} fg={toneColor(theme, item.tone)}>{item.title}</text>
           <box paddingLeft={2}>
             <Markdown content={item.text} syntaxStyle={syntaxStyle} />
           </box>

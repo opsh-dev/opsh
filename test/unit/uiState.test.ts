@@ -3,6 +3,7 @@ import { AppController } from '../../src/ui/AppController.js';
 import { UIStore } from '../../src/ui/store.js';
 import { TranscriptStream } from '../../src/ui/transcriptStream.js';
 import { buildTranscriptTurns } from '../../src/ui/transcriptModel.js';
+import { THEMES } from '../../src/ui/theme.js';
 
 function makeStream(store: UIStore): TranscriptStream {
   return new TranscriptStream({
@@ -180,6 +181,43 @@ describe('slash command blocks', () => {
     controller.showNotice('old output');
     await controller.handleSlash('/clear');
     expect(controller.getSnapshot().transcript).toHaveLength(0);
+  });
+});
+
+describe('theme menu', () => {
+  it('opens from /themes without leaving a transcript block', async () => {
+    const controller = new AppController();
+    await controller.handleSlash('/themes');
+    expect(controller.getSnapshot().themeMenu).toEqual({
+      index: THEMES.findIndex((entry) => entry.id === controller.getSnapshot().themeId),
+    });
+    expect(controller.getSnapshot().transcript).toHaveLength(0);
+  });
+
+  it('previews live and restores on cancel until a theme is selected', async () => {
+    const controller = new AppController();
+    const original = controller.getSnapshot().themeId;
+    await controller.handleSlash('/themes');
+
+    controller.themeMove(1);
+    expect(controller.getSnapshot().themePreview).toBe(THEMES[1]?.id);
+    expect(controller.getSnapshot().themeId).toBe(original);
+
+    controller.closeThemes();
+    expect(controller.getSnapshot().themeMenu).toBeUndefined();
+    expect(controller.getSnapshot().themePreview).toBeUndefined();
+    expect(controller.getSnapshot().themeId).toBe(original);
+  });
+
+  it('commits a hovered theme only when it is selected', async () => {
+    const controller = new AppController();
+    await controller.handleSlash('/themes');
+    controller.previewTheme(2);
+    expect(controller.getSnapshot().themeId).not.toBe(THEMES[2]?.id);
+    controller.chooseTheme();
+    expect(controller.getSnapshot().themeId).toBe(THEMES[2]?.id);
+    expect(controller.getSnapshot().themePreview).toBeUndefined();
+    expect(controller.getSnapshot().themeMenu).toBeUndefined();
   });
 });
 

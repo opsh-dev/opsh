@@ -1,5 +1,5 @@
 import React from 'react';
-import { theme } from '../theme.js';
+import { useTheme } from './ThemeProvider.js';
 
 const BLINK_MS = 500;
 
@@ -8,9 +8,10 @@ const BLINK_MS = 500;
  * between characters. It blinks while mounted; remount it with a key when the
  * cursor moves so typing keeps the caret solid.
  */
-export const Caret = React.memo(function Caret(props: {
+export function Caret(props: {
   char?: string;
 }): React.ReactNode {
+  const theme = useTheme();
   const [visible, setVisible] = React.useState(true);
   React.useEffect(() => {
     const id = setInterval(() => setVisible((value) => !value), BLINK_MS);
@@ -22,6 +23,6 @@ export const Caret = React.memo(function Caret(props: {
       {char}
     </span>
   ) : (
-    <span>{char}</span>
+    <span fg={theme.text}>{char}</span>
   );
-});
+}

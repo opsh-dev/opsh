@@ -10,6 +10,7 @@ export interface CommandsHost {
   showHosts: () => void;
   showModels: () => void;
   selectModel: (id: string) => Promise<void>;
+  showThemes: () => void;
   showEffort: () => void;
   setEffort: (value: string) => void;
   showApprovalModes: () => void;
@@ -35,7 +36,7 @@ export async function dispatchSlash(raw: string, host: CommandsHost): Promise<vo
   const command = match?.[1] ? `/${match[1]}` : trimmed;
   const arg = (match?.[2] ?? '').trim();
   const start = host.getSnapshot().transcript.length;
-  const autoWrap = !['/run', '/clear', '/reset', '/help', '/quit', '/exit'].includes(command);
+  const autoWrap = !['/run', '/clear', '/reset', '/help', '/themes', '/quit', '/exit'].includes(command);
   try {
     switch (command) {
       case '/run':
@@ -52,6 +53,9 @@ export async function dispatchSlash(raw: string, host: CommandsHost): Promise<vo
       case '/model':
         if (!arg || arg === 'list') host.showModels();
         else await host.selectModel(arg);
+        return;
+      case '/themes':
+        host.showThemes();
         return;
       case '/effort':
         if (!arg || arg === 'list') host.showEffort();

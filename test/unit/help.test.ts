@@ -19,4 +19,8 @@ describe('help overlay', () => {
   it('keeps /help in the command list as the shortcut reference entry', () => {
     expect(PALETTE_COMMANDS.some((entry) => entry.command === '/help')).toBe(true);
   });
+
+  it('offers the theme picker from the command palette', () => {
+    expect(PALETTE_COMMANDS.some((entry) => entry.command === '/themes')).toBe(true);
+  });
 });

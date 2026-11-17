@@ -1,8 +1,8 @@
 import React from 'react';
 import { PALETTE_COMMANDS } from '../palette.js';
 import { KEY_BINDINGS } from '../help.js';
-import { theme } from '../theme.js';
 import { textAttributes } from './style.js';
+import { useTheme } from './ThemeProvider.js';
 
 export function Palette(props: {
   view: 'commands' | 'keys';
@@ -12,6 +12,7 @@ export function Palette(props: {
   onChange: (index: number) => void;
   onSelect: (index: number) => void;
 }): React.ReactNode {
+  const theme = useTheme();
   const options =
     props.view === 'commands'
       ? PALETTE_COMMANDS.map((entry) => ({

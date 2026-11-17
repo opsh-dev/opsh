@@ -1,8 +1,9 @@
 import React from 'react';
 import { OPSH_VERSION } from '../../config/defaults.js';
 import { suggestionWindow, type Suggestion } from '../slash.js';
-import { policyColor, theme } from '../theme.js';
+import { policyColor } from '../theme.js';
 import { textAttributes } from './style.js';
+import { useTheme } from './ThemeProvider.js';
 
 function formatTokens(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
@@ -20,6 +21,7 @@ export const Header = React.memo(function Header(props: {
   total: number;
   usage: { inputTokens: number; outputTokens: number; costUsd: number };
 }): React.ReactNode {
+  const theme = useTheme();
   const tokens = props.usage.inputTokens + props.usage.outputTokens;
   const usage = tokens > 0
     ? `${formatTokens(tokens)} tok${props.width >= 100 ? ` · $${props.usage.costUsd.toFixed(4)}` : ''}`
@@ -80,6 +82,7 @@ export function InputBar(props: {
   suggestionIndex: number;
   maxSuggestionRows?: number;
 }): React.ReactNode {
+  const theme = useTheme();
   const suggestionView = suggestionWindow(
     props.suggestions,
     props.suggestionIndex,
@@ -174,7 +177,7 @@ export function InputBar(props: {
               <span fg={theme.info}>{props.targetLabel}</span>
               <span fg={theme.faint}> · </span>
               <span
-                fg={yolo ? theme.text : policyColor(props.approvalMode)}
+                fg={yolo ? theme.text : policyColor(theme, props.approvalMode)}
                 bg={yolo ? theme.error : undefined}
                 attributes={textAttributes({ bold: yolo })}
               >

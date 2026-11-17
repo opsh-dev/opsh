@@ -18,6 +18,8 @@ import { Transcript } from './components/Transcript.js';
 import { Modal } from './components/Modal.js';
 import { Toast } from './components/Toast.js';
 import { Palette } from './components/Palette.js';
+import { ThemeMenu } from './components/ThemeMenu.js';
+import { ThemeProvider } from './components/ThemeProvider.js';
 import {
   SidebarMenu,
   collectionMenuItems,
@@ -41,7 +43,7 @@ import { computeLayout } from './layout.js';
 import { useKeyBindings } from './keys.js';
 import { opshTerminalTitle } from './terminalTitle.js';
 import { textAttributes } from './components/style.js';
-import { theme } from './theme.js';
+import { themeFor } from './theme.js';
 
 const PROMPT_KEY_BINDINGS: KeyBinding[] = [
   { name: 'return', action: 'submit' },
@@ -74,43 +76,49 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     state.targetExpression === 'all' ||
     (state.hosts.length > 0 && state.targetHosts.length === state.hosts.length);
   const renderer = useRenderer();
-  const [syntaxStyle] = React.useState(() =>
-    SyntaxStyle.fromStyles(
-      {
-        default: { fg: theme.text },
-        keyword: { fg: theme.purple, bold: true },
-        string: { fg: theme.success },
-        number: { fg: theme.warning },
-        comment: { fg: theme.faint, italic: true },
-        'markup.heading': { fg: theme.accent, bold: true },
-        'markup.bold': { bold: true },
-        'markup.italic': { italic: true },
-        'markup.link': { fg: theme.info, underline: true },
-        'markup.raw': { fg: theme.yellow },
-      },
-      renderer.nativeScene,
-    ),
+  const activeThemeId = state.themePreview ?? state.themeId;
+  const palette = themeFor(activeThemeId);
+  const syntaxStyle = React.useMemo(
+    () =>
+      SyntaxStyle.fromStyles(
+        {
+          default: { fg: palette.text },
+          keyword: { fg: palette.purple, bold: true },
+          string: { fg: palette.success },
+          number: { fg: palette.warning },
+          comment: { fg: palette.faint, italic: true },
+          'markup.heading': { fg: palette.accent, bold: true },
+          'markup.bold': { bold: true },
+          'markup.italic': { italic: true },
+          'markup.link': { fg: palette.info, underline: true },
+          'markup.raw': { fg: palette.yellow },
+        },
+        renderer.nativeScene,
+      ),
+    [renderer, activeThemeId],
   );
   // Final answers get a wider semantic palette so headings, inline code,
   // emphasis, and links are distinguishable instead of all reading as
   // white-plus-orange.
-  const [finalSyntaxStyle] = React.useState(() =>
-    SyntaxStyle.fromStyles(
-      {
-        default: { fg: theme.text },
-        keyword: { fg: theme.purple, bold: true },
-        string: { fg: theme.success },
-        number: { fg: theme.warning },
-        comment: { fg: theme.faint, italic: true },
-        'markup.heading': { fg: theme.info, bold: true },
-        'markup.bold': { fg: theme.accent, bold: true },
-        'markup.italic': { fg: theme.muted, italic: true },
-        'markup.link': { fg: theme.info, underline: true },
-        'markup.raw': { fg: theme.success },
-        'markup.quote': { fg: theme.muted, italic: true },
-      },
-      renderer.nativeScene,
-    ),
+  const finalSyntaxStyle = React.useMemo(
+    () =>
+      SyntaxStyle.fromStyles(
+        {
+          default: { fg: palette.text },
+          keyword: { fg: palette.purple, bold: true },
+          string: { fg: palette.success },
+          number: { fg: palette.warning },
+          comment: { fg: palette.faint, italic: true },
+          'markup.heading': { fg: palette.info, bold: true },
+          'markup.bold': { fg: palette.accent, bold: true },
+          'markup.italic': { fg: palette.muted, italic: true },
+          'markup.link': { fg: palette.info, underline: true },
+          'markup.raw': { fg: palette.success },
+          'markup.quote': { fg: palette.muted, italic: true },
+        },
+        renderer.nativeScene,
+      ),
+    [renderer, activeThemeId],
   );
   React.useEffect(
     () => () => {
@@ -133,7 +141,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     [state.hosts, controller],
   );
   const suggestions =
-    state.focus === 'input' && !state.palette && !state.interaction
+    state.focus === 'input' && !state.palette && !state.interaction && !state.themeMenu
       ? slashSuggestions(PALETTE_COMMANDS, state.input, argumentChoices)
       : [];
   const selectedSuggestion = suggestions[Math.min(slashIndex, suggestions.length - 1)];
@@ -282,7 +290,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     sidebarMenuOpen: sidebarMenu !== null,
     closeSidebarMenu: () => setSidebarMenu(null),
     openGroupPicker: () => {
-      if (state.interaction || state.palette) return;
+      if (state.interaction || state.palette || state.themeMenu) return;
       const groups = groupOrder(
         state.hosts.map((view) => view.host),
         state.groups,
@@ -292,14 +300,14 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       setSidebarMenu({ kind: 'groups', x: 2, y: 5 });
     },
     openMoveHostMenu: () => {
-      if (state.interaction || state.palette) return;
+      if (state.interaction || state.palette || state.themeMenu) return;
       const host = state.hosts[state.sidebarIndex]?.host;
       if (!host) return;
       controller.setFocus('sidebar');
       setSidebarMenu({ kind: 'move-host', host: host.name, x: 2, y: 5 });
     },
     createGroupPrompt: () => {
-      if (state.interaction || state.palette) return;
+      if (state.interaction || state.palette || state.themeMenu) return;
       controller.openGroupPrompt('create');
     },
     resizeSidebar: (delta) => {
@@ -316,13 +324,15 @@ export function App(props: { controller: AppController; onExit: () => void }): R
 
   if (state.startupError) {
     return (
-      <box flexDirection="column" padding={1}>
-        <text attributes={textAttributes({ bold: true })} fg="red">
-          opsh could not start
-        </text>
-        <text>{state.startupError}</text>
-        <text fg="#808080">Run "opsh --help" for usage. Config: ~/.config/opsh/config.yaml</text>
-      </box>
+      <ThemeProvider theme={activeThemeId}>
+        <box flexDirection="column" padding={1} backgroundColor={palette.background}>
+          <text attributes={textAttributes({ bold: true })} fg={palette.error}>
+            opsh could not start
+          </text>
+          <text fg={palette.text}>{state.startupError}</text>
+          <text fg={palette.faint}>Run "opsh --help" for usage. Config: ~/.config/opsh/config.yaml</text>
+        </box>
+      </ThemeProvider>
     );
   }
 
@@ -330,38 +340,40 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     if (event.button === 0) controller.setFocus('input');
   };
   const handleSidebarMouseDown = (event: OpenTuiMouseEvent): void => {
-    if (event.button !== 0 || state.interaction || state.palette) return;
+    if (event.button !== 0 || state.interaction || state.palette || state.themeMenu) return;
     controller.setFocus('sidebar');
   };
   const handleAppMouseDown = (): void => {
     if (sidebarMenu) setSidebarMenu(null);
   };
   const handleSelectHost = (index: number): void => {
-    if (state.interaction || state.palette) return;
+    if (state.interaction || state.palette || state.themeMenu) return;
     setSidebarMenu(null);
     controller.selectSidebarHost(index);
   };
   const handleHostMenu = (index: number, x: number, y: number): void => {
-    if (state.interaction || state.palette) return;
+    if (state.interaction || state.palette || state.themeMenu) return;
     const host = state.hosts[index];
     if (!host) return;
     controller.selectSidebarHost(index);
     setSidebarMenu({ kind: 'host', host: host.host.name, index, x, y });
   };
   const handleGroupMenu = (group: string, x: number, y: number): void => {
-    if (state.interaction || state.palette) return;
+    if (state.interaction || state.palette || state.themeMenu) return;
     controller.setFocus('sidebar');
     setSidebarMenu({ kind: 'group', group, x, y });
   };
   const handleCollectionMenu = (x: number, y: number): void => {
-    if (state.interaction || state.palette) return;
+    if (state.interaction || state.palette || state.themeMenu) return;
     controller.setFocus('sidebar');
     setSidebarMenu({ kind: 'collection', x, y });
   };
   const handleMoveHost = (host: string, group: string | null): void => {
+    if (state.interaction || state.palette || state.themeMenu) return;
     controller.moveHostToGroup(host, group);
   };
   const handleMoveGroup = (group: string, target: string | null): void => {
+    if (state.interaction || state.palette || state.themeMenu) return;
     controller.moveGroup(group, target);
   };
   const handleMenuSelect = (index: number): void => {
@@ -514,14 +526,21 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       }`;
 
   return (
-    <box
-      flexDirection="column"
-      width={appWidth}
-      height={rows}
-      overflow="hidden"
-      onMouseDown={handleAppMouseDown}
-    >
-      <Header width={appWidth} connected={connected} total={state.hosts.length} usage={state.usage} />
+    <ThemeProvider theme={activeThemeId}>
+      <box
+        flexDirection="column"
+        width={appWidth}
+        height={rows}
+        overflow="hidden"
+        backgroundColor={palette.background}
+        onMouseDown={handleAppMouseDown}
+      >
+      <Header
+        width={appWidth}
+        connected={connected}
+        total={state.hosts.length}
+        usage={state.usage}
+      />
       <box flexDirection="row" flexGrow={1} flexShrink={1} minHeight={0}>
         {sidebarWidth > 0 ? (
           <Sidebar
@@ -540,7 +559,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
             onMoveHost={handleMoveHost}
             onMoveGroup={handleMoveGroup}
             onResize={(width) => {
-              if (state.interaction || state.palette) return;
+              if (state.interaction || state.palette || state.themeMenu) return;
               controller.setSidebarWidth(
                 Math.max(18, Math.min(width, maxSidebar)),
               );
@@ -563,7 +582,19 @@ export function App(props: { controller: AppController; onExit: () => void }): R
             minHeight={0}
             overflow="hidden"
           >
-            {state.palette ? (
+            {state.themeMenu ? (
+              <ThemeMenu
+                index={state.themeMenu.index}
+                confirmed={state.themeId}
+                width={Math.min(72, Math.max(12, transcriptWidth - 4))}
+                height={contentHeight}
+                onPreview={(index) => controller.previewTheme(index)}
+                onSelect={(index) => {
+                  controller.previewTheme(index);
+                  controller.chooseTheme();
+                }}
+              />
+            ) : state.palette ? (
               <Palette
                 view={state.paletteView}
                 index={state.paletteIndex}
@@ -614,7 +645,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
               </scrollbox>
             )}
           </box>
-          {state.interaction || state.palette ? null : (
+          {state.interaction || state.palette || state.themeMenu ? null : (
             <box
               position="absolute"
               bottom={0}
@@ -636,12 +667,12 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                     wrapMode="word"
                     keyBindings={PROMPT_KEY_BINDINGS}
                     placeholder={state.input.length === 0 && state.focus === 'input' ? 'Ask anything…' : undefined}
-                    placeholderColor={theme.faint}
-                    textColor={theme.text}
-                    focusedTextColor={theme.text}
-                    cursorColor={theme.accent}
-                    selectionBg={theme.accent}
-                    selectionFg={theme.background}
+                    placeholderColor={palette.faint}
+                    textColor={palette.text}
+                    focusedTextColor={palette.text}
+                    cursorColor={palette.accent}
+                    selectionBg={palette.accent}
+                    selectionFg={palette.background}
                     onContentChange={handleInputChange}
                     onSubmit={() => controller.submitInput()}
                   />
@@ -663,7 +694,10 @@ export function App(props: { controller: AppController; onExit: () => void }): R
         </box>
       </box>
       {state.toast ? (
-        <Toast toast={state.toast} maxWidth={Math.min(60, Math.max(12, appWidth - 6))} />
+        <Toast
+          toast={state.toast}
+          maxWidth={Math.min(60, Math.max(12, appWidth - 6))}
+        />
       ) : null}
       {menuView && sidebarMenu ? (
         <SidebarMenu
@@ -675,6 +709,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           onSelect={handleMenuSelect}
         />
       ) : null}
-    </box>
+      </box>
+    </ThemeProvider>
   );
 }

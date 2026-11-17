@@ -17,8 +17,8 @@ import {
 } from '../approvalView.js';
 import { suggestionWindow } from '../slash.js';
 import { countLabel } from '../format.js';
-import { theme } from '../theme.js';
 import { Caret } from './Caret.js';
+import { useTheme } from './ThemeProvider.js';
 
 function Dialog(props: {
   width: number;
@@ -104,6 +104,7 @@ export function Modal(props: {
   onGroupValueChange?: (value: string) => void;
   onSubmitGroup?: () => void;
 }): React.ReactNode {
+  const theme = useTheme();
   const { interaction } = props;
   const detailScroll = React.useRef<ScrollBoxRenderable>(null);
   const planEditor = React.useRef<TextareaRenderable>(null);
@@ -191,9 +192,24 @@ export function Modal(props: {
               horizontalScrollbarOptions={{ visible: false }}
             >
               {request.kind === 'write-file' && request.diff ? (
-                <diff diff={request.diff} wrapMode="word" width="100%" />
+                <diff
+                  diff={request.diff}
+                  wrapMode="word"
+                  width="100%"
+                  fg={theme.text}
+                  addedBg={theme.panel}
+                  removedBg={theme.panel}
+                  contextBg={theme.background}
+                  addedContentBg={theme.panel}
+                  removedContentBg={theme.panel}
+                  contextContentBg={theme.background}
+                  addedSignColor={theme.success}
+                  removedSignColor={theme.error}
+                  lineNumberFg={theme.faint}
+                  lineNumberBg={theme.background}
+                />
               ) : (
-                <text wrapMode="word" width="100%">{detailText}</text>
+                <text wrapMode="word" width="100%" fg={theme.text}>{detailText}</text>
               )}
             </scrollbox>
           )}
@@ -258,7 +274,7 @@ export function Modal(props: {
         <text attributes={textAttributes({ bold: true })} fg={theme.error}>
           {interaction.title}
         </text>
-        <text>{clip(interaction.detail, 12)}</text>
+        <text fg={theme.text}>{clip(interaction.detail, 12)}</text>
         <text fg={theme.faint}>y confirm · n/Esc cancel</text>
       </Dialog>
     );
@@ -269,8 +285,8 @@ export function Modal(props: {
         <text attributes={textAttributes({ bold: true })} fg={theme.warning}>
           {interaction.title}
         </text>
-        <text>{interaction.label}</text>
-        <text>
+        <text fg={theme.text}>{interaction.label}</text>
+        <text fg={theme.text}>
           <span fg={theme.accent}>secret › </span>
           <span>{'•'.repeat(Math.min(48, interaction.value.length))}</span>
           <Caret key={`secret-${interaction.value.length}`} />
@@ -341,7 +357,7 @@ export function Modal(props: {
                   {active ? '› ' : '  '}
                   {field.label.padEnd(FORM_LABEL_WIDTH)}:{' '}
                 </span>
-                <span attributes={textAttributes({ bold: active })} fg={active ? theme.text : undefined}>
+                <span attributes={textAttributes({ bold: active })} fg={theme.text}>
                   {active ? `‹ ${value} ›` : value}
                 </span>
               </text>

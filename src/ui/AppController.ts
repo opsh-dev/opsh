@@ -20,6 +20,7 @@ import { TranscriptStream } from './transcriptStream.js';
 import { HostController } from './hostController.js';
 import { AgentRuntime } from './agentRuntime.js';
 import { NavigationController } from './navigationController.js';
+import { UiPreferences } from './preferences.js';
 import { createServices } from './bootstrap.js';
 import type { HostFormValues, TranscriptItem } from './types.js';
 import type {
@@ -32,6 +33,7 @@ import type { SshSecretPrompts } from '../ssh/connection.js';
 
 export class AppController implements Approver, SshSecretPrompts {
   private store = new UIStore();
+  private preferences = new UiPreferences();
   private clipboard?: (text: string) => Promise<void>;
   private nav = new NavigationController({
     getState: () => this.state,
@@ -41,6 +43,16 @@ export class AppController implements Approver, SshSecretPrompts {
       void this.runPrompt(input);
     },
     hostCount: () => this.hostConfigs.length,
+    // Before init the TUI is not interactive and state.json must stay untouched.
+    persistTheme: (theme) => {
+      if (this.state.ready) this.preferences.setTheme(theme);
+    },
+    persistSidebarWidth: (width) => {
+      if (this.state.ready) this.preferences.setSidebarWidth(width);
+    },
+    persistSidebarHidden: (hidden) => {
+      if (this.state.ready) this.preferences.setSidebarHidden(hidden);
+    },
   });
   private hostsUi = new HostController({
     getState: () => this.state,
@@ -112,6 +124,7 @@ export class AppController implements Approver, SshSecretPrompts {
     redactor: () => this.redactor,
     stream: () => this.stream,
     enqueueInteraction: (interaction) => this.dialogs.enqueueInteraction(interaction),
+    preferences: () => this.preferences,
   });
 
   private get state(): UIState {
@@ -214,6 +227,9 @@ export class AppController implements Approver, SshSecretPrompts {
       this.sudo = services.sudo;
       this.manager = services.manager;
       this.executor = services.executor;
+      this.preferences = new UiPreferences(services.savedState, (message) =>
+        this.notice(message, 'warn'),
+      );
       this.manager.on('status', (view?: HostView) => {
         this.syncHosts();
         if (!view) return;
@@ -226,7 +242,7 @@ export class AppController implements Approver, SshSecretPrompts {
         }
       });
       this.manager.on('hosts', () => this.syncHosts());
-      this.runtime.restore(services.savedState);
+      this.runtime.restore();
 
       const target = resolveTarget('all', this.hostConfigs);
       this.update({
@@ -236,6 +252,9 @@ export class AppController implements Approver, SshSecretPrompts {
         modelId: this.runtime.model?.id ?? '',
         modelLabel: modelDisplay(this.runtime.model),
         effort: this.runtime.modelEffort,
+        themeId: this.preferences.theme,
+        sidebarWidth: this.preferences.sidebarWidth,
+        sidebarHidden: this.preferences.sidebarHidden,
         targetExpression: 'all',
         targetHosts: target.hosts.map((host) => host.name),
         targetLabel: targetCountLabel('all', target.hosts.length, this.hostConfigs.length),
@@ -515,6 +534,26 @@ export class AppController implements Approver, SshSecretPrompts {
     this.nav.toggleLastOutput();
   }
 
+  showThemes(): void {
+    this.nav.openThemes();
+  }
+
+  closeThemes(): void {
+    this.nav.closeThemes();
+  }
+
+  previewTheme(index: number): void {
+    this.nav.previewTheme(index);
+  }
+
+  themeMove(delta: number): void {
+    this.nav.themeMove(delta);
+  }
+
+  chooseTheme(): void {
+    this.nav.chooseTheme();
+  }
+
   openPalette(view: PaletteView = 'commands'): void {
     this.nav.openPalette(view);
   }
@@ -718,7 +757,7 @@ export class AppController implements Approver, SshSecretPrompts {
     this.runtime.cancel();
     this.dialogs.cancelAll();
     this.sudo?.clear();
-    await this.runtime.flush();
+    await this.preferences.flush();
     await this.manager?.shutdown();
   }
 
