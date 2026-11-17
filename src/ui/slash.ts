@@ -54,7 +54,8 @@ function commandSuggestions(
         insert: takesArgument ? `${entry.command} ` : entry.command,
         kind: 'command' as const,
       };
-    });
+    })
+    .sort((a, b) => a.label.toLowerCase().localeCompare(b.label.toLowerCase()));
 }
 
 function argumentSuggestions(

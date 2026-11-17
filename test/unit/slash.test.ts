@@ -61,6 +61,16 @@ describe('slash command suggestions', () => {
     expect(slashSuggestions(commands, '/').length).toBe(5);
   });
 
+  it('lists commands alphabetically', () => {
+    expect(slashSuggestions(commands, '/').map((entry) => entry.label)).toEqual([
+      '/help',
+      '/model',
+      '/reconnect',
+      '/run',
+      '/target',
+    ]);
+  });
+
   it('hides the menu once the command is complete', () => {
     expect(slashSuggestions(commands, '/target')).toEqual([]);
     expect(slashSuggestions(commands, '/model')).toEqual([]);
