@@ -46,6 +46,7 @@ export class AppController implements Approver, SshSecretPrompts {
     getState: () => this.state,
     update: (patch) => this.update(patch),
     notice: (text, tone) => this.notice(text, tone),
+    toast: (text, tone, durationMs) => this.showToast(text, tone, durationMs),
     error: (text) => this.error(text),
     hosts: () => this.hostConfigs,
     groups: () => this.groups,
@@ -95,6 +96,7 @@ export class AppController implements Approver, SshSecretPrompts {
     addTranscript: (item) => this.addTranscript(item),
     nextTranscriptId: () => this.nextTranscriptId(),
     notice: (text, tone) => this.notice(text, tone),
+    toast: (text, tone, durationMs) => this.showToast(text, tone, durationMs),
     error: (text) => this.error(text),
     auditPath: () => this.config.audit.path,
     tasksDir: () => tasksDir(),
@@ -105,6 +107,7 @@ export class AppController implements Approver, SshSecretPrompts {
     addTranscript: (item) => this.addTranscript(item),
     nextTranscriptId: () => this.nextTranscriptId(),
     notice: (text, tone) => this.notice(text, tone),
+    toast: (text, tone, durationMs) => this.showToast(text, tone, durationMs),
     error: (text) => this.error(text),
     config: () => this.config,
     hosts: () => this.hostConfigs,
@@ -326,6 +329,8 @@ export class AppController implements Approver, SshSecretPrompts {
     this.stream.resetStreaming();
     this.update({
       transcript: [],
+      turns: {},
+      activeTurnId: undefined,
       scrollBack: 0,
     });
     this.notice(
@@ -527,6 +532,18 @@ export class AppController implements Approver, SshSecretPrompts {
         (error) =>
           this.showToast(`Clipboard copy failed: ${(error as Error).message}`, 'error', 5000),
       );
+  }
+
+  toggleTurn(turnId?: string): void {
+    this.nav.toggleTurn(turnId);
+  }
+
+  toggleActiveTurn(): void {
+    this.nav.toggleTurn();
+  }
+
+  toggleTurnExpanded(turnId?: string): void {
+    this.nav.toggleTurn(turnId);
   }
 
   toggleLastOutput(): void {

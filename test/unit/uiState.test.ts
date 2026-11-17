@@ -196,3 +196,69 @@ describe('sidebar visibility', () => {
     expect(controller.getSnapshot().focus).toBe('input');
   });
 });
+
+describe('agent turn state', () => {
+  it('tracks live counters, finishes the turn, and deduplicates the final summary', () => {
+    const store = new UIStore();
+    const stream = makeStream(store);
+    const turnId = stream.beginTurn();
+    store.addTranscript({
+      id: 'user-1',
+      kind: 'user',
+      text: 'Check the servers',
+      at: Date.now(),
+      turnId,
+    });
+
+    stream.handleAgentEvent({
+      type: 'task-start',
+      task: { id: 'task-1', startedAt: new Date().toISOString() },
+    } as never);
+    stream.handleAgentEvent({ type: 'thinking-text', text: 'Plan the check.' });
+    stream.handleAgentEvent({
+      type: 'tool-event',
+      event: {
+        type: 'tool-start',
+        name: 'run_command',
+        summary: 'read-only: uptime',
+        hosts: ['web-01'],
+      },
+    });
+    stream.handleAgentEvent({ type: 'assistant-text', text: 'All servers are healthy.' });
+    stream.handleAgentEvent({
+      type: 'task-end',
+      task: {
+        id: 'task-1',
+        status: 'completed',
+        summary: 'All servers are healthy.',
+        endedAt: new Date(Date.now() + 1_500).toISOString(),
+      },
+    } as never);
+
+    const state = store.getSnapshot();
+    expect(state.turns[turnId]).toMatchObject({
+      expanded: false,
+      thoughts: 1,
+      commands: 1,
+      edits: 0,
+      reads: 0,
+    });
+    expect(state.turns[turnId]?.finishedAt).toBeTypeOf('number');
+    expect(state.activeTurnId).toBe(turnId);
+    expect(state.transcript.some((item) => item.kind === 'summary')).toBe(false);
+    expect(
+      state.transcript.some(
+        (item) => item.kind === 'assistant' && item.text === 'All servers are healthy.',
+      ),
+    ).toBe(true);
+  });
+
+  it('toggles the active turn from the controller', () => {
+    const controller = new AppController();
+    const state = controller.getSnapshot();
+    expect(state.turns).toEqual({});
+    controller.toggleTurn();
+    // No turn yet, so the legacy host-output fallback is a no-op notice.
+    expect(controller.getSnapshot().transcript.at(-1)?.kind).toBe('notice');
+  });
+});

@@ -34,7 +34,7 @@ type OpenSidebarMenu =
 import { wrappedLineCount } from './input.js';
 import { slashSuggestions } from './slash.js';
 import { completionChoices } from './completions.js';
-import { groupTranscript } from './transcriptModel.js';
+import { buildTranscriptTurns } from './transcriptModel.js';
 import { computeLayout } from './layout.js';
 import { useKeyBindings } from './keys.js';
 import { opshTerminalTitle } from './terminalTitle.js';
@@ -115,14 +115,12 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     0,
     suggestionRows + inputRows - 1 + (suggestionRows > 0 ? 1 : 0),
   );
-  const visibleItems = React.useMemo(
-    () =>
-      state.showThinking
-        ? state.transcript
-        : state.transcript.filter((item) => item.kind !== 'thinking' || item.streaming),
-    [state.transcript, state.showThinking],
+  // Thinking stays in the model so the collapsed summary can count it, and the
+  // expanded execution block shows the reasoning in place.
+  const blocks = React.useMemo(
+    () => buildTranscriptTurns(state.transcript, state.turns),
+    [state.transcript, state.turns],
   );
-  const blocks = React.useMemo(() => groupTranscript(visibleItems), [visibleItems]);
   const visibleBodyHeight = Math.max(1, bodyHeight - transcriptInset);
 
   useEffect(() => {
@@ -191,6 +189,19 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     transcriptScroll.current?.scrollTo(edge === 'top' ? 0 : Number.POSITIVE_INFINITY);
     syncScrollBack();
   };
+  const toggleTurn = (id?: string): void => {
+    const box = transcriptScroll.current;
+    const top = box?.scrollTop;
+    const following = state.scrollBack === 0;
+    controller.toggleTurn(id);
+    // Expanding above the viewport must not move what the operator is reading.
+    if (box && !following && top !== undefined) {
+      box.afterLayout(() => {
+        box.scrollTo(top);
+        syncScrollBack();
+      });
+    }
+  };
 
   useSelectionHandler((selection) => {
     try {
@@ -254,6 +265,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     },
     scrollTranscript,
     scrollTranscriptTo,
+    toggleTurn,
   });
 
   if (state.startupError) {
@@ -546,7 +558,11 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 verticalScrollbarOptions={{ visible: false }}
                 horizontalScrollbarOptions={{ visible: false }}
               >
-                <Transcript blocks={blocks} syntaxStyle={syntaxStyle} />
+                <Transcript
+                  blocks={blocks}
+                  syntaxStyle={syntaxStyle}
+                  onToggleTurn={toggleTurn}
+                />
               </scrollbox>
             )}
           </box>

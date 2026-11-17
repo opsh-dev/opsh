@@ -5,6 +5,19 @@ import type { Tone } from './format.js';
 import type { PaletteView } from './help.js';
 import type { Interaction, TranscriptItem } from './types.js';
 
+/** Live, per-turn state for the collapsible reasoning and tool trace. */
+export interface AgentTurnState {
+  id: string;
+  /** True when the execution block (thinking + tool trace) is expanded. */
+  expanded: boolean;
+  startedAt: number;
+  finishedAt?: number;
+  thoughts: number;
+  commands: number;
+  edits: number;
+  reads: number;
+}
+
 export interface UIState {
   ready: boolean;
   startupError?: string;
@@ -24,6 +37,10 @@ export interface UIState {
   modelLabel: string;
   effort: EffortSetting;
   transcript: TranscriptItem[];
+  /** Collapsible execution state and live counters, keyed by agent turn id. */
+  turns: Record<string, AgentTurnState>;
+  /** Most recent agent turn; Ctrl+O and summary-line clicks target it. */
+  activeTurnId?: string;
   interaction?: Interaction;
   palette: boolean;
   paletteView: PaletteView;
@@ -71,6 +88,7 @@ export function initialUIState(): UIState {
     modelLabel: '(no model configured)',
     effort: 'default',
     transcript: [],
+    turns: {},
     palette: false,
     paletteView: 'commands',
     paletteIndex: 0,

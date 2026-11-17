@@ -6,6 +6,11 @@ import type { Tone } from './format.js';
 import type { UIState } from './state.js';
 import type { TranscriptItem } from './types.js';
 
+function sameText(left: string, right: string): boolean {
+  const normalize = (text: string) => text.replace(/\s+/g, ' ').trim();
+  return normalize(left) === normalize(right);
+}
+
 export interface TranscriptStreamDeps {
   getState: () => UIState;
   update: (patch: Partial<UIState>) => void;
@@ -15,6 +20,8 @@ export interface TranscriptStreamDeps {
   error: (text: string) => void;
   auditPath: () => string;
   tasksDir: () => string;
+  /** Transient notification for lifecycle noise that should not enter the transcript. */
+  toast?: (text: string, tone?: Tone, durationMs?: number) => void;
 }
 
 /**
@@ -27,11 +34,79 @@ export class TranscriptStream {
   private streamingThinkingId?: string;
   private activeToolId?: string;
   private directUserItemId?: string;
+  private activeTurnId?: string;
 
   constructor(private readonly deps: TranscriptStreamDeps) {}
 
   setCurrentTask(task: TaskRecord | undefined): void {
     this.currentTask = task;
+  }
+
+  /**
+   * Start a collapsible agent turn. The returned id must be attached to the
+   * user prompt and every item the task produces.
+   */
+  beginTurn(id?: string): string {
+    const turnId = id ?? `turn-${this.deps.nextTranscriptId()}`;
+    this.activeTurnId = turnId;
+    const turns = { ...this.deps.getState().turns };
+    turns[turnId] = {
+      id: turnId,
+      expanded: false,
+      startedAt: Date.now(),
+      thoughts: 0,
+      commands: 0,
+      edits: 0,
+      reads: 0,
+    };
+    this.deps.update({ turns, activeTurnId: turnId });
+    return turnId;
+  }
+
+  /** Finish the active turn, keeping it as the Ctrl+O target. */
+  finishTurn(finishedAt = Date.now()): void {
+    const id = this.activeTurnId;
+    if (!id) return;
+    const state = this.deps.getState();
+    const turn = state.turns[id];
+    if (!turn || turn.finishedAt !== undefined) return;
+    this.deps.update({
+      turns: { ...state.turns, [id]: { ...turn, finishedAt } },
+      activeTurnId: id,
+    });
+  }
+
+  private bumpTurn(field: 'thoughts' | 'commands' | 'edits' | 'reads'): void {
+    const id = this.activeTurnId;
+    if (!id) return;
+    const state = this.deps.getState();
+    const turn = state.turns[id];
+    if (!turn) return;
+    this.deps.update({
+      turns: { ...state.turns, [id]: { ...turn, [field]: turn[field] + 1 } },
+    });
+  }
+
+  private turnId(): string | undefined {
+    return this.activeTurnId;
+  }
+
+  /** Keep task-scoped notices inside the turn so collapsing cannot hide errors. */
+  private addTurnNotice(text: string, tone: Tone): void {
+    const turnId = this.turnId();
+    if (!turnId) {
+      if (tone === 'error') this.deps.error(text);
+      else this.deps.notice(text, tone);
+      return;
+    }
+    this.deps.addTranscript({
+      id: this.deps.nextTranscriptId(),
+      kind: 'notice',
+      text,
+      at: Date.now(),
+      tone,
+      turnId,
+    });
   }
 
   setDirectUserItem(id: string | undefined): void {
@@ -50,6 +125,7 @@ export class TranscriptStream {
     switch (event.type) {
       case 'task-start': {
         this.currentTask = event.task;
+        if (!this.activeTurnId) this.beginTurn(`turn-${event.task.id}`);
         this.resetStreaming();
         break;
       }
@@ -82,26 +158,46 @@ export class TranscriptStream {
         });
         break;
       case 'notice':
-        this.deps.notice(event.message);
+        this.addTurnNotice(event.message, 'info');
         break;
       case 'error':
-        this.deps.error(event.message);
+        this.addTurnNotice(event.message, 'error');
         break;
       case 'task-end': {
         this.finishStreamingItems();
-        const transcript = [...this.deps.getState().transcript];
         if (event.task.plan) this.upsertPlan(event.task.plan.text, event.task.plan.status);
-        transcript.push({
-          id: this.deps.nextTranscriptId(),
-          kind: 'summary',
-          text: event.task.summary ?? '(no summary)',
-          at: Date.now(),
-          status: event.task.status,
-        });
+        const transcript = [...this.deps.getState().transcript];
+        const summary = event.task.summary ?? '(no summary)';
+        const turnId = this.turnId();
+        const lastAssistant = turnId
+          ? [...transcript]
+              .reverse()
+              .find(
+                (item): item is Extract<TranscriptItem, { kind: 'assistant' }> =>
+                  item.kind === 'assistant' && item.turnId === turnId,
+              )
+          : undefined;
+        // The streamed final answer and the task summary are the same text.
+        // Keep the streamed item so the answer appears in place, without a
+        // duplicate summary block.
+        const duplicate = lastAssistant !== undefined && sameText(lastAssistant.text, summary);
+        if (!duplicate) {
+          transcript.push({
+            id: this.deps.nextTranscriptId(),
+            kind: 'summary',
+            text: summary,
+            at: Date.now(),
+            status: event.task.status,
+            ...(turnId ? { turnId } : {}),
+          });
+        }
+        const endedAt = event.task.endedAt ? Date.parse(event.task.endedAt) : Date.now();
+        this.finishTurn(Number.isFinite(endedAt) ? endedAt : Date.now());
         this.deps.update({ transcript, taskRunning: false });
-        this.deps.notice(
-          `Task ${event.task.id} saved to ${this.deps.auditPath()} and ${path.join(this.deps.tasksDir(), `${event.task.id}.json`)}`,
+        this.deps.toast?.(
+          `Task ${event.task.id} saved · ${path.join(this.deps.tasksDir(), `${event.task.id}.json`)}`,
           'info',
+          4000,
         );
         this.activeToolId = undefined;
         this.directUserItemId = undefined;
@@ -118,6 +214,7 @@ export class TranscriptStream {
       | Extract<TranscriptItem, { kind: 'assistant' }>
       | Extract<TranscriptItem, { kind: 'thinking' }>
       | undefined = existing && existing.kind === kind ? existing : undefined;
+    const turnId = this.turnId();
 
     if (!item) {
       const itemId = this.deps.nextTranscriptId();
@@ -128,7 +225,8 @@ export class TranscriptStream {
           text,
           at: Date.now(),
           streaming: true,
-          taskId: this.currentTask?.id,
+          ...(this.currentTask ? { taskId: this.currentTask.id } : {}),
+          ...(turnId ? { turnId } : {}),
         };
         this.streamingAssistantId = itemId;
       } else {
@@ -138,9 +236,11 @@ export class TranscriptStream {
           text,
           at: Date.now(),
           streaming: true,
-          taskId: this.currentTask?.id,
+          ...(this.currentTask ? { taskId: this.currentTask.id } : {}),
+          ...(turnId ? { turnId } : {}),
         };
         this.streamingThinkingId = itemId;
+        this.bumpTurn('thoughts');
       }
       transcript.push(item);
     } else {
@@ -155,11 +255,14 @@ export class TranscriptStream {
   private closeStreamingText(kind: 'assistant' | 'thinking'): void {
     const id = kind === 'assistant' ? this.streamingAssistantId : this.streamingThinkingId;
     if (!id) return;
-    const transcript = this.deps.getState().transcript.map((item) =>
-      item.id === id && (item.kind === 'assistant' || item.kind === 'thinking') && item.streaming
-        ? { ...item, streaming: false }
-        : item,
-    );
+    const now = Date.now();
+    const transcript = this.deps.getState().transcript.map((item) => {
+      if (item.id !== id || item.kind !== kind || !item.streaming) return item;
+      if (item.kind === 'thinking') {
+        return { ...item, streaming: false, durationMs: item.durationMs ?? Math.max(0, now - item.at) };
+      }
+      return { ...item, streaming: false };
+    });
     if (kind === 'assistant') this.streamingAssistantId = undefined;
     else this.streamingThinkingId = undefined;
     this.deps.update({ transcript });
@@ -171,13 +274,20 @@ export class TranscriptStream {
     const thinkingId = this.streamingThinkingId;
     this.streamingAssistantId = undefined;
     this.streamingThinkingId = undefined;
-    const transcript = this.deps.getState().transcript.map((item) =>
-      (item.kind === 'assistant' || item.kind === 'thinking') &&
-      item.streaming &&
-      (item.id === assistantId || item.id === thinkingId)
-        ? { ...item, streaming: false }
-        : item,
-    );
+    const now = Date.now();
+    const transcript = this.deps.getState().transcript.map((item) => {
+      if (
+        (item.kind !== 'assistant' && item.kind !== 'thinking') ||
+        !item.streaming ||
+        (item.id !== assistantId && item.id !== thinkingId)
+      ) {
+        return item;
+      }
+      if (item.kind === 'thinking') {
+        return { ...item, streaming: false, durationMs: item.durationMs ?? Math.max(0, now - item.at) };
+      }
+      return { ...item, streaming: false };
+    });
     this.deps.update({ transcript });
   }
 
@@ -196,6 +306,7 @@ export class TranscriptStream {
         const transcript = directId
           ? this.deps.getState().transcript.filter((item) => item.id !== directId)
           : [...this.deps.getState().transcript];
+        const turnId = this.turnId();
         transcript.push({
           id,
           kind: 'tool',
@@ -206,7 +317,17 @@ export class TranscriptStream {
           hosts: event.hosts,
           ...(directId ? { byUser: true } : {}),
           ...(userCommand ? { userCommand } : {}),
+          ...(turnId ? { turnId } : {}),
         });
+        const count =
+          event.name === 'run_command'
+            ? 'commands'
+            : event.name === 'write_file'
+              ? 'edits'
+              : event.name === 'read_file'
+                ? 'reads'
+                : undefined;
+        if (count) this.bumpTurn(count);
         this.deps.update({ transcript });
         break;
       }
@@ -224,6 +345,7 @@ export class TranscriptStream {
           durationMs: 0,
           collapsed: false,
           ...(this.activeToolId ? { toolId: this.activeToolId } : {}),
+          ...(this.turnId() ? { turnId: this.turnId() } : {}),
         });
         break;
       }
@@ -307,6 +429,7 @@ export class TranscriptStream {
             ...(this.activeToolId ? { toolId: this.activeToolId } : {}),
             ...(event.result.skipReason ? { skippedReason: event.result.skipReason } : {}),
             ...(event.result.error ? { error: event.result.error } : {}),
+            ...(this.turnId() ? { turnId: this.turnId() } : {}),
           });
         }
         this.deps.update({ transcript });
@@ -379,6 +502,7 @@ export class TranscriptStream {
           collapsed: false,
           toolId,
           skippedReason: reason,
+          ...(this.turnId() ? { turnId: this.turnId() } : {}),
         });
         changed = true;
       }
@@ -432,6 +556,7 @@ export class TranscriptStream {
           toolId,
           ...(hostResult.skippedReason ? { skippedReason: hostResult.skippedReason } : {}),
           ...(hostResult.error ? { error: hostResult.error } : {}),
+          ...(this.turnId() ? { turnId: this.turnId() } : {}),
         });
         changed = true;
       }
@@ -451,6 +576,7 @@ export class TranscriptStream {
         text,
         at: Date.now(),
         status,
+        ...(this.turnId() ? { turnId: this.turnId() } : {}),
       });
     }
     this.deps.update({ transcript });

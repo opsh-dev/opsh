@@ -129,7 +129,7 @@ export async function dispatchSlash(raw: string, host: CommandsHost): Promise<vo
         host.cancelTask();
         return;
       case '/clear':
-        host.update({ transcript: [] });
+        host.update({ transcript: [], turns: {}, activeTurnId: undefined });
         host.notice(
           'Transcript cleared. Agent context is unchanged; use /reset to clear both. Audit log and task history files are unaffected.',
           'success',

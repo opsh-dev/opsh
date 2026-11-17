@@ -1,12 +1,41 @@
 import type { ApprovalRequest } from '../core/types.js';
 import type { ApprovalMode } from '../safety/modes.js';
 
-/** One rendered entry in the transcript. */
+/**
+ * One rendered entry in the transcript. Items produced during one agent turn
+ * carry the same `turnId`; the collapsible execution state lives in UIState so
+ * it survives token streams and re-renders.
+ */
 export type TranscriptItem =
-  | { id: string; kind: 'user'; text: string; at: number }
-  | { id: string; kind: 'assistant'; text: string; at: number; streaming?: boolean; taskId?: string }
-  | { id: string; kind: 'thinking'; text: string; at: number; streaming?: boolean; taskId?: string }
-  | { id: string; kind: 'notice'; text: string; at: number; tone?: 'info' | 'warn' | 'error' | 'success' }
+  | { id: string; kind: 'user'; text: string; at: number; turnId?: string }
+  | {
+      id: string;
+      kind: 'assistant';
+      text: string;
+      at: number;
+      streaming?: boolean;
+      taskId?: string;
+      turnId?: string;
+    }
+  | {
+      id: string;
+      kind: 'thinking';
+      text: string;
+      at: number;
+      streaming?: boolean;
+      taskId?: string;
+      turnId?: string;
+      /** Time spent streaming this reasoning block, when known. */
+      durationMs?: number;
+    }
+  | {
+      id: string;
+      kind: 'notice';
+      text: string;
+      at: number;
+      tone?: 'info' | 'warn' | 'error' | 'success';
+      turnId?: string;
+    }
   | {
       id: string;
       kind: 'command';
@@ -17,8 +46,19 @@ export type TranscriptItem =
       footer?: string;
       format?: 'text' | 'markdown';
     }
-  | { id: string; kind: 'tool'; text: string; at: number; risk?: string; tool?: string; hosts?: string[]; byUser?: boolean; userCommand?: string }
-  | { id: string; kind: 'plan'; text: string; at: number; status: string }
+  | {
+      id: string;
+      kind: 'tool';
+      text: string;
+      at: number;
+      risk?: string;
+      tool?: string;
+      hosts?: string[];
+      byUser?: boolean;
+      userCommand?: string;
+      turnId?: string;
+    }
+  | { id: string; kind: 'plan'; text: string; at: number; status: string; turnId?: string }
   | {
       id: string;
       kind: 'host-output';
@@ -35,8 +75,9 @@ export type TranscriptItem =
       toolId?: string;
       skippedReason?: string;
       error?: string;
+      turnId?: string;
     }
-  | { id: string; kind: 'summary'; text: string; at: number; status: string }
+  | { id: string; kind: 'summary'; text: string; at: number; status: string; turnId?: string }
   | {
       id: string;
       kind: 'report';

@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { TranscriptItem } from '../../src/ui/types.js';
 import {
+  buildTranscriptTurns,
+  formatTurnDuration,
   groupTone,
   groupTranscript,
   hostLineCount,
   hostStatusLabel,
   hostStdout,
+  turnSummaryLine,
+  type AgentTurnBlock,
   type ToolGroup,
 } from '../../src/ui/transcriptModel.js';
 
@@ -76,5 +80,127 @@ describe('tool call grouping', () => {
     >;
     expect(hostStdout(item)).toBe('a\nb');
     expect(hostLineCount(item)).toBe(2);
+  });
+});
+
+describe('agent turn layout', () => {
+  it('keeps the prompt, narrative, execution steps, and one final answer', () => {
+    const items: TranscriptItem[] = [
+      { id: 'u1', kind: 'user', text: 'Check disk usage', at: 0, turnId: 'turn-1' },
+      { id: 'a1', kind: 'assistant', text: 'I will check the disks.', at: 10, turnId: 'turn-1' },
+      {
+        id: 'th1',
+        kind: 'thinking',
+        text: 'Reason about targets.',
+        at: 20,
+        turnId: 'turn-1',
+        durationMs: 2_100,
+      },
+      {
+        id: 'tool1',
+        kind: 'tool',
+        text: 'read-only: df -h',
+        at: 30,
+        tool: 'run_command',
+        hosts: ['web-01', 'web-02'],
+        turnId: 'turn-1',
+      },
+      {
+        ...host(1, 'tool1', { at: 40 }),
+        turnId: 'turn-1',
+      },
+      { id: 'a2', kind: 'assistant', text: 'Disk usage is healthy.', at: 100, turnId: 'turn-1' },
+      {
+        id: 's1',
+        kind: 'summary',
+        text: 'Disk usage is healthy.',
+        at: 110,
+        status: 'completed',
+        turnId: 'turn-1',
+      },
+    ];
+    const blocks = buildTranscriptTurns(items, {
+      'turn-1': {
+        id: 'turn-1',
+        expanded: false,
+        startedAt: 0,
+        finishedAt: 18_400,
+        thoughts: 1,
+        commands: 1,
+        edits: 0,
+        reads: 0,
+      },
+    });
+
+    expect(blocks).toHaveLength(1);
+    const turn = blocks[0] as AgentTurnBlock;
+    expect(turn.kind).toBe('agent-turn');
+    expect(turn.user?.text).toBe('Check disk usage');
+    expect(turn.intermediate.map((item) => item.text)).toEqual(['I will check the disks.']);
+    expect(turn.steps.map((step) => (step.kind === 'assistant' ? 'narrative' : step.kind))).toEqual([
+      'narrative',
+      'thinking',
+      'tool-group',
+    ]);
+    // The duplicate streamed answer wins over the task summary.
+    expect(turn.final?.kind).toBe('assistant');
+    expect(turn.final?.text).toBe('Disk usage is healthy.');
+    expect(turn.counts).toEqual({ thoughts: 1, commands: 1, edits: 0, reads: 0 });
+    expect(turnSummaryLine(turn)).toContain('1 command, 1 thought');
+    expect(turnSummaryLine(turn)).toContain('18.4s');
+    expect(turnSummaryLine(turn)).toContain('ctrl+o to expand');
+  });
+
+  it('reads expansion and live timestamps from turn state', () => {
+    const items: TranscriptItem[] = [
+      { id: 'u2', kind: 'user', text: 'Check', at: 0, turnId: 'turn-2' },
+      { id: 'a2', kind: 'assistant', text: 'Working', at: 10, turnId: 'turn-2' },
+    ];
+    const blocks = buildTranscriptTurns(items, {
+      'turn-2': {
+        id: 'turn-2',
+        expanded: true,
+        startedAt: 1_000,
+        thoughts: 0,
+        commands: 0,
+        edits: 0,
+        reads: 0,
+      },
+    });
+    const turn = blocks[0] as AgentTurnBlock;
+    expect(turn.expanded).toBe(true);
+    expect(turn.startedAt).toBe(1_000);
+    expect(turn.finishedAt).toBeUndefined();
+    expect(formatTurnDuration(18_400)).toBe('18.4s');
+    expect(turnSummaryLine(turn, { now: 5_000 })).toContain('4.0s');
+    expect(turnSummaryLine(turn, { now: 5_000 })).toContain('ctrl+o to collapse');
+  });
+});
+
+describe('direct command turns', () => {
+  it('keeps /run output visible as a standalone grouped block', () => {
+    const blocks = buildTranscriptTurns([
+      {
+        id: 'tool-1',
+        kind: 'tool',
+        text: 'read-only: uptime',
+        at: 0,
+        tool: 'run_command',
+        hosts: ['web-01'],
+        byUser: true,
+        userCommand: 'uptime',
+        turnId: 'direct-1',
+      },
+      { ...host(1, 'tool-1'), turnId: 'direct-1' },
+      {
+        id: 'summary-1',
+        kind: 'summary',
+        text: 'Command completed on all hosts.',
+        at: 20,
+        status: 'completed',
+        turnId: 'direct-1',
+      },
+    ]);
+    expect(blocks.map((block) => block.kind)).toEqual(['tool-group', 'summary']);
   });
 });

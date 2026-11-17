@@ -21,7 +21,7 @@
 - Prompts and replies are stacked as separate blocks with an indented body, so wrapped text stays visually attached to its label. Tool calls and their host results form one block. Top-level blocks are separated by one blank line; consecutive notices stay compact as a log run.
 - Assistant replies, plans, summaries, and reports use OpenTUI's native Markdown renderable: headings, lists, blockquotes, rules, inline code, emphasis, links, fenced code blocks, and GFM tables are parsed and wrapped by OpenTUI. Raw prompts are shown verbatim.
 - Tool calls render as a block header with a friendly label (`shell`, `read`, `write`), a colored risk badge (`read-only`, `modifying`, `destructive`), the command or path once, and a host count. Each host result is a nested section inside the same block.
-- Model reasoning appears as a dim `◇ thinking` block when the provider exposes it. It is hidden by default; show it with `/thinking show` or `Ctrl+T`. While hidden, a single `◇ thinking…` line indicates active reasoning.
+- Each agent turn shows the prompt, one compact execution summary (narrative, reasoning, commands, edits, and reads with live elapsed time), and the final answer. The execution block is collapsed by default; press `Ctrl+O` or click the summary line to expand it. Expanding the block reveals the chronological trace; reasoning rows start collapsed and show their text when clicked.
 - Slash-command output appears in a `You` block: the exact command line first, then the table or report text. `/run` uses the same block shape with its per-host results.
 - Long plans are clipped in the transcript; the full text remains in the task history file.
 
@@ -83,8 +83,8 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Shift+Enter` | Insert a newline on terminals that report modified Enter |
 | `Alt+Enter` | Insert a newline on terminals that send `ESC` + Enter |
 | `Ctrl+P` | Open the command palette |
-| `Ctrl+O` | Collapse or expand the newest host section |
-| `Ctrl+T` | Show or hide model reasoning |
+| `Ctrl+O` | Collapse or expand the newest agent turn (thinking + tool trace) |
+| `Ctrl+T` | Toggle the reasoning display preference |
 | `Ctrl+B` | Show or hide the hosts sidebar |
 | `PgUp` / `PgDn` | Scroll the transcript or a long approval/plan by a page |
 | `Ctrl+Home` / `Ctrl+End` | Transcript top / follow new output |
@@ -218,7 +218,7 @@ Each tool call renders as one block, with a section per host result:
 - Each host section shows the host, status (`exit 0`, exit code, running, timed out, skipped, or blocked), duration, and hidden-line count when collapsed.
 - stdout and, when both are present, a `stderr` label make the streams easy to distinguish. Failed hosts also show the error text when one is available.
 - Long stdout/stderr is clipped in the TUI; the full redacted output is stored in the task history file.
-- `Ctrl+O` collapses or expands the newest host section.
+- `Ctrl+O` collapses or expands the newest agent turn without changing the transcript scroll position.
 - The transcript is line-scrollable, including within one long command output. A host result that arrives without a tool call still renders as a standalone block.
 
 The hosts sidebar shows group headings, connection-status glyphs, a `›` cursor on the focused row, and a `▌` target mark immediately before targeted host names. The markers use separate columns, so both can show at once without one hiding the other or drifting away from the name. The list windows around the cursor, so the selected host stays visible; an overflow counter shows how many hosts are hidden above and below (`… ↑8 · ↓1`), and decorative gaps between groups are dropped before hosts are hidden. Targeted hosts always show the `▌` marker in the target accent color; host names brighten only when the set is a subset of all hosts. Its footer keeps the same four hint rows at every width, aligned with the prompt's top rule: connect, host actions, target, and group actions. The rule above the footer carries the `tab focus` hint. Editing a host updates it in place, so the row keeps its position and the selection stays on the same host.

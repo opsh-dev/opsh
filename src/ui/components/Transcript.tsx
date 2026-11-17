@@ -10,10 +10,17 @@ import {
   hostStatusLabel,
   hostStderr,
   hostStdout,
+  hostTailPreview,
   toolParts,
+  toolStepLine,
+  turnSummaryLine,
+  TURN_SPINNER_FRAMES,
+  type AgentTurnBlock,
   type HostOutputItem,
+  type ThinkingItem,
   type ToolGroup,
   type TranscriptBlock,
+  type TurnBlock,
 } from '../transcriptModel.js';
 import { textAttributes } from './style.js';
 
@@ -52,11 +59,13 @@ function Rail(props: {
   color: string;
   children: React.ReactNode;
   pad?: number;
+  background?: string;
 }): React.ReactNode {
   return (
     <box
       border={['left']}
       borderColor={props.color}
+      backgroundColor={props.background}
       paddingLeft={props.pad ?? 1}
       flexDirection="column"
     >
@@ -80,7 +89,27 @@ function Markdown(props: {
   );
 }
 
-function HostSection(props: { item: HostOutputItem }): React.ReactNode {
+function useActiveTicker(active: boolean): void {
+  const [, setTick] = React.useState(0);
+  React.useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => setTick((tick) => tick + 1), 120);
+    timer.unref?.();
+    return () => clearInterval(timer);
+  }, [active]);
+}
+
+/** Left accent bar and subtle fill framing the operator's prompt. */
+function UserPrompt(props: { item: Extract<TranscriptItem, { kind: 'user' }> }): React.ReactNode {
+  return (
+    <Rail color={theme.accent} background={theme.panel}>
+      <text attributes={textAttributes({ bold: true })} fg={theme.muted}>You</text>
+      <text wrapMode="word">{props.item.text}</text>
+    </Rail>
+  );
+}
+
+function HostSection(props: { item: HostOutputItem; compact?: boolean }): React.ReactNode {
   const { item } = props;
   const color = statusColor(item.status);
   const duration = item.durationMs > 0 ? ` · ${formatDuration(item.durationMs)}` : '';
@@ -91,6 +120,7 @@ function HostSection(props: { item: HostOutputItem }): React.ReactNode {
   const stdout = hostStdout(item);
   const stderr = hostStderr(item);
   const both = Boolean(stdout && stderr);
+  const tail = props.compact ? hostTailPreview(item) : undefined;
   return (
     <box flexDirection="column" paddingLeft={2}>
       <text wrapMode="word">
@@ -98,7 +128,25 @@ function HostSection(props: { item: HostOutputItem }): React.ReactNode {
         <span attributes={textAttributes({ bold: true })} fg={theme.text}>{item.host}</span>
         <span fg={theme.faint}> · {hostStatusLabel(item)}{duration}{hidden}</span>
       </text>
-      {item.collapsed ? null : (
+      {item.collapsed ? null : props.compact ? (
+        <>
+          {item.status === 'running' ? <text fg={theme.warning}>… streaming</text> : null}
+          {item.skippedReason ? (
+            <text wrapMode="word" fg={theme.faint}>
+              {item.status === 'blocked' ? 'reason: ' : 'skipped: '}
+              {item.skippedReason}
+            </text>
+          ) : null}
+          {item.error ? <text wrapMode="word" fg={theme.error}>{item.error}</text> : null}
+          {tail && tail.earlier > 0 ? (
+            <text fg={theme.faint}>({countLabel(tail.earlier, 'earlier line')})</text>
+          ) : null}
+          {tail?.text ? <text wrapMode="word">{tail.text}</text> : null}
+          {!tail?.text && item.status !== 'running' && !item.skippedReason && !item.error ? (
+            <text fg={theme.faint}>(no output)</text>
+          ) : null}
+        </>
+      ) : (
         <>
           {item.status === 'running' ? <text fg={theme.warning}>… streaming</text> : null}
           {item.skippedReason ? (
@@ -121,7 +169,11 @@ function HostSection(props: { item: HostOutputItem }): React.ReactNode {
   );
 }
 
-function ToolGroupBlock(props: { group: ToolGroup; syntaxStyle: SyntaxStyle }): React.ReactNode {
+function ToolGroupBlock(props: {
+  group: ToolGroup;
+  syntaxStyle: SyntaxStyle;
+  compact?: boolean;
+}): React.ReactNode {
   const { group } = props;
   const parts = toolParts(group.tool);
   const byUser = group.tool.byUser === true;
@@ -131,30 +183,35 @@ function ToolGroupBlock(props: { group: ToolGroup; syntaxStyle: SyntaxStyle }): 
   const shellLine = !byUser && parts.isCommand ? parts.summary : undefined;
   return (
     <Rail color={railColor(group)}>
-      <text>
-        {byUser ? (
-          <span attributes={textAttributes({ bold: true })} fg={theme.muted}>You</span>
+      <text wrapMode="word">
+        {props.compact && !byUser ? (
+          <span fg={theme.text}>{toolStepLine(group)}</span>
+        ) : byUser ? (
+          <>
+            <span attributes={textAttributes({ bold: true })} fg={theme.muted}>You</span>
+            <span fg={theme.faint}>  {hostCount}</span>
+          </>
         ) : (
           <>
             <span fg={theme.muted}>{parts.icon} </span>
             <span attributes={textAttributes({ bold: true })} fg={theme.text}>{parts.label}</span>
+            {parts.risk ? <span fg={riskColor(parts.risk)}>  {parts.risk}</span> : null}
+            {!parts.isCommand && parts.summary ? (
+              <span fg={theme.muted}>  {parts.summary}</span>
+            ) : null}
+            <span fg={theme.faint}>  {hostCount}</span>
           </>
         )}
-        {parts.risk ? <span fg={riskColor(parts.risk)}>  {parts.risk}</span> : null}
-        {!byUser && !parts.isCommand && parts.summary ? (
-          <span fg={theme.muted}>  {parts.summary}</span>
-        ) : null}
-        <span fg={theme.faint}>  {hostCount}</span>
       </text>
       {userLine ? (
         <text wrapMode="word" attributes={textAttributes({ bold: true })} fg={theme.text}>{userLine}</text>
-      ) : shellLine ? (
+      ) : shellLine && !props.compact ? (
         <text wrapMode="word"><span fg={theme.accent}>$ </span>{shellLine}</text>
       ) : null}
       {group.outputs.length > 0 ? <text> </text> : null}
       {group.outputs.map((item, index) => (
         <React.Fragment key={item.id}>
-          <HostSection item={item} />
+          <HostSection item={item} compact={props.compact} />
           {index < group.outputs.length - 1 ? <text> </text> : null}
         </React.Fragment>
       ))}
@@ -194,6 +251,156 @@ function StandaloneHost(props: { item: HostOutputItem }): React.ReactNode {
   );
 }
 
+/** A reasoning row inside the expanded execution block. */
+function ReasoningRow(props: { item: ThinkingItem }): React.ReactNode {
+  const { item } = props;
+  // Reasoning rows stay compact until clicked; their text needs no extra
+  // global toggle once the row itself is expanded.
+  const [expanded, setExpanded] = React.useState(false);
+  const duration =
+    item.durationMs && item.durationMs > 0
+      ? ` · ${formatDuration(item.durationMs)}`
+      : item.streaming
+        ? ' · …'
+        : '';
+  return (
+    <box flexDirection="column" onMouseDown={() => setExpanded((value) => !value)}>
+      <text wrapMode="word">
+        <span fg={theme.purple}>{expanded ? '−' : '+'} </span>
+        <span fg={theme.muted}>Thought{duration}</span>
+      </text>
+      {expanded ? (
+        <box paddingLeft={2}>
+          <text wrapMode="word" fg={theme.faint}>{item.text}</text>
+        </box>
+      ) : null}
+    </box>
+  );
+}
+
+function ToolStep(props: { group: ToolGroup }): React.ReactNode {
+  return (
+    <box flexDirection="column">
+      <text wrapMode="word">{toolStepLine(props.group)}</text>
+      {props.group.outputs.map((item) => (
+        <HostSection key={item.id} item={item} compact />
+      ))}
+    </box>
+  );
+}
+
+function PlanStep(props: { item: Extract<TranscriptItem, { kind: 'plan' }>; syntaxStyle: SyntaxStyle }): React.ReactNode {
+  return (
+    <box flexDirection="column">
+      <text>
+        <span fg={theme.accent}>◇ plan</span>
+        <span fg={theme.faint}> · {formatStatus(props.item.status)}</span>
+      </text>
+      <box paddingLeft={2}>
+        <Markdown content={props.item.text} syntaxStyle={props.syntaxStyle} />
+      </box>
+    </box>
+  );
+}
+
+function StepBlock(props: {
+  block: TranscriptBlock;
+  syntaxStyle: SyntaxStyle;
+}): React.ReactNode {
+  const { block } = props;
+  if (block.kind === 'assistant') {
+    // Narrative between tool calls is part of the chronological trace and
+    // renders as plain assistant text, never with a wrapper header.
+    return <Markdown content={block.text} syntaxStyle={props.syntaxStyle} streaming={block.streaming} />;
+  }
+  if (block.kind === 'thinking') {
+    return <ReasoningRow item={block} />;
+  }
+  if (block.kind === 'tool-group') return <ToolStep group={block} />;
+  if (block.kind === 'tool') {
+    return (
+      <ToolStep
+        group={{ kind: 'tool-group', id: `step-${block.id}`, tool: block, outputs: [] }}
+      />
+    );
+  }
+  if (block.kind === 'host-output') return <HostSection item={block} compact />;
+  if (block.kind === 'plan') return <PlanStep item={block} syntaxStyle={props.syntaxStyle} />;
+  return <Block block={block} syntaxStyle={props.syntaxStyle} />;
+}
+
+/** Collapsed execution summary; the click target mirrors Ctrl+O. */
+function TurnSummary(props: {
+  turn: AgentTurnBlock;
+  onToggleTurn?: (id: string) => void;
+}): React.ReactNode {
+  const active = props.turn.finishedAt === undefined;
+  useActiveTicker(active);
+  const spinner = active
+    ? TURN_SPINNER_FRAMES[Math.floor(Date.now() / 120) % TURN_SPINNER_FRAMES.length]!
+    : '∴';
+  const line = turnSummaryLine(props.turn, { spinner });
+  return (
+    <box
+      flexDirection="column"
+      onMouseDown={(event) => {
+        event.stopPropagation?.();
+        props.onToggleTurn?.(props.turn.id);
+      }}
+    >
+      <text wrapMode="word">
+        <span fg={active ? theme.accent : theme.muted}>{line}</span>
+      </text>
+    </box>
+  );
+}
+
+/** The four-part agent turn: prompt, narrative, execution trace, answer. */
+function AgentTurnView(props: {
+  turn: AgentTurnBlock;
+  syntaxStyle: SyntaxStyle;
+  onToggleTurn?: (id: string) => void;
+}): React.ReactNode {
+  const { turn } = props;
+  return (
+    <box flexDirection="column">
+      {turn.user ? <UserPrompt item={turn.user} /> : null}
+      {turn.steps.length > 0 ? (
+        <box marginTop={1}>
+          <TurnSummary turn={turn} onToggleTurn={props.onToggleTurn} />
+        </box>
+      ) : null}
+      {turn.expanded && turn.steps.length > 0 ? (
+        <box marginTop={1}>
+          <Rail color={theme.border}>
+            <box flexDirection="column">
+              {turn.steps.map((step, index) => (
+                <box key={step.id} marginTop={index > 0 ? 1 : 0}>
+                  <StepBlock block={step} syntaxStyle={props.syntaxStyle} />
+                </box>
+              ))}
+            </box>
+          </Rail>
+        </box>
+      ) : null}
+      {turn.notes.map((item) => (
+        <box key={item.id} marginTop={1}>
+          <Block block={item} syntaxStyle={props.syntaxStyle} />
+        </box>
+      ))}
+      {turn.final ? (
+        <box marginTop={1}>
+          <Markdown
+            content={turn.final.text}
+            syntaxStyle={props.syntaxStyle}
+            streaming={turn.final.kind === 'assistant' ? turn.final.streaming : false}
+          />
+        </box>
+      ) : null}
+    </box>
+  );
+}
+
 function Block(props: {
   block: TranscriptBlock;
   syntaxStyle: SyntaxStyle;
@@ -204,12 +411,7 @@ function Block(props: {
   const item = block as TranscriptItem;
   switch (item.kind) {
     case 'user':
-      return (
-        <Rail color={theme.accent}>
-          <text attributes={textAttributes({ bold: true })} fg={theme.muted}>You</text>
-          <text wrapMode="word">{item.text}</text>
-        </Rail>
-      );
+      return <UserPrompt item={item} />;
     case 'assistant':
       return (
         <box flexDirection="column">
@@ -224,14 +426,7 @@ function Block(props: {
         </box>
       );
     case 'thinking':
-      return (
-        <box flexDirection="column">
-          <text fg={theme.muted}>◇ thinking{item.streaming ? '…' : ''}</text>
-          <box paddingLeft={2}>
-            <text wrapMode="word" fg={theme.faint}>{item.text}</text>
-          </box>
-        </box>
-      );
+      return <ReasoningRow item={item} />;
     case 'notice':
       return (
         <text wrapMode="word">
@@ -274,40 +469,18 @@ function Block(props: {
     case 'tool': {
       const parts = toolParts(item);
       return (
-        <text wrapMode="word">
-          <span fg={theme.muted}>{parts.icon} </span>
-          <span attributes={textAttributes({ bold: true })} fg={theme.purple}>{parts.label}</span>
-          {parts.risk ? <span fg={riskColor(parts.risk)}> [{parts.risk}]</span> : null}
-          <span> {parts.summary}</span>
-        </text>
+        <ToolStep
+          group={{ kind: 'tool-group', id: `tool-${item.id}`, tool: item, outputs: [] }}
+        />
       );
     }
     case 'host-output':
       return <StandaloneHost item={item} />;
     case 'plan':
-      return (
-        <box flexDirection="column">
-          <text>
-            <span fg={theme.accent}>◇ plan</span>
-            <span fg={theme.faint}> · {formatStatus(item.status)}</span>
-          </text>
-          <box paddingLeft={2}>
-            <Markdown content={item.text} syntaxStyle={syntaxStyle} />
-          </box>
-        </box>
-      );
+      return <PlanStep item={item} syntaxStyle={syntaxStyle} />;
     case 'summary':
-      return (
-        <box flexDirection="column">
-          <text>
-            <span fg={theme.success}>◆ summary</span>
-            <span fg={theme.faint}> · {formatStatus(item.status)}</span>
-          </text>
-          <box paddingLeft={2}>
-            <Markdown content={item.text} syntaxStyle={syntaxStyle} />
-          </box>
-        </box>
-      );
+      // Final answers are normal assistant text, never a wrapped summary box.
+      return <Markdown content={item.text} syntaxStyle={syntaxStyle} />;
     case 'report':
       return (
         <box flexDirection="column">
@@ -327,18 +500,27 @@ function Block(props: {
 
 /** Native OpenTUI markdown/code/text blocks inside one scroll viewport. */
 export const Transcript = React.memo(function Transcript(props: {
-  blocks: TranscriptBlock[];
+  blocks: TurnBlock[];
   syntaxStyle: SyntaxStyle;
+  onToggleTurn?: (id: string) => void;
 }): React.ReactNode {
   return (
     <box flexDirection="column" minHeight={0} paddingX={1}>
       {props.blocks.map((block, index) => (
         <box
-          key={block.kind === 'tool-group' ? block.id : block.id}
+          key={block.id}
           flexDirection="column"
           marginTop={blockGapBefore(index > 0 ? props.blocks[index - 1] : undefined, block)}
         >
-          <Block block={block} syntaxStyle={props.syntaxStyle} />
+          {block.kind === 'agent-turn' ? (
+            <AgentTurnView
+              turn={block}
+              syntaxStyle={props.syntaxStyle}
+              onToggleTurn={props.onToggleTurn}
+            />
+          ) : (
+            <Block block={block} syntaxStyle={props.syntaxStyle} />
+          )}
         </box>
       ))}
     </box>

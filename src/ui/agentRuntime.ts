@@ -17,7 +17,7 @@ import { APPROVAL_MODES, isApprovalMode, type ApprovalMode } from '../safety/mod
 import type { Redactor } from '../safety/redaction.js';
 import type { ConnectionManager } from '../ssh/manager.js';
 import type { ToolExecutor } from '../tools/executor.js';
-import type { Tone } from './format.js';
+import { countLabel, type Tone } from './format.js';
 import type { UIState } from './state.js';
 import type { TranscriptStream } from './transcriptStream.js';
 import type { Interaction, TranscriptItem } from './types.js';
@@ -28,6 +28,7 @@ export interface AgentRuntimeDeps {
   addTranscript: (item: TranscriptItem) => void;
   nextTranscriptId: () => string;
   notice: (text: string, tone?: Tone) => void;
+  toast?: (text: string, tone?: Tone, durationMs?: number) => void;
   error: (text: string) => void;
   config: () => OpshConfig;
   hosts: () => HostConfig[];
@@ -99,18 +100,20 @@ export class AgentRuntime {
     }
     const controller = new AbortController();
     this.abortController = controller;
+    this.deps.stream().resetStreaming();
+    const turnId = this.deps.stream().beginTurn();
     this.deps.addTranscript({
       id: this.deps.nextTranscriptId(),
       kind: 'user',
       text: this.deps.redactor().redact(prompt),
       at: Date.now(),
+      turnId,
     });
     this.deps.update({
       taskRunning: true,
       scrollBack: 0,
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
     });
-    this.deps.stream().resetStreaming();
     try {
       const task = await agent.runTask({
         prompt,
@@ -123,6 +126,7 @@ export class AgentRuntime {
     } catch (error) {
       this.deps.error(this.deps.redactor().redact((error as Error).message));
     } finally {
+      this.deps.stream().finishTurn();
       this.deps.update({ taskRunning: false });
       this.abortController = undefined;
     }
@@ -171,19 +175,21 @@ export class AgentRuntime {
     }
     const controller = new AbortController();
     this.abortController = controller;
+    this.deps.stream().resetStreaming();
+    const turnId = this.deps.stream().beginTurn();
     const userItemId = this.deps.nextTranscriptId();
     this.deps.addTranscript({
       id: userItemId,
       kind: 'user',
       text: this.deps.redactor().redact(`/run ${sudo ? '--sudo ' : ''}${command}`),
       at: Date.now(),
+      turnId,
     });
     this.deps.update({
       taskRunning: true,
       scrollBack: 0,
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
     });
-    this.deps.stream().resetStreaming();
     this.deps.stream().setDirectUserItem(userItemId);
     try {
       await agent.runDirectCommand({
@@ -200,6 +206,7 @@ export class AgentRuntime {
       this.deps.error(this.deps.redactor().redact((error as Error).message));
     } finally {
       this.deps.stream().setDirectUserItem(undefined);
+      this.deps.stream().finishTurn();
       this.deps.update({ taskRunning: false });
       this.abortController = undefined;
     }
@@ -234,7 +241,9 @@ export class AgentRuntime {
     const manager = this.deps.manager();
     const pending = hosts.filter((name) => manager.status(name) === 'disconnected');
     if (pending.length === 0) return;
-    this.deps.notice(`Lazy connect: opening ${pending.length} disconnected target host(s)…`);
+    const message = `Lazy connect: opening ${countLabel(pending.length, 'disconnected target host')}…`;
+    if (this.deps.toast) this.deps.toast(message, 'info', 3000);
+    else this.deps.notice(message);
     await Promise.allSettled(pending.map((name) => manager.connect(name)));
   }
 

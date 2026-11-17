@@ -49,6 +49,8 @@ export interface KeyBindingContext {
   scrollTranscript?: (delta: number) => void;
   /** Jump the native transcript viewport to an edge. */
   scrollTranscriptTo?: (edge: 'top' | 'bottom') => void;
+  /** Toggle a turn's execution block while keeping the current scroll position. */
+  toggleTurn?: (id?: string) => void;
 }
 
 /**
@@ -263,7 +265,8 @@ export function useKeyBindings(
     }
     if (key.ctrl && (input === 'o' || input === 'O')) {
       consume();
-      controller.toggleLastOutput();
+      if (context.toggleTurn) context.toggleTurn();
+      else controller.toggleActiveTurn();
       return;
     }
     if (key.ctrl && (input === 't' || input === 'T')) {

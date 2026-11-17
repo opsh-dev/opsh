@@ -10,6 +10,8 @@ export interface HostControllerDeps {
   getState: () => UIState;
   update: (patch: Partial<UIState>) => void;
   notice: (text: string, tone?: Tone) => void;
+  /** Lifecycle progress belongs in a transient toast, not the transcript. */
+  toast?: (text: string, tone?: Tone, durationMs?: number) => void;
   error: (text: string) => void;
   hosts: () => HostConfig[];
   groups: () => string[];
@@ -27,6 +29,11 @@ export interface HostControllerDeps {
 /** Add, edit, delete, and (dis)connect hosts. */
 export class HostController {
   constructor(private readonly deps: HostControllerDeps) {}
+
+  private announce(text: string, tone: Tone = 'info'): void {
+    if (this.deps.toast) this.deps.toast(text, tone, 3200);
+    else this.deps.notice(text, tone);
+  }
 
   saveHostForm(mode: 'add' | 'edit', originalName: string | undefined, values: HostFormValues): void {
     const port = Number(values.port || '22');
@@ -91,7 +98,7 @@ export class HostController {
       manager.addHost(host);
     }
     if (this.deps.projectHostNames().has(originalName ?? '') || this.deps.projectHostNames().has(host.name)) {
-      this.deps.notice(
+      this.announce(
         `Host ${host.name} also exists in the project opsh.yaml, which has higher precedence. Edit that file for the change to persist.`,
         'warn',
       );
@@ -99,7 +106,7 @@ export class HostController {
     void this.deps.persistHosts();
     this.deps.syncHosts();
     this.deps.recomputeTarget();
-    this.deps.notice(`${mode === 'edit' ? 'Updated' : 'Added'} host ${host.name}.`, 'success');
+    this.announce(`${mode === 'edit' ? 'Updated' : 'Added'} host ${host.name}.`, 'success');
   }
 
   requestDeleteHost(): void {
@@ -127,7 +134,7 @@ export class HostController {
     this.deps.update({ sidebarIndex: Math.max(0, Math.min(index, hosts.length - 1)) });
     this.deps.syncHosts();
     this.deps.recomputeTarget();
-    this.deps.notice(
+    this.announce(
       fromProject
         ? `Removed ${name} for this process, but it is defined in project opsh.yaml and will return on restart. Edit that file to remove it permanently.`
         : `Removed host ${name}.`,
@@ -155,7 +162,7 @@ export class HostController {
     }
     this.deps.setGroups([...groups, name]);
     void this.deps.persistHosts();
-    this.deps.notice(`Created group ${name}.`, 'success');
+    this.announce(`Created group ${name}.`, 'success');
   }
 
   renameGroup(oldName: string, raw: string): void {
@@ -198,7 +205,7 @@ export class HostController {
     void this.deps.persistHosts();
     this.deps.syncHosts();
     this.deps.recomputeTarget();
-    this.deps.notice(
+    this.announce(
       `Renamed group ${oldName} to ${name} (${changed} host${changed === 1 ? '' : 's'})${fromProject ? '; project hosts are session-only' : ''}.`,
       fromProject ? 'warn' : 'success',
     );
@@ -233,7 +240,7 @@ export class HostController {
     void this.deps.persistHosts();
     this.deps.syncHosts();
     this.deps.recomputeTarget();
-    this.deps.notice(
+    this.announce(
       `Deleted group ${name} (${changed} host assignment${changed === 1 ? '' : 's'} cleared)${fromProject ? '; project hosts are session-only' : ''}.`,
       fromProject ? 'warn' : 'success',
     );
@@ -257,7 +264,7 @@ export class HostController {
     this.deps.syncHosts();
     this.deps.recomputeTarget();
     const fromProject = this.deps.projectHostNames().has(hostName);
-    this.deps.notice(
+    this.announce(
       `Moved ${hostName} to ${target ?? UNGROUPED}${fromProject ? '; project hosts are session-only' : ''}.`,
       fromProject ? 'warn' : 'success',
     );
@@ -285,7 +292,7 @@ export class HostController {
         : 'to the end';
     this.deps.setGroups(next);
     void this.deps.persistHosts();
-    this.deps.notice(`Moved group ${source} ${placement}.`, 'success');
+    this.announce(`Moved group ${source} ${placement}.`, 'success');
   }
 
   shiftGroup(source: string, delta: -1 | 1): void {
@@ -308,10 +315,10 @@ export class HostController {
         this.deps.error(`Unknown host ${name}`);
         continue;
       }
-      this.deps.notice(`Connecting ${name}…`);
+      this.announce(`Connecting ${name}…`);
       try {
         await manager.connect(name);
-        if (manager.status(name) === 'connected') this.deps.notice(`${name} connected.`, 'success');
+        if (manager.status(name) === 'connected') this.announce(`${name} connected.`, 'success');
         else this.deps.error(`${name}: ${manager.error(name) ?? manager.status(name)}`);
       } catch (error) {
         this.deps.error(`${name}: ${(error as Error).message}`);
@@ -323,7 +330,7 @@ export class HostController {
     const hosts = this.deps.hosts();
     const names = arg === 'all' || !arg ? hosts.map((host) => host.name) : arg.split(/[\s,]+/).filter(Boolean);
     for (const name of names) await this.deps.manager().disconnect(name);
-    this.deps.notice(`Disconnected ${names.join(', ')}`, 'success');
+    this.announce(`Disconnected ${names.join(', ')}`, 'success');
   }
 
   async reconnectCommand(arg: string): Promise<void> {
@@ -333,7 +340,7 @@ export class HostController {
     }
     try {
       await this.deps.manager().reconnect(arg);
-      this.deps.notice(`Reconnected ${arg}`, 'success');
+      this.announce(`Reconnected ${arg}`, 'success');
     } catch (error) {
       this.deps.error(`${arg}: ${(error as Error).message}`);
     }
@@ -343,10 +350,10 @@ export class HostController {
     const name = this.deps.selectedHostName();
     if (!name) return;
     const manager = this.deps.manager();
-    this.deps.notice(`Connecting ${name}…`);
+    this.announce(`Connecting ${name}…`);
     try {
       await manager.connect(name);
-      if (manager.status(name) === 'connected') this.deps.notice(`${name} connected.`, 'success');
+      if (manager.status(name) === 'connected') this.announce(`${name} connected.`, 'success');
       else this.deps.error(`${name}: ${manager.error(name) ?? manager.status(name)}`);
     } catch (error) {
       this.deps.error(`${name}: ${(error as Error).message}`);
@@ -357,7 +364,7 @@ export class HostController {
     const name = this.deps.selectedHostName();
     if (!name) return;
     await this.deps.manager().disconnect(name);
-    this.deps.notice(`Disconnected ${name}.`, 'success');
+    this.announce(`Disconnected ${name}.`, 'success');
   }
 
   async reconnectSelected(): Promise<void> {
@@ -365,7 +372,7 @@ export class HostController {
     if (!name) return;
     try {
       await this.deps.manager().reconnect(name);
-      this.deps.notice(`Reconnected ${name}.`, 'success');
+      this.announce(`Reconnected ${name}.`, 'success');
     } catch (error) {
       this.deps.error(`${name}: ${(error as Error).message}`);
     }

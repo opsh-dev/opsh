@@ -112,7 +112,50 @@ export class NavigationController {
   }
 
 
+  /**
+   * Toggle the execution block for one agent turn, or the newest turn when no
+   * id is supplied. Clicking a summary line passes its turn id directly.
+   */
+  toggleTurn(turnId?: string): void {
+    const state = this.deps.getState();
+    const newest = [...state.transcript]
+      .reverse()
+      .find((item) => 'turnId' in item && item.turnId !== undefined);
+    const id =
+      turnId ??
+      state.activeTurnId ??
+      (newest && 'turnId' in newest ? newest.turnId : undefined);
+    if (!id) {
+      this.toggleLastHostOutput();
+      return;
+    }
+    const existing = state.turns[id];
+    const first = state.transcript.find((item) => 'turnId' in item && item.turnId === id);
+    this.deps.update({
+      turns: {
+        ...state.turns,
+        [id]: {
+          id,
+          expanded: !(existing?.expanded ?? false),
+          startedAt: existing?.startedAt ?? first?.at ?? Date.now(),
+          thoughts: existing?.thoughts ?? 0,
+          commands: existing?.commands ?? 0,
+          edits: existing?.edits ?? 0,
+          reads: existing?.reads ?? 0,
+          ...(existing?.finishedAt !== undefined ? { finishedAt: existing.finishedAt } : {}),
+        },
+      },
+      activeTurnId: id,
+    });
+  }
+
+  /** Backwards-compatible alias for the old Ctrl+O action. */
   toggleLastOutput(): void {
+    this.toggleTurn();
+  }
+
+  /** Collapse or expand the newest standalone host result (legacy fallback). */
+  private toggleLastHostOutput(): void {
     const transcript = [...this.deps.getState().transcript];
     for (let i = transcript.length - 1; i >= 0; i--) {
       const item = transcript[i]!;
@@ -122,7 +165,7 @@ export class NavigationController {
         return;
       }
     }
-    this.deps.notice('No command output blocks to collapse.');
+    this.deps.notice('No agent turn or command output blocks to collapse.');
   }
 
   openPalette(view: PaletteView = 'commands'): void {
