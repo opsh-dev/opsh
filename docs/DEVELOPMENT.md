@@ -88,24 +88,6 @@ See [the Docker fixture README](../test/integration/docker/README.md) for the fu
 
 Implement the `LLMProvider` interface in `src/llm/`, register the provider kind in `src/config/types.ts` and `src/llm/registry.ts`, and add validation plus tests. Provider construction must not write secrets. Local providers should support cancellation and streaming tool calls if they are intended to drive the agent.
 
-## Website
-
-The website and documentation site live in `site/` as an npm workspace. It uses Astro and
-Starlight and deploys to Cloudflare Pages at `opsh.dev`.
-
-```bash
-npm run site:dev      # sync docs and start the local site
-npm run site:build    # build site/dist
-npm run site:preview  # preview the built site
-npm run site:check    # run Astro diagnostics
-npm run site:assets   # render PNG branding assets from docs/assets/*.svg
-npm run site:sync     # regenerate site docs from ../docs and ../SECURITY.md
-```
-
-The source of truth for documentation remains `docs/*.md` and `SECURITY.md`. Do not edit generated
-files under `site/src/content/docs/docs/`; edit the source document and run `npm run site:sync`.
-The `/install` installer lives at `site/public/install`.
-
 ## Packaging
 
 `npm run build` writes the executable to `dist/cli.js`. The package includes `dist`, `README.md`, `SECURITY.md`, and `docs`.
