@@ -639,7 +639,7 @@ export const Transcript = React.memo(function Transcript(props: {
   onToggleTurn?: (id: string) => void;
 }): React.ReactNode {
   return (
-    <box flexDirection="column" minHeight={0} paddingX={1}>
+    <box flexDirection="column" minHeight={0} paddingX={1} paddingBottom={1}>
       {props.blocks.map((block, index) => (
         <box
           key={block.id}
