@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
+  MacOSScrollAccel,
   SyntaxStyle,
   type KeyBinding,
   type MouseEvent as OpenTuiMouseEvent,
+  type ScrollAcceleration,
   type ScrollBoxRenderable,
   type TextareaRenderable,
 } from '@opentui/core';
@@ -48,6 +50,23 @@ const PROMPT_KEY_BINDINGS: KeyBinding[] = [
   { name: 'j', ctrl: true, action: 'newline' },
 ];
 
+/**
+ * OpenTUI's default wheel acceleration is linear (one row per event), which
+ * feels sluggish because most terminals emit a single wheel event per notch.
+ * Keep a two-row floor and accelerate sustained wheel bursts up to 12 rows.
+ */
+class TranscriptScrollAcceleration implements ScrollAcceleration {
+  private readonly inner = new MacOSScrollAccel({ A: 1, tau: 3, maxMultiplier: 6 });
+
+  tick(now?: number): number {
+    return Math.min(12, Math.max(2, this.inner.tick(now) * 2));
+  }
+
+  reset(): void {
+    this.inner.reset();
+  }
+}
+
 export function App(props: { controller: AppController; onExit: () => void }): React.ReactNode {
   const { controller, onExit } = props;
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
@@ -76,6 +95,9 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   const { width: columns, height: rows } = useTerminalDimensions();
   const [slashIndex, setSlashIndex] = useState(0);
   const [sidebarMenu, setSidebarMenu] = useState<OpenSidebarMenu | null>(null);
+  const [transcriptScrollAcceleration] = React.useState(
+    () => new TranscriptScrollAcceleration(),
+  );
   const previousInput = useRef(state.input);
   const inputEditor = useRef<TextareaRenderable>(null);
   const transcriptScroll = useRef<ScrollBoxRenderable>(null);
@@ -555,6 +577,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 stickyScroll
                 stickyStart="bottom"
                 scrollY
+                scrollAcceleration={transcriptScrollAcceleration}
                 verticalScrollbarOptions={{ visible: false }}
                 horizontalScrollbarOptions={{ visible: false }}
               >
