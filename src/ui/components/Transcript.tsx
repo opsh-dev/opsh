@@ -279,13 +279,31 @@ function ReasoningRow(props: { item: ThinkingItem }): React.ReactNode {
 }
 
 function ToolStep(props: { group: ToolGroup }): React.ReactNode {
+  // Tool/command blocks start expanded; clicking the header collapses the
+  // per-host output without hiding the whole turn.
+  const [expanded, setExpanded] = React.useState(true);
   return (
-    <box flexDirection="column">
-      <text wrapMode="word">{toolStepLine(props.group)}</text>
-      {props.group.outputs.map((item) => (
-        <HostSection key={item.id} item={item} compact />
-      ))}
-    </box>
+    <Rail color={theme.faint}>
+      <box
+        flexDirection="column"
+        onMouseDown={(event) => {
+          event.stopPropagation?.();
+          setExpanded((value) => !value);
+        }}
+      >
+        <text wrapMode="word">
+          <span fg={theme.faint}>{expanded ? '▾ ' : '▸ '}</span>
+          <span fg={theme.text}>{toolStepLine(props.group)}</span>
+        </text>
+      </box>
+      {expanded ? (
+        <box flexDirection="column">
+          {props.group.outputs.map((item) => (
+            <HostSection key={item.id} item={item} compact />
+          ))}
+        </box>
+      ) : null}
+    </Rail>
   );
 }
 
