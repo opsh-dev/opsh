@@ -1,6 +1,4 @@
 import type { HostConfig } from '../config/types.js';
-import { saveHostsFile } from '../config/loader.js';
-import { importSshConfig } from '../config/sshConfig.js';
 import { groupOrder, hostGroup, reorderGroup, UNGROUPED } from '../core/group.js';
 import { renameTargetHost } from './targetRename.js';
 import type { ConnectionManager } from '../ssh/manager.js';
@@ -300,32 +298,6 @@ export class HostController {
     if (neighbor) this.moveGroup(source, neighbor);
   }
 
-  async hostImport(): Promise<void> {
-    const imported = await importSshConfig();
-    if (!imported.hosts.length) {
-      this.deps.notice('No concrete hosts found in ~/.ssh/config.', 'warn');
-      return;
-    }
-    const hosts = this.deps.hosts();
-    const byName = new Map(hosts.map((host) => [host.name, host]));
-    const added: HostConfig[] = [];
-    for (const host of imported.hosts) {
-      if (!byName.has(host.name)) {
-        byName.set(host.name, host);
-        added.push(host);
-      }
-    }
-    hosts.splice(0, hosts.length, ...byName.values());
-    await saveHostsFile(hosts, this.deps.groups());
-    const manager = this.deps.manager();
-    for (const host of added) manager.addHost(host);
-    this.deps.syncHosts();
-    this.deps.recomputeTarget();
-    this.deps.notice(
-      `Imported ${imported.hosts.length} host(s) from ~/.ssh/config (${added.length} new, existing names preserved).`,
-      'success',
-    );
-  }
 
   async connectCommand(arg: string): Promise<void> {
     const hosts = this.deps.hosts();

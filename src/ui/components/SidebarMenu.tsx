@@ -16,8 +16,7 @@ type SidebarMenuAction =
   | 'rename-group'
   | 'delete-group'
   | 'move-group-up'
-  | 'move-group-down'
-  | 'import-hosts';
+  | 'move-group-down';
 
 export interface SidebarMenuItem {
   id: SidebarMenuAction;
@@ -57,9 +56,8 @@ export function groupMenuItems(): SidebarMenuItem[] {
 /** Collection menu for a right-click on empty sidebar space. */
 export function collectionMenuItems(): SidebarMenuItem[] {
   return [
-    { id: 'new-group', label: 'New group', hint: '' },
+    { id: 'new-group', label: 'New group', hint: 'n' },
     { id: 'add', label: 'Add host', hint: 'a' },
-    { id: 'import-hosts', label: 'Import SSH config', hint: 'i' },
   ];
 }
 

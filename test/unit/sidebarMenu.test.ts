@@ -43,7 +43,7 @@ describe('sidebar context menu', () => {
     expect(collectionMenuItems().map((item) => item.id)).toEqual([
       'new-group',
       'add',
-      'import-hosts',
     ]);
+    expect(collectionMenuItems().map((item) => item.hint)).toEqual(['n', 'a']);
   });
 });

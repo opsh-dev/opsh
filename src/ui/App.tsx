@@ -390,9 +390,6 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       case 'add':
         controller.openHostForm('add');
         break;
-      case 'import-hosts':
-        void controller.hostImport();
-        break;
     }
   };
   const menuGroups =

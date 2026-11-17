@@ -299,10 +299,6 @@ export class AppController implements Approver, SshSecretPrompts {
     return this.dialogs.requestSecret('SSH key passphrase', `Passphrase for ${keyPath} (${host}):`, host, signal);
   }
 
-  async hostImport(): Promise<void> {
-    await this.hostsUi.hostImport();
-  }
-
   async runPrompt(raw: string): Promise<void> {
     const prompt = raw.trim();
     if (!prompt) return;
