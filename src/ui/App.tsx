@@ -96,13 +96,14 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   const {
     appWidth,
     sidebarWidth,
+    maxSidebar,
     paneGap,
     transcriptWidth,
     promptWidth,
     contentHeight,
     bodyHeight,
     maxInputLines,
-  } = computeLayout(columns, rows, state.sidebarHidden);
+  } = computeLayout(columns, rows, state.sidebarHidden, state.sidebarWidth);
   const totalInputLines = Math.max(1, wrappedLineCount(state.input, promptWidth));
   const inputRows = Math.max(1, Math.min(maxInputLines, totalInputLines));
   // The open menu adds a row of separation below itself, so it needs one more
@@ -243,6 +244,13 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     createGroupPrompt: () => {
       if (state.interaction || state.palette) return;
       controller.openGroupPrompt('create');
+    },
+    resizeSidebar: (delta) => {
+      if (state.sidebarHidden) return;
+      const base = controller.getSnapshot().sidebarWidth ?? sidebarWidth;
+      controller.setSidebarWidth(
+        Math.max(18, Math.min(base + delta, maxSidebar)),
+      );
     },
     scrollTranscript,
     scrollTranscriptTo,
@@ -476,6 +484,12 @@ export function App(props: { controller: AppController; onExit: () => void }): R
             onCollectionMenu={handleCollectionMenu}
             onMoveHost={handleMoveHost}
             onMoveGroup={handleMoveGroup}
+            onResize={(width) => {
+              if (state.interaction || state.palette) return;
+              controller.setSidebarWidth(
+                Math.max(18, Math.min(width, maxSidebar)),
+              );
+            }}
           />
         ) : null}
         {paneGap > 0 ? <box width={paneGap} flexShrink={0} /> : null}

@@ -482,6 +482,10 @@ export class AppController implements Approver, SshSecretPrompts {
     this.nav.sidebarMove(delta);
   }
 
+  setSidebarWidth(width: number): void {
+    this.nav.setSidebarWidth(width);
+  }
+
   toggleSidebarTarget(): void {
     this.nav.toggleSidebarTarget();
   }

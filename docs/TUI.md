@@ -14,6 +14,7 @@
 - `/status` shows the detailed input/output token split and cost.
 - OpenTUI debounces `SIGWINCH` for 100 ms (`debounceDelay` in the renderer config), so horizontal drags keep the current frame and reflow once the terminal has been quiet. opsh flushes height changes immediately: shrinking discards bottom rows and growing leaves a blank strip, so waiting for the debounce would look like flicker. Width-only changes stay debounced.
 - On narrow terminals the header drops the operator-shell label below 72 columns and the version/host labels below 50. The hosts sidebar shrinks with the window and hides when fewer than 40 columns would remain for the transcript (around 60 columns total), so the prompt stays usable.
+- Drag the sidebar's right divider to resize it, or press `Ctrl+←`/`Ctrl+→` while the sidebar has focus. The width is session-only, minimum 18 columns, and capped at 64 columns or half the frame, whichever is smaller.
 
 ## Transcript
 
@@ -76,6 +77,7 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `g` | Open the group picker to rename, delete, or move a group up/down |
 | `m` | Move the selected host to another group |
 | `n` | Create a group |
+| `Ctrl+←/→` | Resize the sidebar while it has focus (session only) |
 | `Enter` | Send input; save a host form; choose an answer; add a line in the plan editor |
 | `Ctrl+J` | Insert a newline in the prompt (portable) |
 | `Shift+Enter` | Insert a newline on terminals that report modified Enter |

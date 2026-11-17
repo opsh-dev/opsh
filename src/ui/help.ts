@@ -22,6 +22,7 @@ export const KEY_BINDINGS: readonly KeyBinding[] = [
   { keys: 'g', description: 'Open the group picker (rename, delete, move groups up/down)' },
   { keys: 'm', description: 'Move the selected host to another group' },
   { keys: 'n', description: 'Create a group' },
+  { keys: 'Ctrl+←/→', description: 'Resize the sidebar while it has focus (session only)' },
   { keys: 'Enter', description: 'Send input; save a host form; choose an answer; add a line in the plan editor' },
   { keys: 'Ctrl+J', description: 'Insert a newline (Shift+Enter on supported terminals)' },
   { keys: 'Ctrl+X / Ctrl+U', description: 'Clear the prompt' },

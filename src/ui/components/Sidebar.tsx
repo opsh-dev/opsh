@@ -37,6 +37,7 @@ export const Sidebar = React.memo(function Sidebar(props: {
   onCollectionMenu?: (x: number, y: number) => void;
   onMoveHost?: (host: string, group: string | null) => void;
   onMoveGroup?: (group: string, target: string | null) => void;
+  onResize?: (width: number) => void;
 }): React.ReactNode {
   const entries = buildSidebarEntries(props.hosts, props.groups);
 
@@ -73,6 +74,7 @@ export const Sidebar = React.memo(function Sidebar(props: {
   scroll.current = start;
 
   const root = useRef<BoxRenderable>(null);
+  const resizing = useRef(false);
   const dragHost = useRef<string | null>(null);
   const dragGroup = useRef<string | null>(null);
   const dropGroup = useRef<string | undefined>(undefined);
@@ -197,12 +199,31 @@ export const Sidebar = React.memo(function Sidebar(props: {
       overflow="hidden"
       ref={root}
       onMouseDown={(event) => {
+        const box = root.current;
+        if (event.button === 0 && box && event.x >= box.screenX + props.width - 1) {
+          event.stopPropagation();
+          resizing.current = true;
+          props.onMouseDown?.(event);
+          return;
+        }
         if (event.button === 2) {
           event.stopPropagation();
           props.onCollectionMenu?.(event.x, event.y);
           return;
         }
         props.onMouseDown?.(event);
+      }}
+      onMouseDrag={(event) => {
+        if (!resizing.current || event.button !== 0) return;
+        const box = root.current;
+        if (!box) return;
+        props.onResize?.(event.x - box.screenX + 1);
+      }}
+      onMouseDragEnd={() => {
+        resizing.current = false;
+      }}
+      onMouseUp={() => {
+        resizing.current = false;
       }}
     >
       <box flexDirection="row" justifyContent="space-between">

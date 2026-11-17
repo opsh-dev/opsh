@@ -16,6 +16,8 @@ export interface UIState {
   targetLabel: string;
   focus: 'input' | 'sidebar';
   sidebarHidden: boolean;
+  /** Session override for the sidebar width; clamped by the layout. */
+  sidebarWidth?: number;
   sidebarIndex: number;
   input: string;
   modelId: string;

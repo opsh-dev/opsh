@@ -58,6 +58,11 @@ export class NavigationController {
     this.deps.update({ sidebarIndex: index });
   }
 
+  setSidebarWidth(width: number): void {
+    if (!Number.isFinite(width)) return;
+    this.deps.update({ sidebarWidth: Math.max(1, Math.round(width)) });
+  }
+
   /** Focus the sidebar and move the cursor to a host selected with the mouse. */
   selectSidebarHost(index: number): void {
     const state = this.deps.getState();

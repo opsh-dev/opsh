@@ -23,4 +23,15 @@ describe('TUI layout', () => {
     const layout = computeLayout(100, 30);
     expect(layout.bodyHeight).toBe(30 - layout.headerHeight - 5);
   });
+
+  it('uses a requested sidebar width and clamps it', () => {
+    expect(computeLayout(100, 30, false, 30).sidebarWidth).toBe(30);
+    expect(computeLayout(100, 30, false, 5).sidebarWidth).toBe(18);
+    expect(computeLayout(100, 30, false, 80).sidebarWidth).toBe(49);
+    expect(computeLayout(200, 30, false, 80).sidebarWidth).toBe(64);
+  });
+
+  it('keeps an override hidden while the sidebar is hidden', () => {
+    expect(computeLayout(100, 30, true, 30).sidebarWidth).toBe(0);
+  });
 });

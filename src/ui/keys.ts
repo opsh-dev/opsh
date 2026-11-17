@@ -43,6 +43,8 @@ export interface KeyBindingContext {
   openGroupPicker?: () => void;
   openMoveHostMenu?: () => void;
   createGroupPrompt?: () => void;
+  /** Resize the sidebar by a number of columns (sidebar focus). */
+  resizeSidebar?: (delta: number) => void;
   /** Scroll the native transcript viewport. Positive values scroll up. */
   scrollTranscript?: (delta: number) => void;
   /** Jump the native transcript viewport to an edge. */
@@ -327,6 +329,8 @@ export function useKeyBindings(
     if (state.focus === 'sidebar') {
       if (key.upArrow) controller.sidebarMove(-1);
       else if (key.downArrow) controller.sidebarMove(1);
+      else if (key.ctrl && key.leftArrow) context.resizeSidebar?.(-2);
+      else if (key.ctrl && key.rightArrow) context.resizeSidebar?.(2);
       else if (input === ' ') controller.toggleSidebarTarget();
       else if (input === 'c') void controller.connectSelected();
       else if (input === 'x') void controller.disconnectSelected();
