@@ -91,7 +91,34 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       renderer.nativeScene,
     ),
   );
-  React.useEffect(() => () => syntaxStyle.destroy(), [syntaxStyle]);
+  // Final answers get a wider semantic palette so headings, inline code,
+  // emphasis, and links are distinguishable instead of all reading as
+  // white-plus-orange.
+  const [finalSyntaxStyle] = React.useState(() =>
+    SyntaxStyle.fromStyles(
+      {
+        default: { fg: theme.text },
+        keyword: { fg: theme.purple, bold: true },
+        string: { fg: theme.success },
+        number: { fg: theme.warning },
+        comment: { fg: theme.faint, italic: true },
+        'markup.heading': { fg: theme.info, bold: true },
+        'markup.bold': { fg: theme.accent, bold: true },
+        'markup.italic': { fg: theme.muted, italic: true },
+        'markup.link': { fg: theme.info, underline: true },
+        'markup.raw': { fg: theme.success },
+        'markup.quote': { fg: theme.muted, italic: true },
+      },
+      renderer.nativeScene,
+    ),
+  );
+  React.useEffect(
+    () => () => {
+      syntaxStyle.destroy();
+      finalSyntaxStyle.destroy();
+    },
+    [syntaxStyle, finalSyntaxStyle],
+  );
   const { width: columns, height: rows } = useTerminalDimensions();
   const [slashIndex, setSlashIndex] = useState(0);
   const [sidebarMenu, setSidebarMenu] = useState<OpenSidebarMenu | null>(null);
@@ -584,6 +611,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 <Transcript
                   blocks={blocks}
                   syntaxStyle={syntaxStyle}
+                  finalSyntaxStyle={finalSyntaxStyle}
                   onToggleTurn={toggleTurn}
                 />
               </scrollbox>

@@ -377,6 +377,7 @@ function TurnSummary(props: {
 function AgentTurnView(props: {
   turn: AgentTurnBlock;
   syntaxStyle: SyntaxStyle;
+  finalSyntaxStyle?: SyntaxStyle;
   onToggleTurn?: (id: string) => void;
 }): React.ReactNode {
   const { turn } = props;
@@ -411,7 +412,7 @@ function AgentTurnView(props: {
           {/* Align the answer with the summary text after the spinner glyph. */}
           <Markdown
             content={turn.final.text}
-            syntaxStyle={props.syntaxStyle}
+            syntaxStyle={props.finalSyntaxStyle ?? props.syntaxStyle}
             streaming={turn.final.kind === 'assistant' ? turn.final.streaming : false}
           />
         </box>
@@ -521,6 +522,7 @@ function Block(props: {
 export const Transcript = React.memo(function Transcript(props: {
   blocks: TurnBlock[];
   syntaxStyle: SyntaxStyle;
+  finalSyntaxStyle?: SyntaxStyle;
   onToggleTurn?: (id: string) => void;
 }): React.ReactNode {
   return (
@@ -535,6 +537,7 @@ export const Transcript = React.memo(function Transcript(props: {
             <AgentTurnView
               turn={block}
               syntaxStyle={props.syntaxStyle}
+              finalSyntaxStyle={props.finalSyntaxStyle}
               onToggleTurn={props.onToggleTurn}
             />
           ) : (
