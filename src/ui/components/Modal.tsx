@@ -125,7 +125,9 @@ export function Modal(props: {
     const answer = interaction.mode === 'answer';
     const options = request.options ?? [];
     const answerSelecting = answer && !interaction.answerCustom && options.length > 0;
-    const answerRows = answer ? answerChoiceMaxRows(props.height, { multiHost }) : 0;
+    const answerRows = answer
+      ? answerChoiceMaxRows(props.height, { multiHost, choices: options.length })
+      : 0;
     const detailText = editing ? interaction.draft : approvalDetailText(request);
     const layout = approvalDialogLayout(props.width, props.height, detailText, {
       editing,
@@ -139,7 +141,7 @@ export function Modal(props: {
       : '';
     return (
       <Dialog width={props.width} height={props.height} color={titleColor}>
-        <text attributes={textAttributes({ bold: true })} fg={titleColor}>
+        <text wrapMode="word" attributes={textAttributes({ bold: true })} fg={titleColor}>
           {request.title}
         </text>
         {multiHost ? (
@@ -191,7 +193,7 @@ export function Modal(props: {
               {request.kind === 'write-file' && request.diff ? (
                 <diff diff={request.diff} wrapMode="word" width="100%" />
               ) : (
-                <text wrapMode="word">{detailText}</text>
+                <text wrapMode="word" width="100%">{detailText}</text>
               )}
             </scrollbox>
           )}

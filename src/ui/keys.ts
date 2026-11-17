@@ -120,7 +120,10 @@ export function useKeyBindings(
         const multiHost = interaction.request.kind === 'multi-host';
         const answerRows =
           interaction.mode === 'answer'
-            ? answerChoiceMaxRows(contentHeight, { multiHost })
+            ? answerChoiceMaxRows(contentHeight, {
+                multiHost,
+                choices: answerOptions,
+              })
             : 0;
         const layout = approvalDialogLayout(
           transcriptWidth,

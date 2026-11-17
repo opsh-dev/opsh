@@ -11,6 +11,12 @@ describe('answer chooser limits', () => {
     expect(answerChoiceMaxRows(30, { multiHost: true })).toBe(22);
     expect(answerChoiceMaxRows(10, { editing: true })).toBe(2);
   });
+
+  it('shrinks to the real choice count so the question keeps a readable viewport', () => {
+    expect(answerChoiceMaxRows(30, { choices: 4 })).toBe(5);
+    expect(answerChoiceMaxRows(30, { choices: 20 })).toBe(12);
+    expect(answerChoiceMaxRows(30, { multiHost: true, choices: 2 })).toBe(3);
+  });
 });
 
 describe('approval dialog layout', () => {

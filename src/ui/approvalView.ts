@@ -44,15 +44,23 @@ export function approvalDialogLayout(
 
 export const CUSTOM_ANSWER_LABEL = 'Type your own answer';
 
-/** Maximum rows the chooser may use while leaving at least one detail row. */
+/**
+ * Rows the chooser may use while leaving room for the question. With a known
+ * option count the chooser shrinks to fit (plus the custom-answer row) and is
+ * capped at half the dialog so a long question still gets a readable viewport.
+ */
 export function answerChoiceMaxRows(
   modalHeight: number,
-  options: { editing?: boolean; multiHost?: boolean } = {},
+  options: { editing?: boolean; multiHost?: boolean; choices?: number } = {},
 ): number {
-  return Math.max(
+  const available = Math.max(
     1,
     modalHeight - 7 - (options.editing ? 1 : 0) - (options.multiHost ? 1 : 0),
   );
+  if (options.choices === undefined) return available;
+  const requested = Math.max(1, options.choices + 1);
+  const cap = Math.max(1, Math.floor((modalHeight - 6) / 2));
+  return Math.min(available, requested, cap);
 }
 
 /** Text shown in the scrollable detail area. */
