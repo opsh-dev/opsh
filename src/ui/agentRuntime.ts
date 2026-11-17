@@ -101,6 +101,7 @@ export class AgentRuntime {
     const controller = new AbortController();
     this.abortController = controller;
     this.deps.stream().resetStreaming();
+    this.deps.stream().setDirectUserItem(undefined);
     const turnId = this.deps.stream().beginTurn();
     this.deps.addTranscript({
       id: this.deps.nextTranscriptId(),
@@ -176,14 +177,12 @@ export class AgentRuntime {
     const controller = new AbortController();
     this.abortController = controller;
     this.deps.stream().resetStreaming();
-    const turnId = this.deps.stream().beginTurn();
     const userItemId = this.deps.nextTranscriptId();
     this.deps.addTranscript({
       id: userItemId,
       kind: 'user',
       text: this.deps.redactor().redact(`/run ${sudo ? '--sudo ' : ''}${command}`),
       at: Date.now(),
-      turnId,
     });
     this.deps.update({
       taskRunning: true,
@@ -206,7 +205,6 @@ export class AgentRuntime {
       this.deps.error(this.deps.redactor().redact((error as Error).message));
     } finally {
       this.deps.stream().setDirectUserItem(undefined);
-      this.deps.stream().finishTurn();
       this.deps.update({ taskRunning: false });
       this.abortController = undefined;
     }

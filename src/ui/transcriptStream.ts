@@ -34,6 +34,7 @@ export class TranscriptStream {
   private streamingThinkingId?: string;
   private activeToolId?: string;
   private directUserItemId?: string;
+  private directTask = false;
   private activeTurnId?: string;
 
   constructor(private readonly deps: TranscriptStreamDeps) {}
@@ -48,6 +49,7 @@ export class TranscriptStream {
    */
   beginTurn(id?: string): string {
     const turnId = id ?? `turn-${this.deps.nextTranscriptId()}`;
+    this.directTask = false;
     this.activeTurnId = turnId;
     const turns = { ...this.deps.getState().turns };
     turns[turnId] = {
@@ -77,7 +79,7 @@ export class TranscriptStream {
   }
 
   private bumpTurn(field: 'thoughts' | 'commands' | 'edits' | 'reads'): void {
-    const id = this.activeTurnId;
+    const id = this.turnId();
     if (!id) return;
     const state = this.deps.getState();
     const turn = state.turns[id];
@@ -88,7 +90,9 @@ export class TranscriptStream {
   }
 
   private turnId(): string | undefined {
-    return this.activeTurnId;
+    // Direct /run commands are not agent turns, even when an earlier turn is
+    // still the latest Ctrl+O target.
+    return this.directTask ? undefined : this.activeTurnId;
   }
 
   /** Keep task-scoped notices inside the turn so collapsing cannot hide errors. */
@@ -111,6 +115,7 @@ export class TranscriptStream {
 
   setDirectUserItem(id: string | undefined): void {
     this.directUserItemId = id;
+    this.directTask = id !== undefined;
   }
 
   /** Clear all in-flight streaming state, for example on reset or a new task. */
@@ -118,14 +123,15 @@ export class TranscriptStream {
     this.streamingAssistantId = undefined;
     this.streamingThinkingId = undefined;
     this.activeToolId = undefined;
-    this.directUserItemId = undefined;
+    // Keep directUserItemId: `/run` sets it before the task-start event, and
+    // task-start resets streaming state before the first tool starts.
   }
 
   handleAgentEvent(event: AgentEvent): void {
     switch (event.type) {
       case 'task-start': {
         this.currentTask = event.task;
-        if (!this.activeTurnId) this.beginTurn(`turn-${event.task.id}`);
+        if (!this.directTask && !this.activeTurnId) this.beginTurn(`turn-${event.task.id}`);
         this.resetStreaming();
         break;
       }
@@ -168,6 +174,7 @@ export class TranscriptStream {
         if (event.task.plan) this.upsertPlan(event.task.plan.text, event.task.plan.status);
         const transcript = [...this.deps.getState().transcript];
         const summary = event.task.summary ?? '(no summary)';
+        const direct = this.directTask;
         const turnId = this.turnId();
         const lastAssistant = turnId
           ? [...transcript]
@@ -181,7 +188,9 @@ export class TranscriptStream {
         // Keep the streamed item so the answer appears in place, without a
         // duplicate summary block.
         const duplicate = lastAssistant !== undefined && sameText(lastAssistant.text, summary);
-        if (!duplicate) {
+        // Direct commands already render their result under the /run block;
+        // a separate summary would repeat it as a free-floating reply.
+        if (!duplicate && !direct) {
           transcript.push({
             id: this.deps.nextTranscriptId(),
             kind: 'summary',
@@ -192,7 +201,7 @@ export class TranscriptStream {
           });
         }
         const endedAt = event.task.endedAt ? Date.parse(event.task.endedAt) : Date.now();
-        this.finishTurn(Number.isFinite(endedAt) ? endedAt : Date.now());
+        if (!direct) this.finishTurn(Number.isFinite(endedAt) ? endedAt : Date.now());
         this.deps.update({ transcript, taskRunning: false });
         this.deps.toast?.(
           `Task ${event.task.id} saved · ${path.join(this.deps.tasksDir(), `${event.task.id}.json`)}`,
@@ -201,6 +210,7 @@ export class TranscriptStream {
         );
         this.activeToolId = undefined;
         this.directUserItemId = undefined;
+        this.directTask = false;
         break;
       }
     }

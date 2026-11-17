@@ -176,21 +176,44 @@ function ToolGroupBlock(props: {
 }): React.ReactNode {
   const { group } = props;
   const parts = toolParts(group.tool);
-  const byUser = group.tool.byUser === true;
   const totalHosts = Math.max(group.tool.hosts?.length ?? 0, group.outputs.length);
   const hostCount = `${totalHosts} ${totalHosts === 1 ? 'host' : 'hosts'}`;
-  const userLine = byUser ? (group.tool.userCommand ?? parts.summary) : undefined;
-  const shellLine = !byUser && parts.isCommand ? parts.summary : undefined;
+
+  if (group.tool.byUser === true) {
+    // `/run` keeps its operator prompt in the normal You box, with the grouped
+    // host result directly underneath.
+    return (
+      <box flexDirection="column">
+        <UserPrompt
+          item={{
+            id: `prompt-${group.id}`,
+            kind: 'user',
+            text: group.tool.userCommand ?? parts.summary,
+            at: group.tool.at,
+          }}
+        />
+        <box marginTop={1}>
+          <Rail color={railColor(group)}>
+            <text wrapMode="word">{toolStepLine(group)}</text>
+            {group.outputs.length > 0 ? <text> </text> : null}
+            {group.outputs.map((item, index) => (
+              <React.Fragment key={item.id}>
+                <HostSection item={item} compact={props.compact} />
+                {index < group.outputs.length - 1 ? <text> </text> : null}
+              </React.Fragment>
+            ))}
+          </Rail>
+        </box>
+      </box>
+    );
+  }
+
+  const shellLine = parts.isCommand ? parts.summary : undefined;
   return (
     <Rail color={railColor(group)}>
       <text wrapMode="word">
-        {props.compact && !byUser ? (
+        {props.compact ? (
           <span fg={theme.text}>{toolStepLine(group)}</span>
-        ) : byUser ? (
-          <>
-            <span attributes={textAttributes({ bold: true })} fg={theme.muted}>You</span>
-            <span fg={theme.faint}>  {hostCount}</span>
-          </>
         ) : (
           <>
             <span fg={theme.muted}>{parts.icon} </span>
@@ -203,9 +226,7 @@ function ToolGroupBlock(props: {
           </>
         )}
       </text>
-      {userLine ? (
-        <text wrapMode="word" attributes={textAttributes({ bold: true })} fg={theme.text}>{userLine}</text>
-      ) : shellLine && !props.compact ? (
+      {shellLine && !props.compact ? (
         <text wrapMode="word"><span fg={theme.accent}>$ </span>{shellLine}</text>
       ) : null}
       {group.outputs.length > 0 ? <text> </text> : null}

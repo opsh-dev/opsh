@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AppController } from '../../src/ui/AppController.js';
 import { UIStore } from '../../src/ui/store.js';
 import { TranscriptStream } from '../../src/ui/transcriptStream.js';
+import { buildTranscriptTurns } from '../../src/ui/transcriptModel.js';
 
 function makeStream(store: UIStore): TranscriptStream {
   return new TranscriptStream({
@@ -84,6 +85,12 @@ describe('direct commands', () => {
     const stream = makeStream(store);
     store.addTranscript({ id: 'u1', kind: 'user', text: '/run hostname -I', at: 0 });
     stream.setDirectUserItem('u1');
+    // Direct commands emit task-start before the first tool event. It must not
+    // clear the marker that replaces the /run prompt with a user-owned block.
+    stream.handleAgentEvent({
+      type: 'task-start',
+      task: { id: 'direct-1', startedAt: new Date().toISOString() },
+    } as never);
     stream.handleAgentEvent({
       type: 'tool-event',
       event: {
@@ -103,6 +110,21 @@ describe('direct commands', () => {
       byUser: true,
       hosts: ['node1'],
     });
+    const blocks = buildTranscriptTurns(transcript, store.getSnapshot().turns);
+    expect(blocks[0]?.kind).toBe('tool-group');
+
+    stream.handleAgentEvent({
+      type: 'task-end',
+      task: {
+        id: 'direct-1',
+        status: 'completed',
+        summary: 'Command completed on 1 host.',
+        endedAt: new Date().toISOString(),
+      },
+    } as never);
+    const finished = store.getSnapshot().transcript;
+    expect(finished).toHaveLength(1);
+    expect(finished.some((item) => item.kind === 'summary')).toBe(false);
   });
 });
 
