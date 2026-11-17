@@ -1,6 +1,6 @@
 import { formatStatus, statusTone, strongerTone, type Tone } from './format.js';
 import { initialUIState, type UIState } from './state.js';
-import type { TranscriptItem } from './types.js';
+import type { CommandOutputSection, TranscriptItem } from './types.js';
 
 /**
  * Small external store for the UI snapshot. React reads it through
@@ -112,6 +112,7 @@ export class UIStore {
     if (added.length === 0) return;
     const parts: string[] = [];
     const footers: string[] = [];
+    const sections: CommandOutputSection[] = [];
     let tone: Tone = 'info';
     let markdown = false;
     for (const item of added) {
@@ -119,25 +120,40 @@ export class UIStore {
         case 'notice':
           parts.push(item.text);
           tone = strongerTone(tone, item.tone ?? 'info');
+          sections.push({
+            kind: 'notice',
+            text: item.text,
+            ...(item.tone ? { tone: item.tone } : {}),
+          });
           break;
         case 'report':
           parts.push(item.text);
           tone = strongerTone(tone, item.tone ?? 'info');
           if (item.footer) footers.push(item.footer);
           if (item.title === 'Plan') markdown = true;
+          sections.push({
+            kind: 'report',
+            title: item.title,
+            text: item.text,
+            ...(item.tone ? { tone: item.tone } : {}),
+            ...(item.footer ? { footer: item.footer } : {}),
+          });
           break;
         case 'plan':
           parts.push(item.text);
           tone = strongerTone(tone, statusTone(item.status));
           footers.push(`Status: ${formatStatus(item.status)}`);
           markdown = true;
+          sections.push({ kind: 'plan', text: item.text, status: item.status });
           break;
         case 'audit':
           parts.push(item.text);
+          sections.push({ kind: 'text', text: item.text });
           break;
         case 'summary':
           parts.push(item.text);
           tone = strongerTone(tone, statusTone(item.status));
+          sections.push({ kind: 'text', text: item.text });
           break;
         default:
           return;
@@ -155,6 +171,7 @@ export class UIStore {
       tone,
       ...(footer ? { footer } : {}),
       ...(markdown ? { format: 'markdown' } : {}),
+      sections,
     };
     const before = this.state.transcript.slice(0, start);
     const after = this.state.transcript.slice(start + added.length);

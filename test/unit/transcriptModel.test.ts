@@ -201,6 +201,36 @@ describe('direct command turns', () => {
         turnId: 'direct-1',
       },
     ]);
-    expect(blocks.map((block) => block.kind)).toEqual(['tool-group', 'summary']);
+    expect(blocks).toHaveLength(1);
+    const turn = blocks[0]! as Extract<(typeof blocks)[number], { kind: 'command-turn' }>;
+    expect(turn.kind).toBe('command-turn');
+    expect(turn.prompt).toBe('uptime');
+    expect(turn.sections.map((section) => section.kind)).toEqual(['tool-group', 'text']);
+  });
+});
+
+describe('command turns', () => {
+  it('keeps structured command sections under the You prompt', () => {
+    const blocks = buildTranscriptTurns([
+      {
+        id: 'cmd-1',
+        kind: 'command',
+        command: '/status',
+        text: 'policy: balanced',
+        at: 0,
+        tone: 'success',
+        footer: 'Saved per model',
+        sections: [
+          { kind: 'report', title: 'Status', text: 'policy: balanced', tone: 'success' },
+          { kind: 'notice', text: 'Context is empty' },
+        ],
+      },
+    ]);
+    expect(blocks).toHaveLength(1);
+    const turn = blocks[0]! as Extract<(typeof blocks)[number], { kind: 'command-turn' }>;
+    expect(turn.kind).toBe('command-turn');
+    expect(turn.prompt).toBe('/status');
+    expect(turn.footer).toBe('Saved per model');
+    expect(turn.sections.map((section) => section.kind)).toEqual(['report', 'notice']);
   });
 });

@@ -16,6 +16,8 @@ import {
   turnSummaryLine,
   TURN_SPINNER_FRAMES,
   type AgentTurnBlock,
+  type CommandResultSection,
+  type CommandTurnBlock,
   type HostOutputItem,
   type ThinkingItem,
   type ToolGroup,
@@ -394,6 +396,96 @@ function TurnSummary(props: {
   );
 }
 
+function CommandSectionView(props: {
+  section: CommandResultSection;
+  syntaxStyle: SyntaxStyle;
+}): React.ReactNode {
+  const { section } = props;
+  switch (section.kind) {
+    case 'text':
+      return <text wrapMode="word">{section.text}</text>;
+    case 'markdown':
+      return <Markdown content={section.text} syntaxStyle={props.syntaxStyle} />;
+    case 'notice':
+      return (
+        <text wrapMode="word">
+          <span fg={toneColor(section.tone)}>• </span>
+          <span fg={section.tone === 'error' ? theme.error : section.tone === 'warn' ? theme.warning : theme.text}>
+            {section.text}
+          </span>
+        </text>
+      );
+    case 'report':
+      return (
+        <box flexDirection="column">
+          <text attributes={textAttributes({ bold: true })} fg={toneColor(section.tone)}>
+            {section.title}
+          </text>
+          <box paddingLeft={2}>
+            <Markdown content={section.text} syntaxStyle={props.syntaxStyle} />
+          </box>
+          {section.footer ? <text fg={theme.faint}>{section.footer}</text> : null}
+        </box>
+      );
+    case 'plan':
+      return (
+        <box flexDirection="column">
+          <text>
+            <span fg={theme.accent}>◇ plan</span>
+            <span fg={theme.faint}> · {formatStatus(section.status)}</span>
+          </text>
+          <box paddingLeft={2}>
+            <Markdown content={section.text} syntaxStyle={props.syntaxStyle} />
+          </box>
+        </box>
+      );
+    case 'host-output':
+      return <HostSection item={section.item} />;
+    case 'tool-group':
+      return <ToolGroupBlock group={section.group} syntaxStyle={props.syntaxStyle} />;
+    default:
+      return null;
+  }
+}
+
+/** Slash command result: the same You box + result rail shape as `/run`. */
+function CommandTurnView(props: {
+  turn: CommandTurnBlock;
+  syntaxStyle: SyntaxStyle;
+}): React.ReactNode {
+  const { turn } = props;
+  return (
+    <box flexDirection="column">
+      <UserPrompt
+        item={{
+          id: `prompt-${turn.id}`,
+          kind: 'user',
+          text: turn.prompt,
+          at: 0,
+        }}
+      />
+      {turn.sections.length > 0 || turn.footer ? (
+        <box marginTop={1}>
+          <Rail color={theme.border}>
+            <box flexDirection="column">
+              {turn.sections.map((section, index) => (
+                <box key={`${section.kind}-${index}`} marginTop={index > 0 ? 1 : 0}>
+                  <CommandSectionView section={section} syntaxStyle={props.syntaxStyle} />
+                </box>
+              ))}
+              {turn.footer ? (
+                <box marginTop={turn.sections.length > 0 ? 1 : 0}>
+                  <text wrapMode="word" fg={theme.faint}>{turn.footer}</text>
+                </box>
+              ) : null}
+            </box>
+          </Rail>
+        </box>
+      ) : null}
+    </box>
+  );
+}
+
 /** The four-part agent turn: prompt, narrative, execution trace, answer. */
 function AgentTurnView(props: {
   turn: AgentTurnBlock;
@@ -561,6 +653,8 @@ export const Transcript = React.memo(function Transcript(props: {
               finalSyntaxStyle={props.finalSyntaxStyle}
               onToggleTurn={props.onToggleTurn}
             />
+          ) : block.kind === 'command-turn' ? (
+            <CommandTurnView turn={block} syntaxStyle={props.syntaxStyle} />
           ) : (
             <Block block={block} syntaxStyle={props.syntaxStyle} />
           )}

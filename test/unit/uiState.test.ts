@@ -109,7 +109,7 @@ describe('direct commands', () => {
       hosts: ['node1'],
     });
     const blocks = buildTranscriptTurns(transcript, store.getSnapshot().turns);
-    expect(blocks[0]?.kind).toBe('tool-group');
+    expect(blocks[0]?.kind).toBe('command-turn');
 
     stream.handleAgentEvent({
       type: 'task-end',

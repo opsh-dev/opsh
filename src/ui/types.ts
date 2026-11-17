@@ -1,6 +1,22 @@
 import type { ApprovalRequest } from '../core/types.js';
 import type { ApprovalMode } from '../safety/modes.js';
 
+export type CommandTone = 'info' | 'warn' | 'error' | 'success';
+
+/** Structured body of a slash-command result. */
+export type CommandOutputSection =
+  | { kind: 'text'; text: string }
+  | { kind: 'markdown'; text: string }
+  | { kind: 'notice'; text: string; tone?: CommandTone }
+  | {
+      kind: 'report';
+      title: string;
+      text: string;
+      tone?: CommandTone;
+      footer?: string;
+    }
+  | { kind: 'plan'; text: string; status: string };
+
 /**
  * One rendered entry in the transcript. Items produced during one agent turn
  * carry the same `turnId`; the collapsible execution state lives in UIState so
@@ -45,6 +61,8 @@ export type TranscriptItem =
       tone?: 'info' | 'warn' | 'error' | 'success';
       footer?: string;
       format?: 'text' | 'markdown';
+      /** Structured result body; text/footer remain for older transcripts. */
+      sections?: CommandOutputSection[];
     }
   | {
       id: string;

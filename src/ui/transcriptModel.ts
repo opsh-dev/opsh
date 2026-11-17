@@ -1,4 +1,4 @@
-import type { TranscriptItem } from './types.js';
+import type { CommandOutputSection, CommandTone, TranscriptItem } from './types.js';
 import type { AgentTurnState } from './state.js';
 import { countLabel, formatDuration } from './format.js';
 
@@ -203,7 +203,23 @@ export interface AgentTurnBlock {
   counts: TurnCounts;
 }
 
-export type TurnBlock = TranscriptBlock | AgentTurnBlock;
+/** Structured result sections plus grouped host output for a command. */
+export type CommandResultSection =
+  | CommandOutputSection
+  | { kind: 'tool-group'; group: ToolGroup }
+  | { kind: 'host-output'; item: HostOutputItem };
+
+/** One slash command and its result, rendered like `/run`. */
+export interface CommandTurnBlock {
+  kind: 'command-turn';
+  id: string;
+  prompt: string;
+  sections: CommandResultSection[];
+  tone?: CommandTone;
+  footer?: string;
+}
+
+export type TurnBlock = TranscriptBlock | AgentTurnBlock | CommandTurnBlock;
 
 function isExecutionBlock(block: TranscriptBlock): boolean {
   return (
@@ -360,6 +376,63 @@ export function hostTailPreview(
  * and one final answer. Duplicate final summaries are folded away here as a
  * safety net for transcripts produced by older streams.
  */
+function commandTurnFromItem(
+  item: Extract<TranscriptItem, { kind: 'command' }>,
+): CommandTurnBlock {
+  const sections: CommandResultSection[] =
+    item.sections && item.sections.length > 0
+      ? item.sections
+      : item.text
+        ? [{ kind: item.format === 'markdown' ? 'markdown' : 'text', text: item.text }]
+        : [];
+  return {
+    kind: 'command-turn',
+    id: `command-${item.id}`,
+    prompt: item.command,
+    sections,
+    ...(item.tone ? { tone: item.tone } : {}),
+    ...(item.footer ? { footer: item.footer } : {}),
+  };
+}
+
+/** `/run` uses the same prompt + result shape as any other command. */
+function directCommandTurn(
+  turn: { id: string; items: TranscriptItem[] },
+  blocks: TranscriptBlock[],
+): CommandTurnBlock {
+  const toolItem = turn.items.find(
+    (item): item is ToolItem => item.kind === 'tool' && item.byUser === true,
+  );
+  const prompt = toolItem?.userCommand ?? (toolItem ? toolParts(toolItem).summary : '');
+  const sections: CommandResultSection[] = [];
+  for (const block of blocks) {
+    if (block.kind === 'tool-group') {
+      const tool = { ...block.tool };
+      delete tool.byUser;
+      delete tool.userCommand;
+      sections.push({ kind: 'tool-group', group: { ...block, tool } });
+    } else if (block.kind === 'host-output') {
+      sections.push({ kind: 'host-output', item: block });
+    } else if (block.kind === 'notice') {
+      sections.push({
+        kind: 'notice',
+        text: block.text,
+        ...(block.tone ? { tone: block.tone } : {}),
+      });
+    } else if (block.kind === 'plan') {
+      sections.push({ kind: 'plan', text: block.text, status: block.status });
+    } else if (block.kind === 'summary' || block.kind === 'assistant') {
+      sections.push({ kind: 'text', text: block.text });
+    }
+  }
+  return {
+    kind: 'command-turn',
+    id: `command-${turn.id}`,
+    prompt,
+    sections,
+  };
+}
+
 export function buildTranscriptTurns(
   items: readonly TranscriptItem[],
   turns: Record<string, AgentTurnState> = {},
@@ -375,9 +448,9 @@ export function buildTranscriptTurns(
     current = undefined;
     const blocks = groupTranscript(turn.items);
     if (turn.direct) {
-      // `/run` is an operator command, not an agent turn: keep its grouped
-      // command and host output fully visible.
-      output.push(...blocks);
+      // `/run` is an operator command, not an agent turn: use the shared
+      // command prompt + result layout.
+      output.push(directCommandTurn(turn, blocks));
       return;
     }
     const lastExecution = lastIndexWhere(blocks, isExecutionBlock);
@@ -454,6 +527,11 @@ export function buildTranscriptTurns(
   };
 
   for (const item of items) {
+    if (item.kind === 'command') {
+      flush();
+      output.push(commandTurnFromItem(item));
+      continue;
+    }
     if (item.kind === 'user') {
       flush();
       current = { id: item.turnId ?? item.id, user: item, items: [] };
