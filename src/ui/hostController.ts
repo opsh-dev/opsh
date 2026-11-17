@@ -10,8 +10,6 @@ export interface HostControllerDeps {
   getState: () => UIState;
   update: (patch: Partial<UIState>) => void;
   notice: (text: string, tone?: Tone) => void;
-  /** Lifecycle progress belongs in a transient toast, not the transcript. */
-  toast?: (text: string, tone?: Tone, durationMs?: number) => void;
   error: (text: string) => void;
   hosts: () => HostConfig[];
   groups: () => string[];
@@ -31,8 +29,9 @@ export class HostController {
   constructor(private readonly deps: HostControllerDeps) {}
 
   private announce(text: string, tone: Tone = 'info'): void {
-    if (this.deps.toast) this.deps.toast(text, tone, 3200);
-    else this.deps.notice(text, tone);
+    // Successful lifecycle changes are visible in the sidebar/status line.
+    // Keep only warnings and errors, which need an explanation.
+    if (tone === 'warn' || tone === 'error') this.deps.notice(text, tone);
   }
 
   saveHostForm(mode: 'add' | 'edit', originalName: string | undefined, values: HostFormValues): void {

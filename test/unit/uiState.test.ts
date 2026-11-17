@@ -12,8 +12,6 @@ function makeStream(store: UIStore): TranscriptStream {
     nextTranscriptId: () => store.nextTranscriptId(),
     notice: (text, tone) => store.notice(text, tone),
     error: (text) => store.error(text),
-    auditPath: () => '',
-    tasksDir: () => '',
   });
 }
 
@@ -35,7 +33,7 @@ describe('session context controls', () => {
         .getSnapshot()
         .transcript.some((item) => item.kind === 'notice' && item.text === 'first notice'),
     ).toBe(false);
-    expect(controller.getSnapshot().transcript).toHaveLength(1);
+    expect(controller.getSnapshot().transcript).toHaveLength(0);
 
     controller.showNotice('second notice');
     await controller.handleSlash('/reset');
@@ -44,7 +42,7 @@ describe('session context controls', () => {
         .getSnapshot()
         .transcript.some((item) => item.kind === 'notice' && item.text === 'second notice'),
     ).toBe(false);
-    expect(controller.getSnapshot().transcript).toHaveLength(1);
+    expect(controller.getSnapshot().transcript).toHaveLength(0);
   });
 });
 
@@ -176,22 +174,20 @@ describe('slash command blocks', () => {
     expect(transcript[1]).toMatchObject({ kind: 'command', command: '/effort' });
   });
 
-  it('wraps argument commands too', async () => {
+  it('does not create output blocks for state-only commands', async () => {
     const controller = new AppController();
     await controller.handleSlash('/target');
-    const transcript = controller.getSnapshot().transcript;
-    expect(transcript).toHaveLength(1);
-    expect(transcript[0]).toMatchObject({ kind: 'command', command: '/target' });
+    await controller.handleSlash('/sidebar hide');
+    await controller.handleSlash('/thinking hide');
+    expect(controller.getSnapshot().transcript).toHaveLength(0);
+    expect(controller.getSnapshot().sidebarHidden).toBe(true);
   });
 
-  it('shows /clear as a command block after clearing', async () => {
+  it('clears without leaving a /clear block behind', async () => {
     const controller = new AppController();
     controller.showNotice('old output');
     await controller.handleSlash('/clear');
-    const transcript = controller.getSnapshot().transcript;
-    expect(transcript).toHaveLength(1);
-    expect(transcript[0]).toMatchObject({ kind: 'command', command: '/clear' });
-    expect((transcript[0] as { text: string }).text).toContain('Transcript cleared');
+    expect(controller.getSnapshot().transcript).toHaveLength(0);
   });
 });
 

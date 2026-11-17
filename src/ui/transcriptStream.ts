@@ -1,4 +1,3 @@
-import path from 'node:path';
 import type { AgentEvent } from '../core/agent.js';
 import type { TaskRecord } from '../core/types.js';
 import type { ToolResult, ToolStreamEvent } from '../tools/executor.js';
@@ -18,10 +17,6 @@ export interface TranscriptStreamDeps {
   nextTranscriptId: () => string;
   notice: (text: string, tone?: Tone) => void;
   error: (text: string) => void;
-  auditPath: () => string;
-  tasksDir: () => string;
-  /** Transient notification for lifecycle noise that should not enter the transcript. */
-  toast?: (text: string, tone?: Tone, durationMs?: number) => void;
 }
 
 /**
@@ -203,11 +198,6 @@ export class TranscriptStream {
         const endedAt = event.task.endedAt ? Date.parse(event.task.endedAt) : Date.now();
         if (!direct) this.finishTurn(Number.isFinite(endedAt) ? endedAt : Date.now());
         this.deps.update({ transcript, taskRunning: false });
-        this.deps.toast?.(
-          `Task ${event.task.id} saved · ${path.join(this.deps.tasksDir(), `${event.task.id}.json`)}`,
-          'info',
-          4000,
-        );
         this.activeToolId = undefined;
         this.directUserItemId = undefined;
         this.directTask = false;

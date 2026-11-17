@@ -287,10 +287,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
         state.hosts.map((view) => view.host),
         state.groups,
       ).filter((group) => group !== UNGROUPED);
-      if (groups.length === 0) {
-        controller.showToast('No groups yet · press n to create one', 'info', 3000);
-        return;
-      }
+      if (groups.length === 0) return;
       controller.setFocus('sidebar');
       setSidebarMenu({ kind: 'groups', x: 2, y: 5 });
     },

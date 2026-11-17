@@ -17,7 +17,7 @@ import { APPROVAL_MODES, isApprovalMode, type ApprovalMode } from '../safety/mod
 import type { Redactor } from '../safety/redaction.js';
 import type { ConnectionManager } from '../ssh/manager.js';
 import type { ToolExecutor } from '../tools/executor.js';
-import { countLabel, type Tone } from './format.js';
+import type { Tone } from './format.js';
 import type { UIState } from './state.js';
 import type { TranscriptStream } from './transcriptStream.js';
 import type { Interaction, TranscriptItem } from './types.js';
@@ -28,7 +28,6 @@ export interface AgentRuntimeDeps {
   addTranscript: (item: TranscriptItem) => void;
   nextTranscriptId: () => string;
   notice: (text: string, tone?: Tone) => void;
-  toast?: (text: string, tone?: Tone, durationMs?: number) => void;
   error: (text: string) => void;
   config: () => OpshConfig;
   hosts: () => HostConfig[];
@@ -239,9 +238,7 @@ export class AgentRuntime {
     const manager = this.deps.manager();
     const pending = hosts.filter((name) => manager.status(name) === 'disconnected');
     if (pending.length === 0) return;
-    const message = `Lazy connect: opening ${countLabel(pending.length, 'disconnected target host')}…`;
-    if (this.deps.toast) this.deps.toast(message, 'info', 3000);
-    else this.deps.notice(message);
+    // Connection state is shown in the sidebar; avoid adding transcript noise.
     await Promise.allSettled(pending.map((name) => manager.connect(name)));
   }
 
@@ -316,10 +313,7 @@ export class AgentRuntime {
       );
       return;
     }
-    if (arg === state.approvalMode) {
-      this.deps.notice(`Approval policy is already ${arg}.`);
-      return;
-    }
+    if (arg === state.approvalMode) return;
     if (arg === 'trusted' || arg === 'yolo') {
       const yolo = arg === 'yolo';
       this.deps.enqueueInteraction({
@@ -343,7 +337,6 @@ export class AgentRuntime {
     this.deps.approvals().setProfile(preset.profile);
     this.agent?.setApprovalPolicy(preset.confirmMultiHost, preset.planFirst);
     this.deps.update({ approvalMode: mode });
-    this.deps.notice(`Approval policy: ${mode}. ${preset.description}`, 'success');
   }
 
   async selectModel(id: string): Promise<void> {
@@ -388,11 +381,6 @@ export class AgentRuntime {
     await this.persistState();
     if (providerWarning) {
       this.deps.notice(`Active model: ${modelDisplay(model)}. ${providerWarning}`, 'warn');
-    } else {
-      this.deps.notice(
-        `Active model: ${modelDisplay(model)}${effort === 'default' ? '' : ` (effort: ${effort})`}`,
-        'success',
-      );
     }
   }
 
@@ -412,12 +400,6 @@ export class AgentRuntime {
       this.effortByModel[this.activeModel.id] = effort;
       void this.persistState();
     }
-    this.deps.notice(
-      `Reasoning effort: ${effort}${effort === 'default' ? ' (provider default)' : ''}${
-        this.activeModel ? ` (saved for ${this.activeModel.id})` : ''
-      }.`,
-      'success',
-    );
   }
 
   private persistState(): Promise<void> {

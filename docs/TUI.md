@@ -31,8 +31,8 @@ Colors describe severity, not the command category:
 
 | Color | Meaning | Examples |
 | --- | --- | --- |
-| Pink | Neutral information, a listing, current state, or a no-op | `/status`, `/model list`, “Sidebar is already hidden” |
-| Green | A requested state change completed | `/reset`, `/clear`, `/target web`, `/disconnect`, `/sidebar hide` |
+| Pink | Neutral information, a listing, or current state | `/status`, `/model list`, `/context` |
+| Green | A successful command result | `/audit`, an approved `/plan` |
 | Yellow | Partial or degraded result, or a condition that needs attention | Some target terms did not match; a canceled task |
 | Red | Failure or invalid input | Unknown command, failed connection, invalid argument |
 
@@ -112,7 +112,7 @@ Long options wrap instead of being truncated. The chooser is windowed by rendere
 
 Typing `/` at the start of the prompt shows matching commands. The menu renders on a slightly lighter panel background, separated from the input row by a blank line, and the selected row uses a brighter background. The prompt displays a window of up to eight matches; use `↑`/`↓` to move through the full list, and the `N/M` counter shows your position. The menu overlays the bottom rows of the transcript: opening or resizing it does not scroll or reflow the transcript. `Tab` completes the selected command; commands that take an argument get a trailing space. `Enter` also completes a partial command instead of sending it; once the prompt holds the full command, the menu disappears and `Enter` sends it.
 
-Command output uses aligned columns inside the `You` block. `/status` groups the active policy, model, effort, target, host count, and token usage; `/hosts` aligns host name, status, endpoint, tags, and group; `/model` aligns id, provider, model, key state, and base URL; `/policy` and `/effort` mark the active choice with `*`; `/audit` shows time, host, risk, approval source, exit status, duration, and command. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines. Commands that only change state (`/target`, `/connect`, `/sidebar`, and similar) show their result lines in the same block. `/help` opens the palette, `/quit` exits, and `/clear`/`/reset` show a single confirmation block after clearing.
+Command output uses aligned columns inside the `You` block. `/status` groups the active policy, model, effort, target, host count, and token usage; `/hosts` aligns host name, status, endpoint, tags, and group; `/model` aligns id, provider, model, key state, and base URL; `/policy` and `/effort` mark the active choice with `*`; `/audit` shows time, host, risk, approval source, exit status, duration, and command. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines. Commands that only change state (`/target`, `/connect`, `/sidebar`, `/thinking`, `/model <id>`, `/effort <value>`, `/policy <mode>`, and similar) do not add transcript blocks; their effect appears in the status line, sidebar, or screen. `/help` opens the palette, `/quit` exits, and `/clear`/`/reset` leave no output behind.
 
 Argument completion continues after the command: `/policy ` lists `read-only`, `strict`, `balanced`, `trusted`, and `yolo`; `/model ` lists configured model ids; `/effort ` lists `default`, `low`, `medium`, and `high`; `/connect` and `/disconnect` list hosts plus `all`; `/reconnect` lists hosts; and `/target` lists hosts, tags, and groups. Filtering uses the current token, and choosing a value replaces that token. The menu disappears once the command or value is complete, so `Enter` then runs it.
 

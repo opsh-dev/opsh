@@ -50,14 +50,9 @@ export async function dispatchSlash(raw: string, host: CommandsHost): Promise<vo
         await host.runDirect(arg);
         return;
       case '/target':
-        if (!arg) {
-          const expression = host.allHostsTargeted() ? 'all' : host.getSnapshot().targetExpression;
-          host.notice(
-            `Current target: ${expression} (${host.getSnapshot().targetHosts.length}/${host.hostCount()} hosts)`,
-          );
-          return;
-        }
-        host.applyTarget(arg);
+        // The status line already shows the target; setting it should not add
+        // a transcript block.
+        if (arg) host.applyTarget(arg);
         return;
       case '/hosts':
         host.showHosts();
@@ -86,18 +81,13 @@ export async function dispatchSlash(raw: string, host: CommandsHost): Promise<vo
       case '/context':
         host.showContext();
         return;
-      case '/sidebar': {
-        const wasHidden = host.getSnapshot().sidebarHidden;
+      case '/sidebar':
+        // Visibility is self-evident; no transcript block.
         if (!arg) host.toggleSidebar();
         else if (arg === 'hide' || arg === 'off') host.setSidebarHidden(true);
         else if (arg === 'show' || arg === 'on') host.setSidebarHidden(false);
         else host.error('Usage: /sidebar [hide|show]');
-        if (host.getSnapshot().transcript.length === start) {
-          const hidden = host.getSnapshot().sidebarHidden;
-          host.notice(`Sidebar ${hidden ? 'hidden' : 'shown'}.`, hidden !== wasHidden ? 'success' : 'info');
-        }
         return;
-      }
       case '/connect':
         await host.connectCommand(arg);
         return;
@@ -130,15 +120,9 @@ export async function dispatchSlash(raw: string, host: CommandsHost): Promise<vo
         return;
       case '/clear':
         host.update({ transcript: [], turns: {}, activeTurnId: undefined });
-        host.notice(
-          'Transcript cleared. Agent context is unchanged; use /reset to clear both. Audit log and task history files are unaffected.',
-          'success',
-        );
-        host.finishCommand(trimmed, 0);
         return;
       case '/reset':
-        if (host.resetSession()) host.finishCommand(trimmed, 0);
-        else host.finishCommand(trimmed, start);
+        host.resetSession();
         return;
       case '/help':
         host.openPalette();

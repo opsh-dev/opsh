@@ -1,6 +1,6 @@
 import type { HostConfig, OpshConfig } from '../config/types.js';
 import { saveHostsFile } from '../config/loader.js';
-import { rulesDir, tasksDir } from '../config/paths.js';
+import { rulesDir } from '../config/paths.js';
 import { ConnectionManager } from '../ssh/manager.js';
 import { Redactor } from '../safety/redaction.js';
 import { ApprovalManager } from '../safety/approval.js';
@@ -46,7 +46,6 @@ export class AppController implements Approver, SshSecretPrompts {
     getState: () => this.state,
     update: (patch) => this.update(patch),
     notice: (text, tone) => this.notice(text, tone),
-    toast: (text, tone, durationMs) => this.showToast(text, tone, durationMs),
     error: (text) => this.error(text),
     hosts: () => this.hostConfigs,
     groups: () => this.groups,
@@ -96,10 +95,7 @@ export class AppController implements Approver, SshSecretPrompts {
     addTranscript: (item) => this.addTranscript(item),
     nextTranscriptId: () => this.nextTranscriptId(),
     notice: (text, tone) => this.notice(text, tone),
-    toast: (text, tone, durationMs) => this.showToast(text, tone, durationMs),
     error: (text) => this.error(text),
-    auditPath: () => this.config.audit.path,
-    tasksDir: () => tasksDir(),
   });
   private runtime = new AgentRuntime({
     getState: () => this.state,
@@ -107,7 +103,6 @@ export class AppController implements Approver, SshSecretPrompts {
     addTranscript: (item) => this.addTranscript(item),
     nextTranscriptId: () => this.nextTranscriptId(),
     notice: (text, tone) => this.notice(text, tone),
-    toast: (text, tone, durationMs) => this.showToast(text, tone, durationMs),
     error: (text) => this.error(text),
     config: () => this.config,
     hosts: () => this.hostConfigs,
@@ -333,10 +328,6 @@ export class AppController implements Approver, SshSecretPrompts {
       activeTurnId: undefined,
       scrollBack: 0,
     });
-    this.notice(
-      'Session reset. Transcript and agent context cleared. Audit log and task history files are unaffected.',
-      'success',
-    );
     return true;
   }
 
@@ -349,15 +340,8 @@ export class AppController implements Approver, SshSecretPrompts {
   }
 
   setThinking(show: boolean): void {
-    if (this.state.showThinking === show) {
-      this.notice(`Thinking display is already ${show ? 'shown' : 'hidden'}.`);
-      return;
-    }
+    if (this.state.showThinking === show) return;
     this.update({ showThinking: show });
-    this.notice(
-      `Thinking display: ${show ? 'shown' : 'hidden'}${show ? '' : ' (reasoning is still generated and can be shown later)'}.`,
-      'success',
-    );
   }
 
   toggleThinking(): void {
@@ -406,11 +390,6 @@ export class AppController implements Approver, SshSecretPrompts {
       targetHosts: resolved.hosts.map((host) => host.name),
       targetLabel: targetCountLabel(resolved.expression, resolved.hosts.length, this.hostConfigs.length),
     });
-    const label =
-      this.hostConfigs.length > 0 && resolved.hosts.length === this.hostConfigs.length
-        ? 'all hosts'
-        : resolved.expression;
-    this.notice(`Target set: ${label} → ${resolved.hosts.length}/${this.hostConfigs.length} hosts`, 'success');
   }
 
   showHosts(): void {
@@ -442,13 +421,9 @@ export class AppController implements Approver, SshSecretPrompts {
   }
 
   cancelTask(): void {
-    if (!this.state.taskRunning) {
-      this.notice('No task is running.');
-      return;
-    }
+    if (!this.state.taskRunning) return;
     this.runtime.cancel();
     this.respondApproval(false);
-    this.notice('Cancelling task and killing remote commands…', 'warn');
   }
 
   ctrlC(): void {
