@@ -1,4 +1,5 @@
 import React, { useRef } from 'react';
+import type { MouseEvent as OpenTuiMouseEvent } from '@opentui/core';
 import type { HostView } from '../../core/types.js';
 import { theme } from '../theme.js';
 import { buildSidebarEntries, windowSidebar } from '../sidebarModel.js';
@@ -27,6 +28,7 @@ export const Sidebar = React.memo(function Sidebar(props: {
   focused: boolean;
   width: number;
   height: number;
+  onMouseDown?: (event: OpenTuiMouseEvent) => void;
 }): React.ReactNode {
   const entries = buildSidebarEntries(props.hosts);
 
@@ -80,6 +82,7 @@ export const Sidebar = React.memo(function Sidebar(props: {
       borderColor={props.focused ? theme.accent : theme.border}
       paddingX={1}
       overflow="hidden"
+      onMouseDown={props.onMouseDown}
     >
       <box flexDirection="row" justifyContent="space-between">
         <text attributes={textAttributes({ bold: true })} fg={theme.muted}>

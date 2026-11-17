@@ -221,6 +221,10 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   const handlePromptMouseDown = (event: OpenTuiMouseEvent): void => {
     if (event.button === 0) controller.setFocus('input');
   };
+  const handleSidebarMouseDown = (event: OpenTuiMouseEvent): void => {
+    if (event.button !== 0 || state.interaction || state.palette) return;
+    controller.setFocus('sidebar');
+  };
   const handleInputChange = (): void => {
     const editor = inputEditor.current;
     if (editor && editor.plainText !== state.input) controller.setInput(editor.plainText);
@@ -252,6 +256,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
             focused={state.focus === 'sidebar'}
             width={sidebarWidth}
             height={contentHeight}
+            onMouseDown={handleSidebarMouseDown}
           />
         ) : null}
         {paneGap > 0 ? <box width={paneGap} flexShrink={0} /> : null}
