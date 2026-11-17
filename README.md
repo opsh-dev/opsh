@@ -15,6 +15,7 @@
 <p align="center">
   <img alt="Node.js 26.4+" src="https://img.shields.io/badge/node-%E2%89%A526.4-3c873a?style=flat-square">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square">
+  <a href="https://opsh.dev"><img alt="Website: opsh.dev" src="https://img.shields.io/badge/website-opsh.dev-fab283?style=flat-square"></a>
 </p>
 
 <p align="center">
@@ -23,6 +24,8 @@
 
 > [!WARNING]
 > `opsh` executes real commands with the remote user's privileges. Review every plan and approval. Read [SECURITY.md](SECURITY.md) before using it on production hosts.
+
+Website and documentation: **[opsh.dev](https://opsh.dev)** · **[docs](https://opsh.dev/docs/)**.
 
 ## Quick start
 

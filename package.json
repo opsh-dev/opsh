@@ -10,8 +10,17 @@
     "test:unit": "vitest run test/unit",
     "test:integration": "vitest run test/integration",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "site:dev": "npm run dev -w site",
+    "site:build": "npm run build -w site",
+    "site:preview": "npm run preview -w site",
+    "site:check": "npm run check -w site",
+    "site:assets": "npm run assets -w site",
+    "site:sync": "npm run sync:docs -w site",
     "prepack": "npm run build"
   },
+  "workspaces": [
+    "site"
+  ],
   "keywords": [
     "ssh",
     "tui",

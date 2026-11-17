@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="title desc">
+  <title id="title">opsh — Operator Shell</title>
+  <desc id="desc">opsh is a terminal AI assistant for Linux servers with target containment, approvals, and an audit trail.</desc>
+
+  <rect width="1280" height="640" fill="#151412"/>
+  <rect width="1280" height="8" fill="#fab283"/>
+
+  <!-- Logo mark -->
+  <rect x="72" y="64" width="96" height="96" rx="20" fill="#0a0a0a" stroke="#3a3a3a" stroke-width="1.5"/>
+  <g fill="#eeeeee" shape-rendering="crispEdges">
+    <rect x="90" y="78" width="7" height="7"/>
+    <rect x="97" y="85" width="7" height="7"/>
+    <rect x="104" y="92" width="7" height="7"/>
+    <rect x="97" y="99" width="7" height="7"/>
+    <rect x="90" y="106" width="7" height="7"/>
+  </g>
+  <rect x="118" y="106" width="21" height="7" fill="#fab283" shape-rendering="crispEdges"/>
+
+  <text x="188" y="128" fill="#f2f0ed" font-family="DejaVu Sans, sans-serif" font-size="56" font-weight="bold" letter-spacing="-2">opsh</text>
+  <text x="190" y="164" fill="#9a938b" font-family="DejaVu Sans, sans-serif" font-size="14" font-weight="bold" letter-spacing="2.5">OPERATOR SHELL</text>
+
+  <text x="72" y="300" fill="#f2f0ed" font-family="DejaVu Sans, sans-serif" font-size="64" font-weight="bold" letter-spacing="-2">A careful shell for</text>
+  <text x="72" y="368" fill="#f2f0ed" font-family="DejaVu Sans, sans-serif" font-size="64" font-weight="bold" letter-spacing="-2">Linux servers.</text>
+
+  <text x="72" y="418" fill="#c0bbb4" font-family="DejaVu Sans, sans-serif" font-size="23">AI-assisted SSH operations with target containment,</text>
+  <text x="72" y="448" fill="#c0bbb4" font-family="DejaVu Sans, sans-serif" font-size="23">explicit approvals, and an audit trail.</text>
+
+  <rect x="72" y="492" width="620" height="62" rx="10" fill="#0d0d0c" stroke="#3a3a3a" stroke-width="1"/>
+  <text x="94" y="531" fill="#fab283" font-family="DejaVu Sans Mono, monospace" font-size="18" font-weight="bold">$</text>
+  <text x="116" y="531" fill="#eeeeee" font-family="DejaVu Sans Mono, monospace" font-size="18">curl -fsSL https://opsh.dev/install | bash</text>
+
+  <text x="72" y="596" fill="#9a938b" font-family="DejaVu Sans Mono, monospace" font-size="15">opsh.dev · github.com/xetxezarreta/opsh</text>
+
+  <!-- Terminal card -->
+  <rect x="760" y="110" width="448" height="420" rx="16" fill="#0a0a0a" stroke="#3a3a3a" stroke-width="1.5"/>
+  <text x="786" y="146" fill="#fab283" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold">❯</text>
+  <text x="806" y="146" fill="#eeeeee" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="bold">opsh</text>
+  <text x="858" y="146" fill="#606060" font-family="DejaVu Sans Mono, monospace" font-size="13">v0.1.0</text>
+  <text x="1182" y="146" fill="#7fd88f" font-family="DejaVu Sans Mono, monospace" font-size="13" text-anchor="end">●</text>
+  <text x="1162" y="146" fill="#808080" font-family="DejaVu Sans Mono, monospace" font-size="13" text-anchor="end">2/3 hosts</text>
+  <line x1="760" y1="168" x2="1208" y2="168" stroke="#3c3c3c" stroke-width="1"/>
+
+  <text x="786" y="200" fill="#fab283" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="bold" letter-spacing="2">YOU</text>
+  <text x="786" y="224" fill="#eeeeee" font-family="DejaVu Sans Mono, monospace" font-size="14">Check disk usage on the web hosts.</text>
+
+  <text x="786" y="260" fill="#9d7cd8" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="bold" letter-spacing="2">OPSH</text>
+  <text x="786" y="284" fill="#eeeeee" font-family="DejaVu Sans Mono, monospace" font-size="14">I’ll check both hosts, then compare.</text>
+
+  <rect x="786" y="306" width="64" height="20" rx="4" fill="#16241a" stroke="#2f5a38"/>
+  <text x="798" y="321" fill="#7fd88f" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="bold" letter-spacing="1">PLAN</text>
+  <text x="862" y="321" fill="#7fd88f" font-family="DejaVu Sans Mono, monospace" font-size="12">approved</text>
+
+  <text x="786" y="360" fill="#eeeeee" font-family="DejaVu Sans Mono, monospace" font-size="14" font-weight="bold">$ df -P -h</text>
+  <rect x="892" y="343" width="78" height="22" rx="4" fill="#181818" stroke="#3c3c3c"/>
+  <text x="902" y="359" fill="#808080" font-family="DejaVu Sans, sans-serif" font-size="10">read-only</text>
+
+  <text x="786" y="394" fill="#7fd88f" font-family="DejaVu Sans Mono, monospace" font-size="13">●</text>
+  <text x="804" y="394" fill="#eeeeee" font-family="DejaVu Sans Mono, monospace" font-size="13">web-01</text>
+  <text x="866" y="394" fill="#606060" font-family="DejaVu Sans Mono, monospace" font-size="12">OK · 42ms</text>
+  <text x="804" y="418" fill="#808080" font-family="DejaVu Sans Mono, monospace" font-size="12">/dev/sda1  80G  42G  34G  56%  /</text>
+
+  <text x="786" y="450" fill="#7fd88f" font-family="DejaVu Sans Mono, monospace" font-size="13">●</text>
+  <text x="804" y="450" fill="#eeeeee" font-family="DejaVu Sans Mono, monospace" font-size="13">web-02</text>
+  <text x="866" y="450" fill="#606060" font-family="DejaVu Sans Mono, monospace" font-size="12">OK · 38ms</text>
+  <text x="804" y="474" fill="#808080" font-family="DejaVu Sans Mono, monospace" font-size="12">/dev/sda1  80G  39G  37G  52%  /</text>
+
+  <line x1="760" y1="500" x2="1208" y2="500" stroke="#3c3c3c" stroke-width="1"/>
+  <text x="786" y="524" fill="#fab283" font-family="DejaVu Sans Mono, monospace" font-size="15" font-weight="bold">❯</text>
+  <text x="808" y="524" fill="#606060" font-family="DejaVu Sans Mono, monospace" font-size="14">Ask anything…</text>
+</svg>
