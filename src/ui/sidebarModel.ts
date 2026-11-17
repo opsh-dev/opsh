@@ -1,8 +1,10 @@
 import type { HostView } from '../core/types.js';
+import { groupOrder, hostGroup, UNGROUPED } from '../core/group.js';
 
 export type SidebarEntry =
   | { kind: 'group'; key: string; label: string }
   | { kind: 'gap'; key: string }
+  | { kind: 'empty'; key: string; group: string }
   | { kind: 'host'; key: string; index: number; view: HostView };
 
 export interface SidebarWindow {
@@ -16,28 +18,36 @@ export interface SidebarWindow {
   hiddenBelow: number;
 }
 
-function groupOf(view: HostView): string {
-  return view.host.group ?? view.host.tags[0] ?? 'ungrouped';
-}
-
-/** Flatten hosts into renderable rows: group heading, gap, then one row per host. */
+/** Flatten hosts into renderable rows: group heading, gap, host, or empty group. */
 export function buildSidebarEntries(
   hosts: readonly HostView[],
+  groups: readonly string[] = [],
   gaps = true,
 ): SidebarEntry[] {
-  const entries: SidebarEntry[] = [];
-  let lastGroup: string | undefined;
+  const members = new Map<string, Array<{ index: number; view: HostView }>>();
   hosts.forEach((view, index) => {
-    const group = groupOf(view);
-    if (group !== lastGroup) {
-      if (lastGroup !== undefined && gaps) {
-        entries.push({ kind: 'gap', key: `gap-${group}-${index}` });
-      }
-      entries.push({ kind: 'group', key: `g-${group}-${index}`, label: group });
-      lastGroup = group;
-    }
-    entries.push({ kind: 'host', key: view.host.name, index, view });
+    const group = hostGroup(view.host);
+    const list = members.get(group) ?? [];
+    list.push({ index, view });
+    members.set(group, list);
   });
+
+  const entries: SidebarEntry[] = [];
+  let emitted = false;
+  for (const group of groupOrder(hosts.map((view) => view.host), groups)) {
+    const list = members.get(group) ?? [];
+    if (list.length === 0 && group === UNGROUPED) continue;
+    if (emitted && gaps) entries.push({ kind: 'gap', key: `gap-${group}` });
+    entries.push({ kind: 'group', key: `g-${group}`, label: group });
+    if (list.length === 0) {
+      entries.push({ kind: 'empty', key: `empty-${group}`, group });
+    } else {
+      for (const { index, view } of list) {
+        entries.push({ kind: 'host', key: view.host.name, index, view });
+      }
+    }
+    emitted = true;
+  }
   return entries;
 }
 

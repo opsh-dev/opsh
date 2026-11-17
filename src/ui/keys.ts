@@ -36,9 +36,9 @@ export interface KeyBindingContext {
   setSlashIndex: Dispatch<SetStateAction<number>>;
   /** Clear an OpenTUI native selection; returns whether one existed. */
   clearNativeSelection?: () => boolean;
-  /** A host context menu is open; its native <select> owns navigation keys. */
-  hostMenuOpen?: boolean;
-  closeHostMenu?: () => void;
+  /** A sidebar context menu is open; its native <select> owns navigation keys. */
+  sidebarMenuOpen?: boolean;
+  closeSidebarMenu?: () => void;
   /** Scroll the native transcript viewport. Positive values scroll up. */
   scrollTranscript?: (delta: number) => void;
   /** Jump the native transcript viewport to an edge. */
@@ -82,10 +82,10 @@ export function useKeyBindings(
       controller.setInput('');
       return;
     }
-    if (context.hostMenuOpen) {
+    if (context.sidebarMenuOpen) {
       if (key.escape) {
         consume();
-        context.closeHostMenu?.();
+        context.closeSidebarMenu?.();
       }
       // Up/down and Enter belong to the focused native <select>.
       return;
@@ -235,6 +235,17 @@ export function useKeyBindings(
           if (controller.hostFormCycleAuth(1)) consume();
         }
         // Field editing belongs to the native <input>.
+        return;
+      }
+      if (interaction.type === 'group-form') {
+        if (key.escape) {
+          consume();
+          controller.cancelInteraction();
+        } else if (isEnter(key, input)) {
+          consume();
+          controller.submitGroupPrompt();
+        }
+        // Name editing belongs to the native <input>.
         return;
       }
     }

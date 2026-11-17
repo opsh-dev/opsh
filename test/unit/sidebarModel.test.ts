@@ -108,7 +108,7 @@ describe('sidebar model', () => {
       host('cache-01', 'cache'),
     ];
 
-    expect(buildSidebarEntries(hosts, false).map((entry) => entry.kind)).toEqual([
+    expect(buildSidebarEntries(hosts, [], false).map((entry) => entry.kind)).toEqual([
       'group',
       'host',
       'group',
@@ -116,6 +116,28 @@ describe('sidebar model', () => {
       'group',
       'host',
     ]);
+  });
+
+  it('uses the persisted group order', () => {
+    const entries = buildSidebarEntries(
+      [host('db-01', 'db'), host('web-01', 'web')],
+      ['web', 'db'],
+    );
+
+    const groups = entries.flatMap((entry) => (entry.kind === 'group' ? [entry.label] : []));
+    expect(groups).toEqual(['web', 'db']);
+  });
+
+  it('renders empty persisted groups and puts ungrouped last', () => {
+    const entries = buildSidebarEntries([host('web-01', 'web'), host('plain')], [
+      'web',
+      'empty',
+    ]);
+
+    expect(
+      entries.flatMap((entry) => (entry.kind === 'group' ? [entry.label] : [])),
+    ).toEqual(['web', 'empty', 'ungrouped']);
+    expect(entries.some((entry) => entry.kind === 'empty' && entry.group === 'empty')).toBe(true);
   });
 
   it('counts hidden hosts instead of group headings and gaps', () => {

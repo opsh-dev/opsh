@@ -6,6 +6,7 @@ Host inventory lives in `~/.config/opsh/hosts.yaml`. It contains connection meta
 
 ```yaml
 version: 1
+groups: [eu-west, staging]   # optional; keeps empty groups and fixes their order
 hosts:
   - name: web-01
     address: 10.20.0.11
@@ -39,6 +40,7 @@ Fields:
 
 | Field | Required | Notes |
 | --- | --- | --- |
+| `groups` | no | Ordered group names for the sidebar; keeps empty groups. |
 | `name` | yes | Unique name used by targets, commands, and audit entries. |
 | `address` | yes | Host name or IP address. |
 | `port` | no | Defaults to `22`. |
@@ -95,7 +97,19 @@ When `key path` is focused, opsh offers the private keys it finds under `~/.ssh`
 
 The line below the fields describes the focused field: whether it is required or optional, what it expects, and any special keys such as `←`/`→` for `auth` or `↑`/`↓` for `key path`.
 
-The list follows the configured order: `hosts.yaml` order, with project `opsh.yaml` entries merged in by name. `opsh` does not alphabetically sort hosts, so a deliberate order (for example a primary host first) is preserved. Group headings follow the first host that uses each group.
+The list follows the configured order: `hosts.yaml` order, with project `opsh.yaml` entries merged in by name. `opsh` does not alphabetically sort hosts, so a deliberate order (for example a primary host first) is preserved. Group headings follow the `groups` list first; any group only present on a host is appended, and `ungrouped` is always last. Groups persist even when they have no hosts.
+
+## Groups
+
+`groups:` in `hosts.yaml` stores the group order and groups that are currently empty. A host belongs to its explicit `group`, otherwise to its first tag, otherwise to `ungrouped`.
+
+In the sidebar:
+
+- Right-click a group heading for `Add host here`, `Rename group`, and `Delete group`.
+- Right-click empty sidebar space for `New group`, `Add host`, and `Import SSH config`.
+- Drag a host row onto a group heading, or onto a host in another group, to move it. Dropping onto `ungrouped` clears the explicit group and a first tag matching that group.
+- Drag a group heading onto another group heading: dragging down places it after that group, dragging up places it before it. Drop it on `ungrouped` or the empty space below the list to move it last. An accent line marks the insertion point while dragging.
+- Renaming updates every member host and persists the new name. Deleting clears the group assignment, removes a matching first tag so the group does not reappear, and leaves the hosts themselves intact.
 
 ## Host keys
 

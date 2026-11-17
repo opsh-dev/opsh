@@ -48,6 +48,8 @@ export class AppController implements Approver, SshSecretPrompts {
     notice: (text, tone) => this.notice(text, tone),
     error: (text) => this.error(text),
     hosts: () => this.hostConfigs,
+    groups: () => this.groups,
+    setGroups: (groups) => this.setGroups(groups),
     manager: () => this.manager,
     projectHostNames: () => this.projectHostNames,
     configFile: () => this.configFile,
@@ -64,6 +66,9 @@ export class AppController implements Approver, SshSecretPrompts {
     error: (text) => this.error(text),
     applyApprovalMode: (mode) => this.runtime.applyApprovalMode(mode),
     deleteHost: (name) => this.hostsUi.deleteHost(name),
+    createGroup: (name) => this.hostsUi.createGroup(name),
+    renameGroup: (oldName, name) => this.hostsUi.renameGroup(oldName, name),
+    deleteGroup: (name) => this.hostsUi.deleteGroup(name),
     saveHostForm: (mode, originalName, values) => this.hostsUi.saveHostForm(mode, originalName, values),
     getPrivateKeys: () => this.privateKeys,
     setPrivateKeys: (keys) => {
@@ -125,6 +130,7 @@ export class AppController implements Approver, SshSecretPrompts {
   private sudo!: InMemorySudo;
   private executor!: ToolExecutor;
   private hostConfigs: HostConfig[] = [];
+  private groups: string[] = [];
   private privateKeys: string[] = [];
   private projectHostNames = new Set<string>();
   private seenHostErrors = new Set<string>();
@@ -203,6 +209,7 @@ export class AppController implements Approver, SshSecretPrompts {
       this.warnings = services.warnings;
       this.projectHostNames = services.projectHostNames;
       this.hostConfigs = services.hostConfigs;
+      this.groups = services.groups;
       this.privateKeys = services.privateKeys;
       this.redactor = services.redactor;
       this.approvals = services.approvals;
@@ -227,6 +234,7 @@ export class AppController implements Approver, SshSecretPrompts {
       this.update({
         ready: true,
         hosts: this.orderedHosts(),
+        groups: this.groups,
         modelId: this.runtime.model?.id ?? '',
         modelLabel: modelDisplay(this.runtime.model),
         effort: this.runtime.modelEffort,
@@ -618,8 +626,8 @@ export class AppController implements Approver, SshSecretPrompts {
     this.dialogs.submitSecret();
   }
 
-  openHostForm(mode: 'add' | 'edit'): void {
-    this.dialogs.openHostForm(mode);
+  openHostForm(mode: 'add' | 'edit', defaults?: { group?: string }): void {
+    this.dialogs.openHostForm(mode, defaults);
   }
 
   hostFormNext(delta: number): void {
@@ -647,12 +655,41 @@ export class AppController implements Approver, SshSecretPrompts {
     this.hostsUi.requestDeleteHost();
   }
 
+  openGroupPrompt(mode: 'create' | 'rename', originalName?: string): void {
+    this.dialogs.openGroupPrompt(mode, originalName);
+  }
+
+  setGroupValue(value: string): void {
+    this.dialogs.setGroupValue(value);
+  }
+
+  submitGroupPrompt(): void {
+    this.dialogs.submitGroupPrompt();
+  }
+
+  requestDeleteGroup(name: string): void {
+    this.hostsUi.requestDeleteGroup(name);
+  }
+
+  moveHostToGroup(hostName: string, groupName: string | null): void {
+    this.hostsUi.moveHostToGroup(hostName, groupName);
+  }
+
+  moveGroup(source: string, target: string | null): void {
+    this.hostsUi.moveGroup(source, target);
+  }
+
   private async persistHosts(): Promise<void> {
     try {
-      await saveHostsFile(this.hostConfigs);
+      await saveHostsFile(this.hostConfigs, this.groups);
     } catch (error) {
       this.error(`Could not save hosts.yaml: ${(error as Error).message}`);
     }
+  }
+
+  private setGroups(groups: string[]): void {
+    this.groups = groups;
+    this.update({ groups });
   }
 
   private recomputeTarget(): void {

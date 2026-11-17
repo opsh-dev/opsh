@@ -1,6 +1,7 @@
-import React, { useRef } from 'react';
-import type { MouseEvent as OpenTuiMouseEvent } from '@opentui/core';
+import React, { useRef, useState } from 'react';
+import type { BoxRenderable, MouseEvent as OpenTuiMouseEvent } from '@opentui/core';
 import type { HostView } from '../../core/types.js';
+import { hostGroup, UNGROUPED } from '../../core/group.js';
 import { theme } from '../theme.js';
 import { buildSidebarEntries, windowSidebar } from '../sidebarModel.js';
 import { textAttributes } from './style.js';
@@ -23,6 +24,7 @@ const STATUS_STYLE: Record<HostView['status'], { icon: string; color: string }> 
  */
 export const Sidebar = React.memo(function Sidebar(props: {
   hosts: HostView[];
+  groups: string[];
   targetHosts: string[];
   index: number;
   focused: boolean;
@@ -31,8 +33,12 @@ export const Sidebar = React.memo(function Sidebar(props: {
   onMouseDown?: (event: OpenTuiMouseEvent) => void;
   onSelectHost?: (index: number) => void;
   onHostMenu?: (index: number, x: number, y: number) => void;
+  onGroupMenu?: (group: string, x: number, y: number) => void;
+  onCollectionMenu?: (x: number, y: number) => void;
+  onMoveHost?: (host: string, group: string | null) => void;
+  onMoveGroup?: (group: string, target: string | null) => void;
 }): React.ReactNode {
-  const entries = buildSidebarEntries(props.hosts);
+  const entries = buildSidebarEntries(props.hosts, props.groups);
 
   // Keep the footer at four lines at every width so its rule lines up with the
   // top rule of the prompt bar instead of drifting up by a row. The key column
@@ -48,7 +54,7 @@ export const Sidebar = React.memo(function Sidebar(props: {
   // Gap rows are decorative. Drop them before hiding hosts from the counter.
   let list = entries;
   if (entries.length > capacity) {
-    const compact = buildSidebarEntries(props.hosts, false);
+    const compact = buildSidebarEntries(props.hosts, props.groups, false);
     if (compact.length <= capacity) list = compact;
   }
   const overflow = list.length > capacity;
@@ -63,11 +69,104 @@ export const Sidebar = React.memo(function Sidebar(props: {
   );
   scroll.current = start;
 
+  const root = useRef<BoxRenderable>(null);
+  const dragHost = useRef<string | null>(null);
+  const dragGroup = useRef<string | null>(null);
+  const dropGroup = useRef<string | undefined>(undefined);
+  const [dragging, setDragging] = useState<'host' | 'group' | null>(null);
+  const [dropHighlight, setDropHighlight] = useState<string | undefined>(undefined);
+
+  const END = '\u0000';
+  const dropTargetAt = (x: number, y: number): string | undefined => {
+    const box = root.current;
+    if (!box) return undefined;
+    if (x < box.screenX || x >= box.screenX + props.width) return undefined;
+    if (y < box.screenY || y >= box.screenY + props.height) return undefined;
+    const index = y - box.screenY - 1;
+    const entry = visible[index];
+    if (entry) {
+      if (entry.kind === 'host') return hostGroup(entry.view.host);
+      if (entry.kind === 'group') return entry.label;
+      if (entry.kind === 'empty') return entry.group;
+      return undefined;
+    }
+    return index >= visible.length ? END : undefined;
+  };
+  const updateDrop = (group: string | undefined): void => {
+    if (dropGroup.current === group) return;
+    dropGroup.current = group;
+    setDropHighlight(group);
+  };
+  const finishDrag = (): void => {
+    const host = dragHost.current;
+    const group = dragGroup.current;
+    const target = dropGroup.current;
+    dragHost.current = null;
+    dragGroup.current = null;
+    dropGroup.current = undefined;
+    setDragging(null);
+    setDropHighlight(undefined);
+    if (target === undefined) return;
+    if (host && target !== END) {
+      props.onMoveHost?.(host, target === UNGROUPED ? null : target);
+    } else if (group) {
+      props.onMoveGroup?.(
+        group,
+        target === UNGROUPED || target === END ? null : target,
+      );
+    }
+  };
+
   const more: string[] = [];
   if (hiddenAbove > 0) more.push(`↑${hiddenAbove}`);
   if (hiddenBelow > 0) more.push(`↓${hiddenBelow}`);
 
   const ruleWidth = Math.max(1, props.width - 3);
+  // Group drags show an insertion line: reuse the gap row before the target
+  // group when possible, otherwise draw one extra row above it.
+  const groupDragTarget = dragging === 'group' ? dropHighlight : undefined;
+  const dragSourceGroup = dragging === 'group' ? dragGroup.current : null;
+  let replaceGap = -1;
+  let lineBefore = -1;
+  if (groupDragTarget !== undefined && groupDragTarget !== dragSourceGroup) {
+    if (groupDragTarget === END) {
+      lineBefore = visible.length;
+    } else {
+      const targetIndex = visible.findIndex(
+        (entry) =>
+          (entry.kind === 'group' && entry.label === groupDragTarget) ||
+          (entry.kind === 'empty' && entry.group === groupDragTarget),
+      );
+      const sourceIndex = dragSourceGroup
+        ? visible.findIndex(
+            (entry) =>
+              (entry.kind === 'group' && entry.label === dragSourceGroup) ||
+              (entry.kind === 'empty' && entry.group === dragSourceGroup),
+          )
+        : -1;
+      if (targetIndex >= 0) {
+        if (sourceIndex >= 0 && sourceIndex < targetIndex) {
+          // Dragging down: the line goes after the target group's hosts.
+          let end = targetIndex + 1;
+          while (end < visible.length && visible[end]?.kind === 'host') end += 1;
+          if (end < visible.length && visible[end]?.kind === 'gap') {
+            replaceGap = end;
+          } else {
+            lineBefore = end;
+          }
+        } else if (targetIndex > 0 && visible[targetIndex - 1]?.kind === 'gap') {
+          replaceGap = targetIndex - 1;
+        } else {
+          lineBefore = targetIndex;
+        }
+      }
+    }
+  }
+  const dropLine = (key: string): React.ReactNode => (
+    <text key={key} fg={theme.accent} wrapMode="none" truncate>
+      {'─'.repeat(ruleWidth)}
+    </text>
+  );
   // Every host is targeted by default; per-row markers and brighter names only
   // add information when the target set is a subset.
   const allTargeted =
@@ -84,7 +183,15 @@ export const Sidebar = React.memo(function Sidebar(props: {
       borderColor={props.focused ? theme.accent : theme.border}
       paddingX={1}
       overflow="hidden"
-      onMouseDown={props.onMouseDown}
+      ref={root}
+      onMouseDown={(event) => {
+        if (event.button === 2) {
+          event.stopPropagation();
+          props.onCollectionMenu?.(event.x, event.y);
+          return;
+        }
+        props.onMouseDown?.(event);
+      }}
     >
       <box flexDirection="row" justifyContent="space-between">
         <text attributes={textAttributes({ bold: true })} fg={theme.muted}>
@@ -102,20 +209,86 @@ export const Sidebar = React.memo(function Sidebar(props: {
           <text fg={theme.faint}>Press a to add one.</text>
         </>
       ) : (
-        visible.map((entry) => {
-          if (entry.kind === 'gap') return <text key={entry.key}> </text>;
+        visible.map((entry, entryIndex) => {
+          if (entry.kind === 'gap') {
+            return entryIndex === replaceGap ? (
+              dropLine(entry.key)
+            ) : (
+              <text key={entry.key}> </text>
+            );
+          }
           if (entry.kind === 'group') {
             const groupWidth = Math.max(4, props.width - 3);
-            return (
+            const dropping = dragging === 'host' && dropHighlight === entry.label;
+            const header = (
               <text
                 key={entry.key}
-                fg={theme.faint}
+                selectable={false}
+                fg={dropping ? theme.accent : theme.faint}
+                bg={dropping ? theme.panel : undefined}
                 attributes={textAttributes({ bold: true })}
+                onMouseDown={(event) => {
+                  if (event.button !== 2) return;
+                  event.stopPropagation();
+                  props.onGroupMenu?.(entry.label, event.x, event.y);
+                }}
+                onMouseDrag={(event) => {
+                  if (event.button !== 0) return;
+                  if (!dragGroup.current && !dragHost.current) {
+                    dragGroup.current = entry.label;
+                    setDragging('group');
+                  }
+                  updateDrop(dropTargetAt(event.x, event.y));
+                }}
+                onMouseDragEnd={() => finishDrag()}
               >
                 {entry.label.length > groupWidth
                   ? `${entry.label.slice(0, groupWidth - 1)}…`
                   : entry.label}
               </text>
+            );
+            return entryIndex === lineBefore ? (
+              <React.Fragment key={entry.key}>
+                {dropLine(`drop-${entry.key}`)}
+                {header}
+              </React.Fragment>
+            ) : (
+              header
+            );
+          }
+          if (entry.kind === 'empty') {
+            const dropping = dragging === 'host' && dropHighlight === entry.group;
+            const row = (
+              <text
+                key={entry.key}
+                selectable={false}
+                fg={dropping ? theme.accent : theme.faint}
+                bg={dropping ? theme.panel : undefined}
+                onMouseDown={(event) => {
+                  if (event.button !== 2) return;
+                  event.stopPropagation();
+                  props.onGroupMenu?.(entry.group, event.x, event.y);
+                }}
+                onMouseDrag={(event) => {
+                  if (event.button !== 0) return;
+                  if (!dragGroup.current && !dragHost.current) {
+                    dragGroup.current = entry.group;
+                    setDragging('group');
+                  }
+                  updateDrop(dropTargetAt(event.x, event.y));
+                }}
+                onMouseDragEnd={() => finishDrag()}
+              >
+                {'  '}(empty)
+              </text>
+            );
+            return entryIndex === lineBefore ? (
+              <React.Fragment key={entry.key}>
+                {dropLine(`drop-${entry.key}`)}
+                {row}
+              </React.Fragment>
+            ) : (
+              row
             );
           }
           const view = entry.view;
@@ -147,8 +320,17 @@ export const Sidebar = React.memo(function Sidebar(props: {
                   props.onHostMenu?.(entry.index, event.x, event.y);
                 }
               }}
+              onMouseDrag={(event) => {
+                if (event.button !== 0) return;
+                if (!dragHost.current) {
+                  dragHost.current = view.host.name;
+                  setDragging('host');
+                }
+                updateDrop(dropTargetAt(event.x, event.y));
+              }}
+              onMouseDragEnd={() => finishDrag()}
             >
-              <text wrapMode="none" truncate>
+              <text selectable={false} wrapMode="none" truncate>
                 <span fg={cursor ? theme.accent : theme.faint}>{cursor ? '›' : ' '}</span>
                 {' '}
                 <span fg={style.color}>{style.icon}</span>
@@ -175,6 +357,7 @@ export const Sidebar = React.memo(function Sidebar(props: {
           … {more.join(' · ')}
         </text>
       ) : null}
+      {lineBefore === visible.length ? dropLine('drop-end') : null}
       <box flexGrow={1} />
       <text fg={theme.border}>{'─'.repeat(ruleWidth)}</text>
       {footer.map(([keys, action]) => (

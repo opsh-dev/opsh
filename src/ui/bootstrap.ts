@@ -38,6 +38,7 @@ export interface Services {
   projectFile?: string;
   warnings: string[];
   hostConfigs: HostConfig[];
+  groups: string[];
   privateKeys: string[];
   projectHostNames: Set<string>;
   manager: ConnectionManager;
@@ -50,6 +51,7 @@ export interface Services {
 
 async function autoImportHosts(
   existing: HostConfig[],
+  groups: string[],
   notice: (text: string, tone?: Tone) => void,
 ): Promise<void> {
   if (existing.length > 0) return;
@@ -62,7 +64,7 @@ async function autoImportHosts(
   }
   const imported = await importSshConfig();
   if (imported.hosts.length > 0) {
-    await saveHostsFile(imported.hosts);
+    await saveHostsFile(imported.hosts, groups);
     notice(`Imported ${imported.hosts.length} host(s) from ~/.ssh/config.`, 'success');
     if (imported.skipped.length) {
       notice(`Skipped wildcard SSH config entries: ${imported.skipped.join(', ')}`, 'info');
@@ -78,7 +80,7 @@ export async function createServices(options: ServiceOptions): Promise<Services>
   const userHostsFile = await loadHostsFile();
   const projectHosts = await loadProjectHosts();
   const projectHostNames = new Set(projectHosts.map((host) => host.name));
-  await autoImportHosts([...userHostsFile.hosts, ...projectHosts], options.notice);
+  await autoImportHosts([...userHostsFile.hosts, ...projectHosts], userHostsFile.groups ?? [], options.notice);
   const latest = await loadHostsFile();
   const hostConfigs = mergeHosts(latest.hosts, projectHosts);
   const privateKeys = await discoverPrivateKeys().catch(() => []);
@@ -123,6 +125,7 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     ...(loaded.projectFile ? { projectFile: loaded.projectFile } : {}),
     warnings: loaded.warnings,
     hostConfigs,
+    groups: latest.groups ?? [],
     privateKeys,
     projectHostNames,
     manager,

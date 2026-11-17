@@ -1,6 +1,7 @@
 import type { HostConfig } from '../config/types.js';
 import { saveHostsFile } from '../config/loader.js';
 import { importSshConfig } from '../config/sshConfig.js';
+import { groupOrder, hostGroup, reorderGroup, UNGROUPED } from '../core/group.js';
 import type { ConnectionManager } from '../ssh/manager.js';
 import type { Tone } from './format.js';
 import type { UIState } from './state.js';
@@ -12,6 +13,8 @@ export interface HostControllerDeps {
   notice: (text: string, tone?: Tone) => void;
   error: (text: string) => void;
   hosts: () => HostConfig[];
+  groups: () => string[];
+  setGroups: (groups: string[]) => void;
   manager: () => ConnectionManager;
   projectHostNames: () => Set<string>;
   configFile: () => string;
@@ -123,6 +126,159 @@ export class HostController {
     );
   }
 
+  createGroup(raw: string): void {
+    const name = raw.trim();
+    if (!name) {
+      this.deps.error('Group name is required.');
+      return;
+    }
+    if (name === UNGROUPED) {
+      this.deps.error(`"${UNGROUPED}" is reserved for hosts without a group.`);
+      return;
+    }
+    const groups = this.deps.groups();
+    if (
+      groups.includes(name) ||
+      this.deps.hosts().some((host) => hostGroup(host) === name)
+    ) {
+      this.deps.error(`Group "${name}" already exists.`);
+      return;
+    }
+    this.deps.setGroups([...groups, name]);
+    void this.deps.persistHosts();
+    this.deps.notice(`Created group ${name}.`, 'success');
+  }
+
+  renameGroup(oldName: string, raw: string): void {
+    const name = raw.trim();
+    if (oldName === UNGROUPED) {
+      this.deps.error(`"${UNGROUPED}" cannot be renamed.`);
+      return;
+    }
+    if (!name) {
+      this.deps.error('Group name is required.');
+      return;
+    }
+    if (name === UNGROUPED) {
+      this.deps.error(`"${UNGROUPED}" is reserved for hosts without a group.`);
+      return;
+    }
+    if (name === oldName) return;
+    const groups = this.deps.groups();
+    if (
+      groups.includes(name) ||
+      this.deps.hosts().some(
+        (host) => hostGroup(host) === name && hostGroup(host) !== oldName,
+      )
+    ) {
+      this.deps.error(`Group "${name}" already exists.`);
+      return;
+    }
+    let changed = 0;
+    let fromProject = false;
+    for (const host of this.deps.hosts()) {
+      if (hostGroup(host) !== oldName) continue;
+      host.group = name;
+      changed += 1;
+      if (this.deps.projectHostNames().has(host.name)) fromProject = true;
+    }
+    const next = groups.includes(oldName)
+      ? groups.map((group) => (group === oldName ? name : group))
+      : [...groups, name];
+    this.deps.setGroups(next);
+    void this.deps.persistHosts();
+    this.deps.syncHosts();
+    this.deps.recomputeTarget();
+    this.deps.notice(
+      `Renamed group ${oldName} to ${name} (${changed} host${changed === 1 ? '' : 's'})${fromProject ? '; project hosts are session-only' : ''}.`,
+      fromProject ? 'warn' : 'success',
+    );
+  }
+
+  requestDeleteGroup(name: string): void {
+    if (name === UNGROUPED) {
+      this.deps.error(`"${UNGROUPED}" is not a stored group.`);
+      return;
+    }
+    this.deps.enqueueInteraction({
+      type: 'confirm',
+      title: `Delete group ${name}?`,
+      detail:
+        'Hosts keep their configuration; only the group assignment is cleared. A matching first tag is removed so the group does not reappear.',
+      action: 'delete-group',
+      group: name,
+    });
+  }
+
+  deleteGroup(name: string): void {
+    let changed = 0;
+    let fromProject = false;
+    for (const host of this.deps.hosts()) {
+      if (hostGroup(host) !== name) continue;
+      delete host.group;
+      if (host.tags[0] === name) host.tags = host.tags.slice(1);
+      changed += 1;
+      if (this.deps.projectHostNames().has(host.name)) fromProject = true;
+    }
+    this.deps.setGroups(this.deps.groups().filter((group) => group !== name));
+    void this.deps.persistHosts();
+    this.deps.syncHosts();
+    this.deps.recomputeTarget();
+    this.deps.notice(
+      `Deleted group ${name} (${changed} host assignment${changed === 1 ? '' : 's'} cleared)${fromProject ? '; project hosts are session-only' : ''}.`,
+      fromProject ? 'warn' : 'success',
+    );
+  }
+
+  moveHostToGroup(hostName: string, groupName: string | null): void {
+    const host = this.deps.hosts().find((entry) => entry.name === hostName);
+    if (!host) return;
+    const current = hostGroup(host);
+    const target = groupName?.trim() || null;
+    if ((target ?? UNGROUPED) === current) return;
+    if (target) host.group = target;
+    else delete host.group;
+    // A host whose group comes from its first tag would otherwise stay in that
+    // group after the explicit group is cleared.
+    if (!target && host.tags[0] === current) host.tags = host.tags.slice(1);
+    if (target && target !== UNGROUPED && !this.deps.groups().includes(target)) {
+      this.deps.setGroups([...this.deps.groups(), target]);
+    }
+    void this.deps.persistHosts();
+    this.deps.syncHosts();
+    this.deps.recomputeTarget();
+    const fromProject = this.deps.projectHostNames().has(hostName);
+    this.deps.notice(
+      `Moved ${hostName} to ${target ?? UNGROUPED}${fromProject ? '; project hosts are session-only' : ''}.`,
+      fromProject ? 'warn' : 'success',
+    );
+  }
+
+  moveGroup(source: string, target: string | null): void {
+    if (source === UNGROUPED) {
+      this.deps.error(`"${UNGROUPED}" cannot be reordered.`);
+      return;
+    }
+    const current = groupOrder(this.deps.hosts(), this.deps.groups()).filter(
+      (group) => group !== UNGROUPED,
+    );
+    if (!current.includes(source)) return;
+    const targetName = target?.trim() || null;
+    const next = reorderGroup(current, source, targetName);
+    if (next.join('\u0000') === current.join('\u0000')) return;
+    const fromIndex = current.indexOf(source);
+    const targetIndex = targetName ? current.indexOf(targetName) : -1;
+    const placement =
+      targetName && targetIndex >= 0
+        ? targetIndex > fromIndex
+          ? `after ${targetName}`
+          : `before ${targetName}`
+        : 'to the end';
+    this.deps.setGroups(next);
+    void this.deps.persistHosts();
+    this.deps.notice(`Moved group ${source} ${placement}.`, 'success');
+  }
+
   async hostImport(): Promise<void> {
     const imported = await importSshConfig();
     if (!imported.hosts.length) {
@@ -139,7 +295,7 @@ export class HostController {
       }
     }
     hosts.splice(0, hosts.length, ...byName.values());
-    await saveHostsFile(hosts);
+    await saveHostsFile(hosts, this.deps.groups());
     const manager = this.deps.manager();
     for (const host of added) manager.addHost(host);
     this.deps.syncHosts();

@@ -55,7 +55,7 @@ async function cmdHostsImport(args: string[]): Promise<void> {
     byName.set(host.name, host);
   }
   const hosts = [...byName.values()];
-  await saveHostsFile(hosts);
+  await saveHostsFile(hosts, file.groups ?? []);
   process.stdout.write(
     `opsh: imported ${imported.hosts.length} concrete host(s) from ~/.ssh/config (${added} added, ${updated} updated, ${hosts.length} total).\n`,
   );
@@ -116,7 +116,7 @@ async function cmdHostsAdd(args: string[]): Promise<void> {
   const index = file.hosts.findIndex((entry) => entry.name === name);
   if (index >= 0) file.hosts[index] = host;
   else file.hosts.push(host);
-  await saveHostsFile(file.hosts);
+  await saveHostsFile(file.hosts, file.groups ?? []);
   process.stdout.write(`opsh: ${index >= 0 ? 'updated' : 'added'} host ${name} in ${hostsPath()}\n`);
 }
 
@@ -127,7 +127,7 @@ async function cmdHostsRemove(args: string[]): Promise<void> {
   const file = await loadHostsFile();
   const next = file.hosts.filter((host) => host.name !== name);
   if (next.length === file.hosts.length) fail(`opsh: no host named "${name}" in ${hostsPath()}`);
-  await saveHostsFile(next);
+  await saveHostsFile(next, file.groups ?? []);
   process.stdout.write(`opsh: removed host ${name}\n`);
 }
 

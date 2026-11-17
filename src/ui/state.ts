@@ -9,6 +9,8 @@ export interface UIState {
   ready: boolean;
   startupError?: string;
   hosts: HostView[];
+  /** Persisted group order, including empty groups. */
+  groups: string[];
   targetExpression: string;
   targetHosts: string[];
   targetLabel: string;
@@ -55,6 +57,7 @@ export function initialUIState(): UIState {
   return {
     ready: false,
     hosts: [],
+    groups: [],
     targetExpression: 'all',
     targetHosts: [],
     targetLabel: '[target: 0/0 hosts]',

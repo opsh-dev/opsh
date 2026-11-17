@@ -20,6 +20,9 @@ export interface InteractionDeps {
   error: (text: string) => void;
   applyApprovalMode: (mode: ApprovalMode) => void;
   deleteHost: (name: string) => Promise<void>;
+  createGroup: (name: string) => void;
+  renameGroup: (oldName: string, name: string) => void;
+  deleteGroup: (name: string) => void;
   saveHostForm: (mode: 'add' | 'edit', originalName: string | undefined, values: HostFormValues) => void;
   getPrivateKeys: () => string[];
   setPrivateKeys: (keys: string[]) => void;
@@ -216,6 +219,9 @@ export class InteractionController {
     if (approved && interaction.action === 'delete-host') {
       void this.deps.deleteHost(interaction.host);
     }
+    if (approved && interaction.action === 'delete-group') {
+      this.deps.deleteGroup(interaction.group);
+    }
     if (approved && interaction.action === 'set-mode') {
       this.deps.applyApprovalMode(interaction.mode);
     }
@@ -267,7 +273,7 @@ export class InteractionController {
     this.finishInteraction({ secret: interaction.value });
   }
 
-  openHostForm(mode: 'add' | 'edit'): void {
+  openHostForm(mode: 'add' | 'edit', defaults?: { group?: string }): void {
     const state = this.deps.getState();
     const existing = mode === 'edit' ? state.hosts[state.sidebarIndex]?.host : undefined;
     const auth = existing?.auth;
@@ -279,7 +285,7 @@ export class InteractionController {
       auth: auth?.type ?? 'agent',
       keyPath: auth?.type === 'key' ? auth.keyPath : '',
       tags: existing?.tags.join(',') ?? '',
-      group: existing?.group ?? '',
+      group: existing?.group ?? defaults?.group ?? '',
       proxyJump: existing?.proxyJump ?? '',
     };
     this.enqueueInteraction({
@@ -312,7 +318,34 @@ export class InteractionController {
       if (interaction.type === 'host-form' && result.form) {
         this.deps.saveHostForm(interaction.mode, interaction.originalName, result.form);
       }
+      if (interaction.type === 'group-form' && result.text?.trim()) {
+        if (interaction.mode === 'create') this.deps.createGroup(result.text);
+        else if (interaction.originalName) this.deps.renameGroup(interaction.originalName, result.text);
+      }
     });
+  }
+
+  openGroupPrompt(mode: 'create' | 'rename', originalName?: string): void {
+    this.enqueueInteraction({
+      type: 'group-form',
+      mode,
+      title: mode === 'create' ? 'New group' : `Rename group ${originalName ?? ''}`.trim(),
+      label: mode === 'create' ? 'group name' : 'new name',
+      value: mode === 'rename' ? originalName ?? '' : '',
+      ...(originalName ? { originalName } : {}),
+    });
+  }
+
+  setGroupValue(value: string): void {
+    const interaction = this.deps.getState().interaction;
+    if (!interaction || interaction.type !== 'group-form') return;
+    this.deps.update({ interaction: { ...interaction, value } });
+  }
+
+  submitGroupPrompt(): void {
+    const interaction = this.deps.getState().interaction;
+    if (!interaction || interaction.type !== 'group-form') return;
+    this.finishInteraction({ text: interaction.value });
   }
 
   hostFormNext(delta: number): void {

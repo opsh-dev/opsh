@@ -103,7 +103,16 @@ export type Interaction =
     }
   | { type: 'confirm'; title: string; detail: string; action: 'delete-host'; host: string }
   | { type: 'confirm'; title: string; detail: string; action: 'set-mode'; mode: ApprovalMode }
+  | { type: 'confirm'; title: string; detail: string; action: 'delete-group'; group: string }
   | { type: 'secret'; title: string; label: string; host: string; value: string }
+  | {
+      type: 'group-form';
+      mode: 'create' | 'rename';
+      title: string;
+      label: string;
+      value: string;
+      originalName?: string;
+    }
   | {
       type: 'host-form';
       mode: 'add' | 'edit';
@@ -125,5 +134,6 @@ export interface InteractionResult {
   answer?: string;
   secret?: string;
   form?: HostFormValues;
+  text?: string;
   originalName?: string;
 }

@@ -148,6 +148,8 @@ export interface RiskRule {
 export interface HostsFile {
   version: number;
   hosts: HostConfig[];
+  /** Persisted group order; empty groups live here until a host is assigned. */
+  groups?: string[];
 }
 
 export interface LoadedConfig {

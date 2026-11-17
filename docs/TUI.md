@@ -49,7 +49,9 @@ When you are scrolled up, the prompt shows `scrolled ↑ N line(s) · Ctrl+End t
 Mouse reporting is enabled for the wheel and for selecting text:
 
 - Drag across the transcript or prompt to select text. OpenTUI paints the highlight and owns cursor placement; release the mouse button to copy the finished selection.
-- Left-click a host in the sidebar to focus the pane and move the `›` cursor to it. Right-click a host for a context menu with the same actions as the keyboard: connect/disconnect/reconnect, add/edit/delete, and target/untarget. Use `↑`/`↓` and `Enter`, hover or click an item; `Esc` or a click elsewhere closes it.
+- Left-click a host in the sidebar to focus the pane and move the `›` cursor to it. Right-click a host for a context menu with the same actions as the keyboard: connect/disconnect/reconnect, edit/delete, and target/untarget. Use `↑`/`↓` and `Enter`, hover or click an item; `Esc` or a click elsewhere closes it.
+- Right-click a group heading for `Add host here`, `Rename group`, and `Delete group`; right-click empty sidebar space for `New group`, `Add host`, and `Import SSH config`.
+- Drag a host row onto a group heading or a host in another group to move it. The target group highlights while dragging; dropping on `ungrouped` clears the group. Drag a group heading onto another group: down inserts after it, up inserts before it. Drag below the list to move it last; an accent insertion line shows where it will land.
 - The copy uses OpenTUI's clipboard service: the native host clipboard locally, and OSC 52 through the renderer when opsh runs over SSH.
 - A temporary toast in the top-right corner confirms the copy. It auto-dismisses and never becomes a transcript entry.
 - Press `Esc`, click elsewhere, or edit the prompt to clear a selection. In terminals that support it, hold `Shift` while dragging to use the terminal's own selection instead.

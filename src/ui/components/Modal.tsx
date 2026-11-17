@@ -101,6 +101,8 @@ export function Modal(props: {
   onSecretChange?: (value: string) => void;
   onSubmitSecret?: () => void;
   onHostValueChange?: (value: string) => void;
+  onGroupValueChange?: (value: string) => void;
+  onSubmitGroup?: () => void;
 }): React.ReactNode {
   const { interaction } = props;
   const detailScroll = React.useRef<ScrollBoxRenderable>(null);
@@ -272,6 +274,36 @@ export function Modal(props: {
           <Caret key={`secret-${interaction.value.length}`} />
         </text>
         <text fg={theme.faint}>Input is hidden and kept in memory only. Enter submit · Esc cancel.</text>
+      </Dialog>
+    );
+  }
+  if (interaction.type === 'group-form') {
+    const inputWidth = Math.max(
+      8,
+      approvalDialogWidth(props.width) - interaction.label.length - 8,
+    );
+    return (
+      <Dialog width={props.width} height={props.height} color={theme.accent}>
+        <text attributes={textAttributes({ bold: true })} fg={theme.accent}>
+          {interaction.title}
+        </text>
+        <box flexDirection="row">
+          <text fg={theme.muted}>{interaction.label}: </text>
+          <input
+            width={inputWidth}
+            value={interaction.value}
+            focused
+            backgroundColor="transparent"
+            textColor={theme.text}
+            focusedTextColor={theme.text}
+            cursorColor={theme.accent}
+            selectionBg={theme.accent}
+            selectionFg={theme.background}
+            onInput={(value) => props.onGroupValueChange?.(value)}
+            onSubmit={() => props.onSubmitGroup?.()}
+          />
+        </box>
+        <text fg={theme.faint}>Enter save · Esc cancel</text>
       </Dialog>
     );
   }

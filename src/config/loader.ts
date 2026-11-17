@@ -168,6 +168,7 @@ const hostsFileSchema = z
   .object({
     version: z.number().int().min(1),
     hosts: z.array(hostSchema),
+    groups: z.array(z.string().min(1)).optional(),
   })
   .strict();
 
@@ -318,9 +319,11 @@ export async function loadConfig(options: { cwd?: string; initialize?: boolean }
 export async function loadHostsFile(): Promise<HostsFile> {
   let raw: unknown;
   try {
-    raw = YAML.parse(await fs.readFile(hostsPath(), 'utf8')) ?? { version: 1, hosts: [] };
+    raw = YAML.parse(await fs.readFile(hostsPath(), 'utf8')) ?? { version: 1, hosts: [], groups: [] };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { version: 1, hosts: [] };
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { version: 1, hosts: [], groups: [] };
+    }
     throw new UserError(`opsh: could not read ${hostsPath()}: ${(error as Error).message}`);
   }
   const parsed = hostsFileSchema.safeParse(raw);
@@ -332,11 +335,23 @@ export async function loadHostsFile(): Promise<HostsFile> {
     }
     seen.add(host.name);
   }
-  return parsed.data;
+  const seenGroups = new Set<string>();
+  for (const group of parsed.data.groups ?? []) {
+    if (seenGroups.has(group)) {
+      throw new UserError(`opsh: invalid hosts file ${hostsPath()}: duplicate group "${group}"`);
+    }
+    seenGroups.add(group);
+  }
+  return { ...parsed.data, groups: parsed.data.groups ?? [] };
 }
 
-export async function saveHostsFile(hosts: HostConfig[]): Promise<void> {
-  const body = YAML.stringify({ version: 1, hosts });
+export async function saveHostsFile(hosts: HostConfig[], groups: string[] = []): Promise<void> {
+  const trimmed = groups.map((group) => group.trim()).filter(Boolean);
+  const body = YAML.stringify({
+    version: 1,
+    ...(trimmed.length > 0 ? { groups: trimmed } : {}),
+    hosts,
+  });
   const tmp = `${hostsPath()}.tmp`;
   await fs.writeFile(
     tmp,

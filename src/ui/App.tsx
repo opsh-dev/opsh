@@ -17,10 +17,17 @@ import { Modal } from './components/Modal.js';
 import { Toast } from './components/Toast.js';
 import { Palette } from './components/Palette.js';
 import {
-  HostMenu,
-  hostMenuActions,
-  type HostMenuState,
-} from './components/HostMenu.js';
+  SidebarMenu,
+  collectionMenuItems,
+  groupMenuItems,
+  hostMenuItems,
+  type SidebarMenuState,
+} from './components/SidebarMenu.js';
+
+type OpenSidebarMenu =
+  | { kind: 'host'; host: string; index: number; x: number; y: number }
+  | { kind: 'group'; group: string; x: number; y: number }
+  | { kind: 'collection'; x: number; y: number };
 import { wrappedLineCount } from './input.js';
 import { slashSuggestions } from './slash.js';
 import { completionChoices } from './completions.js';
@@ -65,7 +72,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   React.useEffect(() => () => syntaxStyle.destroy(), [syntaxStyle]);
   const { width: columns, height: rows } = useTerminalDimensions();
   const [slashIndex, setSlashIndex] = useState(0);
-  const [hostMenu, setHostMenu] = useState<HostMenuState | null>(null);
+  const [sidebarMenu, setSidebarMenu] = useState<OpenSidebarMenu | null>(null);
   const previousInput = useRef(state.input);
   const inputEditor = useRef<TextareaRenderable>(null);
   const transcriptScroll = useRef<ScrollBoxRenderable>(null);
@@ -208,8 +215,8 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       renderer.clearSelection();
       return true;
     },
-    hostMenuOpen: hostMenu !== null,
-    closeHostMenu: () => setHostMenu(null),
+    sidebarMenuOpen: sidebarMenu !== null,
+    closeSidebarMenu: () => setSidebarMenu(null),
     scrollTranscript,
     scrollTranscriptTo,
   });
@@ -234,11 +241,11 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     controller.setFocus('sidebar');
   };
   const handleAppMouseDown = (): void => {
-    if (hostMenu) setHostMenu(null);
+    if (sidebarMenu) setSidebarMenu(null);
   };
   const handleSelectHost = (index: number): void => {
     if (state.interaction || state.palette) return;
-    setHostMenu(null);
+    setSidebarMenu(null);
     controller.selectSidebarHost(index);
   };
   const handleHostMenu = (index: number, x: number, y: number): void => {
@@ -246,41 +253,101 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     const host = state.hosts[index];
     if (!host) return;
     controller.selectSidebarHost(index);
-    setHostMenu({ host: host.host.name, x, y });
+    setSidebarMenu({ kind: 'host', host: host.host.name, index, x, y });
   };
-  const handleHostMenuSelect = (actionIndex: number): void => {
-    if (!hostMenu) return;
-    const action = hostMenuActions(
-      state.targetHosts.includes(hostMenu.host),
-    )[actionIndex]?.id;
-    setHostMenu(null);
+  const handleGroupMenu = (group: string, x: number, y: number): void => {
+    if (state.interaction || state.palette) return;
+    controller.setFocus('sidebar');
+    setSidebarMenu({ kind: 'group', group, x, y });
+  };
+  const handleCollectionMenu = (x: number, y: number): void => {
+    if (state.interaction || state.palette) return;
+    controller.setFocus('sidebar');
+    setSidebarMenu({ kind: 'collection', x, y });
+  };
+  const handleMoveHost = (host: string, group: string | null): void => {
+    controller.moveHostToGroup(host, group);
+  };
+  const handleMoveGroup = (group: string, target: string | null): void => {
+    controller.moveGroup(group, target);
+  };
+  const handleMenuSelect = (index: number): void => {
+    const menu = sidebarMenu;
+    if (!menu) return;
+    setSidebarMenu(null);
+    if (menu.kind === 'host') {
+      const action = hostMenuItems(
+        state.targetHosts.includes(menu.host),
+      )[index]?.id;
+      switch (action) {
+        case 'connect':
+          void controller.connectSelected();
+          break;
+        case 'disconnect':
+          void controller.disconnectSelected();
+          break;
+        case 'reconnect':
+          void controller.reconnectSelected();
+          break;
+        case 'edit':
+          controller.openHostForm('edit');
+          break;
+        case 'delete':
+          controller.requestDeleteHost();
+          break;
+        case 'target':
+          controller.toggleSidebarTarget();
+          break;
+      }
+      return;
+    }
+    if (menu.kind === 'group') {
+      const action = groupMenuItems()[index]?.id;
+      switch (action) {
+        case 'add':
+          controller.openHostForm('add', { group: menu.group });
+          break;
+        case 'rename-group':
+          controller.openGroupPrompt('rename', menu.group);
+          break;
+        case 'delete-group':
+          controller.requestDeleteGroup(menu.group);
+          break;
+      }
+      return;
+    }
+    const action = collectionMenuItems()[index]?.id;
     switch (action) {
-      case 'connect':
-        void controller.connectSelected();
-        break;
-      case 'disconnect':
-        void controller.disconnectSelected();
-        break;
-      case 'reconnect':
-        void controller.reconnectSelected();
+      case 'new-group':
+        controller.openGroupPrompt('create');
         break;
       case 'add':
         controller.openHostForm('add');
         break;
-      case 'edit':
-        controller.openHostForm('edit');
-        break;
-      case 'delete':
-        controller.requestDeleteHost();
-        break;
-      case 'target':
-        controller.toggleSidebarTarget();
+      case 'import-hosts':
+        void controller.hostImport();
         break;
     }
   };
-  const hostMenuOptions = hostMenu
-    ? hostMenuActions(state.targetHosts.includes(hostMenu.host))
+  const menuItems = sidebarMenu
+    ? sidebarMenu.kind === 'host'
+      ? hostMenuItems(state.targetHosts.includes(sidebarMenu.host))
+      : sidebarMenu.kind === 'group'
+        ? groupMenuItems()
+        : collectionMenuItems()
     : [];
+  const menuView: SidebarMenuState | null = sidebarMenu
+    ? {
+        title:
+          sidebarMenu.kind === 'host'
+            ? sidebarMenu.host
+            : sidebarMenu.kind === 'group'
+              ? sidebarMenu.group
+              : 'HOSTS',
+        x: sidebarMenu.x,
+        y: sidebarMenu.y,
+      }
+    : null;
   const handleInputChange = (): void => {
     const editor = inputEditor.current;
     if (editor && editor.plainText !== state.input) controller.setInput(editor.plainText);
@@ -313,6 +380,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
         {sidebarWidth > 0 ? (
           <Sidebar
             hosts={state.hosts}
+            groups={state.groups}
             targetHosts={state.targetHosts}
             index={state.sidebarIndex}
             focused={state.focus === 'sidebar'}
@@ -321,6 +389,10 @@ export function App(props: { controller: AppController; onExit: () => void }): R
             onMouseDown={handleSidebarMouseDown}
             onSelectHost={handleSelectHost}
             onHostMenu={handleHostMenu}
+            onGroupMenu={handleGroupMenu}
+            onCollectionMenu={handleCollectionMenu}
+            onMoveHost={handleMoveHost}
+            onMoveGroup={handleMoveGroup}
           />
         ) : null}
         {paneGap > 0 ? <box width={paneGap} flexShrink={0} /> : null}
@@ -366,6 +438,8 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 onAnswerChange={(value) => controller.setApprovalAnswer(value)}
                 onSubmitAnswer={() => controller.submitApprovalAnswer()}
                 onHostValueChange={(value) => controller.hostFormSetValue(value)}
+                onGroupValueChange={(value) => controller.setGroupValue(value)}
+                onSubmitGroup={() => controller.submitGroupPrompt()}
               />
             ) : (
               <scrollbox
@@ -433,13 +507,13 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       {state.toast ? (
         <Toast toast={state.toast} maxWidth={Math.min(60, Math.max(12, appWidth - 6))} />
       ) : null}
-      {hostMenu ? (
-        <HostMenu
-          menu={hostMenu}
-          actions={hostMenuOptions}
+      {menuView ? (
+        <SidebarMenu
+          menu={menuView}
+          items={menuItems}
           appWidth={appWidth}
           rows={rows}
-          onSelect={handleHostMenuSelect}
+          onSelect={handleMenuSelect}
         />
       ) : null}
     </box>
