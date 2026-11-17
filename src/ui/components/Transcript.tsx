@@ -407,7 +407,8 @@ function AgentTurnView(props: {
         </box>
       ))}
       {turn.final ? (
-        <box marginTop={1}>
+        <box marginTop={1} paddingLeft={2}>
+          {/* Align the answer with the summary text after the spinner glyph. */}
           <Markdown
             content={turn.final.text}
             syntaxStyle={props.syntaxStyle}
