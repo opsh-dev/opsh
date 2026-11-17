@@ -49,6 +49,7 @@ When you are scrolled up, the prompt shows `scrolled ↑ N line(s) · Ctrl+End t
 Mouse reporting is enabled for the wheel and for selecting text:
 
 - Drag across the transcript or prompt to select text. OpenTUI paints the highlight and owns cursor placement; release the mouse button to copy the finished selection.
+- Left-click a host in the sidebar to focus the pane and move the `›` cursor to it. Right-click a host for a context menu with the same actions as the keyboard: connect/disconnect/reconnect, add/edit/delete, and target/untarget. Use `↑`/`↓` and `Enter`, hover or click an item; `Esc` or a click elsewhere closes it.
 - The copy uses OpenTUI's clipboard service: the native host clipboard locally, and OSC 52 through the renderer when opsh runs over SSH.
 - A temporary toast in the top-right corner confirms the copy. It auto-dismisses and never becomes a transcript entry.
 - Press `Esc`, click elsewhere, or edit the prompt to clear a selection. In terminals that support it, hold `Shift` while dragging to use the terminal's own selection instead.

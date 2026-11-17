@@ -58,6 +58,14 @@ export class NavigationController {
     this.deps.update({ sidebarIndex: index });
   }
 
+  /** Focus the sidebar and move the cursor to a host selected with the mouse. */
+  selectSidebarHost(index: number): void {
+    const state = this.deps.getState();
+    if (state.hosts.length === 0) return;
+    const clamped = Math.max(0, Math.min(index, state.hosts.length - 1));
+    this.deps.update({ sidebarIndex: clamped, focus: 'sidebar' });
+  }
+
   toggleSidebarTarget(): void {
     const state = this.deps.getState();
     const host = state.hosts[state.sidebarIndex]?.host;

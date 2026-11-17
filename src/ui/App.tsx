@@ -16,6 +16,11 @@ import { Transcript } from './components/Transcript.js';
 import { Modal } from './components/Modal.js';
 import { Toast } from './components/Toast.js';
 import { Palette } from './components/Palette.js';
+import {
+  HostMenu,
+  hostMenuActions,
+  type HostMenuState,
+} from './components/HostMenu.js';
 import { wrappedLineCount } from './input.js';
 import { slashSuggestions } from './slash.js';
 import { completionChoices } from './completions.js';
@@ -60,6 +65,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   React.useEffect(() => () => syntaxStyle.destroy(), [syntaxStyle]);
   const { width: columns, height: rows } = useTerminalDimensions();
   const [slashIndex, setSlashIndex] = useState(0);
+  const [hostMenu, setHostMenu] = useState<HostMenuState | null>(null);
   const previousInput = useRef(state.input);
   const inputEditor = useRef<TextareaRenderable>(null);
   const transcriptScroll = useRef<ScrollBoxRenderable>(null);
@@ -202,6 +208,8 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       renderer.clearSelection();
       return true;
     },
+    hostMenuOpen: hostMenu !== null,
+    closeHostMenu: () => setHostMenu(null),
     scrollTranscript,
     scrollTranscriptTo,
   });
@@ -225,6 +233,54 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     if (event.button !== 0 || state.interaction || state.palette) return;
     controller.setFocus('sidebar');
   };
+  const handleAppMouseDown = (): void => {
+    if (hostMenu) setHostMenu(null);
+  };
+  const handleSelectHost = (index: number): void => {
+    if (state.interaction || state.palette) return;
+    setHostMenu(null);
+    controller.selectSidebarHost(index);
+  };
+  const handleHostMenu = (index: number, x: number, y: number): void => {
+    if (state.interaction || state.palette) return;
+    const host = state.hosts[index];
+    if (!host) return;
+    controller.selectSidebarHost(index);
+    setHostMenu({ host: host.host.name, x, y });
+  };
+  const handleHostMenuSelect = (actionIndex: number): void => {
+    if (!hostMenu) return;
+    const action = hostMenuActions(
+      state.targetHosts.includes(hostMenu.host),
+    )[actionIndex]?.id;
+    setHostMenu(null);
+    switch (action) {
+      case 'connect':
+        void controller.connectSelected();
+        break;
+      case 'disconnect':
+        void controller.disconnectSelected();
+        break;
+      case 'reconnect':
+        void controller.reconnectSelected();
+        break;
+      case 'add':
+        controller.openHostForm('add');
+        break;
+      case 'edit':
+        controller.openHostForm('edit');
+        break;
+      case 'delete':
+        controller.requestDeleteHost();
+        break;
+      case 'target':
+        controller.toggleSidebarTarget();
+        break;
+    }
+  };
+  const hostMenuOptions = hostMenu
+    ? hostMenuActions(state.targetHosts.includes(hostMenu.host))
+    : [];
   const handleInputChange = (): void => {
     const editor = inputEditor.current;
     if (editor && editor.plainText !== state.input) controller.setInput(editor.plainText);
@@ -245,7 +301,13 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       }`;
 
   return (
-    <box flexDirection="column" width={appWidth} height={rows} overflow="hidden">
+    <box
+      flexDirection="column"
+      width={appWidth}
+      height={rows}
+      overflow="hidden"
+      onMouseDown={handleAppMouseDown}
+    >
       <Header width={appWidth} connected={connected} total={state.hosts.length} usage={state.usage} />
       <box flexDirection="row" flexGrow={1} flexShrink={1} minHeight={0}>
         {sidebarWidth > 0 ? (
@@ -257,6 +319,8 @@ export function App(props: { controller: AppController; onExit: () => void }): R
             width={sidebarWidth}
             height={contentHeight}
             onMouseDown={handleSidebarMouseDown}
+            onSelectHost={handleSelectHost}
+            onHostMenu={handleHostMenu}
           />
         ) : null}
         {paneGap > 0 ? <box width={paneGap} flexShrink={0} /> : null}
@@ -368,6 +432,15 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       </box>
       {state.toast ? (
         <Toast toast={state.toast} maxWidth={Math.min(60, Math.max(12, appWidth - 6))} />
+      ) : null}
+      {hostMenu ? (
+        <HostMenu
+          menu={hostMenu}
+          actions={hostMenuOptions}
+          appWidth={appWidth}
+          rows={rows}
+          onSelect={handleHostMenuSelect}
+        />
       ) : null}
     </box>
   );

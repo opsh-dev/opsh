@@ -478,6 +478,10 @@ export class AppController implements Approver, SshSecretPrompts {
     this.nav.toggleSidebarTarget();
   }
 
+  selectSidebarHost(index: number): void {
+    this.nav.selectSidebarHost(index);
+  }
+
   selectedHostName(): string | undefined {
     return this.nav.selectedHostName();
   }

@@ -36,6 +36,9 @@ export interface KeyBindingContext {
   setSlashIndex: Dispatch<SetStateAction<number>>;
   /** Clear an OpenTUI native selection; returns whether one existed. */
   clearNativeSelection?: () => boolean;
+  /** A host context menu is open; its native <select> owns navigation keys. */
+  hostMenuOpen?: boolean;
+  closeHostMenu?: () => void;
   /** Scroll the native transcript viewport. Positive values scroll up. */
   scrollTranscript?: (delta: number) => void;
   /** Jump the native transcript viewport to an edge. */
@@ -77,6 +80,14 @@ export function useKeyBindings(
     if (key.ctrl && (input === 'x' || input === 'X')) {
       consume();
       controller.setInput('');
+      return;
+    }
+    if (context.hostMenuOpen) {
+      if (key.escape) {
+        consume();
+        context.closeHostMenu?.();
+      }
+      // Up/down and Enter belong to the focused native <select>.
       return;
     }
     // Palette takes precedence.

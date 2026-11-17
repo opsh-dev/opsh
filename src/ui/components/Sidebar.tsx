@@ -29,6 +29,8 @@ export const Sidebar = React.memo(function Sidebar(props: {
   width: number;
   height: number;
   onMouseDown?: (event: OpenTuiMouseEvent) => void;
+  onSelectHost?: (index: number) => void;
+  onHostMenu?: (index: number, x: number, y: number) => void;
 }): React.ReactNode {
   const entries = buildSidebarEntries(props.hosts);
 
@@ -136,6 +138,15 @@ export const Sidebar = React.memo(function Sidebar(props: {
               height={1}
               flexShrink={0}
               backgroundColor={cursor ? theme.panel : undefined}
+              onMouseDown={(event) => {
+                if (event.button === 0) {
+                  event.stopPropagation();
+                  props.onSelectHost?.(entry.index);
+                } else if (event.button === 2) {
+                  event.stopPropagation();
+                  props.onHostMenu?.(entry.index, event.x, event.y);
+                }
+              }}
             >
               <text wrapMode="none" truncate>
                 <span fg={cursor ? theme.accent : theme.faint}>{cursor ? '›' : ' '}</span>
