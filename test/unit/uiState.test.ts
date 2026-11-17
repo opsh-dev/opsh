@@ -152,6 +152,9 @@ describe('slash command blocks', () => {
     expect(transcript).toHaveLength(1);
     expect(transcript[0]).toMatchObject({ kind: 'command', command: '/status' });
     expect((transcript[0] as { text: string }).text).toContain('policy');
+    expect(
+      (transcript[0] as { sections?: Array<{ kind: string; format?: string }> }).sections?.[0],
+    ).toMatchObject({ kind: 'report', format: 'text' });
   });
 
   it('keeps report footers inside the command block', async () => {
@@ -160,9 +163,12 @@ describe('slash command blocks', () => {
     const item = controller.getSnapshot().transcript[0] as {
       kind: string;
       footer?: string;
+      sections?: Array<{ footer?: string }>;
     };
     expect(item.kind).toBe('command');
     expect(item.footer).toContain('Saved per model');
+    // The command-level footer is the only copy.
+    expect(item.sections?.every((section) => section.footer === undefined)).toBe(true);
   });
 
   it('creates one block per slash command', async () => {

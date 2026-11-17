@@ -422,7 +422,11 @@ function CommandSectionView(props: {
             {section.title}
           </text>
           <box paddingLeft={2}>
-            <Markdown content={section.text} syntaxStyle={props.syntaxStyle} />
+            {section.format === 'markdown' ? (
+              <Markdown content={section.text} syntaxStyle={props.syntaxStyle} />
+            ) : (
+              <text wrapMode="word">{section.text}</text>
+            )}
           </box>
           {section.footer ? <text fg={theme.faint}>{section.footer}</text> : null}
         </box>

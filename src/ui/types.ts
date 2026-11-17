@@ -14,6 +14,8 @@ export type CommandOutputSection =
       text: string;
       tone?: CommandTone;
       footer?: string;
+      /** Tables and aligned columns must stay plain text. */
+      format?: 'text' | 'markdown';
     }
   | { kind: 'plan'; text: string; status: string };
 

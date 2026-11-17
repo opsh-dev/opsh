@@ -136,7 +136,7 @@ export class UIStore {
             title: item.title,
             text: item.text,
             ...(item.tone ? { tone: item.tone } : {}),
-            ...(item.footer ? { footer: item.footer } : {}),
+            format: item.title === 'Plan' ? 'markdown' : 'text',
           });
           break;
         case 'plan':
