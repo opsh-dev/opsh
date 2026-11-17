@@ -87,7 +87,7 @@ Project-local `hosts:` entries in `./opsh.yaml` are merged over `hosts.yaml` by 
 
 ## Editing hosts
 
-Use `a`, `e`, and `d` in the sidebar to add, edit, and delete hosts. Editing updates the host in place: the row keeps its position and the sidebar selection stays on the same host, including when the name changes. Existing connections for that host are closed so the new configuration is used next time.
+Use `a`, `e`, and `d` in the sidebar to add, edit, and delete hosts. Editing updates the host in place: the row keeps its position and the sidebar selection stays on the same host, including when the name changes. Renaming a host that is in the current target set keeps it targeted under its new name. Existing connections for that host are closed so the new configuration is used next time.
 
 In the host form, the `auth` field is a selector rather than a free-text field. Focus it with `↑`/`↓` or `Tab`, then use `←`/`→` to choose `agent`, `key`, `password`, or `keyboard-interactive`. Typing into `auth` is ignored; use the arrow keys. While the field is focused, the help line explains the selected method: `agent` uses keys already loaded in `ssh-agent`, `key` reads a private key file, `password` prompts for the account password at connect time, and `keyboard-interactive` prompts for OTP/MFA challenges. Password and keyboard-interactive secrets are never stored.
 

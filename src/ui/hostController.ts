@@ -2,6 +2,7 @@ import type { HostConfig } from '../config/types.js';
 import { saveHostsFile } from '../config/loader.js';
 import { importSshConfig } from '../config/sshConfig.js';
 import { groupOrder, hostGroup, reorderGroup, UNGROUPED } from '../core/group.js';
+import { renameTargetHost } from './targetRename.js';
 import type { ConnectionManager } from '../ssh/manager.js';
 import type { Tone } from './format.js';
 import type { UIState } from './state.js';
@@ -77,6 +78,16 @@ export class HostController {
       const index = hosts.findIndex((entry) => entry.name === originalName);
       if (index >= 0) hosts[index] = host;
       manager.replaceHost(originalName, host);
+      if (originalName !== host.name) {
+        const state = this.deps.getState();
+        const patch = renameTargetHost(
+          state.targetExpression,
+          state.targetHosts,
+          originalName,
+          host.name,
+        );
+        if (patch) this.deps.update(patch);
+      }
     } else {
       hosts.push(host);
       manager.addHost(host);
