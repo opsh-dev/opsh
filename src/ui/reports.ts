@@ -153,7 +153,6 @@ export class Reporter {
       ['policy', `${state.approvalMode}${state.approvalLocked ? ' (locked)' : ''}`],
       ['model', model ? modelDisplay(model) : '(no model configured)'],
       ['effort', state.effort],
-      ['thinking', state.showThinking ? 'shown' : 'hidden'],
       ['context', countLabel(this.deps.contextMessages().length, 'message')],
       ['target', `${state.targetExpression} (${state.targetHosts.length}/${this.deps.hostCount()} hosts)`],
       ['hosts', `${connected}/${this.deps.hostCount()} connected`],

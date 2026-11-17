@@ -241,7 +241,6 @@ export class AppController implements Approver, SshSecretPrompts {
         targetLabel: targetCountLabel('all', target.hosts.length, this.hostConfigs.length),
         approvalMode: this.config.approval.profile,
         approvalLocked: this.config.approval.profile === 'read-only',
-        showThinking: this.config.ui.thinking,
         lastAuditPath: this.config.audit.path,
       });
       if (this.warnings.length) for (const warning of this.warnings) this.notice(warning, 'warn');
@@ -337,15 +336,6 @@ export class AppController implements Approver, SshSecretPrompts {
 
   showEffort(): void {
     this.reporter.showEffort();
-  }
-
-  setThinking(show: boolean): void {
-    if (this.state.showThinking === show) return;
-    this.update({ showThinking: show });
-  }
-
-  toggleThinking(): void {
-    this.setThinking(!this.state.showThinking);
   }
 
   setEffort(value: string): void {

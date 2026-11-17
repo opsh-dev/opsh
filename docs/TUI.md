@@ -32,7 +32,7 @@ Colors describe severity, not the command category:
 | Color | Meaning | Examples |
 | --- | --- | --- |
 | Pink | Neutral information, a listing, or current state | `/status`, `/model list`, `/context` |
-| Green | A successful command result | `/audit`, an approved `/plan` |
+| Green | A successful command result | `/audit`, an approved plan |
 | Yellow | Partial or degraded result, or a condition that needs attention | Some target terms did not match; a canceled task |
 | Red | Failure or invalid input | Unknown command, failed connection, invalid argument |
 
@@ -84,7 +84,6 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Alt+Enter` | Insert a newline on terminals that send `ESC` + Enter |
 | `Ctrl+P` | Open the command palette |
 | `Ctrl+O` | Collapse or expand the newest agent turn (thinking + tool trace) |
-| `Ctrl+T` | Toggle the reasoning display preference |
 | `Ctrl+B` | Show or hide the hosts sidebar |
 | `PgUp` / `PgDn` | Scroll the transcript or a long approval/plan by a page |
 | `Ctrl+Home` / `Ctrl+End` | Transcript top / follow new output |
@@ -112,7 +111,7 @@ Long options wrap instead of being truncated. The chooser is windowed by rendere
 
 Typing `/` at the start of the prompt shows matching commands. The menu renders on a slightly lighter panel background, separated from the input row by a blank line, and the selected row uses a brighter background. The prompt displays a window of up to eight matches; use `↑`/`↓` to move through the full list, and the `N/M` counter shows your position. The menu overlays the bottom rows of the transcript: opening or resizing it does not scroll or reflow the transcript. `Tab` completes the selected command; commands that take an argument get a trailing space. `Enter` also completes a partial command instead of sending it; once the prompt holds the full command, the menu disappears and `Enter` sends it.
 
-Every command with output uses the same shape: a `You` prompt box followed by a neutral result rail, matching `/run`. `/status` groups the active policy, model, effort, target, host count, and token usage; `/hosts` aligns host name, status, endpoint, tags, and group; `/model` aligns id, provider, model, key state, and base URL; `/policy` and `/effort` mark the active choice with `*`; `/audit` shows time, host, risk, approval source, exit status, duration, and command. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines. Commands that only change state (`/target`, `/connect`, `/sidebar`, `/thinking`, `/model <id>`, `/effort <value>`, `/policy <mode>`, and similar) do not add transcript blocks; their effect appears in the status line, sidebar, or screen. `/help` opens the palette, `/quit` exits, and `/clear`/`/reset` leave no output behind.
+Every command with output uses the same shape: a `You` prompt box followed by a neutral result rail, matching `/run`. `/status` groups the active policy, model, effort, target, host count, and token usage; `/hosts` aligns host name, status, endpoint, tags, and group; `/model` aligns id, provider, model, key state, and base URL; `/policy` and `/effort` mark the active choice with `*`; `/audit` shows time, host, risk, approval source, exit status, duration, and command. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines. Commands that only change state (`/target`, `/connect`, `/sidebar`, `/model <id>`, `/effort <value>`, `/policy <mode>`, and similar) do not add transcript blocks; their effect appears in the status line, sidebar, or screen. `/help` opens the palette, `/quit` exits, and `/clear`/`/reset` leave no output behind.
 
 Argument completion continues after the command: `/policy ` lists `read-only`, `strict`, `balanced`, `trusted`, and `yolo`; `/model ` lists configured model ids; `/effort ` lists `default`, `low`, `medium`, and `high`; `/connect` and `/disconnect` list hosts plus `all`; `/reconnect` lists hosts; and `/target` lists hosts, tags, and groups. Filtering uses the current token, and choosing a value replaces that token. The menu disappears once the command or value is complete, so `Enter` then runs it.
 
@@ -124,16 +123,13 @@ Argument completion continues after the command: `/policy ` lists `read-only`, `
 | `/run [opts] <command>` | Run directly without the LLM |
 | `/model [id]` | List models or switch to one |
 | `/effort [level]` | Set reasoning effort: `default`, `low`, `medium`, `high` (saved per model) |
-| `/thinking [show\|hide]` | Show or hide model reasoning |
 | `/policy [name]` | List or switch approval policy: `read-only`, `strict`, `balanced`, `trusted`, `yolo` |
 | `/status` | Show policy, model, effort, target, hosts, usage, and context size |
 | `/sidebar [hide\|show]` | Toggle the hosts sidebar |
-| `/hosts` | List hosts and status |
+| `/hosts` | List hosts and connection status |
 | `/connect <host\|all>` | Open SSH sessions |
 | `/disconnect <host\|all>` | Close SSH sessions |
 | `/reconnect <host>` | Reconnect a host |
-| `/plan` | Show the current plan |
-| `/approve`, `/deny` | Answer a pending request |
 | `/audit` | Show recent audit entries |
 | `/stop` | Cancel the task and in-flight commands |
 | `/context` | Show the in-memory agent context |

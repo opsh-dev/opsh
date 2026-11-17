@@ -1,14 +1,9 @@
-import { formatStatus, statusTone, type Tone } from './format.js';
 import type { UIState } from './state.js';
 
 export interface CommandsHost {
   getSnapshot: () => UIState;
-  hostCount: () => number;
-  allHostsTargeted: () => boolean;
   update: (patch: Partial<UIState>) => void;
-  notice: (text: string, tone?: Tone) => void;
   error: (text: string) => void;
-  report: (title: string, text: string, tone?: Tone, footer?: string) => void;
   finishCommand: (command: string, start: number) => void;
   runDirect: (raw: string) => Promise<void>;
   applyTarget: (expression: string) => void;
@@ -17,8 +12,6 @@ export interface CommandsHost {
   selectModel: (id: string) => Promise<void>;
   showEffort: () => void;
   setEffort: (value: string) => void;
-  toggleThinking: () => void;
-  setThinking: (show: boolean) => void;
   showApprovalModes: () => void;
   requestApprovalMode: (arg: string) => void;
   showStatus: () => void;
@@ -28,7 +21,6 @@ export interface CommandsHost {
   connectCommand: (arg: string) => Promise<void>;
   disconnectCommand: (arg: string) => Promise<void>;
   reconnectCommand: (arg: string) => Promise<void>;
-  respondApproval: (approved: boolean) => void;
   showAudit: () => Promise<void>;
   cancelTask: () => void;
   resetSession: () => boolean;
@@ -59,17 +51,11 @@ export async function dispatchSlash(raw: string, host: CommandsHost): Promise<vo
         return;
       case '/model':
         if (!arg || arg === 'list') host.showModels();
-        else await host.selectModel(arg.startsWith('use ') ? arg.slice(4).trim() : arg);
+        else await host.selectModel(arg);
         return;
       case '/effort':
         if (!arg || arg === 'list') host.showEffort();
         else host.setEffort(arg);
-        return;
-      case '/thinking':
-        if (!arg) host.toggleThinking();
-        else if (arg === 'show' || arg === 'on') host.setThinking(true);
-        else if (arg === 'hide' || arg === 'off') host.setThinking(false);
-        else host.error('Usage: /thinking [show|hide]');
         return;
       case '/policy':
         if (!arg || arg === 'list') host.showApprovalModes();
@@ -96,21 +82,6 @@ export async function dispatchSlash(raw: string, host: CommandsHost): Promise<vo
         return;
       case '/reconnect':
         await host.reconnectCommand(arg);
-        return;
-      case '/plan': {
-        const plan = [...host.getSnapshot().transcript].reverse().find((item) => item.kind === 'plan');
-        if (plan) {
-          host.report('Plan', plan.text, statusTone(plan.status), `Status: ${formatStatus(plan.status)}`);
-        } else {
-          host.notice('No plan for this session yet.');
-        }
-        return;
-      }
-      case '/approve':
-        host.respondApproval(true);
-        return;
-      case '/deny':
-        host.respondApproval(false);
         return;
       case '/audit':
         await host.showAudit();

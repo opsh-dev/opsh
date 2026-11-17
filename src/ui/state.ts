@@ -48,8 +48,6 @@ export interface UIState {
   taskRunning: boolean;
   approvalMode: ApprovalProfile;
   approvalLocked: boolean;
-  /** Show model reasoning blocks in the transcript. */
-  showThinking: boolean;
   usage: {
     inputTokens: number;
     outputTokens: number;
@@ -95,7 +93,6 @@ export function initialUIState(): UIState {
     taskRunning: false,
     approvalMode: 'balanced',
     approvalLocked: false,
-    showThinking: false,
     usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
     lastAuditPath: '',
     exitRequested: false,

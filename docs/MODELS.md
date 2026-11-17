@@ -229,14 +229,7 @@ Not every model supports these fields. An unsupported server may ignore the fiel
 
 ## Reasoning display
 
-Reasoning display is separate from effort. It is hidden by default and can be changed per session:
-
-```text
-/thinking show
-/thinking hide
-```
-
-`Ctrl+T` toggles it. Set `ui.thinking: true` to show it by default. While hidden, a single `◇ thinking…` line appears during active reasoning.
+Reasoning is separate from effort. It appears in the expanded execution trace of an agent turn: press `Ctrl+O` or click the summary line, then click a `Thought` row to reveal its text. Reasoning rows start collapsed to keep the trace compact.
 
 What is available depends on the provider:
 
@@ -248,7 +241,7 @@ What is available depends on the provider:
 | `openai-responses` | Reasoning summaries from the Responses stream. |
 | `gemini` | Thought parts; signatures are preserved when Gemini returns them. |
 
-Reasoning is redacted before display and is not written to task history. It can still be verbose and may increase transcript noise, which is why it is opt-in.
+Reasoning is redacted before display and is not written to task history. It can still be verbose, so it stays inside the collapsible execution trace.
 
 ## Compatibility notes
 

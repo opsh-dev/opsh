@@ -272,11 +272,6 @@ export function useKeyBindings(
       else controller.toggleActiveTurn();
       return;
     }
-    if (key.ctrl && (input === 't' || input === 'T')) {
-      consume();
-      controller.toggleThinking();
-      return;
-    }
     if (key.ctrl && (input === 'b' || input === 'B')) {
       consume();
       controller.toggleSidebar();

@@ -122,8 +122,6 @@ interface UiConfig {
   color: boolean;
   /** Set the terminal tab/window title while the TUI is running. */
   terminalTitle: boolean;
-  /** Show model reasoning in the transcript when the provider exposes it. */
-  thinking: boolean;
 }
 
 export interface OpshConfig {

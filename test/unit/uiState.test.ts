@@ -46,19 +46,6 @@ describe('session context controls', () => {
   });
 });
 
-describe('thinking display', () => {
-  it('starts hidden and can be toggled from the prompt', async () => {
-    const controller = new AppController();
-    expect(controller.getSnapshot().showThinking).toBe(false);
-
-    controller.toggleThinking();
-    expect(controller.getSnapshot().showThinking).toBe(true);
-
-    await controller.handleSlash('/thinking hide');
-    expect(controller.getSnapshot().showThinking).toBe(false);
-  });
-});
-
 describe('streaming text', () => {
   it('keeps the first chunk of assistant and thinking messages', () => {
     const store = new UIStore();
@@ -184,7 +171,6 @@ describe('slash command blocks', () => {
     const controller = new AppController();
     await controller.handleSlash('/target');
     await controller.handleSlash('/sidebar hide');
-    await controller.handleSlash('/thinking hide');
     expect(controller.getSnapshot().transcript).toHaveLength(0);
     expect(controller.getSnapshot().sidebarHidden).toBe(true);
   });

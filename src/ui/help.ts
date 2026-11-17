@@ -28,7 +28,6 @@ export const KEY_BINDINGS: readonly KeyBinding[] = [
   { keys: 'Ctrl+X / Ctrl+U', description: 'Clear the prompt' },
   { keys: 'Ctrl+C', description: 'Stop the running task' },
   { keys: 'Ctrl+O', description: 'Collapse or expand the newest agent turn (thinking + tool trace)' },
-  { keys: 'Ctrl+T', description: 'Toggle the reasoning display preference' },
   { keys: 'Ctrl+B', description: 'Show or hide the hosts sidebar' },
   { keys: 'PgUp/PgDn', description: 'Scroll the transcript or a long approval/plan by a page' },
   { keys: 'Ctrl+Home/End', description: 'Transcript top / follow new output' },
