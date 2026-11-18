@@ -146,10 +146,9 @@ export function themeFor(id: ThemeId): ThemePalette {
 /** Approval policy colors. The policy is a safety state, so it stays semantic. */
 export function policyColor(theme: ThemePalette, policy: string): string {
   if (policy === 'read-only') return theme.muted;
-  if (policy === 'strict') return theme.success;
-  if (policy === 'balanced') return theme.accent;
+  if (policy === 'standard') return theme.accent;
   if (policy === 'trusted') return theme.warning;
-  if (policy === 'yolo') return theme.error;
+  if (policy === 'unsafe') return theme.error;
   return theme.text;
 }
 

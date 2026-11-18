@@ -81,10 +81,8 @@ ssh:
   connectTimeoutMs: 15000
 
 approval:
-  profile: balanced
-  autoApproveReadOnly: true
-  confirmMultiHost: true
-  planFirst: true
+  # read-only | standard | trusted | unsafe
+  profile: standard
 
 audit:
   enabled: true
@@ -151,36 +149,26 @@ Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, and op
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `profile` | `balanced` | `balanced`, `strict`, `read-only`, `trusted`, or `yolo`. |
-| `autoApproveReadOnly` | `true` | Skip prompts for read-only commands when the profile allows it. |
-| `confirmMultiHost` | `true` | Ask before running on a target set above `confirmThreshold`. |
-| `planFirst` | `true` | Require an approved plan before `run_command`/`write_file` on multi-host targets. |
+| `profile` | `standard` | `read-only`, `standard`, `trusted`, or `unsafe`. |
 
-Approval profiles:
+The mode is the single source of truth. There are no separate switches for read-only command approval, multi-host confirmation, or planning.
 
-| Profile | Read-only | Modifying | Destructive |
-| --- | --- | --- | --- |
-| `balanced` | auto | ask | ask |
-| `strict` | ask | ask | ask |
-| `trusted` | auto | auto | ask |
-| `yolo` | auto | auto | auto |
-| `read-only` | auto | block | block |
+| Mode | Read-only commands | Modifying | Destructive / unknown | `write_file` | Multi-host confirmation | Plan before multi-host run/write |
+| --- | --- | --- | --- | --- | --- | --- |
+| `read-only` | auto | block | block | block | off | off |
+| `standard` | auto | ask | ask | ask | on | on |
+| `trusted` | auto | auto | ask | ask | on | off |
+| `unsafe` | auto | auto | auto | auto | off | off |
 
-Under `strict`, `balanced`, and `trusted`, `write_file` always requires approval, regardless of profile. Under `yolo`, writes are automatic. Under `read-only`, writes are blocked outright.
+- `standard` is the default.
+- `trusted` auto-approves commands recognized as routine changes, but still asks for destructive commands, unknown commands, file writes, and multi-host targets.
+- `unsafe` removes command and target approval gates. SSH and sudo credentials still prompt.
 
-In the TUI, `/policy` opens a picker that changes the session approval policy. The policy presets also control multi-host confirmation and plan-first behavior:
+Legacy names are mapped while loading: `strict` and `balanced` become `standard`, and `yolo` becomes `unsafe`. The old `autoApproveReadOnly`, `confirmMultiHost`, and `planFirst` keys are ignored with a warning.
 
-| Policy | Profile | Multi-host confirmation | Plan first |
-| --- | --- | --- | --- |
-| `read-only` | `read-only` | off | off |
-| `strict` | `strict` | on | on |
-| `balanced` | `balanced` | on | on |
-| `trusted` | `trusted` | off | off |
-| `yolo` | `yolo` | off | off |
+In the TUI, `/policy` exposes the four visible modes. Policy changes are operator-only, session-only, and reset on restart. Switching to `trusted` or `unsafe` requires confirmation.
 
-Policy changes are operator-only, session-only, and reset on restart. Switching to `trusted` or `yolo` requires confirmation. Under `strict`, `balanced`, and `trusted`, `write_file`, sudo passwords, and SSH secrets always prompt. Under `yolo`, file writes and multi-host targets are automatic, but SSH and sudo credentials still prompt when needed.
-
-`read-only` is a planning ceiling, not just an approval posture. The model is told not to modify anything, `write_file` is removed from the offered tools, and `ApprovalManager` rejects every write and modifying/destructive command even if the model still asks. Read-only diagnostics run normally. Plans are retained in agent context, so switching to `balanced` and asking to execute the plan works without repeating the investigation.
+`read-only` is a planning ceiling, not just an approval posture. The model is told not to modify anything, `write_file` is removed from the offered tools, and `ApprovalManager` rejects every write and modifying/destructive command even if the model still asks. Read-only diagnostics run normally. Plans are retained in agent context, so switching to `standard` and asking to execute the plan works without repeating the investigation.
 
 `approval.profile: read-only` is a hard lock: `/policy` cannot leave it. Change the configuration and restart.
 

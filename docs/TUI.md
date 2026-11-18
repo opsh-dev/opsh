@@ -136,7 +136,7 @@ Report commands use the same shape: a `You` prompt box followed by a neutral res
 | `/models` | Choose the active model |
 | `/themes` | Preview and apply a color theme |
 | `/effort` | Choose reasoning effort: `default`, `low`, `medium`, `high` (saved per model) |
-| `/policy` | Choose the approval policy: `read-only`, `strict`, `balanced`, `trusted`, `yolo` |
+| `/policy` | Choose the approval policy: `read-only`, `standard`, `trusted`, `unsafe` |
 | `/status` | Show policy, model, effort, target, hosts, usage, and context size |
 | `/sidebar` | Toggle the hosts sidebar |
 | `/hosts` | Manage hosts and groups with a live status preview |
@@ -163,19 +163,18 @@ Within a task, the agent sends the complete message/tool loop to the model. Acro
 
 `/policy` changes the session approval policy:
 
-| Policy | Command approvals | Target confirmation | Plan first |
-| --- | --- | --- | --- |
-| `read-only` | Read-only auto; writes and modifying/destructive blocked | No | No |
-| `strict` | Every command asks | Yes | Yes |
-| `balanced` (default) | Read-only auto; modifying/destructive ask | Yes | Yes |
-| `trusted` | Read-only/modifying auto; destructive asks | No | No |
-| `yolo` | Everything auto; no prompts | No | No |
+| Policy | Read-only commands | Modifying | Destructive / unknown | `write_file` | Target confirmation | Plan first |
+| --- | --- | --- | --- | --- | --- | --- |
+| `read-only` | auto | block | block | block | No | No |
+| `standard` (default) | auto | ask | ask | ask | Yes | Yes |
+| `trusted` | auto | auto | ask | ask | Yes | No |
+| `unsafe` | auto | auto | auto | auto | No | No |
 
-opsh uses a restrained dark palette with a warm peach accent (`#fab283`) for interactive chrome, muted gray for secondary text, and semantic colors only for state: green success, amber warning, red error, and blue information. The status line colors the policy value directly: `read-only` gray, `strict` green, `balanced` peach, `trusted` amber, and `yolo` a bold white-on-red badge. The prompt's top and bottom rules and the sidebar divider use the accent while their pane has focus and the subtle border color otherwise. Target information uses blue.
+opsh uses a restrained dark palette with a warm peach accent (`#fab283`) for interactive chrome, muted gray for secondary text, and semantic colors only for state: green success, amber warning, red error, and blue information. The status line colors the policy value directly: `read-only` gray, `standard` peach, `trusted` amber, and `unsafe` a bold white-on-red badge. The prompt's top and bottom rules and the sidebar divider use the accent while their pane has focus and the subtle border color otherwise. Target information uses blue.
 
 The header is flat with a single rule underneath, and the hosts sidebar is unframed apart from its vertical divider. The prompt uses matching top and bottom rules instead of a full box. Approval dialogs, command pickers, the command palette, and the host form are centered, content-sized panels with single borders; the pickers and palette float over the transcript; nested data panels such as summaries, audit output, and approval details also use single borders. Long approval details scroll once the dialog reaches the available height.
 
-`read-only` is a planning ceiling: the agent is told not to modify anything, `write_file` is not offered, and the engine rejects writes and every modifying or destructive command even if the model asks. Read-only diagnostics still run. Use another policy to execute the plan; the approved or proposed plan is kept in agent context, so after switching to `balanced` with `/policy` you can say “execute the plan.” Switching to `trusted` or `yolo` requires a confirmation. Policy changes are session-only and reset on restart. The active policy is shown in the prompt status line. Under `strict`, `balanced`, and `trusted`, `write_file`, sudo passwords, and SSH secrets still require their own prompts. Under `yolo`, file writes and multi-host targets are automatic, but SSH and sudo credentials still prompt when authentication needs them.
+`read-only` is a planning ceiling: the agent is told not to modify anything, `write_file` is not offered, and the engine rejects writes and every modifying or destructive command even if the model asks. Read-only diagnostics still run. Use another policy to execute the plan; the approved or proposed plan is kept in agent context, so after switching to `standard` with `/policy` you can say “execute the plan.” Switching to `trusted` or `unsafe` requires a confirmation. Policy changes are session-only and reset on restart. The active policy is shown in the prompt status line. Under `standard` and `trusted`, `write_file`, sudo passwords, and SSH secrets still require their own prompts. Under `unsafe`, file writes and multi-host targets are automatic, but SSH and sudo credentials still prompt when authentication needs them.
 
 A configuration with `approval.profile: read-only` is a lock: `/policy` cannot leave it. Edit the configuration and restart to change it.
 

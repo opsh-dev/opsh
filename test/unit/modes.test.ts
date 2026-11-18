@@ -1,36 +1,63 @@
 import { describe, expect, it } from 'vitest';
-import { APPROVAL_MODES, isApprovalMode } from '../../src/safety/modes.js';
+import {
+  APPROVAL_MODES,
+  VISIBLE_APPROVAL_MODES,
+  isApprovalMode,
+  isVisibleApprovalMode,
+} from '../../src/safety/modes.js';
 
 describe('approval modes', () => {
-  it('exposes read-only, strict, balanced, trusted, and yolo presets', () => {
+  it('defines the four selectable modes', () => {
     expect(Object.keys(APPROVAL_MODES)).toEqual([
       'read-only',
-      'strict',
-      'balanced',
+      'standard',
       'trusted',
-      'yolo',
+      'unsafe',
     ]);
-    expect(APPROVAL_MODES['read-only'].profile).toBe('read-only');
-    expect(APPROVAL_MODES.strict.profile).toBe('strict');
-    expect(APPROVAL_MODES.balanced.profile).toBe('balanced');
-    expect(APPROVAL_MODES.trusted.profile).toBe('trusted');
-    expect(APPROVAL_MODES.yolo.profile).toBe('yolo');
+    expect(VISIBLE_APPROVAL_MODES).toEqual([
+      'read-only',
+      'standard',
+      'trusted',
+      'unsafe',
+    ]);
   });
 
-  it('controls target confirmation and planning per mode', () => {
-    expect(APPROVAL_MODES['read-only']).toMatchObject({ confirmMultiHost: false, planFirst: false });
-    expect(APPROVAL_MODES.strict).toMatchObject({ confirmMultiHost: true, planFirst: true });
-    expect(APPROVAL_MODES.balanced).toMatchObject({ confirmMultiHost: true, planFirst: true });
-    expect(APPROVAL_MODES.trusted).toMatchObject({ confirmMultiHost: false, planFirst: false });
-    expect(APPROVAL_MODES.yolo).toMatchObject({ confirmMultiHost: false, planFirst: false });
+  it('makes each mode own approval, write, target, and plan behavior', () => {
+    expect(APPROVAL_MODES['read-only']).toMatchObject({
+      ask: 'modifications',
+      readOnly: true,
+      writeApproval: 'block',
+      multiHostConfirmation: false,
+      planFirst: false,
+    });
+    expect(APPROVAL_MODES.standard).toMatchObject({
+      ask: 'modifications',
+      readOnly: false,
+      writeApproval: 'ask',
+      multiHostConfirmation: true,
+      planFirst: true,
+    });
+    expect(APPROVAL_MODES.trusted).toMatchObject({
+      ask: 'destructive',
+      readOnly: false,
+      writeApproval: 'ask',
+      multiHostConfirmation: true,
+      planFirst: false,
+    });
+    expect(APPROVAL_MODES.unsafe).toMatchObject({
+      ask: 'none',
+      readOnly: false,
+      writeApproval: 'auto',
+      multiHostConfirmation: false,
+      planFirst: false,
+    });
   });
 
-  it('recognizes the five selectable modes', () => {
-    expect(isApprovalMode('read-only')).toBe(true);
-    expect(isApprovalMode('strict')).toBe(true);
-    expect(isApprovalMode('balanced')).toBe(true);
-    expect(isApprovalMode('trusted')).toBe(true);
-    expect(isApprovalMode('yolo')).toBe(true);
-    expect(isApprovalMode('auto')).toBe(false);
+  it('recognizes only the four modes', () => {
+    expect(isApprovalMode('standard')).toBe(true);
+    expect(isApprovalMode('strict')).toBe(false);
+    expect(isVisibleApprovalMode('standard')).toBe(true);
+    expect(isVisibleApprovalMode('strict')).toBe(false);
+    expect(isVisibleApprovalMode('auto')).toBe(false);
   });
 });

@@ -55,7 +55,13 @@ export async function runCommand(
     };
   }
 
-  const approval = await options.approvals.approveCommand(command, risk, connected, context.signal);
+  const approval = await options.approvals.approveCommand(
+    command,
+    risk,
+    connected,
+    baseRisk.known,
+    context.signal,
+  );
   if (!approval.approved) {
     runtime.emit({
       type: 'blocked',

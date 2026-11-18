@@ -93,7 +93,7 @@ export function InputBar(props: {
     18,
     Math.max(0, ...suggestionView.items.map((entry) => entry.label.length)),
   );
-  const yolo = props.approvalMode === 'yolo';
+  const unsafe = props.approvalMode === 'unsafe';
 
   let status = '';
   let compactStatus = '';
@@ -177,9 +177,9 @@ export function InputBar(props: {
               <span fg={theme.info}>{props.targetLabel}</span>
               <span fg={theme.faint}> · </span>
               <span
-                fg={yolo ? theme.text : policyColor(theme, props.approvalMode)}
-                bg={yolo ? theme.error : undefined}
-                attributes={textAttributes({ bold: yolo })}
+                fg={unsafe ? theme.text : policyColor(theme, props.approvalMode)}
+                bg={unsafe ? theme.error : undefined}
+                attributes={textAttributes({ bold: unsafe })}
               >
                 {props.approvalMode}
                 {props.approvalLocked ? ' (locked)' : ''}

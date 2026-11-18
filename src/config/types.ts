@@ -1,6 +1,9 @@
 export type RiskLevel = 'read-only' | 'modifying' | 'destructive';
 
-export type ApprovalProfile = 'balanced' | 'strict' | 'read-only' | 'trusted' | 'yolo';
+export type ApprovalMode = 'read-only' | 'standard' | 'trusted' | 'unsafe';
+
+/** Backwards-compatible name for the mode stored in configuration and UI state. */
+export type ApprovalProfile = ApprovalMode;
 
 export type HostKeyPolicy = 'strict' | 'accept-new';
 
@@ -107,10 +110,8 @@ export interface SshConfig {
 }
 
 export interface ApprovalConfig {
-  profile: ApprovalProfile;
-  autoApproveReadOnly: boolean;
-  confirmMultiHost: boolean;
-  planFirst: boolean;
+  /** The mode fully defines approval, plan, target, and write behavior. */
+  profile: ApprovalMode;
 }
 
 export interface AuditConfig {

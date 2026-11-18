@@ -40,7 +40,7 @@ describe.skipIf(!sshdAvailable)('real SSH + agent loop', () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-agent-ssh-'));
     const redactor = new Redactor();
     const approvals = new ApprovalManager({
-      config: { profile: 'balanced', autoApproveReadOnly: true, confirmMultiHost: true, planFirst: true },
+      config: { profile: 'standard' },
       redactor,
       approver: new AutoApprover(true),
     });

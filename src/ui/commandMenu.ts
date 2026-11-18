@@ -1,7 +1,11 @@
 import { groupOrder, hostGroup, UNGROUPED } from '../core/group.js';
 import type { HostView } from '../core/types.js';
 import { EFFORT_SETTINGS, type EffortSetting } from '../llm/effort.js';
-import { APPROVAL_MODES, type ApprovalMode } from '../safety/modes.js';
+import {
+  APPROVAL_MODES,
+  VISIBLE_APPROVAL_MODES,
+  type ApprovalMode,
+} from '../safety/modes.js';
 import { formatStatus } from './format.js';
 import type { CommandMenuItem, CommandMenuState } from './state.js';
 
@@ -86,7 +90,7 @@ export function buildEffortMenu(current: EffortSetting): CommandMenuState {
 }
 
 export function buildPolicyMenu(current: ApprovalMode, locked: boolean): CommandMenuState {
-  const items = (Object.keys(APPROVAL_MODES) as ApprovalMode[]).map((mode) => ({
+  const items = VISIBLE_APPROVAL_MODES.map((mode) => ({
     id: mode,
     label: mode,
     description: APPROVAL_MODES[mode].description,

@@ -11,7 +11,12 @@ import {
 } from '../llm/registry.js';
 import type { LLMProvider } from '../llm/types.js';
 import type { ApprovalManager } from '../safety/approval.js';
-import { APPROVAL_MODES, isApprovalMode, type ApprovalMode } from '../safety/modes.js';
+import {
+  APPROVAL_MODES,
+  VISIBLE_APPROVAL_MODES,
+  isVisibleApprovalMode,
+  type ApprovalMode,
+} from '../safety/modes.js';
 import type { Redactor } from '../safety/redaction.js';
 import type { ConnectionManager } from '../ssh/manager.js';
 import type { ToolExecutor } from '../tools/executor.js';
@@ -50,7 +55,6 @@ export class AgentRuntime {
   private activeModel?: LlmModelConfig;
   private effortByModel: Record<string, EffortSetting> = {};
   private abortController?: AbortController;
-  private modePresetActive = false;
 
   constructor(private readonly deps: AgentRuntimeDeps) {}
 
@@ -214,21 +218,10 @@ export class AgentRuntime {
   }
 
   private approvalPolicy(): { confirmMultiHost: boolean; planFirst: boolean } {
-    const state = this.deps.getState();
-    const config = this.deps.config();
-    const mode = state.approvalMode;
-    if (mode === 'read-only') {
-      const preset = APPROVAL_MODES['read-only'];
-      return { confirmMultiHost: preset.confirmMultiHost, planFirst: preset.planFirst };
-    }
-    if (mode === 'yolo') return { confirmMultiHost: false, planFirst: false };
-    if (this.modePresetActive && isApprovalMode(mode)) {
-      const preset = APPROVAL_MODES[mode];
-      return { confirmMultiHost: preset.confirmMultiHost, planFirst: preset.planFirst };
-    }
+    const preset = APPROVAL_MODES[this.deps.getState().approvalMode];
     return {
-      confirmMultiHost: config.approval.confirmMultiHost,
-      planFirst: config.approval.planFirst,
+      confirmMultiHost: preset.multiHostConfirmation,
+      planFirst: preset.planFirst,
     };
   }
 
@@ -307,21 +300,21 @@ export class AgentRuntime {
       this.deps.error('Cannot change approval policy while a task is running. Stop it with /stop or Ctrl+C first.');
       return;
     }
-    if (!isApprovalMode(arg)) {
+    if (!isVisibleApprovalMode(arg)) {
       this.deps.error(
-        `Unknown approval policy "${arg}". Use /policy to choose ${Object.keys(APPROVAL_MODES).join(', ')}.`,
+        `Approval policy "${arg}" is not selectable. Use /policy to choose ${VISIBLE_APPROVAL_MODES.join(', ')}.`,
       );
       return;
     }
     if (arg === state.approvalMode) return;
-    if (arg === 'trusted' || arg === 'yolo') {
-      const yolo = arg === 'yolo';
+    if (arg === 'trusted' || arg === 'unsafe') {
+      const unsafe = arg === 'unsafe';
       this.deps.enqueueInteraction({
         type: 'confirm',
-        title: yolo ? 'Enable yolo approval policy?' : 'Enable trusted approval policy?',
-        detail: yolo
+        title: unsafe ? 'Enable unsafe approval policy?' : 'Enable trusted approval policy?',
+        detail: unsafe
           ? 'Every approval is automatic: destructive commands, file writes, plans, and multi-host targets run without prompts. SSH and sudo credentials still prompt when needed.'
-          : 'Read-only and modifying commands will run without prompts. Destructive commands, writes, sudo, and SSH secrets still require approval.',
+          : 'Known read-only and modifying commands run without prompts. Destructive and unknown commands, file writes, multi-host targets, sudo, and SSH secrets still require approval.',
         action: 'set-mode',
         mode: arg,
       });
@@ -333,9 +326,8 @@ export class AgentRuntime {
   applyApprovalMode(mode: ApprovalMode): void {
     if (this.deps.getState().approvalLocked) return;
     const preset = APPROVAL_MODES[mode];
-    this.modePresetActive = true;
-    this.deps.approvals().setProfile(preset.profile);
-    this.agent?.setApprovalPolicy(preset.confirmMultiHost, preset.planFirst);
+    this.deps.approvals().setMode(mode);
+    this.agent?.setApprovalPolicy(preset.multiHostConfirmation, preset.planFirst);
     this.deps.update({ approvalMode: mode });
   }
 

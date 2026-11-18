@@ -13,11 +13,8 @@ class RecordingApprover implements Approver {
   }
 }
 
-const balanced: ApprovalConfig = {
-  profile: 'balanced',
-  autoApproveReadOnly: true,
-  confirmMultiHost: true,
-  planFirst: true,
+const standard: ApprovalConfig = {
+  profile: 'standard',
 };
 
 function manager(patch: Partial<ApprovalConfig> = {}, approve?: (request: ApprovalRequest) => ApprovalDecision): {
@@ -28,7 +25,7 @@ function manager(patch: Partial<ApprovalConfig> = {}, approve?: (request: Approv
   return {
     approver,
     approvals: new ApprovalManager({
-      config: { ...balanced, ...patch },
+      config: { ...standard, ...patch },
       redactor: new Redactor(),
       approver,
     }),
@@ -36,7 +33,7 @@ function manager(patch: Partial<ApprovalConfig> = {}, approve?: (request: Approv
 }
 
 describe('approval policy', () => {
-  it('auto-approves read-only commands in balanced mode', async () => {
+  it('auto-approves read-only commands in standard mode', async () => {
     const { approvals, approver } = manager();
     const result = await approvals.approveCommand('df -h', 'read-only', ['web-01']);
     expect(result).toEqual({ approved: true, source: 'auto' });
@@ -48,12 +45,6 @@ describe('approval policy', () => {
     expect((await approvals.approveCommand('systemctl restart nginx', 'modifying', ['web-01'])).approved).toBe(true);
     expect((await approvals.approveCommand('rm -rf /tmp/x', 'destructive', ['web-01'])).approved).toBe(true);
     expect(approver.requests.map((request) => request.title)).toEqual(['Approve modifying command?', 'Approve DESTRUCTIVE command?']);
-  });
-
-  it('asks for everything in strict mode', async () => {
-    const { approvals, approver } = manager({ profile: 'strict' });
-    await approvals.approveCommand('df -h', 'read-only', ['web-01']);
-    expect(approver.requests).toHaveLength(1);
   });
 
   it('blocks modifying commands in read-only profile without asking', async () => {
@@ -77,15 +68,41 @@ describe('approval policy', () => {
     expect(approver.requests).toHaveLength(0);
   });
 
-  it('auto-approves modifying but not destructive commands in trusted mode', async () => {
+  it('auto-approves known modifying commands in trusted mode', async () => {
     const { approvals, approver } = manager({ profile: 'trusted' });
     expect((await approvals.approveCommand('systemctl restart nginx', 'modifying', ['web-01'])).source).toBe('auto');
     expect((await approvals.approveCommand('rm -rf /tmp/x', 'destructive', ['web-01'])).approved).toBe(true);
     expect(approver.requests).toHaveLength(1);
   });
 
-  it('never asks in yolo mode', async () => {
-    const { approvals, approver } = manager({ profile: 'yolo' });
+  it('asks for unknown and destructive commands in trusted mode', async () => {
+    const { approvals, approver } = manager({ profile: 'trusted' });
+    expect(
+      (await approvals.approveCommand('some-unknown-tool --flag', 'modifying', ['web-01'], false)).source,
+    ).toBe('user');
+    expect(
+      (await approvals.approveCommand('rm -rf /tmp/x', 'destructive', ['web-01'])).source,
+    ).toBe('user');
+    expect(approver.requests).toHaveLength(2);
+  });
+
+  it('still asks for writes and multi-host targets in trusted mode', async () => {
+    const { approvals, approver } = manager({ profile: 'trusted' });
+    expect(await approvals.approveWrite('web-01', '/tmp/x', 'diff')).toMatchObject({
+      approved: true,
+      source: 'user',
+    });
+    expect(
+      await approvals.confirmTargetSet('t', ['web-01', 'web-02'], 'tag:web'),
+    ).toMatchObject({ approved: true, source: 'user' });
+    expect(approver.requests.map((request) => request.kind)).toEqual([
+      'write-file',
+      'multi-host',
+    ]);
+  });
+
+  it('never asks in unsafe mode', async () => {
+    const { approvals, approver } = manager({ profile: 'unsafe' });
     for (const risk of ['read-only', 'modifying', 'destructive'] as const) {
       const result = await approvals.approveCommand('rm -rf /tmp/x', risk, ['web-01']);
       expect(result).toEqual({ approved: true, source: 'auto' });
@@ -93,8 +110,8 @@ describe('approval policy', () => {
     expect(approver.requests).toHaveLength(0);
   });
 
-  it('auto-approves writes, plans, targets, and questions in yolo mode', async () => {
-    const { approvals, approver } = manager({ profile: 'yolo' });
+  it('auto-approves writes, plans, targets, and questions in unsafe mode', async () => {
+    const { approvals, approver } = manager({ profile: 'unsafe' });
     expect(await approvals.approveWrite('web-01', '/tmp/x', 'diff')).toMatchObject({
       approved: true,
       source: 'auto',
@@ -115,10 +132,11 @@ describe('approval policy', () => {
   });
 
   it('supports changing the profile at runtime', async () => {
-    const { approvals, approver } = manager({ profile: 'strict' });
-    expect((await approvals.approveCommand('df -h', 'read-only', ['web-01'])).source).toBe('user');
-    approvals.setProfile('trusted');
-    expect(approvals.getProfile()).toBe('trusted');
+    const { approvals, approver } = manager({ profile: 'standard' });
+    expect((await approvals.approveCommand('systemctl restart nginx', 'modifying', ['web-01'])).source).toBe('user');
+    expect(approver.requests).toHaveLength(1);
+    approvals.setMode('trusted');
+    expect(approvals.getMode()).toBe('trusted');
     expect((await approvals.approveCommand('systemctl restart nginx', 'modifying', ['web-01'])).source).toBe('auto');
   });
 

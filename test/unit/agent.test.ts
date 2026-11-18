@@ -74,10 +74,7 @@ async function setup(options: SetupOptions) {
   const classifier = new RiskClassifier(DEFAULT_RISK_RULES);
   const approvals = new ApprovalManager({
     config: {
-      profile: options.approvalProfile ?? 'balanced',
-      autoApproveReadOnly: true,
-      confirmMultiHost: true,
-      planFirst: true,
+      profile: options.approvalProfile ?? 'standard',
     },
     redactor,
     approver: options.approver ?? new RecordingApprover(),

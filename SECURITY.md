@@ -29,23 +29,22 @@ The resolved target set is copied into every tool execution context. `run_comman
 
 Every command is classified before execution. Rules live in `~/.config/opsh/rules/*.yaml` and extend the built-ins. The highest matching risk wins. Unknown commands are treated as `modifying`.
 
-| Profile | Read-only | Modifying | Destructive |
-| --- | --- | --- | --- |
-| `balanced` (default) | auto | ask | ask |
-| `strict` | ask | ask | ask |
-| `trusted` | auto | auto | ask |
-| `yolo` | auto | auto | auto |
-| `read-only` | auto | block | block |
+| Mode | Read-only | Modifying | Destructive / unknown | `write_file` | Multi-host confirmation |
+| --- | --- | --- | --- | --- | --- |
+| `read-only` | auto | block | block | block | off |
+| `standard` (default) | auto | ask | ask | ask | on |
+| `trusted` | auto | auto | ask | ask | on |
+| `unsafe` | auto | auto | auto | auto | off |
 
-Under `strict`, `balanced`, and `trusted`, `write_file` always requires approval and always shows a diff first. Under `yolo`, writes are auto-approved. Under `read-only`, writes are blocked without a prompt. Targets above `confirmThreshold` require confirmation before the first step in the prompting profiles. A denied command is remembered in memory for the session, so an identical retry is blocked.
+`trusted` auto-approves only recognized routine changes. Destructive commands, unknown commands that fall through to the conservative default, file writes, and multi-host targets still require a decision. `standard` asks for every change. Under all modes except `unsafe`, `write_file` shows a diff and requires approval. Under `read-only`, writes are blocked without a prompt. Targets above `confirmThreshold` require confirmation under `standard` and `trusted`. A denied command is remembered in memory for the session, so an identical retry is blocked.
 
-The operator can switch between `read-only`, `strict`, `balanced`, `trusted`, and `yolo` at runtime with `/policy`; the change is session-only and is never available to the model. Switching to `trusted` or `yolo` requires confirmation. Under `strict`, `balanced`, and `trusted`, destructive commands, `write_file`, sudo, and SSH secrets still prompt. Under `yolo`, every approval gate is automatic, while sudo and SSH credentials still prompt when authentication needs them. `read-only` is a planning ceiling: `write_file` is withheld from the model and `ApprovalManager` rejects writes and modifying/destructive commands even if the model attempts them; the system prompt also tells the model not to modify anything. A `read-only` configured profile is a hard lock that `/policy` cannot override. Otherwise, changing the configured default requires editing configuration and restarting.
+The operator can switch between `read-only`, `standard`, `trusted`, and `unsafe` at runtime with `/policy`; the change is session-only and is never available to the model. Switching to `trusted` or `unsafe` requires confirmation. Under `standard` and `trusted`, destructive commands, `write_file`, sudo, and SSH secrets still prompt. Under `unsafe`, every approval gate is automatic, while sudo and SSH credentials still prompt when authentication needs them. `read-only` is a planning ceiling: `write_file` is withheld from the model and `ApprovalManager` rejects writes and modifying/destructive commands even if the model attempts them; the system prompt also tells the model not to modify anything. A `read-only` configured profile is a hard lock that `/policy` cannot override. Otherwise, changing the configured default requires editing configuration and restarting.
 
 ### Sudo and SSH secrets
 
 - SSH passwords and key passphrases are prompted hidden, used for the connection attempt, and cached only in process memory.
 - Sudo passwords are prompted hidden, stored only in `InMemorySudo`, and sent over the encrypted SSH channel via stdin. They are not placed in command text, transcripts, audit lines, task files, or model requests.
-- Under `yolo`, approval gates are automatic. SSH and sudo credentials still prompt because they cannot be auto-approved; use non-interactive auth and passwordless sudo if you want no credential prompts.
+- Under `unsafe`, approval gates are automatic. SSH and sudo credentials still prompt because they cannot be auto-approved; use non-interactive auth and passwordless sudo if you want no credential prompts.
 - `opsh` never writes API keys. Each model entry names an environment variable via `apiKeyEnv`; known providers fall back to `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. The persisted selected-model file contains only the model id.
 - The hosts schema has no password or passphrase fields.
 - Custom and local OpenAI-compatible endpoints may be unauthenticated or use plain HTTP on localhost. The operator is responsible for the endpoint's trustworthiness and network path.
@@ -89,7 +88,7 @@ Every executed command is appended to `~/.local/share/opsh/audit.jsonl` as JSON 
 1. **Pattern classification is not a shell parser.** Aliases, variables, `eval`, base64 decoding, fetched scripts, custom binaries, interpreters, or unusual quoting can evade rules. Unknown commands still require approval by default, but a destructive command can masquerade as modifying. Review destructive-looking commands.
 2. **The model sees command output.** Redaction is pattern-based. Secrets that do not look like known patterns may reach the model or transcript. Prefer narrow commands and use `read_file` sparingly.
 3. **Prompt injection.** Remote output is untrusted text and may contain instructions aimed at the model. Target and approval rules still apply, but the model may propose misleading steps. Review plans and approvals.
-4. **Approval fatigue.** Approving quickly defeats the purpose. `trusted`, `yolo`, and disabled multi-host confirmation reduce friction at the cost of safety. `yolo` removes the human approval boundary entirely; use it only for disposable or tightly scoped environments.
+4. **Approval fatigue.** Approving quickly defeats the purpose. `trusted`, `unsafe`, and disabled multi-host confirmation reduce friction at the cost of safety. `unsafe` removes the human approval boundary entirely; use it only for disposable or tightly scoped environments.
 5. **Sudo model.** `opsh` assumes `sudo -S` accepts a password on stdin. Passwordless sudo, custom prompts, OTP, or hardware tokens may not work. Process memory can reveal temporarily cached secrets.
 6. **SSH agent use.** `opsh` uses the agent socket but does not enable agent forwarding. The security of the agent is the operator's responsibility.
 7. **Known-hosts coverage.** Common OpenSSH formats are parsed. Certificate-authority lines are skipped rather than validated; revoked markers cause refusal. Exotic key types and custom verification callbacks are not supported.

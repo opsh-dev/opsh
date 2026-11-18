@@ -57,10 +57,7 @@ export const DEFAULT_CONFIG: OpshConfig = {
     connectTimeoutMs: 15_000,
   },
   approval: {
-    profile: 'balanced',
-    autoApproveReadOnly: true,
-    confirmMultiHost: true,
-    planFirst: true,
+    profile: 'standard',
   },
   audit: {
     enabled: true,
@@ -355,10 +352,8 @@ ssh:
   connectTimeoutMs: 15000
 
 approval:
-  profile: balanced          # balanced | strict | read-only | trusted | yolo
-  autoApproveReadOnly: true
-  confirmMultiHost: true
-  planFirst: true
+  # read-only | standard | trusted | unsafe
+  profile: standard
 
 audit:
   enabled: true

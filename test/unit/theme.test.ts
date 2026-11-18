@@ -38,8 +38,8 @@ describe('color themes', () => {
 
   it('derives policy and risk colors from the supplied palette', () => {
     const light = themeFor('light');
-    expect(policyColor(light, 'yolo')).toBe(light.error);
-    expect(policyColor(light, 'strict')).toBe(light.success);
+    expect(policyColor(light, 'unsafe')).toBe(light.error);
+    expect(policyColor(light, 'standard')).toBe(light.accent);
     expect(riskColor(light, 'destructive')).toBe(light.error);
     expect(riskColor(light, 'modifying')).toBe(light.warning);
     expect(riskColor(light, undefined)).toBe(light.muted);

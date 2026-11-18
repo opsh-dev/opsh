@@ -1,7 +1,8 @@
-import type { ApprovalConfig, ApprovalProfile, RiskLevel } from '../config/types.js';
+import type { ApprovalConfig, ApprovalMode, RiskLevel } from '../config/types.js';
 import { UserError } from '../util/misc.js';
 import type { ApprovalDecision, ApprovalRequest, Approver } from '../core/types.js';
 import { Redactor } from './redaction.js';
+import { APPROVAL_MODES, type ApprovalModePreset } from './modes.js';
 
 export class AutoApprover implements Approver {
   constructor(private readonly decision: boolean = true) {}
@@ -29,17 +30,17 @@ export interface CommandApprovalResult {
 
 /** Central policy gate. Every command and file write must pass through this class. */
 export class ApprovalManager {
-  readonly config: ApprovalConfig;
   private readonly redactor: Redactor;
   private approver?: Approver;
-  private profile: ApprovalProfile;
+  private mode: ApprovalMode;
+  private preset: ApprovalModePreset;
   private readonly deniedCommands = new Set<string>();
   private readonly confirmedTargets = new Map<string, boolean>();
   private requestCounter = 0;
 
   constructor(options: ApprovalManagerOptions) {
-    this.config = options.config;
-    this.profile = options.config.profile;
+    this.mode = options.config.profile;
+    this.preset = APPROVAL_MODES[this.mode];
     this.redactor = options.redactor;
     this.approver = options.approver;
   }
@@ -48,12 +49,13 @@ export class ApprovalManager {
     this.approver = approver;
   }
 
-  setProfile(profile: ApprovalProfile): void {
-    this.profile = profile;
+  setMode(mode: ApprovalMode): void {
+    this.mode = mode;
+    this.preset = APPROVAL_MODES[mode];
   }
 
-  getProfile(): ApprovalProfile {
-    return this.profile;
+  getMode(): ApprovalMode {
+    return this.mode;
   }
 
   resetTask(taskId: string): void {
@@ -74,24 +76,22 @@ export class ApprovalManager {
     this.deniedCommands.clear();
   }
 
-  needsApproval(risk: RiskLevel): boolean {
-    if (this.profile === 'read-only') return risk !== 'read-only';
-    if (this.profile === 'strict') return true;
-    if (this.profile === 'trusted') return risk === 'destructive';
-    if (this.profile === 'yolo') return false;
-    return risk !== 'read-only' || !this.config.autoApproveReadOnly;
+  needsApproval(risk: RiskLevel, known = true): boolean {
+    if (this.preset.ask === 'none') return false;
+    if (this.preset.ask === 'modifications') return risk !== 'read-only';
+    // Trusted: destructive commands and anything the classifier did not
+    // recognize still require an explicit decision.
+    return risk === 'destructive' || !known;
   }
 
-  /** Confirm a target set once per task when it exceeds the configured threshold. */
+  /** Confirm a target set once per task when the mode asks for it. */
   async confirmTargetSet(
     taskId: string,
     hosts: string[],
     expression: string,
     signal?: AbortSignal,
   ): Promise<CommandApprovalResult> {
-    if (this.profile === 'yolo') return { approved: true, source: 'auto' };
-    if (!this.config.confirmMultiHost) return { approved: true, source: 'auto' };
-    // The threshold lives in app config; callers pass a pre-thresholded flag via oneHostMode when needed.
+    if (!this.preset.multiHostConfirmation) return { approved: true, source: 'auto' };
     return this.confirmTargetList(taskId, hosts, expression, signal);
   }
 
@@ -131,6 +131,7 @@ export class ApprovalManager {
     command: string,
     risk: RiskLevel,
     hosts: string[],
+    known = true,
     signal?: AbortSignal,
   ): Promise<CommandApprovalResult> {
     if (this.isCommandDenied(command)) {
@@ -140,7 +141,7 @@ export class ApprovalManager {
         reason: 'This command was denied earlier in this session and will not be run again.',
       };
     }
-    if (this.profile === 'read-only' && risk !== 'read-only') {
+    if (this.preset.readOnly && risk !== 'read-only') {
       return {
         approved: false,
         source: 'policy',
@@ -148,7 +149,7 @@ export class ApprovalManager {
           'Approval policy "read-only" blocks modifying and destructive commands. Switch to another policy to execute.',
       };
     }
-    if (!this.needsApproval(risk)) return { approved: true, source: 'auto' };
+    if (!this.needsApproval(risk, known)) return { approved: true, source: 'auto' };
     if (!this.approver) {
       throw new UserError('opsh: approval is required, but no interactive approver is available.');
     }
@@ -179,7 +180,7 @@ export class ApprovalManager {
   }
 
   async approvePlan(plan: string, signal?: AbortSignal): Promise<ApprovalDecision> {
-    if (this.profile === 'yolo') {
+    if (this.preset.ask === 'none') {
       return { approved: true, source: 'auto' };
     }
     if (!this.approver) throw new UserError('opsh: plan approval requires an interactive approver.');
@@ -202,7 +203,7 @@ export class ApprovalManager {
     diff: string,
     signal?: AbortSignal,
   ): Promise<CommandApprovalResult> {
-    if (this.profile === 'read-only') {
+    if (this.preset.writeApproval === 'block') {
       return {
         approved: false,
         source: 'policy',
@@ -210,7 +211,7 @@ export class ApprovalManager {
           'Approval policy "read-only" blocks file writes. Switch to another policy to execute.',
       };
     }
-    if (this.profile === 'yolo') {
+    if (this.preset.writeApproval === 'auto') {
       return { approved: true, source: 'auto' };
     }
     if (!this.approver) {
@@ -239,7 +240,7 @@ export class ApprovalManager {
   }
 
   async askUser(question: string, hosts: string[], options?: string[], signal?: AbortSignal): Promise<ApprovalDecision> {
-    if (this.profile === 'yolo') {
+    if (this.preset.ask === 'none') {
       return { approved: true, source: 'auto', answer: options?.[0] ?? 'No interactive user is available.' };
     }
     if (!this.approver) {

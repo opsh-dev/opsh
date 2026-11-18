@@ -6,6 +6,8 @@ export interface RiskAssessment {
   ruleId?: string;
   description: string;
   reason?: string;
+  /** False when the command fell through to the conservative default. */
+  known: boolean;
 }
 
 const RANK: Record<RiskLevel, number> = { 'read-only': 0, modifying: 1, destructive: 2 };
@@ -75,7 +77,7 @@ export class RiskClassifier {
   classify(command: string): RiskAssessment {
     const normalized = command.trim();
     if (!normalized) {
-      return { level: 'read-only', description: 'Empty command', ruleId: 'empty' };
+      return { level: 'read-only', description: 'Empty command', ruleId: 'empty', known: true };
     }
     let best: { rule: RiskRule; regex: RegExp } | undefined;
     for (const entry of this.compiled) {
@@ -89,6 +91,7 @@ export class RiskClassifier {
         level: best.rule.risk,
         ruleId: best.rule.id,
         description: best.rule.description,
+        known: true,
         ...(best.rule.reason ? { reason: best.rule.reason } : {}),
       };
     }
@@ -100,12 +103,14 @@ export class RiskClassifier {
         level: 'read-only',
         description: 'Read-only command',
         ruleId: 'safe-command',
+        known: true,
       };
     }
     return {
       level: 'modifying',
       description: 'Unrecognized command (treated as modifying)',
       ruleId: 'unknown-command',
+      known: false,
       reason: 'Unknown commands are conservatively treated as modifying.',
     };
   }

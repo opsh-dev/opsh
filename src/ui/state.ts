@@ -163,7 +163,7 @@ export function initialUIState(): UIState {
     paletteIndex: 0,
     themeId: DEFAULT_THEME_ID,
     taskRunning: false,
-    approvalMode: 'balanced',
+    approvalMode: 'standard',
     approvalLocked: false,
     usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
     lastAuditPath: '',
