@@ -20,6 +20,7 @@ import { Toast } from './components/Toast.js';
 import { Palette } from './components/Palette.js';
 import { CommandMenu } from './components/CommandMenu.js';
 import { FloatingPanel } from './components/FloatingPanel.js';
+import { HostsMenu } from './components/HostsMenu.js';
 import { ThemeMenu } from './components/ThemeMenu.js';
 import { ThemeProvider } from './components/ThemeProvider.js';
 import {
@@ -628,17 +629,30 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           </box>
           {!state.interaction && state.commandMenu ? (
             <FloatingPanel width={transcriptWidth} height={visibleBodyHeight}>
-              <CommandMenu
-                menu={state.commandMenu}
-                width={Math.min(92, Math.max(12, transcriptWidth - 4))}
-                maxHeight={Math.max(6, visibleBodyHeight - 2)}
-                onMove={(delta) => controller.commandMenuMove(delta)}
-                onToggle={() => controller.toggleCommandMenuItem()}
-                onChoose={() => controller.chooseCommandMenuItem()}
-                onInputChange={(value) => controller.setCommandMenuInput(value)}
-                onFocusInput={(focused) => controller.focusCommandMenuInput(focused)}
-                onSubmitInput={() => controller.submitCommandMenuInput()}
-              />
+              {state.commandMenu.kind === 'hosts' ? (
+                <HostsMenu
+                  menu={state.commandMenu}
+                  hosts={state.hosts}
+                  groups={state.groups}
+                  targetHosts={state.targetHosts}
+                  width={Math.min(96, Math.max(12, transcriptWidth - 4))}
+                  maxHeight={Math.max(8, visibleBodyHeight - 2)}
+                  onMove={(delta) => controller.commandMenuMove(delta)}
+                  onChoose={() => controller.chooseCommandMenuItem()}
+                />
+              ) : (
+                <CommandMenu
+                  menu={state.commandMenu}
+                  width={Math.min(92, Math.max(12, transcriptWidth - 4))}
+                  maxHeight={Math.max(6, visibleBodyHeight - 2)}
+                  onMove={(delta) => controller.commandMenuMove(delta)}
+                  onToggle={() => controller.toggleCommandMenuItem()}
+                  onChoose={() => controller.chooseCommandMenuItem()}
+                  onInputChange={(value) => controller.setCommandMenuInput(value)}
+                  onFocusInput={(focused) => controller.focusCommandMenuInput(focused)}
+                  onSubmitInput={() => controller.submitCommandMenuInput()}
+                />
+              )}
             </FloatingPanel>
           ) : null}
           {!state.interaction && !state.commandMenu && state.themeMenu ? (

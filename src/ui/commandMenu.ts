@@ -1,3 +1,4 @@
+import { groupOrder, hostGroup, UNGROUPED } from '../core/group.js';
 import type { HostView } from '../core/types.js';
 import { EFFORT_SETTINGS, type EffortSetting } from '../llm/effort.js';
 import { APPROVAL_MODES, type ApprovalMode } from '../safety/modes.js';
@@ -208,5 +209,117 @@ export function buildRunMenu(): CommandMenuState {
       placeholder: 'df -P -h',
     },
     inputFocused: true,
+  };
+}
+
+function groupChoices(
+  hosts: readonly HostView[],
+  groups: readonly string[],
+): Array<{ id: string; label: string; description: string }> {
+  return groupOrder(
+    hosts.map((view) => view.host),
+    groups,
+  ).map((group) => {
+    const count = hosts.filter((view) => hostGroup(view.host) === group).length;
+    return {
+      id: group,
+      label: group,
+      description: `${count} host${count === 1 ? '' : 's'}`,
+    };
+  });
+}
+
+export function buildHostsMenu(): CommandMenuState {
+  const items = [
+    { id: 'add', label: 'Add host', description: 'open the host form', section: 'Hosts' },
+    { id: 'edit-host', label: 'Edit host…', description: 'choose a host to edit', section: 'Hosts' },
+    { id: 'delete-host', label: 'Delete host…', description: 'choose a host to remove', section: 'Hosts' },
+    { id: 'connect', label: 'Connect hosts…', description: 'choose hosts to connect', section: 'Connection' },
+    { id: 'disconnect', label: 'Disconnect hosts…', description: 'choose hosts to disconnect', section: 'Connection' },
+    { id: 'reconnect', label: 'Reconnect host…', description: 'choose a host to reconnect', section: 'Connection' },
+    { id: 'create-group', label: 'Create group', description: 'add a new group', section: 'Groups' },
+    { id: 'rename-group', label: 'Rename group…', description: 'choose a group to rename', section: 'Groups' },
+    { id: 'delete-group', label: 'Delete group…', description: 'choose a group to remove', section: 'Groups' },
+    { id: 'move-host', label: 'Move host to group…', description: 'choose a host, then a destination', section: 'Groups' },
+    { id: 'move-group-up', label: 'Move group up…', description: 'choose a group to reorder', section: 'Groups' },
+    { id: 'move-group-down', label: 'Move group down…', description: 'choose a group to reorder', section: 'Groups' },
+  ];
+  return {
+    kind: 'hosts',
+    title: 'Hosts',
+    hint: 'Enter selects · Esc cancels',
+    items,
+    index: 0,
+    multiple: false,
+    selected: [],
+  };
+}
+
+export function buildHostPickMenu(
+  action: 'edit-host' | 'delete-host' | 'move-host',
+  hosts: readonly HostView[],
+): CommandMenuState {
+  const title =
+    action === 'edit-host' ? 'Edit host' : action === 'delete-host' ? 'Delete host' : 'Move host to group';
+  const items = hosts.map((view) => ({
+    id: view.host.name,
+    label: view.host.name,
+    description: `${formatStatus(view.status)} · ${hostGroup(view.host)}`,
+  }));
+  return {
+    kind: 'host-pick',
+    title,
+    hint: 'Enter chooses · Esc cancels',
+    items,
+    index: 0,
+    multiple: false,
+    selected: [],
+    action,
+  };
+}
+
+export function buildGroupPickMenu(
+  action: 'rename-group' | 'delete-group' | 'move-group-up' | 'move-group-down',
+  hosts: readonly HostView[],
+  groups: readonly string[],
+): CommandMenuState {
+  const title =
+    action === 'rename-group'
+      ? 'Rename group'
+      : action === 'delete-group'
+        ? 'Delete group'
+        : action === 'move-group-up'
+          ? 'Move group up'
+          : 'Move group down';
+  return {
+    kind: 'group-pick',
+    title,
+    hint: 'Enter chooses · Esc cancels',
+    items: groupChoices(hosts, groups).filter((item) => item.id !== UNGROUPED),
+    index: 0,
+    multiple: false,
+    selected: [],
+    action,
+  };
+}
+
+export function buildGroupTargetMenu(
+  hostName: string,
+  hosts: readonly HostView[],
+  groups: readonly string[],
+): CommandMenuState {
+  const items = groupChoices(hosts, groups);
+  if (!items.some((item) => item.id === UNGROUPED)) {
+    items.push({ id: UNGROUPED, label: UNGROUPED, description: 'no group' });
+  }
+  return {
+    kind: 'group-target',
+    title: `Move ${hostName}`,
+    hint: 'Enter moves the host · Esc cancels',
+    items,
+    index: 0,
+    multiple: false,
+    selected: [],
+    host: hostName,
   };
 }

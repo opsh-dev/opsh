@@ -2,21 +2,10 @@ import React, { useRef, useState } from 'react';
 import type { BoxRenderable, MouseEvent as OpenTuiMouseEvent } from '@opentui/core';
 import type { HostView } from '../../core/types.js';
 import { hostGroup, UNGROUPED } from '../../core/group.js';
-import type { ThemePalette } from '../theme.js';
+import { hostStatusStyle } from '../hostStatus.js';
 import { buildSidebarEntries, windowSidebar } from '../sidebarModel.js';
 import { textAttributes } from './style.js';
 import { useTheme } from './ThemeProvider.js';
-
-function statusStyle(
-  theme: ThemePalette,
-  status: HostView['status'],
-): { icon: string; color: string } {
-  if (status === 'connected') return { icon: '●', color: theme.success };
-  if (status === 'connecting') return { icon: '◐', color: theme.warning };
-  if (status === 'reconnecting') return { icon: '◌', color: theme.warning };
-  if (status === 'auth-failed' || status === 'error') return { icon: '✗', color: theme.error };
-  return { icon: '○', color: theme.faint };
-}
 
 /**
  * Host inventory. The pane is unframed: a single vertical rule separates it
@@ -329,7 +318,7 @@ export const Sidebar = React.memo(function Sidebar(props: {
             );
           }
           const view = entry.view;
-          const style = statusStyle(theme, view.status);
+          const style = hostStatusStyle(theme, view.status);
           const targeted = props.targetHosts.includes(view.host.name);
           const cursor = props.focused && entry.index === props.index;
           const reconnect =

@@ -3,6 +3,7 @@ import type { HostView } from '../../src/core/types.js';
 import {
   buildConnectionMenu,
   buildEffortMenu,
+  buildHostsMenu,
   buildModelMenu,
   buildPolicyMenu,
   buildTargetMenu,
@@ -86,12 +87,32 @@ describe('command menu builders', () => {
     );
     expect(menu.items.find((item) => item.selected)?.id).toBe('cloud');
   });
+
+  it('groups the /hosts actions and drops the separate list item', () => {
+    const menu = buildHostsMenu();
+    expect(menu.items.some((item) => item.id === 'list')).toBe(false);
+    expect(menu.items.map((item) => item.section)).toEqual([
+      'Hosts',
+      'Hosts',
+      'Hosts',
+      'Connection',
+      'Connection',
+      'Connection',
+      'Groups',
+      'Groups',
+      'Groups',
+      'Groups',
+      'Groups',
+      'Groups',
+    ]);
+  });
 });
 
 function makeController() {
   const store = new UIStore();
   store.update({
     hosts: views,
+    groups: ['eu-west', 'us-east'],
     targetExpression: '',
     targetHosts: [],
   });
@@ -99,6 +120,12 @@ function makeController() {
   const error = vi.fn();
   const runDirect = vi.fn(async () => {});
   const reconnectCommand = vi.fn(async () => {});
+  const openHostForm = vi.fn();
+  const requestDeleteHost = vi.fn();
+  const openGroupPrompt = vi.fn();
+  const requestDeleteGroup = vi.fn();
+  const moveHostToGroup = vi.fn();
+  const shiftGroup = vi.fn();
   const controller = new CommandMenuController({
     getState: () => store.getSnapshot(),
     update: (patch) => store.update(patch),
@@ -113,8 +140,27 @@ function makeController() {
     disconnectCommand: vi.fn(async () => {}),
     reconnectCommand,
     runDirect,
+    openHostForm,
+    requestDeleteHost,
+    openGroupPrompt,
+    requestDeleteGroup,
+    moveHostToGroup,
+    shiftGroup,
   });
-  return { store, controller, applyTarget, error, runDirect, reconnectCommand };
+  return {
+    store,
+    controller,
+    applyTarget,
+    error,
+    runDirect,
+    reconnectCommand,
+    openHostForm,
+    requestDeleteHost,
+    openGroupPrompt,
+    requestDeleteGroup,
+    moveHostToGroup,
+    shiftGroup,
+  };
 }
 
 describe('command menu interaction', () => {
@@ -171,11 +217,51 @@ describe('command menu interaction', () => {
     expect(store.getSnapshot().commandMenu).toBeUndefined();
   });
 
-  it('reconnects the chosen host', () => {
+  it('reconnects a host through the /hosts menu', () => {
     const { controller, reconnectCommand } = makeController();
-    controller.open('reconnect');
+    controller.open('hosts');
+    controller.move(5); // Reconnect host…
+    controller.choose();
     controller.move(1);
     controller.choose();
     expect(reconnectCommand).toHaveBeenCalledWith(views[1]?.host.name);
+  });
+
+  it('opens the host form from /hosts edit', () => {
+    const { controller, openHostForm } = makeController();
+    controller.open('hosts');
+    controller.move(1); // Edit host…
+    controller.choose();
+    controller.move(1); // second host
+    controller.choose();
+    expect(openHostForm).toHaveBeenCalledWith('edit', { host: views[1]?.host.name });
+  });
+
+  it('moves a host through the /hosts pickers', () => {
+    const { controller, moveHostToGroup } = makeController();
+    controller.open('hosts');
+    controller.move(9); // Move host to group…
+    controller.choose();
+    controller.move(1); // second host
+    controller.choose();
+    controller.choose(); // eu-west
+    expect(moveHostToGroup).toHaveBeenCalledWith(views[1]?.host.name, 'eu-west');
+  });
+
+  it('renames a group from /hosts', () => {
+    const { controller, openGroupPrompt } = makeController();
+    controller.open('hosts');
+    controller.move(7); // Rename group…
+    controller.choose();
+    controller.choose(); // first group
+    expect(openGroupPrompt).toHaveBeenCalledWith('rename', 'eu-west');
+  });
+
+  it('creates a group from /hosts', () => {
+    const { controller, openGroupPrompt } = makeController();
+    controller.open('hosts');
+    controller.move(6); // Create group
+    controller.choose();
+    expect(openGroupPrompt).toHaveBeenCalledWith('create');
   });
 });

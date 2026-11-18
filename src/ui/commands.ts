@@ -6,7 +6,6 @@ export interface CommandsHost {
   update: (patch: Partial<UIState>) => void;
   error: (text: string) => void;
   finishCommand: (command: string, start: number) => void;
-  showHosts: () => void;
   showThemes: () => void;
   showStatus: () => void;
   showContext: () => void;
@@ -20,7 +19,7 @@ export interface CommandsHost {
 }
 
 /** Commands whose report output is folded into one transcript block. */
-const REPORT_COMMANDS = new Set(['/status', '/hosts', '/audit', '/context']);
+const REPORT_COMMANDS = new Set(['/status', '/audit', '/context']);
 
 /** Route a slash command and fold its output into a single transcript block. */
 export async function dispatchSlash(raw: string, host: CommandsHost): Promise<void> {
@@ -56,9 +55,6 @@ export async function dispatchSlash(raw: string, host: CommandsHost): Promise<vo
       case '/sidebar':
         // Visibility is self-evident; no transcript block.
         host.toggleSidebar();
-        return;
-      case '/hosts':
-        host.showHosts();
         return;
       case '/audit':
         await host.showAudit();

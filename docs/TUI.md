@@ -31,7 +31,7 @@ Colors describe severity, not the command category:
 
 | Color | Meaning | Examples |
 | --- | --- | --- |
-| Pink | Neutral information, a listing, or current state | `/status`, `/hosts`, `/context` |
+| Pink | Neutral information, a listing, or current state | `/status`, `/context` |
 | Green | A successful command result | `/audit`, an approved plan |
 | Yellow | Partial or degraded result, or a condition that needs attention | Some target terms did not match; a canceled task |
 | Red | Failure or invalid input | Unknown command, failed connection, invalid argument |
@@ -113,8 +113,8 @@ Typing `/` at the start of the prompt shows matching commands. The menu renders 
 
 Commands never take inline arguments. A command either performs an immediate action, prints a report, or opens a picker:
 
-- **Pickers**: `/target`, `/run`, `/model`, `/themes`, `/effort`, `/policy`, `/connect`, `/disconnect`, and `/reconnect`.
-- **Reports**: `/status`, `/hosts`, `/audit`, and `/context`.
+- **Pickers**: `/target`, `/run`, `/model`, `/themes`, `/effort`, `/policy`, and `/hosts`.
+- **Reports**: `/status`, `/audit`, and `/context`.
 - **Immediate actions**: `/sidebar`, `/stop`, `/clear`, `/reset`, `/help`, `/quit`, and `/exit`.
 
 Pickers are content-sized floating panels centered over the transcript. Use `↑`/`↓` to move, `Enter` to apply, and `Esc` to cancel. In a multi-select picker, `Space` toggles the item under the cursor; `all` is exclusive. Mouse hover moves the cursor and a click selects the row. The active value is marked `· active`, and the hint line shows the available keys. `Tab` moves between a picker's list and its text field when it has one.
@@ -123,9 +123,11 @@ The `/target` picker lists `all`, hosts, tags, and groups. Select any combinatio
 
 The `/run` picker has a single command field. Enter the command exactly as you would type it in a shell. The `--sudo` and `--timeout <seconds>` options are supported at the start of the field. `/run` still goes through target containment, risk classification, approvals, sudo prompting, timeouts, redaction, and auditing.
 
+The `/hosts` picker covers host and group maintenance without the sidebar. Its left side is a compact preview of the main sidebar with group headings, status glyphs, and target markers; the right side groups the actions into **Hosts**, **Connection**, and **Groups**. Actions that need a target open a second picker for the host or group, then reuse the existing host form, connection flow, or confirmation dialog.
+
 `/themes` opens a floating theme picker. Use `↑`/`↓` or hover with the mouse to preview a palette live across the whole TUI; the preview is temporary. Press `Enter` or click a row to apply the theme, or `Esc` to cancel and restore the previous one. The applied theme is saved in `state.json` and restored on the next start. Every panel, dialog, transcript block, native control, and Markdown style follows the active palette.
 
-Report commands use the same shape: a `You` prompt box followed by a neutral result rail. `/status` groups the active policy, model, effort, target, host count, and token usage; `/hosts` aligns host name, status, endpoint, tags, and group; `/audit` shows time, host, risk, approval source, exit status, duration, and command. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines. Immediate actions leave no transcript block; their effect appears in the status line, sidebar, or screen.
+Report commands use the same shape: a `You` prompt box followed by a neutral result rail. `/status` groups the active policy, model, effort, target, host count, and token usage; `/audit` shows time, host, risk, approval source, exit status, duration, and command. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines. The `/hosts` dialog shows host status directly, so it needs no separate list action. Immediate actions leave no transcript block; their effect appears in the status line, sidebar, or screen.
 
 | Command | Purpose |
 | --- | --- |
@@ -137,10 +139,7 @@ Report commands use the same shape: a `You` prompt box followed by a neutral res
 | `/policy` | Choose the approval policy: `read-only`, `strict`, `balanced`, `trusted`, `yolo` |
 | `/status` | Show policy, model, effort, target, hosts, usage, and context size |
 | `/sidebar` | Toggle the hosts sidebar |
-| `/hosts` | List hosts and connection status |
-| `/connect` | Choose hosts to connect |
-| `/disconnect` | Choose hosts to disconnect |
-| `/reconnect` | Choose a host to reconnect |
+| `/hosts` | Manage hosts and groups with a live status preview |
 | `/audit` | Show recent audit entries |
 | `/stop` | Cancel the task and in-flight commands |
 | `/context` | Show the in-memory agent context |

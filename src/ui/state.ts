@@ -27,7 +27,25 @@ export type CommandMenuKind =
   | 'connect'
   | 'disconnect'
   | 'reconnect'
-  | 'run';
+  | 'run'
+  | 'hosts'
+  | 'host-pick'
+  | 'group-pick'
+  | 'group-target';
+
+export type HostsMenuAction =
+  | 'add'
+  | 'edit-host'
+  | 'delete-host'
+  | 'connect'
+  | 'disconnect'
+  | 'reconnect'
+  | 'create-group'
+  | 'rename-group'
+  | 'delete-group'
+  | 'move-host'
+  | 'move-group-up'
+  | 'move-group-down';
 
 export interface CommandMenuItem {
   id: string;
@@ -35,6 +53,8 @@ export interface CommandMenuItem {
   description?: string;
   /** Current value for single-select menus. */
   selected?: boolean;
+  /** Optional heading used by grouped menus such as /hosts. */
+  section?: string;
 }
 
 export interface CommandMenuInput {
@@ -56,6 +76,10 @@ export interface CommandMenuState {
   /** Optional free-form field, used by /run and /target expressions. */
   input?: CommandMenuInput;
   inputFocused?: boolean;
+  /** Follow-up host/group action chosen from /hosts. */
+  action?: HostsMenuAction;
+  /** Host waiting for a target group in the move-to-group picker. */
+  host?: string;
 }
 
 export interface UIState {

@@ -108,9 +108,11 @@ export class HostController {
     this.announce(`${mode === 'edit' ? 'Updated' : 'Added'} host ${host.name}.`, 'success');
   }
 
-  requestDeleteHost(): void {
+  requestDeleteHost(name?: string): void {
     const state = this.deps.getState();
-    const host = state.hosts[state.sidebarIndex]?.host;
+    const hostName = name ?? state.hosts[state.sidebarIndex]?.host.name;
+    if (!hostName) return;
+    const host = state.hosts.find((view) => view.host.name === hostName)?.host;
     if (!host) return;
     this.deps.enqueueInteraction({
       type: 'confirm',
@@ -334,7 +336,7 @@ export class HostController {
 
   async reconnectCommand(arg: string): Promise<void> {
     if (!arg) {
-      this.deps.error('Use /reconnect to choose a host.');
+      this.deps.error('Use /hosts to reconnect a host.');
       return;
     }
     try {

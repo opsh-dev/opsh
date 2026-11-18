@@ -273,9 +273,18 @@ export class InteractionController {
     this.finishInteraction({ secret: interaction.value });
   }
 
-  openHostForm(mode: 'add' | 'edit', defaults?: { group?: string }): void {
+  openHostForm(mode: 'add' | 'edit', defaults?: { group?: string; host?: string }): void {
     const state = this.deps.getState();
-    const existing = mode === 'edit' ? state.hosts[state.sidebarIndex]?.host : undefined;
+    const existing =
+      mode === 'edit'
+        ? defaults?.host
+          ? state.hosts.find((view) => view.host.name === defaults.host)?.host
+          : state.hosts[state.sidebarIndex]?.host
+        : undefined;
+    if (mode === 'edit' && defaults?.host && !existing) {
+      this.deps.error(`Host ${defaults.host} no longer exists.`);
+      return;
+    }
     const auth = existing?.auth;
     const values: HostFormValues = {
       name: existing?.name ?? '',

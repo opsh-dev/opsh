@@ -142,6 +142,12 @@ export class AppController implements Approver, SshSecretPrompts {
     disconnectCommand: (arg) => this.disconnectCommand(arg),
     reconnectCommand: (arg) => this.reconnectCommand(arg),
     runDirect: (raw) => this.runDirect(raw),
+    openHostForm: (mode, defaults) => this.openHostForm(mode, defaults),
+    requestDeleteHost: (name) => this.requestDeleteHost(name),
+    openGroupPrompt: (mode, originalName) => this.openGroupPrompt(mode, originalName),
+    requestDeleteGroup: (name) => this.requestDeleteGroup(name),
+    moveHostToGroup: (hostName, groupName) => this.moveHostToGroup(hostName, groupName),
+    shiftGroup: (source, delta) => this.shiftGroup(source, delta),
   });
 
   private get state(): UIState {
@@ -693,7 +699,7 @@ export class AppController implements Approver, SshSecretPrompts {
     this.dialogs.submitSecret();
   }
 
-  openHostForm(mode: 'add' | 'edit', defaults?: { group?: string }): void {
+  openHostForm(mode: 'add' | 'edit', defaults?: { group?: string; host?: string }): void {
     this.dialogs.openHostForm(mode, defaults);
   }
 
@@ -718,8 +724,8 @@ export class AppController implements Approver, SshSecretPrompts {
     this.hostsUi.saveHostForm(mode, originalName, values);
   }
 
-  requestDeleteHost(): void {
-    this.hostsUi.requestDeleteHost();
+  requestDeleteHost(name?: string): void {
+    this.hostsUi.requestDeleteHost(name);
   }
 
   openGroupPrompt(mode: 'create' | 'rename', originalName?: string): void {

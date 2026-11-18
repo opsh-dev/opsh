@@ -1,7 +1,12 @@
+import { UNGROUPED } from '../core/group.js';
 import type { Tone } from './format.js';
 import {
   buildConnectionMenu,
   buildEffortMenu,
+  buildGroupPickMenu,
+  buildGroupTargetMenu,
+  buildHostPickMenu,
+  buildHostsMenu,
   buildModelMenu,
   buildPolicyMenu,
   buildRunMenu,
@@ -12,6 +17,7 @@ import type {
   CommandMenuKind,
   CommandMenuState,
   CommandMenuItem,
+  HostsMenuAction,
   UIState,
 } from './state.js';
 
@@ -29,6 +35,12 @@ export interface CommandMenuDeps {
   disconnectCommand: (arg: string) => Promise<void>;
   reconnectCommand: (arg: string) => Promise<void>;
   runDirect: (raw: string) => Promise<void>;
+  openHostForm: (mode: 'add' | 'edit', defaults?: { host?: string; group?: string }) => void;
+  requestDeleteHost: (name?: string) => void;
+  openGroupPrompt: (mode: 'create' | 'rename', originalName?: string) => void;
+  requestDeleteGroup: (name: string) => void;
+  moveHostToGroup: (hostName: string, groupName: string | null) => void;
+  shiftGroup: (source: string, delta: -1 | 1) => void;
 }
 
 /**
@@ -75,8 +87,44 @@ export class CommandMenuController {
       case 'run':
         menu = buildRunMenu();
         break;
+      case 'hosts':
+        menu = buildHostsMenu();
+        break;
+      case 'host-pick':
+      case 'group-pick':
+      case 'group-target':
+        // These pickers are opened from /hosts with a pending action.
+        return;
     }
     this.deps.update({ commandMenu: menu });
+  }
+
+  private openHostPick(action: 'edit-host' | 'delete-host' | 'move-host'): void {
+    const state = this.deps.getState();
+    if (state.hosts.length === 0) {
+      this.deps.error('No hosts configured. Add one from /hosts or run "opsh hosts add".');
+      return;
+    }
+    this.deps.update({ commandMenu: buildHostPickMenu(action, state.hosts) });
+  }
+
+  private openGroupPick(
+    action: 'rename-group' | 'delete-group' | 'move-group-up' | 'move-group-down',
+  ): void {
+    const state = this.deps.getState();
+    const menu = buildGroupPickMenu(action, state.hosts, state.groups);
+    if (menu.items.length === 0) {
+      this.deps.error('No groups configured. Create one with /hosts.');
+      return;
+    }
+    this.deps.update({ commandMenu: menu });
+  }
+
+  private openGroupTarget(hostName: string): void {
+    const state = this.deps.getState();
+    this.deps.update({
+      commandMenu: buildGroupTargetMenu(hostName, state.hosts, state.groups),
+    });
   }
 
   close(): void {
@@ -181,8 +229,89 @@ export class CommandMenuController {
         this.close();
         void this.deps.reconnectCommand(item.id);
         return;
+      case 'hosts':
+        this.applyHostsAction(item.id as HostsMenuAction);
+        return;
+      case 'host-pick':
+        if (menu.action === 'edit-host') {
+          this.close();
+          this.deps.openHostForm('edit', { host: item.id });
+        } else if (menu.action === 'delete-host') {
+          this.close();
+          this.deps.requestDeleteHost(item.id);
+        } else if (menu.action === 'move-host') {
+          this.openGroupTarget(item.id);
+        }
+        return;
+      case 'group-pick':
+        if (menu.action === 'rename-group') {
+          this.close();
+          this.deps.openGroupPrompt('rename', item.id);
+        } else if (menu.action === 'delete-group') {
+          this.close();
+          this.deps.requestDeleteGroup(item.id);
+        } else if (menu.action === 'move-group-up') {
+          this.close();
+          this.deps.shiftGroup(item.id, -1);
+        } else if (menu.action === 'move-group-down') {
+          this.close();
+          this.deps.shiftGroup(item.id, 1);
+        }
+        return;
+      case 'group-target':
+        if (menu.host) {
+          this.close();
+          this.deps.moveHostToGroup(
+            menu.host,
+            item.id === UNGROUPED ? null : item.id,
+          );
+        }
+        return;
       default:
         this.applySelection(menu);
+    }
+  }
+
+  private applyHostsAction(action: HostsMenuAction): void {
+    switch (action) {
+      case 'add':
+        this.close();
+        this.deps.openHostForm('add');
+        return;
+      case 'edit-host':
+        this.openHostPick('edit-host');
+        return;
+      case 'delete-host':
+        this.openHostPick('delete-host');
+        return;
+      case 'connect':
+        this.open('connect');
+        return;
+      case 'disconnect':
+        this.open('disconnect');
+        return;
+      case 'reconnect':
+        this.open('reconnect');
+        return;
+      case 'create-group':
+        this.close();
+        this.deps.openGroupPrompt('create');
+        return;
+      case 'rename-group':
+        this.openGroupPick('rename-group');
+        return;
+      case 'delete-group':
+        this.openGroupPick('delete-group');
+        return;
+      case 'move-host':
+        this.openHostPick('move-host');
+        return;
+      case 'move-group-up':
+        this.openGroupPick('move-group-up');
+        return;
+      case 'move-group-down':
+        this.openGroupPick('move-group-down');
+        return;
     }
   }
 

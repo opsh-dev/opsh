@@ -124,13 +124,26 @@ describe('slash command blocks', () => {
     expect(transcript.some((item) => item.kind === 'command' && item.command === '/status')).toBe(true);
   });
 
-  it('wraps /hosts output in a You command block', async () => {
+  it('opens the host maintenance menu from /hosts', async () => {
     const controller = new AppController();
     await controller.handleSlash('/hosts');
-    const transcript = controller.getSnapshot().transcript;
-    expect(transcript).toHaveLength(1);
-    expect(transcript[0]).toMatchObject({ kind: 'command', command: '/hosts' });
-    expect((transcript[0] as { text: string }).text).toContain('No hosts configured');
+    const menu = controller.getSnapshot().commandMenu;
+    expect(menu).toMatchObject({ kind: 'hosts' });
+    expect(menu?.items.map((item) => item.id)).toEqual([
+      'add',
+      'edit-host',
+      'delete-host',
+      'connect',
+      'disconnect',
+      'reconnect',
+      'create-group',
+      'rename-group',
+      'delete-group',
+      'move-host',
+      'move-group-up',
+      'move-group-down',
+    ]);
+    expect(controller.getSnapshot().transcript).toHaveLength(0);
   });
 
   it('wraps /status output and keeps the command line', async () => {
@@ -165,10 +178,10 @@ describe('slash command blocks', () => {
   it('creates one block per slash command', async () => {
     const controller = new AppController();
     await controller.handleSlash('/status');
-    await controller.handleSlash('/hosts');
+    await controller.handleSlash('/context');
     const transcript = controller.getSnapshot().transcript;
     expect(transcript).toHaveLength(2);
-    expect(transcript[1]).toMatchObject({ kind: 'command', command: '/hosts' });
+    expect(transcript[1]).toMatchObject({ kind: 'command', command: '/context' });
   });
 
   it('does not create output blocks for state-only commands', async () => {

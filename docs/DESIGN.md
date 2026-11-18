@@ -56,7 +56,7 @@ src/ui/
   commands.ts              slash-command router
   commandMenuController.ts menu state for /target, /run, /model, /effort, /policy, and connections
   commandMenu.ts           pure menu models and option builders
-  reports.ts               /status, /hosts, /context, /audit
+  reports.ts               /status, /context, /audit
   bootstrap.ts             config/host/SSH/tool construction
   transcriptStream.ts      agent and tool events → transcript items
   keys.ts                  keyboard routing hook
