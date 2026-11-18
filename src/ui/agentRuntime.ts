@@ -287,7 +287,7 @@ export class AgentRuntime {
   private requireProvider(agent: AgentEngine): void {
     if (this.provider && agent.hasProvider()) return;
     if (!this.activeModel) {
-      throw new Error('opsh: no AI model is selected. Add llm.models entries in config.yaml, then choose one with /model.');
+      throw new Error('opsh: no AI model is selected. Add llm.models entries in config.yaml, then choose one with /models.');
     }
     try {
       this.provider = createProvider(this.activeModel, this.deps.config().llm);
@@ -348,7 +348,7 @@ export class AgentRuntime {
     }
     const model = findModel(config.llm, id);
     if (!model) {
-      this.deps.error(`Unknown model "${id}". Use /model to choose a configured model.`);
+      this.deps.error(`Unknown model "${id}". Use /models to choose a configured model.`);
       return;
     }
     let provider: LLMProvider | undefined;

@@ -14,7 +14,7 @@ export interface CommandSpec {
 export const PALETTE_COMMANDS: readonly CommandSpec[] = [
   { command: '/target', description: 'Choose the target hosts, tags, or groups', menu: 'target' },
   { command: '/run', description: 'Run a command directly on the target without the LLM', menu: 'run' },
-  { command: '/model', description: 'Choose the active model', menu: 'model' },
+  { command: '/models', description: 'Choose the active model', menu: 'model' },
   { command: '/themes', description: 'Preview and apply a color theme' },
   { command: '/effort', description: 'Choose the reasoning effort', menu: 'effort' },
   { command: '/policy', description: 'Choose the approval policy', menu: 'policy' },

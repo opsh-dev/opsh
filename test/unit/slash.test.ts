@@ -9,7 +9,7 @@ import {
 const commands: SlashCommand[] = [
   { command: '/target', description: 'Set target' },
   { command: '/run', description: 'Run directly' },
-  { command: '/model', description: 'Choose a model' },
+  { command: '/models', description: 'Choose a model' },
   { command: '/reset', description: 'Reset the session' },
   { command: '/help', description: 'Show help' },
 ];
@@ -36,7 +36,7 @@ describe('slash command suggestions', () => {
   it('lists commands alphabetically', () => {
     expect(slashSuggestions(commands, '/').map((entry) => entry.label)).toEqual([
       '/help',
-      '/model',
+      '/models',
       '/reset',
       '/run',
       '/target',
@@ -45,13 +45,13 @@ describe('slash command suggestions', () => {
 
   it('hides the menu once the command is complete', () => {
     expect(slashSuggestions(commands, '/target')).toEqual([]);
-    expect(slashSuggestions(commands, '/model')).toEqual([]);
+    expect(slashSuggestions(commands, '/models')).toEqual([]);
     expect(slashSuggestions(commands, '/help')).toEqual([]);
   });
 
   it('never adds a trailing space because commands take no arguments', () => {
     expect(slashSuggestions(commands, '/targ')[0]?.insert).toBe('/target');
-    expect(slashSuggestions(commands, '/mode')[0]?.insert).toBe('/model');
+    expect(slashSuggestions(commands, '/mode')[0]?.insert).toBe('/models');
   });
 
   it('offers nothing once the prompt contains an argument', () => {

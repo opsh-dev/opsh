@@ -1,6 +1,6 @@
 # Models
 
-`opsh` uses a configuration-driven model registry. Add entries under `llm.models`, then choose one with `llm.active`, `/model`, or `opsh models use <id>`.
+`opsh` uses a configuration-driven model registry. Add entries under `llm.models`, then choose one with `llm.active`, `/models`, or `opsh models use <id>`.
 
 Model names are never hard-coded. API keys are read only from environment variables; `opsh` never writes a key to configuration, state, task history, or logs.
 
@@ -24,7 +24,7 @@ llm:
 
 | Key | Required | Meaning |
 | --- | --- | --- |
-| `id` | yes | Unique selector used by `/model`; letters, numbers, dot, underscore, dash. |
+| `id` | yes | Unique selector used by `/models`; letters, numbers, dot, underscore, dash. |
 | `label` | no | Display name in the UI. |
 | `provider` | yes | `anthropic`, `openai`, `openai-compatible`, `openai-responses`, or `gemini`. |
 | `preset` | no | Named defaults for a common provider (see below). |
@@ -35,8 +35,8 @@ llm:
 | `headers` | no | Extra request headers, for gateways. Keep secrets in `apiKeyEnv`. |
 | `temperature` | no | Per-model temperature; `null` omits the field for models that reject it. |
 | `maxOutputTokens` | no | Per-model output cap; `maxTokens` is clamped to this. |
-| `contextWindow` | no | Context size shown in `/model`. |
-| `supportsThinking` / `supportsVision` | no | Capability hints shown in `/model`. |
+| `contextWindow` | no | Context size shown in `/models`. |
+| `supportsThinking` / `supportsVision` | no | Capability hints shown in `/models`. |
 | `promptCaching` | no | Anthropic prompt caching; defaults to `llm.promptCaching`. |
 | `requestTimeoutMs` / `maxRetries` | no | Per-model overrides for the global transport settings. |
 | `streamUsage` | no | Set `false` if the server rejects `stream_options`. |
@@ -191,7 +191,7 @@ opsh models use ollama       # persist the selection
 opsh config validate
 ```
 
-In the TUI, run `/model` and choose the model from the picker.
+In the TUI, run `/models` and choose the model from the picker.
 
 The selection is stored in `~/.local/share/opsh/state.json` (mode `0600`) and overrides `llm.active` at startup. The file also stores the last reasoning effort for each model plus UI preferences such as the color theme and sidebar layout. Restart the TUI after adding or editing model entries; selection itself can change at runtime.
 

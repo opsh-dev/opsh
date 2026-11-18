@@ -59,7 +59,7 @@ llm:
       outputCostPerMTok: 0
 ```
 
-Inside the TUI, use `/model`, `/target`, `/run`, `/themes`, and `/help`. Commands that need a parameter open a picker instead of taking an inline argument. Press `Ctrl+P` for the command palette and key reference.
+Inside the TUI, use `/models`, `/target`, `/run`, `/themes`, and `/help`. Commands that need a parameter open a picker instead of taking an inline argument. Press `Ctrl+P` for the command palette and key reference.
 
 ## What it does
 

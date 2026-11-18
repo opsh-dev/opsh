@@ -45,7 +45,7 @@ export function buildModelMenu(
   }));
   return {
     kind: 'model',
-    title: 'Model',
+    title: 'Models',
     hint: 'Enter switches the active model · Esc cancels',
     items,
     index: Math.max(0, items.findIndex((item) => item.selected)),

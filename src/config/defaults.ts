@@ -283,7 +283,7 @@ export const CONFIG_TEMPLATE = `# opsh configuration. Environment variables are 
 # This file is merged with ./opsh.yaml from the current directory (project wins).
 
 llm:
-  # Select the default model id. /model in the TUI switches at runtime
+  # Select the default model id. /models in the TUI switches at runtime
   # and persists the selection under ~/.local/share/opsh/state.json.
   active: ""
   # Add known-provider and custom/local models here. API keys are NEVER stored

@@ -20,7 +20,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
   const provider = runtime.provider;
   if (!provider) {
     throw new UserError(
-      'opsh: no LLM provider is configured. Add a model under llm.models and select it with /model, or use /run for a direct command.',
+      'opsh: no LLM provider is configured. Add a model under llm.models and select it with /models, or use /run for a direct command.',
     );
   }
   const onEvent = run.onEvent;

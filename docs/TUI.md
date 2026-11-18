@@ -113,7 +113,7 @@ Typing `/` at the start of the prompt shows matching commands. The menu renders 
 
 Commands never take inline arguments. A command either performs an immediate action, prints a report, or opens a picker:
 
-- **Pickers**: `/target`, `/run`, `/model`, `/themes`, `/effort`, `/policy`, and `/hosts`.
+- **Pickers**: `/target`, `/run`, `/models`, `/themes`, `/effort`, `/policy`, and `/hosts`.
 - **Reports**: `/status`, `/audit`, and `/context`.
 - **Immediate actions**: `/sidebar`, `/stop`, `/clear`, `/reset`, `/help`, `/quit`, and `/exit`.
 
@@ -133,7 +133,7 @@ Report commands use the same shape: a `You` prompt box followed by a neutral res
 | --- | --- |
 | `/target` | Choose the target hosts, tags, groups, or a custom expression |
 | `/run` | Enter a command to run directly without the LLM |
-| `/model` | Choose the active model |
+| `/models` | Choose the active model |
 | `/themes` | Preview and apply a color theme |
 | `/effort` | Choose reasoning effort: `default`, `low`, `medium`, `high` (saved per model) |
 | `/policy` | Choose the approval policy: `read-only`, `strict`, `balanced`, `trusted`, `yolo` |
