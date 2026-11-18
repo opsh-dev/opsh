@@ -123,7 +123,7 @@ The `/target` picker lists `all`, hosts, tags, and groups. Select any combinatio
 
 The `/run` picker has a single command field. Enter the command exactly as you would type it in a shell. The `--sudo` and `--timeout <seconds>` options are supported at the start of the field. `/run` still goes through target containment, risk classification, approvals, sudo prompting, timeouts, redaction, and auditing.
 
-The `/hosts` picker covers host and group maintenance without the sidebar. Its left side is a compact preview of the main sidebar with group headings, status glyphs, and target markers; the right side groups the actions into **Hosts**, **Connection**, and **Groups**. Actions that need a target open a second picker for the host or group, then reuse the existing host form, connection flow, or confirmation dialog.
+The `/hosts` picker is a persistent workspace. On wide terminals, its left side is a compact preview of the main sidebar with group headings, status glyphs, and target markers; the right side changes between the grouped actions, host/group pickers, the host form, group prompt, and delete confirmations. The preview stays visible through every step, and the form or confirmation returns to the grouped actions when it closes. `Esc` steps back to the `/hosts` actions; from the actions view it closes the workspace.
 
 `/themes` opens a floating theme picker. Use `↑`/`↓` or hover with the mouse to preview a palette live across the whole TUI; the preview is temporary. Press `Enter` or click a row to apply the theme, or `Esc` to cancel and restore the previous one. The applied theme is saved in `state.json` and restored on the next start. Every panel, dialog, transcript block, native control, and Markdown style follows the active palette.
 

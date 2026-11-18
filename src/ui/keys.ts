@@ -132,7 +132,7 @@ export function useKeyBindings(
       const menu = state.commandMenu;
       if (key.escape) {
         consume();
-        controller.closeCommandMenu();
+        controller.backCommandMenu();
         return;
       }
       if (menu.inputFocused && menu.input) {

@@ -119,6 +119,7 @@ function makeController() {
   const applyTarget = vi.fn();
   const error = vi.fn();
   const runDirect = vi.fn(async () => {});
+  const connectCommand = vi.fn(async () => {});
   const reconnectCommand = vi.fn(async () => {});
   const openHostForm = vi.fn();
   const requestDeleteHost = vi.fn();
@@ -136,7 +137,7 @@ function makeController() {
     selectModel: vi.fn(async () => {}),
     setEffort: vi.fn(),
     requestApprovalMode: vi.fn(),
-    connectCommand: vi.fn(async () => {}),
+    connectCommand,
     disconnectCommand: vi.fn(async () => {}),
     reconnectCommand,
     runDirect,
@@ -153,6 +154,7 @@ function makeController() {
     applyTarget,
     error,
     runDirect,
+    connectCommand,
     reconnectCommand,
     openHostForm,
     requestDeleteHost,
@@ -227,14 +229,53 @@ describe('command menu interaction', () => {
     expect(reconnectCommand).toHaveBeenCalledWith(views[1]?.host.name);
   });
 
+  it('connects the highlighted host when nothing is checked', () => {
+    const { controller, connectCommand } = makeController();
+    controller.open('hosts');
+    controller.move(3); // Connect hosts…
+    controller.choose();
+    controller.move(1);
+    controller.choose();
+    expect(connectCommand).toHaveBeenCalledWith(views[0]?.host.name);
+  });
+
+  it('connects a checked multi-host selection', () => {
+    const { controller, connectCommand } = makeController();
+    controller.open('hosts');
+    controller.move(3); // Connect hosts…
+    controller.choose();
+    controller.move(1);
+    controller.toggle();
+    controller.move(1);
+    controller.toggle();
+    controller.choose();
+    expect(connectCommand).toHaveBeenCalledWith(
+      `${views[0]?.host.name},${views[1]?.host.name}`,
+    );
+  });
+
   it('opens the host form from /hosts edit', () => {
-    const { controller, openHostForm } = makeController();
+    const { store, controller, openHostForm } = makeController();
     controller.open('hosts');
     controller.move(1); // Edit host…
     controller.choose();
     controller.move(1); // second host
     controller.choose();
-    expect(openHostForm).toHaveBeenCalledWith('edit', { host: views[1]?.host.name });
+    expect(openHostForm).toHaveBeenCalledWith('edit', { host: views[1]?.host.name }, true);
+    // The root menu stays mounted underneath the form.
+    expect(store.getSnapshot().commandMenu?.kind).toBe('hosts');
+  });
+
+  it('steps back to the /hosts root before closing', () => {
+    const { store, controller } = makeController();
+    controller.open('hosts');
+    controller.move(1); // Edit host…
+    controller.choose();
+    expect(store.getSnapshot().commandMenu?.kind).toBe('host-pick');
+    controller.back();
+    expect(store.getSnapshot().commandMenu?.kind).toBe('hosts');
+    controller.back();
+    expect(store.getSnapshot().commandMenu).toBeUndefined();
   });
 
   it('moves a host through the /hosts pickers', () => {
@@ -254,7 +295,7 @@ describe('command menu interaction', () => {
     controller.move(7); // Rename group…
     controller.choose();
     controller.choose(); // first group
-    expect(openGroupPrompt).toHaveBeenCalledWith('rename', 'eu-west');
+    expect(openGroupPrompt).toHaveBeenCalledWith('rename', 'eu-west', true);
   });
 
   it('creates a group from /hosts', () => {
@@ -262,6 +303,6 @@ describe('command menu interaction', () => {
     controller.open('hosts');
     controller.move(6); // Create group
     controller.choose();
-    expect(openGroupPrompt).toHaveBeenCalledWith('create');
+    expect(openGroupPrompt).toHaveBeenCalledWith('create', undefined, true);
   });
 });

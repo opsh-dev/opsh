@@ -11,6 +11,7 @@ import {
   buildPolicyMenu,
   buildRunMenu,
   buildTargetMenu,
+  isHostsWorkspaceKind,
   type ModelChoice,
 } from './commandMenu.js';
 import type {
@@ -35,10 +36,14 @@ export interface CommandMenuDeps {
   disconnectCommand: (arg: string) => Promise<void>;
   reconnectCommand: (arg: string) => Promise<void>;
   runDirect: (raw: string) => Promise<void>;
-  openHostForm: (mode: 'add' | 'edit', defaults?: { host?: string; group?: string }) => void;
-  requestDeleteHost: (name?: string) => void;
-  openGroupPrompt: (mode: 'create' | 'rename', originalName?: string) => void;
-  requestDeleteGroup: (name: string) => void;
+  openHostForm: (
+    mode: 'add' | 'edit',
+    defaults?: { host?: string; group?: string },
+    hosts?: boolean,
+  ) => void;
+  requestDeleteHost: (name?: string, hosts?: boolean) => void;
+  openGroupPrompt: (mode: 'create' | 'rename', originalName?: string, hosts?: boolean) => void;
+  requestDeleteGroup: (name: string, hosts?: boolean) => void;
   moveHostToGroup: (hostName: string, groupName: string | null) => void;
   shiftGroup: (source: string, delta: -1 | 1) => void;
 }
@@ -129,6 +134,25 @@ export class CommandMenuController {
 
   close(): void {
     if (this.deps.getState().commandMenu) this.deps.update({ commandMenu: undefined });
+  }
+
+  /** Esc: step back to the /hosts root menu before closing the workspace. */
+  back(): void {
+    const menu = this.deps.getState().commandMenu;
+    if (!menu) return;
+    if (menu.kind === 'hosts') {
+      this.close();
+      return;
+    }
+    if (isHostsWorkspaceKind(menu.kind)) {
+      this.showHostsRoot();
+      return;
+    }
+    this.close();
+  }
+
+  private showHostsRoot(): void {
+    this.deps.update({ commandMenu: buildHostsMenu() });
   }
 
   move(delta: number): void {
@@ -226,7 +250,7 @@ export class CommandMenuController {
         this.deps.requestApprovalMode(item.id);
         return;
       case 'reconnect':
-        this.close();
+        this.showHostsRoot();
         void this.deps.reconnectCommand(item.id);
         return;
       case 'hosts':
@@ -234,37 +258,37 @@ export class CommandMenuController {
         return;
       case 'host-pick':
         if (menu.action === 'edit-host') {
-          this.close();
-          this.deps.openHostForm('edit', { host: item.id });
+          this.showHostsRoot();
+          this.deps.openHostForm('edit', { host: item.id }, true);
         } else if (menu.action === 'delete-host') {
-          this.close();
-          this.deps.requestDeleteHost(item.id);
+          this.showHostsRoot();
+          this.deps.requestDeleteHost(item.id, true);
         } else if (menu.action === 'move-host') {
           this.openGroupTarget(item.id);
         }
         return;
       case 'group-pick':
         if (menu.action === 'rename-group') {
-          this.close();
-          this.deps.openGroupPrompt('rename', item.id);
+          this.showHostsRoot();
+          this.deps.openGroupPrompt('rename', item.id, true);
         } else if (menu.action === 'delete-group') {
-          this.close();
-          this.deps.requestDeleteGroup(item.id);
+          this.showHostsRoot();
+          this.deps.requestDeleteGroup(item.id, true);
         } else if (menu.action === 'move-group-up') {
-          this.close();
           this.deps.shiftGroup(item.id, -1);
+          this.showHostsRoot();
         } else if (menu.action === 'move-group-down') {
-          this.close();
           this.deps.shiftGroup(item.id, 1);
+          this.showHostsRoot();
         }
         return;
       case 'group-target':
         if (menu.host) {
-          this.close();
           this.deps.moveHostToGroup(
             menu.host,
             item.id === UNGROUPED ? null : item.id,
           );
+          this.showHostsRoot();
         }
         return;
       default:
@@ -275,8 +299,8 @@ export class CommandMenuController {
   private applyHostsAction(action: HostsMenuAction): void {
     switch (action) {
       case 'add':
-        this.close();
-        this.deps.openHostForm('add');
+        this.showHostsRoot();
+        this.deps.openHostForm('add', undefined, true);
         return;
       case 'edit-host':
         this.openHostPick('edit-host');
@@ -294,8 +318,8 @@ export class CommandMenuController {
         this.open('reconnect');
         return;
       case 'create-group':
-        this.close();
-        this.deps.openGroupPrompt('create');
+        this.showHostsRoot();
+        this.deps.openGroupPrompt('create', undefined, true);
         return;
       case 'rename-group':
         this.openGroupPick('rename-group');
@@ -329,12 +353,20 @@ export class CommandMenuController {
       }
       case 'connect':
       case 'disconnect': {
-        if (menu.selected.length === 0) {
+        // Enter on an unchecked row applies that row. Space still builds a
+        // multi-host selection without requiring a second confirmation step.
+        const selected =
+          menu.selected.length > 0
+            ? menu.selected
+            : menu.items[menu.index]
+              ? [menu.items[menu.index]!.id]
+              : [];
+        if (selected.length === 0) {
           this.deps.error(`Select at least one host to ${menu.kind}.`);
           return;
         }
-        const arg = menu.selected.includes('all') ? 'all' : menu.selected.join(',');
-        this.close();
+        const arg = selected.includes('all') ? 'all' : selected.join(',');
+        this.showHostsRoot();
         if (menu.kind === 'connect') void this.deps.connectCommand(arg);
         else void this.deps.disconnectCommand(arg);
         return;

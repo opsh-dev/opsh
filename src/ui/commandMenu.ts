@@ -11,6 +11,19 @@ export interface ModelChoice {
   description: string;
 }
 
+/** Menu steps that belong to the persistent /hosts workspace. */
+export function isHostsWorkspaceKind(kind: CommandMenuState['kind']): boolean {
+  return (
+    kind === 'hosts' ||
+    kind === 'host-pick' ||
+    kind === 'group-pick' ||
+    kind === 'group-target' ||
+    kind === 'connect' ||
+    kind === 'disconnect' ||
+    kind === 'reconnect'
+  );
+}
+
 const EFFORT_HELP: Record<EffortSetting, string> = {
   default: 'provider default; send no effort field',
   low: 'faster, less reasoning',
@@ -168,7 +181,7 @@ export function buildConnectionMenu(
     return {
       kind,
       title: 'Reconnect host',
-      hint: 'Enter reconnects the selected host · Esc cancels',
+      hint: 'Enter reconnects the selected host · Esc back',
       items,
       index: 0,
       multiple: false,
@@ -186,7 +199,7 @@ export function buildConnectionMenu(
   return {
     kind,
     title: kind === 'connect' ? 'Connect hosts' : 'Disconnect hosts',
-    hint: `Space toggles · Enter ${kind}s · Esc cancels`,
+    hint: `Space toggles · Enter ${kind}s · Esc back`,
     items,
     index: 0,
     multiple: true,
@@ -247,7 +260,7 @@ export function buildHostsMenu(): CommandMenuState {
   return {
     kind: 'hosts',
     title: 'Hosts',
-    hint: 'Enter selects · Esc cancels',
+    hint: 'Enter selects · Esc closes',
     items,
     index: 0,
     multiple: false,
@@ -269,7 +282,7 @@ export function buildHostPickMenu(
   return {
     kind: 'host-pick',
     title,
-    hint: 'Enter chooses · Esc cancels',
+    hint: 'Enter chooses · Esc back',
     items,
     index: 0,
     multiple: false,
@@ -294,7 +307,7 @@ export function buildGroupPickMenu(
   return {
     kind: 'group-pick',
     title,
-    hint: 'Enter chooses · Esc cancels',
+    hint: 'Enter chooses · Esc back',
     items: groupChoices(hosts, groups).filter((item) => item.id !== UNGROUPED),
     index: 0,
     multiple: false,
@@ -315,7 +328,7 @@ export function buildGroupTargetMenu(
   return {
     kind: 'group-target',
     title: `Move ${hostName}`,
-    hint: 'Enter moves the host · Esc cancels',
+    hint: 'Enter moves the host · Esc back',
     items,
     index: 0,
     multiple: false,

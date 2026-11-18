@@ -273,7 +273,11 @@ export class InteractionController {
     this.finishInteraction({ secret: interaction.value });
   }
 
-  openHostForm(mode: 'add' | 'edit', defaults?: { group?: string; host?: string }): void {
+  openHostForm(
+    mode: 'add' | 'edit',
+    defaults?: { group?: string; host?: string },
+    hosts = false,
+  ): void {
     const state = this.deps.getState();
     const existing =
       mode === 'edit'
@@ -304,6 +308,7 @@ export class InteractionController {
       values,
       fieldIndex: 0,
       keyOptions: [...this.deps.getPrivateKeys()],
+      ...(hosts ? { hosts: true } : {}),
     });
     // Re-scan when a form opens, but only after init (unit tests skip the FS).
     if (this.deps.isInitialized()) void this.refreshPrivateKeys();
@@ -334,7 +339,7 @@ export class InteractionController {
     });
   }
 
-  openGroupPrompt(mode: 'create' | 'rename', originalName?: string): void {
+  openGroupPrompt(mode: 'create' | 'rename', originalName?: string, hosts = false): void {
     this.enqueueInteraction({
       type: 'group-form',
       mode,
@@ -342,6 +347,7 @@ export class InteractionController {
       label: mode === 'create' ? 'group name' : 'new name',
       value: mode === 'rename' ? originalName ?? '' : '',
       ...(originalName ? { originalName } : {}),
+      ...(hosts ? { hosts: true } : {}),
     });
   }
 

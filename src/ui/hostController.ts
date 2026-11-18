@@ -108,7 +108,7 @@ export class HostController {
     this.announce(`${mode === 'edit' ? 'Updated' : 'Added'} host ${host.name}.`, 'success');
   }
 
-  requestDeleteHost(name?: string): void {
+  requestDeleteHost(name?: string, hosts = false): void {
     const state = this.deps.getState();
     const hostName = name ?? state.hosts[state.sidebarIndex]?.host.name;
     if (!hostName) return;
@@ -120,6 +120,7 @@ export class HostController {
       detail: `This removes it from ${this.deps.configFile().replace(/config\.yaml$/, 'hosts.yaml')}. Open sessions are disconnected.`,
       action: 'delete-host',
       host: host.name,
+      ...(hosts ? { hosts: true } : {}),
     });
   }
 
@@ -212,7 +213,7 @@ export class HostController {
     );
   }
 
-  requestDeleteGroup(name: string): void {
+  requestDeleteGroup(name: string, hosts = false): void {
     if (name === UNGROUPED) {
       this.deps.error(`"${UNGROUPED}" is not a stored group.`);
       return;
@@ -224,6 +225,7 @@ export class HostController {
         'Hosts keep their configuration; only the group assignment is cleared. A matching first tag is removed so the group does not reappear.',
       action: 'delete-group',
       group: name,
+      ...(hosts ? { hosts: true } : {}),
     });
   }
 

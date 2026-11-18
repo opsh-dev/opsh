@@ -24,8 +24,22 @@ function Dialog(props: {
   width: number;
   height: number;
   color: string;
+  frameless?: boolean;
   children: React.ReactNode;
 }): React.ReactNode {
+  const panel = (
+    <box
+      flexDirection="column"
+      width={approvalDialogWidth(props.width)}
+      borderStyle="single"
+      borderColor={props.color}
+      paddingX={1}
+      flexShrink={0}
+    >
+      {props.children}
+    </box>
+  );
+  if (props.frameless) return panel;
   return (
     <box
       width={props.width}
@@ -34,15 +48,7 @@ function Dialog(props: {
       justifyContent="center"
       alignItems="center"
     >
-      <box
-        flexDirection="column"
-        width={approvalDialogWidth(props.width)}
-        borderStyle="single"
-        borderColor={props.color}
-        paddingX={1}
-      >
-        {props.children}
-      </box>
+      {panel}
     </box>
   );
 }
@@ -92,6 +98,8 @@ export function Modal(props: {
   interaction: Interaction;
   width: number;
   height: number;
+  /** Render only the bordered panel, for embedding in the /hosts workspace. */
+  frameless?: boolean;
   onDetailScroll?: (offset: number) => void;
   onDraftChange?: (text: string) => void;
   onAnswerIndexChange?: (index: number) => void;
@@ -141,7 +149,7 @@ export function Modal(props: {
       ? ` · line ${Math.min(layout.totalLines, interaction.detailScroll + 1)}/${layout.totalLines}`
       : '';
     return (
-      <Dialog width={props.width} height={props.height} color={titleColor}>
+      <Dialog frameless={props.frameless} width={props.width} height={props.height} color={titleColor}>
         <text wrapMode="word" attributes={textAttributes({ bold: true })} fg={titleColor}>
           {request.title}
         </text>
@@ -270,7 +278,7 @@ export function Modal(props: {
   }
   if (interaction.type === 'confirm') {
     return (
-      <Dialog width={props.width} height={props.height} color={theme.error}>
+      <Dialog frameless={props.frameless} width={props.width} height={props.height} color={theme.error}>
         <text attributes={textAttributes({ bold: true })} fg={theme.error}>
           {interaction.title}
         </text>
@@ -281,7 +289,7 @@ export function Modal(props: {
   }
   if (interaction.type === 'secret') {
     return (
-      <Dialog width={props.width} height={props.height} color={theme.warning}>
+      <Dialog frameless={props.frameless} width={props.width} height={props.height} color={theme.warning}>
         <text attributes={textAttributes({ bold: true })} fg={theme.warning}>
           {interaction.title}
         </text>
@@ -301,7 +309,7 @@ export function Modal(props: {
       approvalDialogWidth(props.width) - interaction.label.length - 8,
     );
     return (
-      <Dialog width={props.width} height={props.height} color={theme.accent}>
+      <Dialog frameless={props.frameless} width={props.width} height={props.height} color={theme.accent}>
         <text attributes={textAttributes({ bold: true })} fg={theme.accent}>
           {interaction.title}
         </text>
@@ -342,7 +350,7 @@ export function Modal(props: {
           ? FIELD_HELP[activeField]
           : '';
   return (
-    <Dialog width={props.width} height={props.height} color={theme.accent}>
+    <Dialog frameless={props.frameless} width={props.width} height={props.height} color={theme.accent}>
       <text attributes={textAttributes({ bold: true })} fg={theme.accent}>
         {interaction.mode === 'add' ? 'Add host' : `Edit host ${interaction.originalName ?? ''}`}
       </text>

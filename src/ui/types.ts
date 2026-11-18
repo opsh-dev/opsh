@@ -162,9 +162,25 @@ export type Interaction =
       answerCustom: boolean;
       answer: string;
     }
-  | { type: 'confirm'; title: string; detail: string; action: 'delete-host'; host: string }
+  | {
+      type: 'confirm';
+      title: string;
+      detail: string;
+      action: 'delete-host';
+      host: string;
+      /** Rendered inside the persistent /hosts workspace. */
+      hosts?: boolean;
+    }
   | { type: 'confirm'; title: string; detail: string; action: 'set-mode'; mode: ApprovalMode }
-  | { type: 'confirm'; title: string; detail: string; action: 'delete-group'; group: string }
+  | {
+      type: 'confirm';
+      title: string;
+      detail: string;
+      action: 'delete-group';
+      group: string;
+      /** Rendered inside the persistent /hosts workspace. */
+      hosts?: boolean;
+    }
   | { type: 'secret'; title: string; label: string; host: string; value: string }
   | {
       type: 'group-form';
@@ -173,6 +189,8 @@ export type Interaction =
       label: string;
       value: string;
       originalName?: string;
+      /** Rendered inside the persistent /hosts workspace. */
+      hosts?: boolean;
     }
   | {
       type: 'host-form';
@@ -182,7 +200,14 @@ export type Interaction =
       fieldIndex: number;
       /** Private keys found under ~/.ssh, offered as key-path choices. */
       keyOptions?: string[];
+      /** Rendered inside the persistent /hosts workspace. */
+      hosts?: boolean;
     };
+
+/** True when an interaction belongs inside the persistent /hosts workspace. */
+export function isHostsInteraction(interaction: Interaction | undefined): boolean {
+  return Boolean(interaction && 'hosts' in interaction && interaction.hosts);
+}
 
 export interface PendingInteraction {
   public: Interaction;

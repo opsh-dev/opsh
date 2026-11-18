@@ -142,10 +142,10 @@ export class AppController implements Approver, SshSecretPrompts {
     disconnectCommand: (arg) => this.disconnectCommand(arg),
     reconnectCommand: (arg) => this.reconnectCommand(arg),
     runDirect: (raw) => this.runDirect(raw),
-    openHostForm: (mode, defaults) => this.openHostForm(mode, defaults),
-    requestDeleteHost: (name) => this.requestDeleteHost(name),
-    openGroupPrompt: (mode, originalName) => this.openGroupPrompt(mode, originalName),
-    requestDeleteGroup: (name) => this.requestDeleteGroup(name),
+    openHostForm: (mode, defaults, hosts) => this.openHostForm(mode, defaults, hosts),
+    requestDeleteHost: (name, hosts) => this.requestDeleteHost(name, hosts),
+    openGroupPrompt: (mode, originalName, hosts) => this.openGroupPrompt(mode, originalName, hosts),
+    requestDeleteGroup: (name, hosts) => this.requestDeleteGroup(name, hosts),
     moveHostToGroup: (hostName, groupName) => this.moveHostToGroup(hostName, groupName),
     shiftGroup: (source, delta) => this.shiftGroup(source, delta),
   });
@@ -399,6 +399,10 @@ export class AppController implements Approver, SshSecretPrompts {
 
   closeCommandMenu(): void {
     this.commandMenu.close();
+  }
+
+  backCommandMenu(): void {
+    this.commandMenu.back();
   }
 
   commandMenuMove(delta: number): void {
@@ -699,8 +703,12 @@ export class AppController implements Approver, SshSecretPrompts {
     this.dialogs.submitSecret();
   }
 
-  openHostForm(mode: 'add' | 'edit', defaults?: { group?: string; host?: string }): void {
-    this.dialogs.openHostForm(mode, defaults);
+  openHostForm(
+    mode: 'add' | 'edit',
+    defaults?: { group?: string; host?: string },
+    hosts = false,
+  ): void {
+    this.dialogs.openHostForm(mode, defaults, hosts);
   }
 
   hostFormNext(delta: number): void {
@@ -724,12 +732,12 @@ export class AppController implements Approver, SshSecretPrompts {
     this.hostsUi.saveHostForm(mode, originalName, values);
   }
 
-  requestDeleteHost(name?: string): void {
-    this.hostsUi.requestDeleteHost(name);
+  requestDeleteHost(name?: string, hosts = false): void {
+    this.hostsUi.requestDeleteHost(name, hosts);
   }
 
-  openGroupPrompt(mode: 'create' | 'rename', originalName?: string): void {
-    this.dialogs.openGroupPrompt(mode, originalName);
+  openGroupPrompt(mode: 'create' | 'rename', originalName?: string, hosts = false): void {
+    this.dialogs.openGroupPrompt(mode, originalName, hosts);
   }
 
   setGroupValue(value: string): void {
@@ -740,8 +748,8 @@ export class AppController implements Approver, SshSecretPrompts {
     this.dialogs.submitGroupPrompt();
   }
 
-  requestDeleteGroup(name: string): void {
-    this.hostsUi.requestDeleteGroup(name);
+  requestDeleteGroup(name: string, hosts = false): void {
+    this.hostsUi.requestDeleteGroup(name, hosts);
   }
 
   moveHostToGroup(hostName: string, groupName: string | null): void {
