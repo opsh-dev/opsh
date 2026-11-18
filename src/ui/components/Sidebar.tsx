@@ -22,6 +22,8 @@ export const Sidebar = React.memo(function Sidebar(props: {
   focused: boolean;
   width: number;
   height: number;
+  /** Dim the pane while a floating menu owns the foreground. */
+  opacity?: number;
   onMouseDown?: (event: OpenTuiMouseEvent) => void;
   onSelectHost?: (index: number) => void;
   onHostMenu?: (index: number, x: number, y: number) => void;
@@ -190,6 +192,7 @@ export const Sidebar = React.memo(function Sidebar(props: {
       borderColor={props.focused ? theme.accent : theme.border}
       paddingX={1}
       overflow="hidden"
+      opacity={props.opacity}
       ref={root}
       onMouseDown={(event) => {
         const box = root.current;

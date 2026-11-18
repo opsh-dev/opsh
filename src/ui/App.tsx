@@ -147,6 +147,12 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       : undefined;
   const hostsWorkspace = Boolean(hostsInteraction || (hostMenu && !state.interaction));
   const normalInteraction = Boolean(state.interaction) && !hostsInteraction;
+  const dimBackground =
+    Boolean(state.commandMenu) ||
+    Boolean(state.themeMenu) ||
+    Boolean(state.palette) ||
+    hostsInteraction;
+  const dimOpacity = dimBackground ? 0.4 : 1;
   const overlayOpen =
     Boolean(state.palette) ||
     Boolean(state.interaction) ||
@@ -556,6 +562,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
         connected={connected}
         total={state.hosts.length}
         usage={state.usage}
+        opacity={dimOpacity}
       />
       <box flexDirection="row" flexGrow={1} flexShrink={1} minHeight={0}>
         {sidebarWidth > 0 ? (
@@ -567,6 +574,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
             focused={state.focus === 'sidebar'}
             width={sidebarWidth}
             height={contentHeight}
+            opacity={dimOpacity}
             onMouseDown={handleSidebarMouseDown}
             onSelectHost={handleSelectHost}
             onHostMenu={handleHostMenu}
@@ -621,6 +629,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 ref={transcriptScroll}
                 height={visibleBodyHeight}
                 flexShrink={0}
+                opacity={dimOpacity}
                 stickyScroll
                 stickyStart="bottom"
                 scrollY
@@ -736,6 +745,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
               left={0}
               width={transcriptWidth}
               flexDirection="column"
+              opacity={dimOpacity}
               onMouseDown={handlePromptMouseDown}
             >
               <InputBar

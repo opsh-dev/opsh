@@ -117,7 +117,7 @@ Commands never take inline arguments. A command either performs an immediate act
 - **Reports**: `/status`, `/audit`, and `/context`.
 - **Immediate actions**: `/sidebar`, `/stop`, `/clear`, `/reset`, `/help`, `/quit`, and `/exit`.
 
-Pickers are content-sized floating panels centered over the transcript. Use `↑`/`↓` to move, `Enter` to apply, and `Esc` to cancel. In a multi-select picker, `Space` toggles the item under the cursor; `all` is exclusive. Mouse hover moves the cursor and a click selects the row. The active value is marked `· active`, and the hint line shows the available keys. `Tab` moves between a picker's list and its text field when it has one.
+Pickers are content-sized floating panels centered over the transcript. While a picker, the palette, or the theme picker is open, the header, sidebar, transcript, and prompt dim so the floating panel owns focus. Use `↑`/`↓` to move, `Enter` to apply, and `Esc` to cancel. In a multi-select picker, `Space` toggles the item under the cursor; `all` is exclusive. Mouse hover moves the cursor and a click selects the row. The active value is marked `· active`, and the hint line shows the available keys. `Tab` moves between a picker's list and its text field when it has one.
 
 The `/target` picker lists `all`, hosts, tags, and groups. Select any combination and press `Enter`, or press `Tab` (or `e`) to type a full target expression such as `tag:web AND NOT tag:staging`. Submitting a non-empty expression overrides the checkboxes.
 

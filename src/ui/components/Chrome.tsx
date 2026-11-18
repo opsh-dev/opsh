@@ -20,6 +20,7 @@ export const Header = React.memo(function Header(props: {
   connected: number;
   total: number;
   usage: { inputTokens: number; outputTokens: number; costUsd: number };
+  opacity?: number;
 }): React.ReactNode {
   const theme = useTheme();
   const tokens = props.usage.inputTokens + props.usage.outputTokens;
@@ -38,6 +39,7 @@ export const Header = React.memo(function Header(props: {
       justifyContent="space-between"
       paddingX={1}
       overflow="hidden"
+      opacity={props.opacity}
     >
       <box flexShrink={1} minWidth={0} marginRight={2}>
         <text selectable={false} wrapMode="none" truncate>
