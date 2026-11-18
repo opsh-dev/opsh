@@ -7,7 +7,7 @@ import type { AgentRuntime } from './runtime.js';
 import { buildSystemPrompt } from './systemPrompt.js';
 import type { RunTaskOptions } from './types.js';
 
-export function textFrom(content: LLMContentBlock[]): string {
+function textFrom(content: LLMContentBlock[]): string {
   return content
     .filter((block): block is Extract<LLMContentBlock, { type: 'text' }> => block.type === 'text')
     .map((block) => block.text)
@@ -20,7 +20,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
   const provider = runtime.provider;
   if (!provider) {
     throw new UserError(
-      'opsh: no LLM provider is configured. Add a model under llm.models and select it with /model, or use /run for a direct command.',
+      'opsh: no LLM provider is configured. Add a model under llm.models and select it with /models, or use /run for a direct command.',
     );
   }
   const onEvent = run.onEvent;
@@ -63,7 +63,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
       if (connectedCount === 0) {
         task.status = 'cancelled';
         task.summary =
-          'All hosts in the target set are disconnected. Nothing was executed. Connect hosts with /connect or the sidebar, then retry.';
+          'All hosts in the target set are disconnected. Nothing was executed. Connect hosts from /hosts, then retry.';
         return runtime.finish(task, signal, run.signal, onAbort);
       }
     }

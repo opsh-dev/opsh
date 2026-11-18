@@ -15,9 +15,7 @@ import type {
 } from './executor/types.js';
 
 export type {
-  RemoteSessions,
   ToolContext,
-  ToolExecutorConfig,
   ToolExecutorOptions,
   ToolHostResult,
   ToolResult,

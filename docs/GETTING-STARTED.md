@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Node.js 20 or newer.
+- Node.js 26.4 or newer (OpenTUI uses Node's FFI).
 - OpenSSH and `ssh-agent` (or key files) for host authentication.
 - A terminal at least 80 columns wide.
 
@@ -32,7 +32,7 @@ For development, run `npm run dev` instead of building and linking.
 | `~/.config/opsh/rules/*.yaml` | Editable command risk rules |
 | `~/.local/share/opsh/audit.jsonl` | Append-only command audit log |
 | `~/.local/share/opsh/tasks/<task_id>.json` | Redacted task history and full command output |
-| `~/.local/share/opsh/state.json` | Persisted UI state, including the selected model id and per-model reasoning effort |
+| `~/.local/share/opsh/state.json` | Persisted UI state, including the selected model id, per-model reasoning effort, color theme, and sidebar layout |
 
 `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` are respected. On first launch, concrete entries from `~/.ssh/config` are imported into `hosts.yaml`. Wildcard `Host` blocks, `Match` blocks, and `Include` directives are skipped rather than guessed.
 
@@ -71,12 +71,12 @@ Known providers are `anthropic`, `openai`, and `openai-compatible`. See [Models]
 ## A short tour
 
 1. Start `opsh` in a terminal that can reach your servers.
-2. Press `Tab` to focus the sidebar, use `↑`/`↓` to pick a host, and press `Space` to add it to the target set. Alternatively type `/target web-01` or `/target tag:web`.
+2. Press `Tab` to focus the sidebar, use `↑`/`↓` to pick a host, and press `Space` to add it to the target set. Alternatively run `/target` and choose hosts, tags, or groups from the picker.
 3. Type a task in the prompt, for example: `Check disk usage on the selected hosts.`
 4. Review the proposed plan and approve it. For multi-host targets, a plan is required before commands run.
 5. Review each modifying or destructive command before approving it.
-6. Press `Ctrl+O` to collapse or expand the newest command output. Use the mouse wheel, `PgUp`/`PgDn`, or `Home`/`End` to scroll the transcript. Drag across the transcript or the prompt to select text; the selection is copied on release and stays highlighted until you click or press `Esc`.
-7. Use `/run <command>` when you already know the exact command and do not need the model.
+6. Press `Ctrl+O` to collapse or expand the newest agent turn's thinking and tool trace. Use the mouse wheel, `PgUp`/`PgDn`, or `Home`/`End` to scroll the transcript. Drag across the transcript or the prompt to select text; the selection is copied on release and stays highlighted until you click or press `Esc`.
+7. Use `/run` when you already know the exact command and do not need the model; enter the command in the picker.
 
 Useful first commands:
 

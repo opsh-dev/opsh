@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img alt="Node.js 20+" src="https://img.shields.io/badge/node-%E2%89%A520-3c873a?style=flat-square">
+  <img alt="Node.js 26.4+" src="https://img.shields.io/badge/node-%E2%89%A526.4-3c873a?style=flat-square">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square">
 </p>
 
@@ -26,7 +26,7 @@
 
 ## Quick start
 
-Requirements: Node.js 20+, OpenSSH, and a terminal at least 80 columns wide. Authentication uses your existing `ssh-agent` or key files.
+Requirements: Node.js 26.4+, OpenSSH, and a terminal at least 80 columns wide. Authentication uses your existing `ssh-agent` or key files.
 
 ```bash
 npm install
@@ -59,7 +59,7 @@ llm:
       outputCostPerMTok: 0
 ```
 
-Inside the TUI, use `/model`, `/target`, `/run`, and `/help`. Press `Ctrl+P` for the command palette and key reference.
+Inside the TUI, use `/models`, `/target`, `/run`, `/themes`, and `/help`. Commands that need a parameter open a picker instead of taking an inline argument. Press `Ctrl+P` for the command palette and key reference.
 
 ## What it does
 
@@ -69,7 +69,7 @@ Inside the TUI, use `/model`, `/target`, `/run`, and `/help`. Press `Ctrl+P` for
 - Redacts secrets before transcripts, task history, audit entries, and LLM requests.
 - Records every executed command in an append-only JSONL audit log.
 - Works with Anthropic, OpenAI (Chat Completions and Responses), Gemini, and OpenAI-compatible endpoints such as OpenRouter, DeepSeek, Groq, Ollama, LM Studio, llama.cpp, and vLLM. Provider presets fill in base URLs and key variables.
-- Provides a full-screen TUI with mouse selection, line-based transcript scrolling, optional model-reasoning display, and direct `/run` commands when no model is needed.
+- Provides a full-screen TUI on OpenTUI's native cell renderer, with mouse selection, line-based transcript scrolling, optional model-reasoning display, and direct `/run` commands when no model is needed.
 
 ## Documentation
 

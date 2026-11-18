@@ -40,7 +40,7 @@ export async function runDirectCommand(
 
   if (!command) {
     task.status = 'failed';
-    task.summary = 'No command was supplied. Usage: /run [--sudo] [--timeout seconds] <command>';
+    task.summary = 'No command was supplied. Use /run to enter one.';
     return runtime.finish(task, signal, run.signal, onAbort);
   }
   if (run.targetHosts.length === 0) {
@@ -56,7 +56,7 @@ export async function runDirectCommand(
       if (connectedCount === 0) {
         task.status = 'cancelled';
         task.summary =
-          'All hosts in the target set are disconnected. Nothing was executed. Connect hosts with /connect or the sidebar, then retry.';
+          'All hosts in the target set are disconnected. Nothing was executed. Connect hosts from /hosts, then retry.';
         return runtime.finish(task, signal, run.signal, onAbort);
       }
     }

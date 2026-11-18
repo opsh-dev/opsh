@@ -1,16 +1,7 @@
 import type { LlmModelConfig, OpshConfig } from '../config/types.js';
 import type { AuditEntry, HostView } from '../core/types.js';
-import { EFFORT_SETTINGS } from '../llm/effort.js';
-import {
-  availableModels,
-  modelApiKeyEnv,
-  modelCapabilities,
-  modelDisplay,
-  modelPricing,
-} from '../llm/registry.js';
-import { resolveModel } from '../llm/presets.js';
+import { modelDisplay } from '../llm/registry.js';
 import type { LLMMessage } from '../llm/types.js';
-import { APPROVAL_MODES, type ApprovalMode } from '../safety/modes.js';
 import { tailAuditFile } from '../safety/audit.js';
 import { countLabel, formatDuration, formatStatus, type Tone } from './format.js';
 import type { UIState } from './state.js';
@@ -49,9 +40,57 @@ function indentLines(text: string, prefix: string): string {
     .join('\n');
 }
 
+/** Wrap at spaces (or hard-break long URLs/tokens) without losing structure. */
+function wrapText(text: string, width: number): string[] {
+  const limit = Math.max(8, width);
+  const lines: string[] = [];
+  for (const paragraph of text.replace(/\r\n/g, '\n').split('\n')) {
+    if (paragraph.length <= limit) {
+      lines.push(paragraph);
+      continue;
+    }
+    let rest = paragraph;
+    while (rest.length > limit) {
+      const cut = rest.lastIndexOf(' ', limit);
+      const at = cut > 0 ? cut : limit;
+      lines.push(rest.slice(0, at));
+      rest = rest.slice(at).replace(/^\s+/, '');
+    }
+    if (rest) lines.push(rest);
+  }
+  return lines.length > 0 ? lines : [''];
+}
+
+/** Aligned label/value rows with wrapped continuation lines. */
+function formatKeyValues(rows: ReadonlyArray<readonly [string, string]>, width: number): string {
+  const labelWidth = Math.max(...rows.map(([label]) => label.length));
+  const prefixWidth = labelWidth + 2;
+  const valueWidth = Math.max(8, width - prefixWidth);
+  return rows
+    .map(([label, value]) => {
+      const wrapped = wrapText(value, valueWidth);
+      return [
+        `${label.padEnd(labelWidth)}  ${wrapped[0] ?? ''}`,
+        ...wrapped.slice(1).map((line) => `${' '.repeat(prefixWidth)}${line}`),
+      ].join('\n');
+    })
+    .join('\n');
+}
+
 /** Structured, read-only views rendered as transcript report blocks. */
 export class Reporter {
   constructor(private readonly deps: ReporterDeps) {}
+
+  /** Approximate content width of the transcript pane. */
+  private availableWidth(): number {
+    const state = this.deps.getState();
+    const columns = process.stdout.columns ?? 100;
+    const sidebarWidth = state.sidebarHidden
+      ? 0
+      : (state.sidebarWidth ??
+        Math.min(32, Math.max(21, Math.floor((columns - 1) * 0.25))));
+    return Math.max(24, columns - sidebarWidth - 8);
+  }
 
   showContext(): void {
     const messages = this.deps.contextMessages();
@@ -86,7 +125,6 @@ export class Reporter {
       ['policy', `${state.approvalMode}${state.approvalLocked ? ' (locked)' : ''}`],
       ['model', model ? modelDisplay(model) : '(no model configured)'],
       ['effort', state.effort],
-      ['thinking', state.showThinking ? 'shown' : 'hidden'],
       ['context', countLabel(this.deps.contextMessages().length, 'message')],
       ['target', `${state.targetExpression} (${state.targetHosts.length}/${this.deps.hostCount()} hosts)`],
       ['hosts', `${connected}/${this.deps.hostCount()} connected`],
@@ -97,53 +135,7 @@ export class Reporter {
         } · $${usage.costUsd.toFixed(4)}`,
       ],
     ];
-    const width = Math.max(...rows.map(([label]) => label.length));
-    this.deps.report('Status', rows.map(([label, value]) => `${label.padEnd(width)}  ${value}`).join('\n'));
-  }
-
-  showEffort(): void {
-    const current = this.deps.getState().effort;
-    const lines = EFFORT_SETTINGS.map((level) => {
-      const description =
-        level === 'default'
-          ? 'provider default; send no effort field'
-          : level === 'low'
-            ? 'faster, less reasoning'
-            : level === 'medium'
-              ? 'balanced reasoning'
-              : 'more reasoning, slower';
-      return `${level === current ? '*' : ' '} ${level.padEnd(8)} ${description}`;
-    });
-    this.deps.report(
-      `Reasoning effort · ${current}`,
-      lines.join('\n'),
-      'info',
-      'Saved per model. Switching models restores that model\'s setting.',
-    );
-  }
-
-  showApprovalModes(): void {
-    const state = this.deps.getState();
-    const current = state.approvalMode;
-    const lines = (Object.keys(APPROVAL_MODES) as ApprovalMode[]).map((mode) => {
-      const preset = APPROVAL_MODES[mode];
-      return `${mode === current ? '*' : ' '} ${mode.padEnd(9)} ${preset.description}`;
-    });
-    const lock = state.approvalLocked
-      ? 'Read-only lock is active. /policy cannot change it; edit approval.profile and restart.'
-      : '';
-    const gates =
-      current === 'yolo'
-        ? 'No approval prompts. File writes and multi-host targets are automatic. SSH and sudo credentials still prompt when needed.'
-        : current === 'read-only'
-          ? 'Planning mode: no writes and no modifying or destructive commands. Switch to another policy to execute.'
-          : 'Write approvals, sudo passwords, and SSH secrets always prompt.';
-    this.deps.report(
-      `Approval policy · ${current}${state.approvalLocked ? ' (locked)' : ''}`,
-      lines.join('\n'),
-      'info',
-      [gates, lock].filter(Boolean).join(' '),
-    );
+    this.deps.report('Status', formatKeyValues(rows, this.availableWidth()));
   }
 
   showHosts(): void {
@@ -153,6 +145,7 @@ export class Reporter {
       return;
     }
     const views = this.deps.orderedHosts();
+    const available = this.availableWidth();
     const nameWidth = Math.max(4, ...views.map((view) => view.host.name.length));
     const statusWidth = Math.max(6, ...views.map((view) => formatStatus(view.status).length));
     const endpointWidth = Math.max(
@@ -162,7 +155,7 @@ export class Reporter {
       ),
     );
     const header = `  ${'NAME'.padEnd(nameWidth)}  ${'STATUS'.padEnd(statusWidth)}  ${'ENDPOINT'.padEnd(endpointWidth)}  TAGS / GROUP`;
-    const lines = views.map((view) => {
+    const tableLines = views.map((view) => {
       const selected = state.targetHosts.includes(view.host.name) ? '*' : ' ';
       const endpoint = `${view.host.user}@${view.host.address}:${view.host.port}`;
       const extras = [
@@ -172,56 +165,35 @@ export class Reporter {
       const error = view.error ? `  ! ${view.error}` : '';
       return `${selected} ${view.host.name.padEnd(nameWidth)}  ${formatStatus(view.status).padEnd(statusWidth)}  ${endpoint.padEnd(endpointWidth)}  ${extras}${error}`;
     });
+    const tableWidth = Math.max(header.length, ...tableLines.map((line) => line.length));
+    let body: string;
+    if (tableWidth <= available) {
+      body = [header, ...tableLines].join('\n');
+    } else {
+      // Long endpoints and errors become labeled fields in narrow panes.
+      body = views
+        .map((view) => {
+          const selected = state.targetHosts.includes(view.host.name) ? '*' : ' ';
+          const endpoint = `${view.host.user}@${view.host.address}:${view.host.port}`;
+          const lines = [
+            `${selected} ${view.host.name}`,
+            `    status    ${formatStatus(view.status)}`,
+            `    endpoint  ${endpoint}`,
+          ];
+          if (view.host.tags.length > 0) {
+            lines.push(`    tags      ${view.host.tags.map((tag) => `tag=${tag}`).join(' ')}`);
+          }
+          if (view.host.group) lines.push(`    group     ${view.host.group}`);
+          if (view.error) lines.push(`    error     ${view.error}`);
+          return lines.join('\n');
+        })
+        .join('\n\n');
+    }
     this.deps.report(
       'Hosts',
-      [header, ...lines].join('\n'),
+      body,
       'info',
       `${state.targetHosts.length}/${this.deps.hostCount()} targeted · Space toggles · a/e/d edit`,
-    );
-  }
-
-  showModels(): void {
-    const models = availableModels(this.deps.config().llm);
-    if (models.length === 0) {
-      this.deps.notice(
-        'No models configured. Add entries under llm.models in ~/.config/opsh/config.yaml (Anthropic, OpenAI, Gemini, or an OpenAI-compatible endpoint).',
-        'warn',
-      );
-      return;
-    }
-    const activeModel = this.deps.activeModel();
-    const config = this.deps.config();
-    const resolved = models.map((model) => resolveModel(model, config.llm));
-    const idWidth = Math.max(2, ...resolved.map((model) => model.id.length));
-    const providerWidth = Math.max(8, ...resolved.map((model) => model.provider.length));
-    const modelWidth = Math.max(5, ...resolved.map((model) => model.model.length));
-    const infoOf = (model: (typeof resolved)[number]): string => {
-      const pricing = modelPricing(model, config.llm);
-      const caps = modelCapabilities(model);
-      return `${caps ? `${caps} · ` : ''}$${pricing.inputPerMTok}/$${pricing.outputPerMTok}`;
-    };
-    const infoWidth = Math.max(8, ...resolved.map(infoOf).map((text) => text.length));
-    const header = `  ${'ID'.padEnd(idWidth)}  ${'PROVIDER'.padEnd(providerWidth)}  ${'MODEL'.padEnd(modelWidth)}  KEY     ${'CAPS · $/MTok'.padEnd(infoWidth)}`;
-    const lines: string[] = [header];
-    models.forEach((_raw, index) => {
-      const model = resolved[index]!;
-      const active = model.id === activeModel?.id ? '*' : ' ';
-      const keyEnv = modelApiKeyEnv(model);
-      const keyState = keyEnv ? (process.env[keyEnv] ? 'set' : 'missing') : 'none';
-      lines.push(
-        `${active} ${model.id.padEnd(idWidth)}  ${model.provider.padEnd(providerWidth)}  ${model.model.padEnd(modelWidth)}  ${keyState.padEnd(7)}  ${infoOf(model)}`,
-      );
-      const details = [
-        keyEnv && !process.env[keyEnv] ? `key: ${keyEnv} (missing)` : '',
-        model.baseURL ?? '',
-      ].filter(Boolean);
-      if (details.length > 0) lines.push(`    ${' '.repeat(idWidth + providerWidth + modelWidth + 4)}${details.join(' · ')}`);
-    });
-    this.deps.report(
-      'Models',
-      lines.join('\n'),
-      'info',
-      'Switch with /model <id>. Presets fill baseURL/apiKeyEnv; see docs/MODELS.md.',
     );
   }
 
@@ -263,15 +235,38 @@ export class Reporter {
     const hostWidth = Math.max(4, ...entries.map((entry) => String(entry.host ?? '?').length));
     const riskWidth = Math.max(6, ...entries.map((entry) => formatStatus(entry.risk ?? 'unknown').length));
     const byWidth = Math.max(2, ...entries.map((entry) => String(entry.approvalSource ?? '?').length));
+    const exitOf = (entry: AuditEntry): string =>
+      entry.timedOut
+        ? 'timeout'
+        : entry.exitCode === null || entry.exitCode === undefined
+          ? '—'
+          : String(entry.exitCode);
     const header = `${'TIME'.padEnd(8)}  ${'HOST'.padEnd(hostWidth)}  ${'RISK'.padEnd(riskWidth)}  ${'BY'.padEnd(byWidth)}  ${'EXIT'.padEnd(7)}  DURATION  COMMAND`;
     const rows = entries.map((entry) => {
-      const exit =
-        entry.timedOut ? 'timeout' : entry.exitCode === null || entry.exitCode === undefined ? '—' : String(entry.exitCode);
-      return `${timeOf(entry).padEnd(8)}  ${String(entry.host ?? '?').padEnd(hostWidth)}  ${formatStatus(entry.risk ?? 'unknown').padEnd(riskWidth)}  ${String(entry.approvalSource ?? '?').padEnd(byWidth)}  ${exit.padEnd(7)}  ${formatDuration(entry.durationMs ?? 0).padEnd(8)}  ${entry.command ?? ''}`;
+      return `${timeOf(entry).padEnd(8)}  ${String(entry.host ?? '?').padEnd(hostWidth)}  ${formatStatus(entry.risk ?? 'unknown').padEnd(riskWidth)}  ${String(entry.approvalSource ?? '?').padEnd(byWidth)}  ${exitOf(entry).padEnd(7)}  ${formatDuration(entry.durationMs ?? 0).padEnd(8)}  ${entry.command ?? ''}`;
     });
+    const available = this.availableWidth();
+    const tableWidth = Math.max(header.length, ...rows.map((line) => line.length));
+    const body =
+      tableWidth <= available
+        ? [header, ...rows].join('\n')
+        : entries
+            .map((entry) => {
+              const commandLines = wrapText(entry.command ?? '', Math.max(8, available - 14));
+              const lines = [
+                `${timeOf(entry)}  ${String(entry.host ?? '?')}`,
+                `    risk      ${formatStatus(entry.risk ?? 'unknown')}`,
+                `    approval  ${String(entry.approvalSource ?? '?')}`,
+                `    exit      ${exitOf(entry)} · ${formatDuration(entry.durationMs ?? 0)}`,
+                `    command   ${commandLines[0] ?? ''}`,
+                ...commandLines.slice(1).map((line) => `              ${line}`),
+              ];
+              return lines.join('\n');
+            })
+            .join('\n\n');
     this.deps.report(
       'Audit log',
-      [header, ...rows].join('\n'),
+      body,
       'info',
       `${entries.length} most recent entries · ${path}`,
     );

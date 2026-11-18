@@ -5,14 +5,14 @@ import type { AuditLog } from '../../safety/audit.js';
 import type { Redactor } from '../../safety/redaction.js';
 import type { RiskClassifier } from '../../safety/risk.js';
 
-export interface RemoteSessions {
+interface RemoteSessions {
   status(host: string): ConnectionStatus;
   exec(host: string, command: string, options: ExecOptions): Promise<ExecResult>;
   readFile(host: string, path: string, maxBytes: number, timeoutMs?: number): Promise<{ content: string; truncated: boolean; size: number }>;
   writeFile(host: string, path: string, content: string, mode?: number, timeoutMs?: number): Promise<void>;
 }
 
-export interface ToolExecutorConfig {
+interface ToolExecutorConfig {
   concurrency: number;
   maxOutputBytes: number;
   commandTimeoutMs: number;

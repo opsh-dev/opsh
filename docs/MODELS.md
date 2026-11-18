@@ -1,6 +1,6 @@
 # Models
 
-`opsh` uses a configuration-driven model registry. Add entries under `llm.models`, then choose one with `llm.active`, `/model <id>`, or `opsh models use <id>`.
+`opsh` uses a configuration-driven model registry. Add entries under `llm.models`, then choose one with `llm.active`, `/models`, or `opsh models use <id>`.
 
 Model names are never hard-coded. API keys are read only from environment variables; `opsh` never writes a key to configuration, state, task history, or logs.
 
@@ -24,7 +24,7 @@ llm:
 
 | Key | Required | Meaning |
 | --- | --- | --- |
-| `id` | yes | Unique selector used by `/model`; letters, numbers, dot, underscore, dash. |
+| `id` | yes | Unique selector used by `/models`; letters, numbers, dot, underscore, dash. |
 | `label` | no | Display name in the UI. |
 | `provider` | yes | `anthropic`, `openai`, `openai-compatible`, `openai-responses`, or `gemini`. |
 | `preset` | no | Named defaults for a common provider (see below). |
@@ -35,8 +35,8 @@ llm:
 | `headers` | no | Extra request headers, for gateways. Keep secrets in `apiKeyEnv`. |
 | `temperature` | no | Per-model temperature; `null` omits the field for models that reject it. |
 | `maxOutputTokens` | no | Per-model output cap; `maxTokens` is clamped to this. |
-| `contextWindow` | no | Context size shown in `/model`. |
-| `supportsThinking` / `supportsVision` | no | Capability hints shown in `/model`. |
+| `contextWindow` | no | Context size shown in `/models`. |
+| `supportsThinking` / `supportsVision` | no | Capability hints shown in `/models`. |
 | `promptCaching` | no | Anthropic prompt caching; defaults to `llm.promptCaching`. |
 | `requestTimeoutMs` / `maxRetries` | no | Per-model overrides for the global transport settings. |
 | `streamUsage` | no | Set `false` if the server rejects `stream_options`. |
@@ -191,14 +191,9 @@ opsh models use ollama       # persist the selection
 opsh config validate
 ```
 
-In the TUI:
+In the TUI, run `/models` and choose the model from the picker.
 
-```text
-/model
-/model ollama
-```
-
-The selection is stored in `~/.local/share/opsh/state.json` (mode `0600`) and overrides `llm.active` at startup. The file stores the selected model id and the last reasoning effort for each model. Restart the TUI after adding or editing model entries; selection itself can change at runtime.
+The selection is stored in `~/.local/share/opsh/state.json` (mode `0600`) and overrides `llm.active` at startup. The file also stores the last reasoning effort for each model plus UI preferences such as the color theme and sidebar layout. Restart the TUI after adding or editing model entries; selection itself can change at runtime.
 
 Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, `llm.baseURL`) are accepted when `llm.models` is empty and appear as a model with id `default`.
 
@@ -206,13 +201,7 @@ Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, `llm.b
 
 Reasoning effort is selected per session in the TUI; no configuration is required:
 
-```text
-/effort
-/effort default
-/effort low
-/effort medium
-/effort high
-```
+Run `/effort` and choose `default`, `low`, `medium`, or `high` from the picker. The value is saved per model.
 
 `default` sends no effort field, so the provider applies its own default. Effort is saved per model in `state.json`: switching models restores that model's previous setting, and the selection survives a restart.
 
@@ -229,14 +218,7 @@ Not every model supports these fields. An unsupported server may ignore the fiel
 
 ## Reasoning display
 
-Reasoning display is separate from effort. It is hidden by default and can be changed per session:
-
-```text
-/thinking show
-/thinking hide
-```
-
-`Ctrl+T` toggles it. Set `ui.thinking: true` to show it by default. While hidden, a single `◇ thinking…` line appears during active reasoning.
+Reasoning is separate from effort. It appears in the expanded execution trace of an agent turn: press `Ctrl+O` or click the summary line, then click a `Thought` row to reveal its text. Reasoning rows start collapsed to keep the trace compact.
 
 What is available depends on the provider:
 
@@ -248,7 +230,7 @@ What is available depends on the provider:
 | `openai-responses` | Reasoning summaries from the Responses stream. |
 | `gemini` | Thought parts; signatures are preserved when Gemini returns them. |
 
-Reasoning is redacted before display and is not written to task history. It can still be verbose and may increase transcript noise, which is why it is opt-in.
+Reasoning is redacted before display and is not written to task history. It can still be verbose, so it stays inside the collapsible execution trace.
 
 ## Compatibility notes
 

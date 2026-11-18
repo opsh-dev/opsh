@@ -1,6 +1,4 @@
 import type { HostConfig, LlmModelConfig, OpshConfig } from '../config/types.js';
-import type { OpshState } from '../config/state.js';
-import { saveState } from '../config/state.js';
 import { tasksDir } from '../config/paths.js';
 import { AgentEngine, type AgentEvent } from '../core/agent.js';
 import { isEffortSetting, toReasoningEffort, type EffortSetting } from '../llm/effort.js';
@@ -18,6 +16,7 @@ import type { Redactor } from '../safety/redaction.js';
 import type { ConnectionManager } from '../ssh/manager.js';
 import type { ToolExecutor } from '../tools/executor.js';
 import type { Tone } from './format.js';
+import type { UiPreferences } from './preferences.js';
 import type { UIState } from './state.js';
 import type { TranscriptStream } from './transcriptStream.js';
 import type { Interaction, TranscriptItem } from './types.js';
@@ -37,6 +36,7 @@ export interface AgentRuntimeDeps {
   redactor: () => Redactor;
   stream: () => TranscriptStream;
   enqueueInteraction: (interaction: Interaction) => void;
+  preferences: () => UiPreferences;
 }
 
 /**
@@ -49,7 +49,6 @@ export class AgentRuntime {
   private provider?: LLMProvider;
   private activeModel?: LlmModelConfig;
   private effortByModel: Record<string, EffortSetting> = {};
-  private stateSave: Promise<void> = Promise.resolve();
   private abortController?: AbortController;
   private modePresetActive = false;
 
@@ -71,9 +70,10 @@ export class AgentRuntime {
     this.agent?.clearContext();
   }
 
-  restore(saved: OpshState): void {
-    this.effortByModel = saved.effortByModel ?? {};
-    this.activeModel = pickInitialModel(this.deps.config().llm, saved.activeModel);
+  restore(): void {
+    const preferences = this.deps.preferences();
+    this.effortByModel = preferences.effortByModel;
+    this.activeModel = pickInitialModel(this.deps.config().llm, preferences.activeModel);
   }
 
   async runPrompt(raw: string): Promise<void> {
@@ -99,18 +99,21 @@ export class AgentRuntime {
     }
     const controller = new AbortController();
     this.abortController = controller;
+    this.deps.stream().resetStreaming();
+    this.deps.stream().setDirectUserItem(undefined);
+    const turnId = this.deps.stream().beginTurn();
     this.deps.addTranscript({
       id: this.deps.nextTranscriptId(),
       kind: 'user',
       text: this.deps.redactor().redact(prompt),
       at: Date.now(),
+      turnId,
     });
     this.deps.update({
       taskRunning: true,
       scrollBack: 0,
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
     });
-    this.deps.stream().resetStreaming();
     try {
       const task = await agent.runTask({
         prompt,
@@ -123,6 +126,7 @@ export class AgentRuntime {
     } catch (error) {
       this.deps.error(this.deps.redactor().redact((error as Error).message));
     } finally {
+      this.deps.stream().finishTurn();
       this.deps.update({ taskRunning: false });
       this.abortController = undefined;
     }
@@ -155,7 +159,7 @@ export class AgentRuntime {
     }
     const command = rest.trim();
     if (!command) {
-      this.deps.error('Usage: /run [--sudo] [--timeout seconds] <command>');
+      this.deps.error('Enter a command in the /run menu. Options: --sudo and --timeout seconds.');
       return;
     }
     if (state.targetHosts.length === 0) {
@@ -171,6 +175,7 @@ export class AgentRuntime {
     }
     const controller = new AbortController();
     this.abortController = controller;
+    this.deps.stream().resetStreaming();
     const userItemId = this.deps.nextTranscriptId();
     this.deps.addTranscript({
       id: userItemId,
@@ -183,7 +188,6 @@ export class AgentRuntime {
       scrollBack: 0,
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
     });
-    this.deps.stream().resetStreaming();
     this.deps.stream().setDirectUserItem(userItemId);
     try {
       await agent.runDirectCommand({
@@ -234,7 +238,7 @@ export class AgentRuntime {
     const manager = this.deps.manager();
     const pending = hosts.filter((name) => manager.status(name) === 'disconnected');
     if (pending.length === 0) return;
-    this.deps.notice(`Lazy connect: opening ${pending.length} disconnected target host(s)…`);
+    // Connection state is shown in the sidebar; avoid adding transcript noise.
     await Promise.allSettled(pending.map((name) => manager.connect(name)));
   }
 
@@ -283,7 +287,7 @@ export class AgentRuntime {
   private requireProvider(agent: AgentEngine): void {
     if (this.provider && agent.hasProvider()) return;
     if (!this.activeModel) {
-      throw new Error('opsh: no AI model is selected. Add llm.models entries in config.yaml, then use /model <id>.');
+      throw new Error('opsh: no AI model is selected. Add llm.models entries in config.yaml, then choose one with /models.');
     }
     try {
       this.provider = createProvider(this.activeModel, this.deps.config().llm);
@@ -305,14 +309,11 @@ export class AgentRuntime {
     }
     if (!isApprovalMode(arg)) {
       this.deps.error(
-        `Unknown approval policy "${arg}". Use /policy to list ${Object.keys(APPROVAL_MODES).join(', ')}.`,
+        `Unknown approval policy "${arg}". Use /policy to choose ${Object.keys(APPROVAL_MODES).join(', ')}.`,
       );
       return;
     }
-    if (arg === state.approvalMode) {
-      this.deps.notice(`Approval policy is already ${arg}.`);
-      return;
-    }
+    if (arg === state.approvalMode) return;
     if (arg === 'trusted' || arg === 'yolo') {
       const yolo = arg === 'yolo';
       this.deps.enqueueInteraction({
@@ -336,7 +337,6 @@ export class AgentRuntime {
     this.deps.approvals().setProfile(preset.profile);
     this.agent?.setApprovalPolicy(preset.confirmMultiHost, preset.planFirst);
     this.deps.update({ approvalMode: mode });
-    this.deps.notice(`Approval policy: ${mode}. ${preset.description}`, 'success');
   }
 
   async selectModel(id: string): Promise<void> {
@@ -348,7 +348,7 @@ export class AgentRuntime {
     }
     const model = findModel(config.llm, id);
     if (!model) {
-      this.deps.error(`Unknown model "${id}". Use /model to list configured models.`);
+      this.deps.error(`Unknown model "${id}". Use /models to choose a configured model.`);
       return;
     }
     let provider: LLMProvider | undefined;
@@ -378,21 +378,16 @@ export class AgentRuntime {
     const effort = this.effortByModel[model.id] ?? 'default';
     this.agent?.setReasoningEffort(effort);
     this.deps.update({ modelId: model.id, modelLabel: modelDisplay(model), effort });
-    await this.persistState();
+    this.deps.preferences().setSession(this.activeModel?.id, this.effortByModel);
     if (providerWarning) {
       this.deps.notice(`Active model: ${modelDisplay(model)}. ${providerWarning}`, 'warn');
-    } else {
-      this.deps.notice(
-        `Active model: ${modelDisplay(model)}${effort === 'default' ? '' : ` (effort: ${effort})`}`,
-        'success',
-      );
     }
   }
 
   setEffort(value: string): void {
     const effort = value.toLowerCase();
     if (!isEffortSetting(effort)) {
-      this.deps.error(`Unknown effort "${value}". Use /effort default, low, medium, or high.`);
+      this.deps.error(`Unknown effort "${value}". Use /effort to choose default, low, medium, or high.`);
       return;
     }
     if (this.deps.getState().taskRunning) {
@@ -403,40 +398,12 @@ export class AgentRuntime {
     this.agent?.setReasoningEffort(effort);
     if (this.activeModel) {
       this.effortByModel[this.activeModel.id] = effort;
-      void this.persistState();
+      this.deps.preferences().setSession(this.activeModel.id, this.effortByModel);
     }
-    this.deps.notice(
-      `Reasoning effort: ${effort}${effort === 'default' ? ' (provider default)' : ''}${
-        this.activeModel ? ` (saved for ${this.activeModel.id})` : ''
-      }.`,
-      'success',
-    );
-  }
-
-  private persistState(): Promise<void> {
-    const save = this.stateSave.then(async () => {
-      try {
-        await saveState({
-          ...(this.activeModel ? { activeModel: this.activeModel.id } : {}),
-          ...(Object.keys(this.effortByModel).length > 0
-            ? { effortByModel: { ...this.effortByModel } }
-            : {}),
-        });
-      } catch (error) {
-        this.deps.notice(`Could not persist session state: ${(error as Error).message}`, 'warn');
-      }
-    });
-    this.stateSave = save;
-    return save;
   }
 
   /** Abort a running task. */
   cancel(): void {
     this.abortController?.abort();
-  }
-
-  /** Wait for pending state writes. */
-  async flush(): Promise<void> {
-    await this.stateSave;
   }
 }

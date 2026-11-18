@@ -1,0 +1,308 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { HostView } from '../../src/core/types.js';
+import {
+  buildConnectionMenu,
+  buildEffortMenu,
+  buildHostsMenu,
+  buildModelMenu,
+  buildPolicyMenu,
+  buildTargetMenu,
+} from '../../src/ui/commandMenu.js';
+import { CommandMenuController } from '../../src/ui/commandMenuController.js';
+import { UIStore } from '../../src/ui/store.js';
+import { hosts } from './fixtures.js';
+
+const views: HostView[] = hosts.map((host) => ({
+  host,
+  status: host.name === 'bastion' ? 'connected' : 'disconnected',
+  attempt: 0,
+}));
+
+describe('command menu builders', () => {
+  it('lists hosts, tags, groups, and all for targets', () => {
+    const menu = buildTargetMenu('tag:web', ['web-01', 'web-02', 'web-staging'], views);
+    expect(menu.kind).toBe('target');
+    expect(menu.multiple).toBe(true);
+    expect(menu.items[0]).toMatchObject({ id: 'all', selected: false });
+    expect(menu.items.map((item) => item.id)).toEqual(
+      expect.arrayContaining(['web-01', 'tag:web', 'group:eu-west']),
+    );
+    expect(menu.selected).toEqual(['tag:web']);
+    expect(menu.inputFocused).toBe(false);
+  });
+
+  it('keeps a complex target expression in the input', () => {
+    const menu = buildTargetMenu(
+      'tag:web AND NOT tag:staging',
+      ['web-01', 'web-02'],
+      views,
+    );
+    expect(menu.input?.value).toBe('tag:web AND NOT tag:staging');
+    expect(menu.inputFocused).toBe(true);
+  });
+
+  it('does not lose expressions that are not simple menu terms', () => {
+    const menu = buildTargetMenu('name:web-*', ['web-01', 'web-02'], views);
+    expect(menu.input?.value).toBe('name:web-*');
+    expect(menu.inputFocused).toBe(true);
+  });
+
+  it('treats the sidebar manual target as the selected host list', () => {
+    const menu = buildTargetMenu('manual', ['web-01', 'web-02'], views);
+    expect(menu.selected).toEqual(['web-01', 'web-02']);
+    expect(menu.input?.value).toBe('');
+    expect(menu.inputFocused).toBe(false);
+  });
+
+  it('offers all and hosts for connect and disconnect', () => {
+    const menu = buildConnectionMenu('connect', views);
+    expect(menu.multiple).toBe(true);
+    expect(menu.items.map((item) => item.id)).toEqual([
+      'all',
+      ...views.map((view) => view.host.name),
+    ]);
+    expect(menu.selected).toEqual([]);
+  });
+
+  it('offers one host for reconnect', () => {
+    const menu = buildConnectionMenu('reconnect', views);
+    expect(menu.multiple).toBe(false);
+    expect(menu.items.every((item) => item.id !== 'all')).toBe(true);
+  });
+
+  it('marks the active policy and effort', () => {
+    const policy = buildPolicyMenu('balanced', false);
+    expect(policy.items.find((item) => item.selected)?.id).toBe('balanced');
+    const effort = buildEffortMenu('high');
+    expect(effort.items.find((item) => item.selected)?.id).toBe('high');
+  });
+
+  it('marks the active model', () => {
+    const menu = buildModelMenu(
+      [
+        { id: 'local', label: 'local', description: 'local model' },
+        { id: 'cloud', label: 'cloud', description: 'cloud model' },
+      ],
+      'cloud',
+    );
+    expect(menu.items.find((item) => item.selected)?.id).toBe('cloud');
+  });
+
+  it('groups the /hosts actions and drops the separate list item', () => {
+    const menu = buildHostsMenu();
+    expect(menu.items.some((item) => item.id === 'list')).toBe(false);
+    expect(menu.items.map((item) => item.section)).toEqual([
+      'Hosts',
+      'Hosts',
+      'Hosts',
+      'Connection',
+      'Connection',
+      'Connection',
+      'Groups',
+      'Groups',
+      'Groups',
+      'Groups',
+      'Groups',
+      'Groups',
+    ]);
+  });
+});
+
+function makeController() {
+  const store = new UIStore();
+  store.update({
+    hosts: views,
+    groups: ['eu-west', 'us-east'],
+    targetExpression: '',
+    targetHosts: [],
+  });
+  const applyTarget = vi.fn();
+  const error = vi.fn();
+  const runDirect = vi.fn(async () => {});
+  const connectCommand = vi.fn(async () => {});
+  const reconnectCommand = vi.fn(async () => {});
+  const openHostForm = vi.fn();
+  const requestDeleteHost = vi.fn();
+  const openGroupPrompt = vi.fn();
+  const requestDeleteGroup = vi.fn();
+  const moveHostToGroup = vi.fn();
+  const shiftGroup = vi.fn();
+  const controller = new CommandMenuController({
+    getState: () => store.getSnapshot(),
+    update: (patch) => store.update(patch),
+    notice: vi.fn(),
+    error,
+    models: () => [],
+    applyTarget,
+    selectModel: vi.fn(async () => {}),
+    setEffort: vi.fn(),
+    requestApprovalMode: vi.fn(),
+    connectCommand,
+    disconnectCommand: vi.fn(async () => {}),
+    reconnectCommand,
+    runDirect,
+    openHostForm,
+    requestDeleteHost,
+    openGroupPrompt,
+    requestDeleteGroup,
+    moveHostToGroup,
+    shiftGroup,
+  });
+  return {
+    store,
+    controller,
+    applyTarget,
+    error,
+    runDirect,
+    connectCommand,
+    reconnectCommand,
+    openHostForm,
+    requestDeleteHost,
+    openGroupPrompt,
+    requestDeleteGroup,
+    moveHostToGroup,
+    shiftGroup,
+  };
+}
+
+describe('command menu interaction', () => {
+  it('keeps all exclusive in multi-select menus', () => {
+    const { store, controller } = makeController();
+    controller.open('target');
+    controller.toggle(); // all
+    expect(store.getSnapshot().commandMenu?.selected).toEqual(['all']);
+
+    controller.move(1);
+    controller.toggle(); // web-01 clears all
+    expect(store.getSnapshot().commandMenu?.selected).toEqual(['web-01']);
+
+    controller.move(-1);
+    controller.toggle(); // all clears web-01
+    expect(store.getSnapshot().commandMenu?.selected).toEqual(['all']);
+  });
+
+  it('applies the checked target terms', () => {
+    const { store, controller, applyTarget } = makeController();
+    controller.open('target');
+    controller.move(1);
+    controller.toggle();
+    controller.choose();
+    expect(applyTarget).toHaveBeenCalledWith('web-01');
+    expect(store.getSnapshot().commandMenu).toBeUndefined();
+  });
+
+  it('keeps the menu open when nothing is selected', () => {
+    const { store, controller, applyTarget, error } = makeController();
+    controller.open('target');
+    controller.choose();
+    expect(applyTarget).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalled();
+    expect(store.getSnapshot().commandMenu).toBeDefined();
+  });
+
+  it('submits the run field and closes the menu', () => {
+    const { store, controller, runDirect } = makeController();
+    controller.open('run');
+    controller.setInput('df -P -h');
+    controller.submitInput();
+    expect(runDirect).toHaveBeenCalledWith('df -P -h');
+    expect(store.getSnapshot().commandMenu).toBeUndefined();
+  });
+
+  it('applies a typed target expression instead of the checkboxes', () => {
+    const { store, controller, applyTarget } = makeController();
+    controller.open('target');
+    controller.setInput('tag:web AND NOT tag:staging');
+    controller.focusInput(true);
+    controller.submitInput();
+    expect(applyTarget).toHaveBeenCalledWith('tag:web AND NOT tag:staging');
+    expect(store.getSnapshot().commandMenu).toBeUndefined();
+  });
+
+  it('reconnects a host through the /hosts menu', () => {
+    const { controller, reconnectCommand } = makeController();
+    controller.open('hosts');
+    controller.move(5); // Reconnect host…
+    controller.choose();
+    controller.move(1);
+    controller.choose();
+    expect(reconnectCommand).toHaveBeenCalledWith(views[1]?.host.name);
+  });
+
+  it('connects the highlighted host when nothing is checked', () => {
+    const { controller, connectCommand } = makeController();
+    controller.open('hosts');
+    controller.move(3); // Connect hosts…
+    controller.choose();
+    controller.move(1);
+    controller.choose();
+    expect(connectCommand).toHaveBeenCalledWith(views[0]?.host.name);
+  });
+
+  it('connects a checked multi-host selection', () => {
+    const { controller, connectCommand } = makeController();
+    controller.open('hosts');
+    controller.move(3); // Connect hosts…
+    controller.choose();
+    controller.move(1);
+    controller.toggle();
+    controller.move(1);
+    controller.toggle();
+    controller.choose();
+    expect(connectCommand).toHaveBeenCalledWith(
+      `${views[0]?.host.name},${views[1]?.host.name}`,
+    );
+  });
+
+  it('opens the host form from /hosts edit', () => {
+    const { store, controller, openHostForm } = makeController();
+    controller.open('hosts');
+    controller.move(1); // Edit host…
+    controller.choose();
+    controller.move(1); // second host
+    controller.choose();
+    expect(openHostForm).toHaveBeenCalledWith('edit', { host: views[1]?.host.name }, true);
+    // The root menu stays mounted underneath the form.
+    expect(store.getSnapshot().commandMenu?.kind).toBe('hosts');
+  });
+
+  it('steps back to the /hosts root before closing', () => {
+    const { store, controller } = makeController();
+    controller.open('hosts');
+    controller.move(1); // Edit host…
+    controller.choose();
+    expect(store.getSnapshot().commandMenu?.kind).toBe('host-pick');
+    controller.back();
+    expect(store.getSnapshot().commandMenu?.kind).toBe('hosts');
+    controller.back();
+    expect(store.getSnapshot().commandMenu).toBeUndefined();
+  });
+
+  it('moves a host through the /hosts pickers', () => {
+    const { controller, moveHostToGroup } = makeController();
+    controller.open('hosts');
+    controller.move(9); // Move host to group…
+    controller.choose();
+    controller.move(1); // second host
+    controller.choose();
+    controller.choose(); // eu-west
+    expect(moveHostToGroup).toHaveBeenCalledWith(views[1]?.host.name, 'eu-west');
+  });
+
+  it('renames a group from /hosts', () => {
+    const { controller, openGroupPrompt } = makeController();
+    controller.open('hosts');
+    controller.move(7); // Rename group…
+    controller.choose();
+    controller.choose(); // first group
+    expect(openGroupPrompt).toHaveBeenCalledWith('rename', 'eu-west', true);
+  });
+
+  it('creates a group from /hosts', () => {
+    const { controller, openGroupPrompt } = makeController();
+    controller.open('hosts');
+    controller.move(6); // Create group
+    controller.choose();
+    expect(openGroupPrompt).toHaveBeenCalledWith('create', undefined, true);
+  });
+});

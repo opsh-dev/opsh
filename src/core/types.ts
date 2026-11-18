@@ -52,7 +52,7 @@ export interface ExecResult {
   durationMs: number;
 }
 
-export type ApprovalSource = 'auto' | 'user' | 'policy';
+type ApprovalSource = 'auto' | 'user' | 'policy';
 
 export interface ApprovalRequest {
   id: string;
@@ -78,14 +78,6 @@ export interface Approver {
   requestApproval(request: ApprovalRequest, signal?: AbortSignal): Promise<ApprovalDecision>;
 }
 
-export interface UserQuestion {
-  question: string;
-  options?: string[];
-}
-
-export interface UserPrompter {
-  ask(question: UserQuestion, signal?: AbortSignal): Promise<string>;
-}
 
 export interface SudoPrompt {
   getPassword(host: string, signal?: AbortSignal): Promise<string>;
@@ -97,7 +89,7 @@ export interface TaskPlan {
   status: 'proposed' | 'approved' | 'rejected' | 'edited';
 }
 
-export interface ToolCallRecord {
+interface ToolCallRecord {
   id: string;
   name: string;
   input: unknown;

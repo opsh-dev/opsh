@@ -1,17 +1,9 @@
 import { targetCountLabel } from '../core/target.js';
 import type { Tone } from './format.js';
-import {
-  backspaceAtCursor,
-  clampCursor,
-  deleteAtCursor,
-  insertTextAtCursor,
-  moveCursor,
-  moveCursorVisualLine,
-  textLength,
-} from './input.js';
 import { PALETTE_COMMANDS } from './palette.js';
 import { KEY_BINDINGS, type PaletteView } from './help.js';
 import type { UIState } from './state.js';
+import { THEMES, type ThemeId } from './theme.js';
 
 export interface NavigationDeps {
   getState: () => UIState;
@@ -19,6 +11,10 @@ export interface NavigationDeps {
   notice: (text: string, tone?: Tone) => void;
   runPrompt: (input: string) => void;
   hostCount: () => number;
+  /** Persist the confirmed theme without touching a live preview. */
+  persistTheme: (theme: ThemeId) => void;
+  persistSidebarWidth: (width: number) => void;
+  persistSidebarHidden: (hidden: boolean) => void;
 }
 
 /**
@@ -55,6 +51,7 @@ export class NavigationController {
       sidebarHidden: hidden,
       ...(hidden && state.focus === 'sidebar' ? { focus: 'input' as const } : {}),
     });
+    this.deps.persistSidebarHidden(hidden);
   }
 
   sidebarMove(delta: number): void {
@@ -65,6 +62,21 @@ export class NavigationController {
     if (index < 0) index = max;
     if (index > max) index = 0;
     this.deps.update({ sidebarIndex: index });
+  }
+
+  setSidebarWidth(width: number): void {
+    if (!Number.isFinite(width)) return;
+    const next = Math.max(1, Math.round(width));
+    this.deps.update({ sidebarWidth: next });
+    this.deps.persistSidebarWidth(next);
+  }
+
+  /** Focus the sidebar and move the cursor to a host selected with the mouse. */
+  selectSidebarHost(index: number): void {
+    const state = this.deps.getState();
+    if (state.hosts.length === 0) return;
+    const clamped = Math.max(0, Math.min(index, state.hosts.length - 1));
+    this.deps.update({ sidebarIndex: clamped, focus: 'sidebar' });
   }
 
   toggleSidebarTarget(): void {
@@ -87,50 +99,8 @@ export class NavigationController {
     return state.hosts[state.sidebarIndex]?.host.name;
   }
 
-  setInput(input: string, cursor = textLength(input)): void {
-    this.deps.update({ input, inputCursor: clampCursor(input, cursor), inputSelection: undefined });
-  }
-
-  setInputCursor(cursor: number): void {
-    const state = this.deps.getState();
-    this.deps.update({
-      inputCursor: clampCursor(state.input, cursor),
-      inputSelection: undefined,
-    });
-  }
-
-  moveInputCursor(delta: number): void {
-    const state = this.deps.getState();
-    this.deps.update({
-      inputCursor: moveCursor(state.input, state.inputCursor, delta),
-      inputSelection: undefined,
-    });
-  }
-
-  moveInputCursorLine(delta: number, width: number): void {
-    const state = this.deps.getState();
-    this.deps.update({
-      inputCursor: moveCursorVisualLine(state.input, state.inputCursor, delta, width),
-      inputSelection: undefined,
-    });
-  }
-
-  insertInput(text: string): void {
-    const state = this.deps.getState();
-    const next = insertTextAtCursor(state.input, state.inputCursor, text);
-    this.deps.update({ input: next.text, inputCursor: next.cursor, inputSelection: undefined });
-  }
-
-  backspaceInput(): void {
-    const state = this.deps.getState();
-    const next = backspaceAtCursor(state.input, state.inputCursor);
-    this.deps.update({ input: next.text, inputCursor: next.cursor, inputSelection: undefined });
-  }
-
-  deleteInput(): void {
-    const state = this.deps.getState();
-    const next = deleteAtCursor(state.input, state.inputCursor);
-    this.deps.update({ input: next.text, inputCursor: next.cursor, inputSelection: undefined });
+  setInput(input: string): void {
+    this.deps.update({ input });
   }
 
   submitInput(): void {
@@ -138,7 +108,7 @@ export class NavigationController {
     if (!input.trim()) return;
     this.inputHistory.push(input);
     this.historyIndex = -1;
-    this.deps.update({ input: '', inputCursor: 0, scrollBack: 0, inputSelection: undefined });
+    this.deps.update({ input: '', scrollBack: 0 });
     this.deps.runPrompt(input);
   }
 
@@ -149,25 +119,51 @@ export class NavigationController {
     this.setInput(this.inputHistory[this.historyIndex] ?? '');
   }
 
-  setMaxScrollBack(max: number): void {
+
+  /**
+   * Toggle the execution block for one agent turn, or the newest turn when no
+   * id is supplied. Clicking a summary line passes its turn id directly.
+   */
+  toggleTurn(turnId?: string): void {
     const state = this.deps.getState();
-    const nextMax = Math.max(0, Math.floor(max));
-    const delta = nextMax - state.maxScrollBack;
-    // While the user is scrolled up, keep the same content anchored in the
-    // viewport as new output arrives. At the bottom (scrollBack 0) we follow.
-    let scrollBack = state.scrollBack > 0 && delta !== 0 ? state.scrollBack + delta : state.scrollBack;
-    scrollBack = Math.max(0, Math.min(nextMax, scrollBack));
-    if (nextMax === state.maxScrollBack && scrollBack === state.scrollBack) return;
-    this.deps.update({ maxScrollBack: nextMax, scrollBack });
+    const newest = [...state.transcript]
+      .reverse()
+      .find((item) => 'turnId' in item && item.turnId !== undefined);
+    const id =
+      turnId ??
+      state.activeTurnId ??
+      (newest && 'turnId' in newest ? newest.turnId : undefined);
+    if (!id) {
+      this.toggleLastHostOutput();
+      return;
+    }
+    const existing = state.turns[id];
+    const first = state.transcript.find((item) => 'turnId' in item && item.turnId === id);
+    this.deps.update({
+      turns: {
+        ...state.turns,
+        [id]: {
+          id,
+          expanded: !(existing?.expanded ?? false),
+          startedAt: existing?.startedAt ?? first?.at ?? Date.now(),
+          thoughts: existing?.thoughts ?? 0,
+          commands: existing?.commands ?? 0,
+          edits: existing?.edits ?? 0,
+          reads: existing?.reads ?? 0,
+          ...(existing?.finishedAt !== undefined ? { finishedAt: existing.finishedAt } : {}),
+        },
+      },
+      activeTurnId: id,
+    });
   }
 
-  scrollTranscript(delta: number): void {
-    const state = this.deps.getState();
-    const max = state.maxScrollBack;
-    this.deps.update({ scrollBack: Math.max(0, Math.min(max, state.scrollBack + delta)) });
-  }
-
+  /** Backwards-compatible alias for the old Ctrl+O action. */
   toggleLastOutput(): void {
+    this.toggleTurn();
+  }
+
+  /** Collapse or expand the newest standalone host result (legacy fallback). */
+  private toggleLastHostOutput(): void {
     const transcript = [...this.deps.getState().transcript];
     for (let i = transcript.length - 1; i >= 0; i--) {
       const item = transcript[i]!;
@@ -177,7 +173,62 @@ export class NavigationController {
         return;
       }
     }
-    this.deps.notice('No command output blocks to collapse.');
+    this.deps.notice('No agent turn or command output blocks to collapse.');
+  }
+
+  /** Open the theme picker at the confirmed theme, without changing it yet. */
+  openThemes(): void {
+    const state = this.deps.getState();
+    const index = Math.max(
+      0,
+      THEMES.findIndex((entry) => entry.id === state.themeId),
+    );
+    this.deps.update({
+      themeMenu: { index },
+      themePreview: undefined,
+      focus: 'input',
+    });
+  }
+
+  closeThemes(): void {
+    // Clearing the preview restores the confirmed theme on the next render.
+    this.deps.update({ themeMenu: undefined, themePreview: undefined });
+  }
+
+  /** Hover/keyboard preview. It applies live but does not change `themeId`. */
+  previewTheme(index: number): void {
+    const state = this.deps.getState();
+    if (!state.themeMenu) return;
+    const next = Math.max(0, Math.min(THEMES.length - 1, Math.trunc(index)));
+    if (next === state.themeMenu.index && state.themePreview === THEMES[next]?.id) return;
+    this.deps.update({
+      themeMenu: { index: next },
+      themePreview: THEMES[next]?.id,
+    });
+  }
+
+  themeMove(delta: number): void {
+    const state = this.deps.getState();
+    if (!state.themeMenu || THEMES.length === 0) return;
+    const next = (state.themeMenu.index + delta + THEMES.length) % THEMES.length;
+    this.previewTheme(next);
+  }
+
+  /** Commit the previewed theme, or the one under the cursor when none was previewed. */
+  chooseTheme(): void {
+    const state = this.deps.getState();
+    if (!state.themeMenu) return;
+    const entry = THEMES[state.themeMenu.index];
+    if (!entry) {
+      this.closeThemes();
+      return;
+    }
+    this.deps.update({
+      themeId: entry.id,
+      themePreview: undefined,
+      themeMenu: undefined,
+    });
+    this.deps.persistTheme(entry.id);
   }
 
   openPalette(view: PaletteView = 'commands'): void {
@@ -185,8 +236,6 @@ export class NavigationController {
       palette: true,
       paletteView: view,
       paletteIndex: 0,
-      selection: undefined,
-      inputSelection: undefined,
     });
   }
 
@@ -198,6 +247,14 @@ export class NavigationController {
     const state = this.deps.getState();
     const view: PaletteView = state.paletteView === 'commands' ? 'keys' : 'commands';
     this.deps.update({ palette: true, paletteView: view, paletteIndex: 0 });
+  }
+
+  setPaletteIndex(index: number): void {
+    const state = this.deps.getState();
+    const length =
+      state.paletteView === 'commands' ? PALETTE_COMMANDS.length : KEY_BINDINGS.length;
+    const next = Math.max(0, Math.min(Math.max(0, length - 1), Math.trunc(index)));
+    if (next !== state.paletteIndex) this.deps.update({ paletteIndex: next });
   }
 
   paletteMove(delta: number): void {
@@ -225,7 +282,7 @@ export class NavigationController {
       this.deps.update({ paletteView: 'keys', paletteIndex: 0 });
       return;
     }
-    const input = entry.needsArg ? `${entry.command} ` : entry.command;
-    this.deps.update({ palette: false, focus: 'input', input, inputCursor: textLength(input) });
+    this.deps.update({ palette: false, focus: 'input', input: '' });
+    this.deps.runPrompt(entry.command);
   }
 }

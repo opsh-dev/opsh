@@ -4,7 +4,6 @@ import YAML from 'yaml';
 import { z } from 'zod';
 import { DEFAULT_CONFIG, DEFAULT_RISK_RULES, CONFIG_TEMPLATE } from './defaults.js';
 import {
-  auditPath,
   configDir,
   configPath,
   dataDir,
@@ -14,7 +13,7 @@ import {
   rulesDir,
   tasksDir,
 } from './paths.js';
-import type { LoadedConfig, OpshConfig, RiskRule } from './types.js';
+import type { HostConfig, HostsFile, LoadedConfig, OpshConfig, RiskRule } from './types.js';
 import { deepMerge, UserError } from '../util/misc.js';
 import { PROVIDER_PRESETS } from '../llm/presets.js';
 
@@ -147,11 +146,18 @@ const configSchema = z
         path: z.string().min(1),
       })
       .strict(),
-    ui: z.object({ color: z.boolean(), terminalTitle: z.boolean(), thinking: z.boolean() }).strict(),
+    ui: z
+      .object({
+        color: z.boolean(),
+        terminalTitle: z.boolean(),
+        // Accepted for configs written before /thinking was removed.
+        thinking: z.boolean().optional(),
+      })
+      .strict(),
   })
   .strict();
 
-export const hostSchema = z
+const hostSchema = z
   .object({
     name: z.string().min(1),
     address: z.string().min(1),
@@ -169,6 +175,7 @@ const hostsFileSchema = z
   .object({
     version: z.number().int().min(1),
     hosts: z.array(hostSchema),
+    groups: z.array(z.string().min(1)).optional(),
   })
   .strict();
 
@@ -180,14 +187,14 @@ function formatZodError(error: z.ZodError, file: string): UserError {
   return new UserError(`opsh: invalid config in ${file}\n${lines.join('\n')}`);
 }
 
-export async function ensureDirectories(): Promise<void> {
+async function ensureDirectories(): Promise<void> {
   await fs.mkdir(configDir(), { recursive: true });
   await fs.mkdir(rulesDir(), { recursive: true });
   await fs.mkdir(dataDir(), { recursive: true });
   await fs.mkdir(tasksDir(), { recursive: true });
 }
 
-export async function ensureDefaultRules(): Promise<void> {
+async function ensureDefaultRules(): Promise<void> {
   const file = path.join(rulesDir(), '00-builtin.yaml');
   try {
     await fs.access(file);
@@ -316,12 +323,14 @@ export async function loadConfig(options: { cwd?: string; initialize?: boolean }
   return { config, configFile: userFile, projectFile: projectRaw !== undefined ? projectFile : undefined, warnings };
 }
 
-export async function loadHostsFile(configFile = configPath()): Promise<import('./types.js').HostsFile> {
+export async function loadHostsFile(): Promise<HostsFile> {
   let raw: unknown;
   try {
-    raw = YAML.parse(await fs.readFile(hostsPath(), 'utf8')) ?? { version: 1, hosts: [] };
+    raw = YAML.parse(await fs.readFile(hostsPath(), 'utf8')) ?? { version: 1, hosts: [], groups: [] };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { version: 1, hosts: [] };
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { version: 1, hosts: [], groups: [] };
+    }
     throw new UserError(`opsh: could not read ${hostsPath()}: ${(error as Error).message}`);
   }
   const parsed = hostsFileSchema.safeParse(raw);
@@ -333,11 +342,23 @@ export async function loadHostsFile(configFile = configPath()): Promise<import('
     }
     seen.add(host.name);
   }
-  return parsed.data;
+  const seenGroups = new Set<string>();
+  for (const group of parsed.data.groups ?? []) {
+    if (seenGroups.has(group)) {
+      throw new UserError(`opsh: invalid hosts file ${hostsPath()}: duplicate group "${group}"`);
+    }
+    seenGroups.add(group);
+  }
+  return { ...parsed.data, groups: parsed.data.groups ?? [] };
 }
 
-export async function saveHostsFile(hosts: import('./types.js').HostConfig[]): Promise<void> {
-  const body = YAML.stringify({ version: 1, hosts });
+export async function saveHostsFile(hosts: HostConfig[], groups: string[] = []): Promise<void> {
+  const trimmed = groups.map((group) => group.trim()).filter(Boolean);
+  const body = YAML.stringify({
+    version: 1,
+    ...(trimmed.length > 0 ? { groups: trimmed } : {}),
+    hosts,
+  });
   const tmp = `${hostsPath()}.tmp`;
   await fs.writeFile(
     tmp,
@@ -348,16 +369,16 @@ export async function saveHostsFile(hosts: import('./types.js').HostConfig[]): P
 }
 
 export function mergeHosts(
-  base: import('./types.js').HostConfig[],
-  override: import('./types.js').HostConfig[] | undefined,
-): import('./types.js').HostConfig[] {
+  base: HostConfig[],
+  override: HostConfig[] | undefined,
+): HostConfig[] {
   if (!override?.length) return base;
   const byName = new Map(base.map((host) => [host.name, host]));
   for (const host of override) byName.set(host.name, host);
   return [...byName.values()];
 }
 
-export async function loadProjectHosts(configFile = configPath()): Promise<import('./types.js').HostConfig[]> {
+export async function loadProjectHosts(): Promise<HostConfig[]> {
   const file = projectConfigPath();
   let raw: unknown;
   try {
@@ -424,6 +445,3 @@ export async function loadRiskRules(): Promise<RiskRule[]> {
   return rules;
 }
 
-export function configSummary(config: OpshConfig): string {
-  return `${config.llm.provider}/${config.llm.model || '(no model)'}`;
-}

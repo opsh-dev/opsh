@@ -20,49 +20,13 @@ const planRequest: ApprovalRequest = {
 };
 
 describe('plan editing', () => {
-  it('moves the cursor by line and column', async () => {
+  it('replaces the draft from the native textarea', async () => {
     const controller = new AppController();
     const pending = controller.requestApproval(planRequest);
 
-    const interaction = approvalForm(controller);
-    expect(interaction.draftCursor).toBe(13);
-
-    controller.approvalDraftMoveLine(-1);
-    expect(approvalForm(controller).draftCursor).toBe(7);
-
-    controller.approvalDraftMoveLine(-1);
-    expect(approvalForm(controller).draftCursor).toBe(3);
-
-    controller.approvalDraftLineStart();
-    expect(approvalForm(controller).draftCursor).toBe(0);
-
-    controller.approvalDraftLineEnd();
-    expect(approvalForm(controller).draftCursor).toBe(3);
-
-    controller.approvalDraftMoveCursor(-1);
-    expect(approvalForm(controller).draftCursor).toBe(2);
-
-    controller.respondApproval(true);
-    await pending;
-  });
-
-  it('inserts and deletes at the plan cursor', async () => {
-    const controller = new AppController();
-    const pending = controller.requestApproval(planRequest);
-
-    controller.approvalDraftMoveLine(-1);
-    controller.approvalDraftMoveLine(-1);
-    controller.approvalDraftLineStart();
-    controller.approvalDraftMoveCursor(2);
-    controller.approvalDraftInsert('X');
-    expect(approvalForm(controller).draft).toBe('onXe\ntwo\nthree');
-    expect(approvalForm(controller).draftCursor).toBe(3);
-
-    controller.approvalDraftBackspace();
     expect(approvalForm(controller).draft).toBe('one\ntwo\nthree');
-
-    controller.approvalDraftDelete();
-    expect(approvalForm(controller).draft).toBe('on\ntwo\nthree');
+    controller.setApprovalDraft('one\nchanged\nthree');
+    expect(approvalForm(controller).draft).toBe('one\nchanged\nthree');
 
     controller.respondApproval(true);
     await pending;
@@ -80,6 +44,9 @@ describe('plan editing', () => {
 
     controller.scrollApprovalDetail(-100, 2);
     expect(approvalForm(controller).detailScroll).toBe(0);
+
+    controller.setApprovalDetailScroll(1);
+    expect(approvalForm(controller).detailScroll).toBe(1);
 
     controller.respondApproval(true);
     await pending;

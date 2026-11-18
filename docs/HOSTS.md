@@ -6,6 +6,7 @@ Host inventory lives in `~/.config/opsh/hosts.yaml`. It contains connection meta
 
 ```yaml
 version: 1
+groups: [eu-west, staging]   # optional; keeps empty groups and fixes their order
 hosts:
   - name: web-01
     address: 10.20.0.11
@@ -39,6 +40,7 @@ Fields:
 
 | Field | Required | Notes |
 | --- | --- | --- |
+| `groups` | no | Ordered group names for the sidebar; keeps empty groups. |
 | `name` | yes | Unique name used by targets, commands, and audit entries. |
 | `address` | yes | Host name or IP address. |
 | `port` | no | Defaults to `22`. |
@@ -85,7 +87,7 @@ Project-local `hosts:` entries in `./opsh.yaml` are merged over `hosts.yaml` by 
 
 ## Editing hosts
 
-Use `a`, `e`, and `d` in the sidebar to add, edit, and delete hosts. Editing updates the host in place: the row keeps its position and the sidebar selection stays on the same host, including when the name changes. Existing connections for that host are closed so the new configuration is used next time.
+Use `a`, `e`, and `d` in the sidebar to add, edit, and delete hosts. Editing updates the host in place: the row keeps its position and the sidebar selection stays on the same host, including when the name changes. Renaming a host that is in the current target set keeps it targeted under its new name. Existing connections for that host are closed so the new configuration is used next time.
 
 In the host form, the `auth` field is a selector rather than a free-text field. Focus it with `↑`/`↓` or `Tab`, then use `←`/`→` to choose `agent`, `key`, `password`, or `keyboard-interactive`. Typing into `auth` is ignored; use the arrow keys. While the field is focused, the help line explains the selected method: `agent` uses keys already loaded in `ssh-agent`, `key` reads a private key file, `password` prompts for the account password at connect time, and `keyboard-interactive` prompts for OTP/MFA challenges. Password and keyboard-interactive secrets are never stored.
 
@@ -95,7 +97,20 @@ When `key path` is focused, opsh offers the private keys it finds under `~/.ssh`
 
 The line below the fields describes the focused field: whether it is required or optional, what it expects, and any special keys such as `←`/`→` for `auth` or `↑`/`↓` for `key path`.
 
-The list follows the configured order: `hosts.yaml` order, with project `opsh.yaml` entries merged in by name. `opsh` does not alphabetically sort hosts, so a deliberate order (for example a primary host first) is preserved. Group headings follow the first host that uses each group.
+The list follows the configured order: `hosts.yaml` order, with project `opsh.yaml` entries merged in by name. `opsh` does not alphabetically sort hosts, so a deliberate order (for example a primary host first) is preserved. Group headings follow the `groups` list first; any group only present on a host is appended, and `ungrouped` is always last. Groups persist even when they have no hosts.
+
+## Groups
+
+`groups:` in `hosts.yaml` stores the group order and groups that are currently empty. A host belongs to its explicit `group`, otherwise to its first tag, otherwise to `ungrouped`.
+
+In the sidebar:
+
+- Right-click a group heading for `Add host here`, `Rename group`, `Delete group`, and move the group up or down.
+- Right-click empty sidebar space for `New group` (`n`) and `Add host` (`a`).
+- Keyboard: `g` opens the group picker (rename, delete, move up/down), `m` moves the selected host to another group, and `n` creates a group.
+- Drag a host row onto a group heading, or onto a host in another group, to move it. Dropping onto `ungrouped` clears the explicit group and a first tag matching that group.
+- Drag a group heading onto another group heading: dragging down places it after that group, dragging up places it before it. Drop it on `ungrouped` or the empty space below the list to move it last. An accent line marks the insertion point while dragging.
+- Renaming updates every member host and persists the new name. Deleting clears the group assignment, removes a matching first tag so the group does not reappear, and leaves the hosts themselves intact.
 
 ## Host keys
 
@@ -108,17 +123,17 @@ A mismatch is shown in the sidebar and connection error text. `opsh` never silen
 
 ## Target expressions
 
-The target set controls every tool call. Select hosts in the sidebar with `Space`, or use `/target`:
+The target set controls every tool call. Select hosts in the sidebar with `Space`, or run `/target` and choose hosts, tags, and groups from the picker. For a boolean expression, press `Tab` (or `e`) in the picker to focus the expression field:
 
 ```text
-/target web-01
-/target web-01,web-02,db-01
-/target tag:web
-/target tag:web AND NOT tag:staging
-/target group:eu-west
-/target (tag:web OR tag:db) AND group:prod
-/target name:web-*
-/target all
+web-01
+web-01,web-02,db-01
+tag:web
+tag:web AND NOT tag:staging
+group:eu-west
+(tag:web OR tag:db) AND group:prod
+name:web-*
+all
 ```
 
 Supported terms:

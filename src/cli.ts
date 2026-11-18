@@ -1,8 +1,5 @@
 #!/usr/bin/env node
 import process from 'node:process';
-import { writeSync } from 'node:fs';
-import { PassThrough } from 'node:stream';
-import { StringDecoder } from 'node:string_decoder';
 import { OPSH_VERSION } from './config/defaults.js';
 import { ensureInitialConfigFiles, loadConfig, loadHostsFile, loadProjectHosts, mergeHosts, saveHostsFile } from './config/loader.js';
 import { importSshConfig } from './config/sshConfig.js';
@@ -11,8 +8,7 @@ import { loadState, saveState } from './config/state.js';
 import { availableModels, findModel, modelApiKeyEnv, modelDisplay, pickInitialModel } from './llm/registry.js';
 import { resolveModel } from './llm/presets.js';
 import { tailAuditFile } from './safety/audit.js';
-import { terminalTitleSequence } from './ui/terminalTitle.js';
-import { debounceResize } from './ui/debouncedStdout.js';
+import { installResizeFastPath } from './ui/resize.js';
 import type { AuthMethod, HostConfig } from './config/types.js';
 
 const HELP = `opsh ${OPSH_VERSION} — Operator Shell
@@ -59,7 +55,7 @@ async function cmdHostsImport(args: string[]): Promise<void> {
     byName.set(host.name, host);
   }
   const hosts = [...byName.values()];
-  await saveHostsFile(hosts);
+  await saveHostsFile(hosts, file.groups ?? []);
   process.stdout.write(
     `opsh: imported ${imported.hosts.length} concrete host(s) from ~/.ssh/config (${added} added, ${updated} updated, ${hosts.length} total).\n`,
   );
@@ -120,7 +116,7 @@ async function cmdHostsAdd(args: string[]): Promise<void> {
   const index = file.hosts.findIndex((entry) => entry.name === name);
   if (index >= 0) file.hosts[index] = host;
   else file.hosts.push(host);
-  await saveHostsFile(file.hosts);
+  await saveHostsFile(file.hosts, file.groups ?? []);
   process.stdout.write(`opsh: ${index >= 0 ? 'updated' : 'added'} host ${name} in ${hostsPath()}\n`);
 }
 
@@ -131,7 +127,7 @@ async function cmdHostsRemove(args: string[]): Promise<void> {
   const file = await loadHostsFile();
   const next = file.hosts.filter((host) => host.name !== name);
   if (next.length === file.hosts.length) fail(`opsh: no host named "${name}" in ${hostsPath()}`);
-  await saveHostsFile(next);
+  await saveHostsFile(next, file.groups ?? []);
   process.stdout.write(`opsh: removed host ${name}\n`);
 }
 
@@ -238,17 +234,41 @@ async function cmdConfig(args: string[]): Promise<void> {
   fail('opsh: usage: opsh config <init|validate>');
 }
 
+/**
+ * Node prints an ExperimentalWarning the first time OpenTUI loads `node:ffi`.
+ * It is expected and not actionable, so keep the TUI output clean while
+ * forwarding every other warning.
+ */
+function suppressFfiExperimentalWarning(): void {
+  const emit = process.emitWarning.bind(process) as (...args: unknown[]) => void;
+  process.emitWarning = ((warning: string | Error, ...args: unknown[]) => {
+    if (
+      typeof warning === 'string' &&
+      warning.startsWith('FFI is an experimental feature') &&
+      args[0] === 'ExperimentalWarning'
+    ) {
+      return;
+    }
+    emit(warning, ...args);
+  }) as typeof process.emitWarning;
+}
+
 async function startTui(): Promise<void> {
+  const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number);
+  if (nodeMajor < 26 || (nodeMajor === 26 && nodeMinor < 4)) {
+    fail('opsh: the TUI requires Node.js 26.4 or newer (OpenTUI uses Node FFI).');
+  }
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
     fail('opsh: the TUI requires an interactive terminal. Try "opsh --help" for non-interactive commands.');
   }
-  const [{ render }, React, { App }, { AppController }, { parseMouseEvents, MOUSE_TRACKING_ON, MOUSE_TRACKING_OFF }] =
+  suppressFfiExperimentalWarning();
+  const [{ createCliRenderer }, React, { createRoot }, { App }, { AppController }] =
     await Promise.all([
-      import('ink'),
+      import('@opentui/core'),
       import('react'),
+      import('@opentui/react'),
       import('./ui/App.js'),
       import('./ui/AppController.js'),
-      import('./ui/mouse.js'),
     ]);
   const controller = new AppController();
   try {
@@ -257,102 +277,59 @@ async function startTui(): Promise<void> {
     fail(`opsh: ${(error as Error).message}`);
   }
 
-  // Ink has no mouse API. Feed it through a pass-through stream while also
-  // parsing SGR wheel events, so the mouse wheel scrolls the transcript
-  // instead of the terminal's (unavailable) alternate-screen scrollback.
-  const input = new PassThrough();
-  Object.assign(input, {
-    isTTY: true,
-    setRawMode: (enabled: boolean) => process.stdin.setRawMode(enabled),
-    ref: () => process.stdin.ref(),
-    unref: () => process.stdin.unref(),
-  });
-  const decoder = new StringDecoder('utf8');
-  let mouseCarry = '';
-  const onStdinData = (chunk: Buffer | string): void => {
-    input.write(chunk);
-    const text = typeof chunk === 'string' ? chunk : decoder.write(chunk);
-    const parsed = parseMouseEvents(text, mouseCarry);
-    mouseCarry = parsed.carry;
-    for (const event of parsed.events) {
-      // Parser uses -1 for wheel up; scrollBack grows toward older output.
-      if (event.action === 'wheel' && event.wheel !== undefined) {
-        controller.scrollTranscript(-event.wheel * 3);
-      } else {
-        controller.handleMouseEvent(event);
-      }
-    }
-  };
-  const onStdinEnd = (): void => {
-    input.end();
-  };
-  process.stdin.on('data', onStdinData);
-  process.stdin.on('end', onStdinEnd);
-
-  let titleSet = false;
-  if (controller.terminalTitleEnabled()) {
-    try {
-      // Set a title before Ink's first frame; the App updates it with the
-      // active target as soon as the initial state is rendered.
-      writeSync(1, terminalTitleSequence('opsh'));
-      titleSet = true;
-    } catch {
-      // Title support is best-effort.
-    }
+  let renderer;
+  try {
+    renderer = await createCliRenderer({
+      stdin: process.stdin,
+      stdout: process.stdout,
+      useMouse: true,
+      targetFps: 60,
+      maxFps: 60,
+      // OpenTUI coalesces SIGWINCH itself. Width-only drags keep the current
+      // frame; installResizeFastPath below flushes height changes.
+      debounceDelay: 100,
+      autoFocus: false,
+      exitOnCtrlC: false,
+      // Ctrl+J is the portable newline binding. Kitty-aware terminals also let
+      // the TUI distinguish Shift+Enter from Enter.
+      useKittyKeyboard: {},
+      // Full-screen UI like vim/htop/opencode. The alternate screen has no
+      // terminal scrollback, so the wheel cannot reveal the shell behind opsh;
+      // transcript scrolling is handled inside the app instead.
+      screenMode: 'alternate-screen',
+      clearOnShutdown: true,
+    });
+  } catch (error) {
+    fail(`opsh: could not start the terminal renderer: ${(error as Error).message}`);
   }
 
-  // Enter the alternate screen, clear it, home the cursor, then let Ink draw.
-  // The clear/home is injected by the stdout wrapper around Ink's enter
-  // sequence; no extra clear happens after the first frame.
-  const output = debounceResize(process.stdout, 100);
-  const instance = render(React.createElement(App, { controller }), {
-    stdin: input,
-    // Coalesce terminal resize events. Ink repaints on every SIGWINCH by
-    // default, so dragging a window edge would redraw continuously.
-    stdout: output,
-    exitOnCtrlC: false,
-    // Full-screen UI like vim/htop/opencode. The alternate screen has no
-    // terminal scrollback, so the wheel cannot reveal the shell behind opsh;
-    // transcript scrolling is handled inside the app instead.
-    alternateScreen: true,
-    // Full-frame repaints keep the absolute prompt/overlay layout consistent;
-    // incremental partial redraws can leave stale cells in some terminals.
-    // 60fps roughly halves input latency, and the transcript is virtualized.
-    maxFps: 60,
-    // Ctrl+J is the portable newline binding. Kitty-aware terminals also let
-    // the TUI distinguish Shift+Enter from Enter.
-    kittyKeyboard: { mode: 'auto' },
-  });
-  // Ink's built-in resize handler repaints once with the old React size and
-  // then again after useWindowSize updates. Drop it so only the app's size
-  // update produces a frame, avoiding a stale intermediate paint.
-  setImmediate(() => output.removeFirstResizeListener());
-  process.stdout.write(MOUSE_TRACKING_ON);
+  if (controller.terminalTitleEnabled()) {
+    renderer.setTerminalTitle('opsh');
+  }
 
-  const restoreTerminal = (): void => {
-    try {
-      writeSync(1, MOUSE_TRACKING_OFF);
-    } catch {
-      // The terminal may already be gone during shutdown.
-    }
-    if (titleSet) {
+  // Keep OpenTUI's 100 ms debounce for width-only changes, but apply height
+  // changes immediately so shrinking does not hide the prompt and growing
+  // does not leave an empty strip while the debounce expires.
+  const stopResizeFastPath = installResizeFastPath(renderer);
+
+  const root = createRoot(renderer);
+  const exited = new Promise<void>((resolve) => {
+    root.render(React.createElement(App, { controller, onExit: resolve }));
+  });
+
+  try {
+    await exited;
+  } finally {
+    stopResizeFastPath();
+    if (controller.terminalTitleEnabled()) {
       try {
-        writeSync(1, terminalTitleSequence(''));
+        renderer.setTerminalTitle('');
       } catch {
         // Title support is best-effort.
       }
     }
-  };
-  process.once('exit', restoreTerminal);
-
-  try {
-    await instance.waitUntilExit();
-  } finally {
-    process.off('exit', restoreTerminal);
-    process.stdin.off('data', onStdinData);
-    process.stdin.off('end', onStdinEnd);
-    process.stdin.pause();
-    restoreTerminal();
+    renderer.destroy();
+    await renderer.closed.catch(() => {});
     await controller.shutdown();
   }
 }

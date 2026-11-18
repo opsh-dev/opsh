@@ -1,12 +1,59 @@
 import type { ApprovalRequest } from '../core/types.js';
 import type { ApprovalMode } from '../safety/modes.js';
 
-/** One rendered entry in the transcript. */
+export type CommandTone = 'info' | 'warn' | 'error' | 'success';
+
+/** Structured body of a slash-command result. */
+export type CommandOutputSection =
+  | { kind: 'text'; text: string }
+  | { kind: 'markdown'; text: string }
+  | { kind: 'notice'; text: string; tone?: CommandTone }
+  | {
+      kind: 'report';
+      title: string;
+      text: string;
+      tone?: CommandTone;
+      footer?: string;
+      /** Tables and aligned columns must stay plain text. */
+      format?: 'text' | 'markdown';
+    }
+  | { kind: 'plan'; text: string; status: string };
+
+/**
+ * One rendered entry in the transcript. Items produced during one agent turn
+ * carry the same `turnId`; the collapsible execution state lives in UIState so
+ * it survives token streams and re-renders.
+ */
 export type TranscriptItem =
-  | { id: string; kind: 'user'; text: string; at: number }
-  | { id: string; kind: 'assistant'; text: string; at: number; streaming?: boolean; taskId?: string }
-  | { id: string; kind: 'thinking'; text: string; at: number; streaming?: boolean; taskId?: string }
-  | { id: string; kind: 'notice'; text: string; at: number; tone?: 'info' | 'warn' | 'error' | 'success' }
+  | { id: string; kind: 'user'; text: string; at: number; turnId?: string }
+  | {
+      id: string;
+      kind: 'assistant';
+      text: string;
+      at: number;
+      streaming?: boolean;
+      taskId?: string;
+      turnId?: string;
+    }
+  | {
+      id: string;
+      kind: 'thinking';
+      text: string;
+      at: number;
+      streaming?: boolean;
+      taskId?: string;
+      turnId?: string;
+      /** Time spent streaming this reasoning block, when known. */
+      durationMs?: number;
+    }
+  | {
+      id: string;
+      kind: 'notice';
+      text: string;
+      at: number;
+      tone?: 'info' | 'warn' | 'error' | 'success';
+      turnId?: string;
+    }
   | {
       id: string;
       kind: 'command';
@@ -16,9 +63,22 @@ export type TranscriptItem =
       tone?: 'info' | 'warn' | 'error' | 'success';
       footer?: string;
       format?: 'text' | 'markdown';
+      /** Structured result body; text/footer remain for older transcripts. */
+      sections?: CommandOutputSection[];
     }
-  | { id: string; kind: 'tool'; text: string; at: number; risk?: string; tool?: string; hosts?: string[]; byUser?: boolean; userCommand?: string }
-  | { id: string; kind: 'plan'; text: string; at: number; status: string }
+  | {
+      id: string;
+      kind: 'tool';
+      text: string;
+      at: number;
+      risk?: string;
+      tool?: string;
+      hosts?: string[];
+      byUser?: boolean;
+      userCommand?: string;
+      turnId?: string;
+    }
+  | { id: string; kind: 'plan'; text: string; at: number; status: string; turnId?: string }
   | {
       id: string;
       kind: 'host-output';
@@ -35,8 +95,9 @@ export type TranscriptItem =
       toolId?: string;
       skippedReason?: string;
       error?: string;
+      turnId?: string;
     }
-  | { id: string; kind: 'summary'; text: string; at: number; status: string }
+  | { id: string; kind: 'summary'; text: string; at: number; status: string; turnId?: string }
   | {
       id: string;
       kind: 'report';
@@ -69,7 +130,7 @@ export const HOST_AUTH_OPTIONS = [
 
 export type HostAuthOption = (typeof HOST_AUTH_OPTIONS)[number];
 
-export const HOST_FORM_KEYS: Array<keyof HostFormValues> = [
+const HOST_FORM_KEYS: Array<keyof HostFormValues> = [
   'name',
   'address',
   'port',
@@ -93,8 +154,6 @@ export type Interaction =
       request: ApprovalRequest;
       mode: 'decide' | 'edit-plan' | 'answer';
       draft: string;
-      /** Cursor position in `draft`, measured in Unicode code points. */
-      draftCursor: number;
       /** First visible wrapped line in the scrollable detail view. */
       detailScroll: number;
       /** Selected answer option. The final index is the custom-answer entry. */
@@ -103,20 +162,52 @@ export type Interaction =
       answerCustom: boolean;
       answer: string;
     }
-  | { type: 'confirm'; title: string; detail: string; action: 'delete-host'; host: string }
+  | {
+      type: 'confirm';
+      title: string;
+      detail: string;
+      action: 'delete-host';
+      host: string;
+      /** Rendered inside the persistent /hosts workspace. */
+      hosts?: boolean;
+    }
   | { type: 'confirm'; title: string; detail: string; action: 'set-mode'; mode: ApprovalMode }
+  | {
+      type: 'confirm';
+      title: string;
+      detail: string;
+      action: 'delete-group';
+      group: string;
+      /** Rendered inside the persistent /hosts workspace. */
+      hosts?: boolean;
+    }
   | { type: 'secret'; title: string; label: string; host: string; value: string }
+  | {
+      type: 'group-form';
+      mode: 'create' | 'rename';
+      title: string;
+      label: string;
+      value: string;
+      originalName?: string;
+      /** Rendered inside the persistent /hosts workspace. */
+      hosts?: boolean;
+    }
   | {
       type: 'host-form';
       mode: 'add' | 'edit';
       originalName?: string;
       values: HostFormValues;
       fieldIndex: number;
-      /** Cursor position in the active field, measured in Unicode code points. */
-      cursor: number;
       /** Private keys found under ~/.ssh, offered as key-path choices. */
       keyOptions?: string[];
+      /** Rendered inside the persistent /hosts workspace. */
+      hosts?: boolean;
     };
+
+/** True when an interaction belongs inside the persistent /hosts workspace. */
+export function isHostsInteraction(interaction: Interaction | undefined): boolean {
+  return Boolean(interaction && 'hosts' in interaction && interaction.hosts);
+}
 
 export interface PendingInteraction {
   public: Interaction;
@@ -129,5 +220,6 @@ export interface InteractionResult {
   answer?: string;
   secret?: string;
   form?: HostFormValues;
+  text?: string;
   originalName?: string;
 }

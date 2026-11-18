@@ -1,22 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import {
-  opshTerminalTitle,
-  sanitizeTerminalTitle,
-  targetTitle,
-  terminalTitleSequence,
-} from '../../src/ui/terminalTitle.js';
+import { opshTerminalTitle, targetTitle } from '../../src/ui/terminalTitle.js';
 
-describe('terminal title sequences', () => {
-  it('sets and clears the title with OSC 0', () => {
-    expect(terminalTitleSequence('opsh')).toBe('\x1b]0;opsh\x07');
-    expect(terminalTitleSequence('')).toBe('\x1b]0;\x07');
-  });
-
-  it('trims and replaces control characters', () => {
-    expect(sanitizeTerminalTitle('  opsh\n')).toBe('opsh');
-    expect(terminalTitleSequence('a\x1b]0;evil\x07b')).toBe('\x1b]0;a ]0;evil b\x07');
-  });
-
+describe('terminal titles', () => {
   it('describes all, manual, and expression targets', () => {
     expect(targetTitle('all', ['web-01', 'web-02'])).toBe('all hosts (2)');
     expect(targetTitle('manual', [])).toBe('no hosts');

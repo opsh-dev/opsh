@@ -2,16 +2,6 @@ import type { ApprovalDecision, ApprovalRequest } from '../core/types.js';
 import type { ApprovalMode } from '../safety/modes.js';
 import { discoverPrivateKeys, nextKeyPath } from '../ssh/keys.js';
 import type { Tone } from './format.js';
-import {
-  backspaceAtCursor,
-  clampCursor,
-  cursorLineColumn,
-  deleteAtCursor,
-  insertTextAtCursor,
-  moveCursor,
-  moveCursorLine,
-  textLength,
-} from './input.js';
 import type { UIState } from './state.js';
 import {
   HOST_AUTH_OPTIONS,
@@ -30,6 +20,9 @@ export interface InteractionDeps {
   error: (text: string) => void;
   applyApprovalMode: (mode: ApprovalMode) => void;
   deleteHost: (name: string) => Promise<void>;
+  createGroup: (name: string) => void;
+  renameGroup: (oldName: string, name: string) => void;
+  deleteGroup: (name: string) => void;
   saveHostForm: (mode: 'add' | 'edit', originalName: string | undefined, values: HostFormValues) => void;
   getPrivateKeys: () => string[];
   setPrivateKeys: (keys: string[]) => void;
@@ -67,8 +60,6 @@ export class InteractionController {
     this.activeInteraction = pending;
     this.deps.update({
       interaction: pending.public,
-      selection: undefined,
-      inputSelection: undefined,
     });
   }
 
@@ -90,7 +81,6 @@ export class InteractionController {
         request,
         mode: request.kind === 'question' ? 'answer' : 'decide',
         draft,
-        draftCursor: textLength(draft),
         detailScroll: 0,
         answerIndex: 0,
         answerCustom: request.kind === 'question' && (request.options?.length ?? 0) === 0,
@@ -145,6 +135,14 @@ export class InteractionController {
     }
   }
 
+  setAnswerIndex(index: number): void {
+    const interaction = this.deps.getState().interaction;
+    if (!interaction || interaction.type !== 'approval' || interaction.mode !== 'answer') return;
+    const total = (interaction.request.options?.length ?? 0) + 1;
+    const answerIndex = Math.max(0, Math.min(total - 1, Math.trunc(index)));
+    this.deps.update({ interaction: { ...interaction, answerIndex } });
+  }
+
   answerMove(delta: number): void {
     const interaction = this.deps.getState().interaction;
     if (!interaction || interaction.type !== 'approval' || interaction.mode !== 'answer') return;
@@ -177,76 +175,11 @@ export class InteractionController {
     this.deps.update({ interaction: { ...interaction, answerCustom: false, answer: '' } });
   }
 
-  approvalDraftInsert(text: string): void {
+  setApprovalDraft(text: string): void {
     const interaction = this.deps.getState().interaction;
     if (!interaction || interaction.type !== 'approval') return;
-    const inserted = insertTextAtCursor(interaction.draft, interaction.draftCursor, text);
-    this.deps.update({
-      interaction: { ...interaction, draft: inserted.text, draftCursor: inserted.cursor },
-    });
-  }
-
-  approvalDraftBackspace(): void {
-    const interaction = this.deps.getState().interaction;
-    if (!interaction || interaction.type !== 'approval') return;
-    const updated = backspaceAtCursor(interaction.draft, interaction.draftCursor);
-    this.deps.update({
-      interaction: { ...interaction, draft: updated.text, draftCursor: updated.cursor },
-    });
-  }
-
-  approvalDraftDelete(): void {
-    const interaction = this.deps.getState().interaction;
-    if (!interaction || interaction.type !== 'approval') return;
-    const updated = deleteAtCursor(interaction.draft, interaction.draftCursor);
-    this.deps.update({
-      interaction: { ...interaction, draft: updated.text, draftCursor: updated.cursor },
-    });
-  }
-
-  approvalDraftMoveCursor(delta: number): void {
-    const interaction = this.deps.getState().interaction;
-    if (!interaction || interaction.type !== 'approval') return;
-    this.deps.update({
-      interaction: {
-        ...interaction,
-        draftCursor: moveCursor(interaction.draft, interaction.draftCursor, delta),
-      },
-    });
-  }
-
-  approvalDraftMoveLine(delta: number): void {
-    const interaction = this.deps.getState().interaction;
-    if (!interaction || interaction.type !== 'approval') return;
-    this.deps.update({
-      interaction: {
-        ...interaction,
-        draftCursor: moveCursorLine(interaction.draft, interaction.draftCursor, delta),
-      },
-    });
-  }
-
-  approvalDraftLineStart(): void {
-    const interaction = this.deps.getState().interaction;
-    if (!interaction || interaction.type !== 'approval') return;
-    const { line, lines } = cursorLineColumn(interaction.draft, interaction.draftCursor);
-    let cursor = 0;
-    for (let index = 0; index < line; index++) cursor += textLength(lines[index] ?? '') + 1;
-    this.deps.update({ interaction: { ...interaction, draftCursor: cursor } });
-  }
-
-  approvalDraftLineEnd(): void {
-    const interaction = this.deps.getState().interaction;
-    if (!interaction || interaction.type !== 'approval') return;
-    const { line, lines } = cursorLineColumn(interaction.draft, interaction.draftCursor);
-    let cursor = 0;
-    for (let index = 0; index < line; index++) cursor += textLength(lines[index] ?? '') + 1;
-    this.deps.update({
-      interaction: {
-        ...interaction,
-        draftCursor: cursor + textLength(lines[line] ?? ''),
-      },
-    });
+    if (interaction.draft === text) return;
+    this.deps.update({ interaction: { ...interaction, draft: text.replace(/\r\n/g, '\n') } });
   }
 
   scrollApprovalDetail(delta: number, maxScroll: number): void {
@@ -257,6 +190,15 @@ export class InteractionController {
       Math.min(Math.max(0, maxScroll), interaction.detailScroll + delta),
     );
     this.deps.update({ interaction: { ...interaction, detailScroll } });
+  }
+
+  setApprovalDetailScroll(offset: number): void {
+    const interaction = this.deps.getState().interaction;
+    if (!interaction || interaction.type !== 'approval') return;
+    const detailScroll = Math.max(0, Math.trunc(offset));
+    if (detailScroll !== interaction.detailScroll) {
+      this.deps.update({ interaction: { ...interaction, detailScroll } });
+    }
   }
 
   setApprovalAnswer(answer: string): void {
@@ -276,6 +218,9 @@ export class InteractionController {
     if (!interaction || interaction.type !== 'confirm') return;
     if (approved && interaction.action === 'delete-host') {
       void this.deps.deleteHost(interaction.host);
+    }
+    if (approved && interaction.action === 'delete-group') {
+      this.deps.deleteGroup(interaction.group);
     }
     if (approved && interaction.action === 'set-mode') {
       this.deps.applyApprovalMode(interaction.mode);
@@ -328,9 +273,22 @@ export class InteractionController {
     this.finishInteraction({ secret: interaction.value });
   }
 
-  openHostForm(mode: 'add' | 'edit'): void {
+  openHostForm(
+    mode: 'add' | 'edit',
+    defaults?: { group?: string; host?: string },
+    hosts = false,
+  ): void {
     const state = this.deps.getState();
-    const existing = mode === 'edit' ? state.hosts[state.sidebarIndex]?.host : undefined;
+    const existing =
+      mode === 'edit'
+        ? defaults?.host
+          ? state.hosts.find((view) => view.host.name === defaults.host)?.host
+          : state.hosts[state.sidebarIndex]?.host
+        : undefined;
+    if (mode === 'edit' && defaults?.host && !existing) {
+      this.deps.error(`Host ${defaults.host} no longer exists.`);
+      return;
+    }
     const auth = existing?.auth;
     const values: HostFormValues = {
       name: existing?.name ?? '',
@@ -340,7 +298,7 @@ export class InteractionController {
       auth: auth?.type ?? 'agent',
       keyPath: auth?.type === 'key' ? auth.keyPath : '',
       tags: existing?.tags.join(',') ?? '',
-      group: existing?.group ?? '',
+      group: existing?.group ?? defaults?.group ?? '',
       proxyJump: existing?.proxyJump ?? '',
     };
     this.enqueueInteraction({
@@ -349,8 +307,8 @@ export class InteractionController {
       ...(existing ? { originalName: existing.name } : {}),
       values,
       fieldIndex: 0,
-      cursor: textLength(values.name),
       keyOptions: [...this.deps.getPrivateKeys()],
+      ...(hosts ? { hosts: true } : {}),
     });
     // Re-scan when a form opens, but only after init (unit tests skip the FS).
     if (this.deps.isInitialized()) void this.refreshPrivateKeys();
@@ -374,7 +332,35 @@ export class InteractionController {
       if (interaction.type === 'host-form' && result.form) {
         this.deps.saveHostForm(interaction.mode, interaction.originalName, result.form);
       }
+      if (interaction.type === 'group-form' && result.text?.trim()) {
+        if (interaction.mode === 'create') this.deps.createGroup(result.text);
+        else if (interaction.originalName) this.deps.renameGroup(interaction.originalName, result.text);
+      }
     });
+  }
+
+  openGroupPrompt(mode: 'create' | 'rename', originalName?: string, hosts = false): void {
+    this.enqueueInteraction({
+      type: 'group-form',
+      mode,
+      title: mode === 'create' ? 'New group' : `Rename group ${originalName ?? ''}`.trim(),
+      label: mode === 'create' ? 'group name' : 'new name',
+      value: mode === 'rename' ? originalName ?? '' : '',
+      ...(originalName ? { originalName } : {}),
+      ...(hosts ? { hosts: true } : {}),
+    });
+  }
+
+  setGroupValue(value: string): void {
+    const interaction = this.deps.getState().interaction;
+    if (!interaction || interaction.type !== 'group-form') return;
+    this.deps.update({ interaction: { ...interaction, value } });
+  }
+
+  submitGroupPrompt(): void {
+    const interaction = this.deps.getState().interaction;
+    if (!interaction || interaction.type !== 'group-form') return;
+    this.finishInteraction({ text: interaction.value });
   }
 
   hostFormNext(delta: number): void {
@@ -382,16 +368,14 @@ export class InteractionController {
     if (!interaction || interaction.type !== 'host-form') return;
     const keys = hostFormFields(interaction.values.auth);
     const fieldIndex = Math.max(0, Math.min(keys.length - 1, interaction.fieldIndex + delta));
-    const key = keys[fieldIndex];
-    const value = key ? interaction.values[key] : '';
     this.deps.update({
-      interaction: { ...interaction, fieldIndex, cursor: textLength(value) },
+      interaction: { ...interaction, fieldIndex },
     });
   }
 
   /**
    * Cycle the auth method when the auth field is focused. Returns true when
-   * the key was handled so the caller does not also move the text cursor.
+   * the key was handled so the caller does not also process it in the input.
    */
   hostFormCycleAuth(delta: number): boolean {
     const interaction = this.deps.getState().interaction;
@@ -430,71 +414,14 @@ export class InteractionController {
     return true;
   }
 
-  hostFormInsert(text: string): void {
+  hostFormSetValue(value: string): void {
     const interaction = this.deps.getState().interaction;
     if (!interaction || interaction.type !== 'host-form') return;
     const key = hostFormFields(interaction.values.auth)[interaction.fieldIndex];
     if (!key || key === 'auth') return;
-    const inserted = insertTextAtCursor(interaction.values[key], interaction.cursor, text.replace(/\r?\n/g, ' '));
+    if (interaction.values[key] === value) return;
     this.deps.update({
-      interaction: {
-        ...interaction,
-        values: { ...interaction.values, [key]: inserted.text },
-        cursor: inserted.cursor,
-      },
-    });
-  }
-
-  hostFormBackspace(): void {
-    const interaction = this.deps.getState().interaction;
-    if (!interaction || interaction.type !== 'host-form') return;
-    const key = hostFormFields(interaction.values.auth)[interaction.fieldIndex];
-    if (!key || key === 'auth') return;
-    const updated = backspaceAtCursor(interaction.values[key], interaction.cursor);
-    this.deps.update({
-      interaction: {
-        ...interaction,
-        values: { ...interaction.values, [key]: updated.text },
-        cursor: updated.cursor,
-      },
-    });
-  }
-
-  hostFormDelete(): void {
-    const interaction = this.deps.getState().interaction;
-    if (!interaction || interaction.type !== 'host-form') return;
-    const key = hostFormFields(interaction.values.auth)[interaction.fieldIndex];
-    if (!key || key === 'auth') return;
-    const updated = deleteAtCursor(interaction.values[key], interaction.cursor);
-    this.deps.update({
-      interaction: {
-        ...interaction,
-        values: { ...interaction.values, [key]: updated.text },
-        cursor: updated.cursor,
-      },
-    });
-  }
-
-  hostFormMoveCursor(delta: number): void {
-    const interaction = this.deps.getState().interaction;
-    if (!interaction || interaction.type !== 'host-form') return;
-    const key = hostFormFields(interaction.values.auth)[interaction.fieldIndex];
-    if (!key) return;
-    this.deps.update({
-      interaction: {
-        ...interaction,
-        cursor: moveCursor(interaction.values[key], interaction.cursor, delta),
-      },
-    });
-  }
-
-  hostFormSetCursor(position: number): void {
-    const interaction = this.deps.getState().interaction;
-    if (!interaction || interaction.type !== 'host-form') return;
-    const key = hostFormFields(interaction.values.auth)[interaction.fieldIndex];
-    if (!key) return;
-    this.deps.update({
-      interaction: { ...interaction, cursor: clampCursor(interaction.values[key], position) },
+      interaction: { ...interaction, values: { ...interaction.values, [key]: value.replace(/\r?\n/g, ' ') } },
     });
   }
 }

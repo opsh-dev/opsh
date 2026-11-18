@@ -1,6 +1,6 @@
 import { formatStatus, statusTone, strongerTone, type Tone } from './format.js';
 import { initialUIState, type UIState } from './state.js';
-import type { TranscriptItem } from './types.js';
+import type { CommandOutputSection, TranscriptItem } from './types.js';
 
 /**
  * Small external store for the UI snapshot. React reads it through
@@ -14,6 +14,11 @@ export class UIStore {
   private transcriptCounter = 0;
   private toastTimer?: ReturnType<typeof setTimeout>;
   private toastCounter = 0;
+  private notifyTimer?: ReturnType<typeof setTimeout>;
+  private lastNotify = 0;
+
+  /** Limit React work to the renderer's frame budget during token streams. */
+  private static readonly NOTIFY_MS = 24;
 
   constructor() {
     this.state = initialUIState();
@@ -28,7 +33,39 @@ export class UIStore {
 
   update(patch: Partial<UIState>): void {
     this.state = { ...this.state, ...patch };
+    this.scheduleNotify();
+  }
+
+  /**
+   * Notify subscribers at most once per frame. State stays synchronous, so
+   * controller reads (and tests) see the latest snapshot immediately.
+   */
+  private scheduleNotify(): void {
+    if (this.notifyTimer) return;
+    const elapsed = Date.now() - this.lastNotify;
+    if (elapsed >= UIStore.NOTIFY_MS) {
+      this.notify();
+      return;
+    }
+    const timer = setTimeout(() => {
+      this.notifyTimer = undefined;
+      this.notify();
+    }, UIStore.NOTIFY_MS - elapsed);
+    timer.unref?.();
+    this.notifyTimer = timer;
+  }
+
+  private notify(): void {
+    this.lastNotify = Date.now();
     for (const listener of this.listeners) listener();
+  }
+
+  /** Publish a pending coalesced update immediately, for example before exit. */
+  flush(): void {
+    if (!this.notifyTimer) return;
+    clearTimeout(this.notifyTimer);
+    this.notifyTimer = undefined;
+    this.notify();
   }
 
   nextTranscriptId(): string {
@@ -75,6 +112,7 @@ export class UIStore {
     if (added.length === 0) return;
     const parts: string[] = [];
     const footers: string[] = [];
+    const sections: CommandOutputSection[] = [];
     let tone: Tone = 'info';
     let markdown = false;
     for (const item of added) {
@@ -82,25 +120,40 @@ export class UIStore {
         case 'notice':
           parts.push(item.text);
           tone = strongerTone(tone, item.tone ?? 'info');
+          sections.push({
+            kind: 'notice',
+            text: item.text,
+            ...(item.tone ? { tone: item.tone } : {}),
+          });
           break;
         case 'report':
           parts.push(item.text);
           tone = strongerTone(tone, item.tone ?? 'info');
           if (item.footer) footers.push(item.footer);
           if (item.title === 'Plan') markdown = true;
+          sections.push({
+            kind: 'report',
+            title: item.title,
+            text: item.text,
+            ...(item.tone ? { tone: item.tone } : {}),
+            format: item.title === 'Plan' ? 'markdown' : 'text',
+          });
           break;
         case 'plan':
           parts.push(item.text);
           tone = strongerTone(tone, statusTone(item.status));
           footers.push(`Status: ${formatStatus(item.status)}`);
           markdown = true;
+          sections.push({ kind: 'plan', text: item.text, status: item.status });
           break;
         case 'audit':
           parts.push(item.text);
+          sections.push({ kind: 'text', text: item.text });
           break;
         case 'summary':
           parts.push(item.text);
           tone = strongerTone(tone, statusTone(item.status));
+          sections.push({ kind: 'text', text: item.text });
           break;
         default:
           return;
@@ -118,6 +171,7 @@ export class UIStore {
       tone,
       ...(footer ? { footer } : {}),
       ...(markdown ? { format: 'markdown' } : {}),
+      sections,
     };
     const before = this.state.transcript.slice(0, start);
     const after = this.state.transcript.slice(start + added.length);

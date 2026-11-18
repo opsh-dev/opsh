@@ -3,36 +3,122 @@ import type { EffortSetting } from '../llm/effort.js';
 import type { HostView } from '../core/types.js';
 import type { Tone } from './format.js';
 import type { PaletteView } from './help.js';
-import type { RenderLine } from './renderLine.js';
-import type { SelectionRange, TextSelectionRange } from './selection.js';
+import { DEFAULT_THEME_ID, type ThemeId } from './theme.js';
 import type { Interaction, TranscriptItem } from './types.js';
+
+/** Live, per-turn state for the collapsible reasoning and tool trace. */
+export interface AgentTurnState {
+  id: string;
+  /** True when the execution block (thinking + tool trace) is expanded. */
+  expanded: boolean;
+  startedAt: number;
+  finishedAt?: number;
+  thoughts: number;
+  commands: number;
+  edits: number;
+  reads: number;
+}
+
+export type CommandMenuKind =
+  | 'model'
+  | 'effort'
+  | 'policy'
+  | 'target'
+  | 'connect'
+  | 'disconnect'
+  | 'reconnect'
+  | 'run'
+  | 'hosts'
+  | 'host-pick'
+  | 'group-pick'
+  | 'group-target';
+
+export type HostsMenuAction =
+  | 'add'
+  | 'edit-host'
+  | 'delete-host'
+  | 'connect'
+  | 'disconnect'
+  | 'reconnect'
+  | 'create-group'
+  | 'rename-group'
+  | 'delete-group'
+  | 'move-host'
+  | 'move-group-up'
+  | 'move-group-down';
+
+export interface CommandMenuItem {
+  id: string;
+  label: string;
+  description?: string;
+  /** Current value for single-select menus. */
+  selected?: boolean;
+  /** Optional heading used by grouped menus such as /hosts. */
+  section?: string;
+}
+
+export interface CommandMenuInput {
+  label: string;
+  value: string;
+  placeholder: string;
+}
+
+/** A command parameter picker. Commands never take inline arguments. */
+export interface CommandMenuState {
+  kind: CommandMenuKind;
+  title: string;
+  hint: string;
+  items: CommandMenuItem[];
+  index: number;
+  multiple: boolean;
+  /** Checked item ids for multi-select menus. */
+  selected: string[];
+  /** Optional free-form field, used by /run and /target expressions. */
+  input?: CommandMenuInput;
+  inputFocused?: boolean;
+  /** Follow-up host/group action chosen from /hosts. */
+  action?: HostsMenuAction;
+  /** Host waiting for a target group in the move-to-group picker. */
+  host?: string;
+}
 
 export interface UIState {
   ready: boolean;
   startupError?: string;
   hosts: HostView[];
+  /** Persisted group order, including empty groups. */
+  groups: string[];
   targetExpression: string;
   targetHosts: string[];
   targetLabel: string;
   focus: 'input' | 'sidebar';
   sidebarHidden: boolean;
+  /** Session override for the sidebar width; clamped by the layout. */
+  sidebarWidth?: number;
   sidebarIndex: number;
   input: string;
-  /** Cursor position in `input`, measured in Unicode code points. */
-  inputCursor: number;
   modelId: string;
   modelLabel: string;
   effort: EffortSetting;
   transcript: TranscriptItem[];
+  /** Collapsible execution state and live counters, keyed by agent turn id. */
+  turns: Record<string, AgentTurnState>;
+  /** Most recent agent turn; Ctrl+O and summary-line clicks target it. */
+  activeTurnId?: string;
   interaction?: Interaction;
   palette: boolean;
   paletteView: PaletteView;
   paletteIndex: number;
+  /** Command picker opened by a slash command. */
+  commandMenu?: CommandMenuState;
+  /** Confirmed color theme. Preview selections do not change it until applied. */
+  themeId: ThemeId;
+  /** Theme under the cursor in the /themes menu; applied live but not persisted. */
+  themePreview?: ThemeId;
+  themeMenu?: { index: number };
   taskRunning: boolean;
   approvalMode: ApprovalProfile;
   approvalLocked: boolean;
-  /** Show model reasoning blocks in the transcript. */
-  showThinking: boolean;
   usage: {
     inputTokens: number;
     outputTokens: number;
@@ -44,12 +130,6 @@ export interface UIState {
   exitRequested: boolean;
   /** Lines scrolled up from the bottom of the transcript. 0 follows new output. */
   scrollBack: number;
-  /** Maximum line offset reported by the transcript after layout. */
-  maxScrollBack: number;
-  /** Active mouse text selection in the transcript. */
-  selection?: SelectionRange;
-  /** Active mouse text selection in the prompt, in code points. */
-  inputSelection?: TextSelectionRange;
   /** Transient top-right notification. */
   toast?: ToastState;
 }
@@ -61,35 +141,11 @@ export interface ToastState {
   at: number;
 }
 
-export interface TranscriptView {
-  lines: RenderLine[];
-  /** 0-based terminal column where the transcript pane starts. */
-  left: number;
-  /** 0-based terminal row where the transcript pane starts. */
-  top: number;
-  width: number;
-  height: number;
-  /** First transcript row currently visible. */
-  topLine: number;
-}
-
-export interface InputView {
-  /** 0-based terminal column where the prompt pane starts. */
-  left: number;
-  /** 0-based terminal row where the first visible prompt text row starts. */
-  top: number;
-  /** Prompt text width in code points. */
-  width: number;
-  /** Number of visible prompt text rows. */
-  lines: number;
-  /** First visual prompt line in the wrapped input. */
-  startLine: number;
-}
-
 export function initialUIState(): UIState {
   return {
     ready: false,
     hosts: [],
+    groups: [],
     targetExpression: 'all',
     targetHosts: [],
     targetLabel: '[target: 0/0 hosts]',
@@ -97,22 +153,21 @@ export function initialUIState(): UIState {
     sidebarHidden: false,
     sidebarIndex: 0,
     input: '',
-    inputCursor: 0,
     modelId: '',
     modelLabel: '(no model configured)',
     effort: 'default',
     transcript: [],
+    turns: {},
     palette: false,
     paletteView: 'commands',
     paletteIndex: 0,
+    themeId: DEFAULT_THEME_ID,
     taskRunning: false,
     approvalMode: 'balanced',
     approvalLocked: false,
-    showThinking: false,
     usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
     lastAuditPath: '',
     exitRequested: false,
     scrollBack: 0,
-    maxScrollBack: 0,
   };
 }

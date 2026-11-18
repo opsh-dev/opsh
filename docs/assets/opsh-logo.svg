@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 374 112" width="374" height="112" role="img" aria-labelledby="t">
   <title id="t">opsh</title>
-  <rect width="112" height="112" rx="22" fill="#0b0b0c"/>
-  <g fill="#f9fafb" shape-rendering="crispEdges"><rect x="20" y="18" width="8" height="8"/><rect x="28" y="26" width="8" height="8"/><rect x="36" y="34" width="8" height="8"/><rect x="28" y="42" width="8" height="8"/><rect x="20" y="50" width="8" height="8"/></g>
-  <rect x="52" y="50" width="24" height="8" fill="#fda4af" shape-rendering="crispEdges"/>
-  <g fill="#f9fafb" opacity="0.55" shape-rendering="crispEdges"><rect x="62" y="58" width="4" height="12"/><rect x="24" y="70" width="66" height="4"/><rect x="24" y="74" width="4" height="6"/><rect x="62" y="74" width="4" height="6"/><rect x="86" y="74" width="4" height="6"/></g>
-  <g fill="#f9fafb" shape-rendering="crispEdges"><rect x="19" y="80" width="14" height="14"/><rect x="57" y="80" width="14" height="14" opacity="0.7"/><rect x="81" y="80" width="14" height="14" opacity="0.35"/></g>
-  <g fill="#f9fafb" shape-rendering="crispEdges">
+  <rect width="112" height="112" rx="22" fill="#0a0a0a"/>
+  <g fill="#eeeeee" shape-rendering="crispEdges"><rect x="20" y="18" width="8" height="8"/><rect x="28" y="26" width="8" height="8"/><rect x="36" y="34" width="8" height="8"/><rect x="28" y="42" width="8" height="8"/><rect x="20" y="50" width="8" height="8"/></g>
+  <rect x="52" y="50" width="24" height="8" fill="#fab283" shape-rendering="crispEdges"/>
+  <g fill="#eeeeee" opacity="0.55" shape-rendering="crispEdges"><rect x="62" y="58" width="4" height="12"/><rect x="24" y="70" width="66" height="4"/><rect x="24" y="74" width="4" height="6"/><rect x="62" y="74" width="4" height="6"/><rect x="86" y="74" width="4" height="6"/></g>
+  <g fill="#eeeeee" shape-rendering="crispEdges"><rect x="19" y="80" width="14" height="14"/><rect x="57" y="80" width="14" height="14" opacity="0.7"/><rect x="81" y="80" width="14" height="14" opacity="0.35"/></g>
+  <g fill="#eeeeee" shape-rendering="crispEdges">
     <rect x="144" y="31" width="10" height="10"/>
     <rect x="154" y="31" width="10" height="10"/>
     <rect x="164" y="31" width="10" height="10"/>
@@ -65,5 +65,5 @@
     <rect x="294" y="71" width="10" height="10"/>
     <rect x="324" y="71" width="10" height="10"/>
   </g>
-  <rect x="344" y="71" width="30" height="10" fill="#fda4af" shape-rendering="crispEdges"/>
+  <rect x="344" y="71" width="30" height="10" fill="#fab283" shape-rendering="crispEdges"/>
 </svg>

@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="880" viewBox="0 0 1400 880" role="img" aria-labelledby="title desc">
+  <title id="title">opsh terminal interface</title>
+  <desc id="desc">The opsh TUI showing a host sidebar, a task transcript, an approved plan, per-host command output, and the prompt.</desc>
+
+  <rect width="1400" height="880" fill="#0a0a0a"/>
+
+  <!-- Header -->
+  <text x="24" y="50" fill="#fab283" font-family="DejaVu Sans Mono, monospace" font-size="21" font-weight="bold">❯</text>
+  <text x="50" y="50" fill="#eeeeee" font-family="DejaVu Sans Mono, monospace" font-size="21" font-weight="bold">opsh</text>
+  <text x="108" y="50" fill="#606060" font-family="DejaVu Sans Mono, monospace" font-size="18">v0.1.0</text>
+  <text x="184" y="50" fill="#808080" font-family="DejaVu Sans Mono, monospace" font-size="18">· operator shell</text>
+  <text x="1376" y="50" fill="#7fd88f" font-family="DejaVu Sans Mono, monospace" font-size="18" text-anchor="end">●</text>
+  <text x="1356" y="50" fill="#eeeeee" font-family="DejaVu Sans Mono, monospace" font-size="18" text-anchor="end">2</text>
+  <text x="1334" y="50" fill="#808080" font-family="DejaVu Sans Mono, monospace" font-size="18" text-anchor="end">/3 hosts</text>
+  <text x="1288" y="50" fill="#808080" font-family="DejaVu Sans Mono, monospace" font-size="18" text-anchor="end">· 18.2k tok · $0.0042</text>
+  <line x1="0" y1="80" x2="1400" y2="80" stroke="#3c3c3c" stroke-width="1"/>
+
+  <!-- Sidebar -->
+  <text x="24" y="120" fill="#606060" font-family="DejaVu Sans, sans-serif" font-size="12" letter-spacing="2">HOSTS</text>
+  <text x="24" y="158" fill="#fab283" font-family="DejaVu Sans Mono, monospace" font-size="18">*</text>
+  <text x="48" y="158" fill="#eeeeee" font-family="DejaVu Sans Mono, monospace" font-size="18">web-01</text>
+  <circle cx="270" cy="152" r="5" fill="#7fd88f"/>
+  <text x="24" y="198" fill="#fab283" font-family="DejaVu Sans Mono, monospace" font-size="18">*</text>
+  <text x="48" y="198" fill="#eeeeee" font-family="DejaVu Sans Mono, monospace" font-size="18">web-02</text>
+  <circle cx="270" cy="192" r="5" fill="#7fd88f"/>
+  <text x="48" y="238" fill="#808080" font-family="DejaVu Sans Mono, monospace" font-size="18">db-01</text>
+  <circle cx="270" cy="232" r="5" fill="#606060"/>
+  <text x="48" y="278" fill="#808080" font-family="DejaVu Sans Mono, monospace" font-size="18">bastion</text>
+  <circle cx="270" cy="272" r="5" fill="#606060"/>
+
+  <line x1="24" y1="310" x2="276" y2="310" stroke="#272727" stroke-width="1"/>
+  <text x="24" y="342" fill="#606060" font-family="DejaVu Sans, sans-serif" font-size="12" letter-spacing="2">TARGET</text>
+  <text x="24" y="366" fill="#fab283" font-family="DejaVu Sans Mono, monospace" font-size="16">tag:web</text>
+  <text x="24" y="404" fill="#606060" font-family="DejaVu Sans, sans-serif" font-size="12" letter-spacing="2">POLICY</text>
+  <text x="24" y="428" fill="#f5a742" font-family="DejaVu Sans Mono, monospace" font-size="16">balanced</text>
+  <text x="24" y="466" fill="#606060" font-family="DejaVu Sans, sans-serif" font-size="12" letter-spacing="2">MODEL</text>
+  <text x="24" y="490" fill="#eeeeee" font-family="DejaVu Sans Mono, monospace" font-size="16">claude</text>
+  <text x="24" y="528" fill="#606060" font-family="DejaVu Sans, sans-serif" font-size="12" letter-spacing="2">EFFORT</text>
+  <text x="24" y="552" fill="#808080" font-family="DejaVu Sans Mono, monospace" font-size="16">high</text>
+  <line x1="300" y1="80" x2="300" y2="780" stroke="#3c3c3c" stroke-width="1"/>
+
+  <!-- Transcript -->
+  <text x="332" y="120" fill="#fab283" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="bold" letter-spacing="2">YOU</text>
+  <text x="332" y="152" fill="#eeeeee" font-family="DejaVu Sans Mono, monospace" font-size="19">Check disk usage on the web hosts.</text>
+
+  <text x="332" y="214" fill="#9d7cd8" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="bold" letter-spacing="2">OPSH</text>
+  <text x="332" y="246" fill="#eeeeee" font-family="DejaVu Sans Mono, monospace" font-size="19">I’ll check filesystem usage and the largest directories</text>
+  <text x="332" y="274" fill="#eeeeee" font-family="DejaVu Sans Mono, monospace" font-size="19">on both hosts, then compare the results.</text>
+
+  <rect x="332" y="310" width="74" height="24" rx="4" fill="#16241a" stroke="#2f5a38"/>
+  <text x="346" y="327" fill="#7fd88f" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="bold" letter-spacing="1">PLAN</text>
+  <text x="420" y="327" fill="#7fd88f" font-family="DejaVu Sans Mono, monospace" font-size="15">approved</text>
+  <text x="332" y="360" fill="#808080" font-family="DejaVu Sans Mono, monospace" font-size="16">1. Run df -P -h on web-01 and web-02.</text>
+
+  <!-- Tool block -->
+  <rect x="332" y="394" width="1010" height="342" rx="8" fill="#0d0d0d" stroke="#272727"/>
+  <text x="356" y="432" fill="#eeeeee" font-family="DejaVu Sans Mono, monospace" font-size="18" font-weight="bold">$ df -P -h</text>
+  <rect x="510" y="412" width="92" height="26" rx="5" fill="#181818" stroke="#3c3c3c"/>
+  <text x="522" y="430" fill="#808080" font-family="DejaVu Sans, sans-serif" font-size="12" letter-spacing="0.5">read-only</text>
+  <text x="616" y="432" fill="#606060" font-family="DejaVu Sans Mono, monospace" font-size="15">web-01, web-02</text>
+
+  <text x="356" y="480" fill="#7fd88f" font-family="DejaVu Sans Mono, monospace" font-size="16">●</text>
+  <text x="378" y="480" fill="#eeeeee" font-family="DejaVu Sans Mono, monospace" font-size="16">web-01</text>
+  <text x="462" y="480" fill="#606060" font-family="DejaVu Sans Mono, monospace" font-size="15">OK · 42ms</text>
+
+  <text x="378" y="512" fill="#808080" font-family="DejaVu Sans Mono, monospace" font-size="15">Filesystem      Size  Used Avail Use% Mounted on</text>
+  <text x="378" y="538" fill="#eeeeee" font-family="DejaVu Sans Mono, monospace" font-size="15">/dev/sda1        80G   42G   34G  56% /</text>
+  <text x="378" y="564" fill="#eeeeee" font-family="DejaVu Sans Mono, monospace" font-size="15">tmpfs           4.0G     0  4.0G   0% /run</text>
+
+  <text x="356" y="610" fill="#7fd88f" font-family="DejaVu Sans Mono, monospace" font-size="16">●</text>
+  <text x="378" y="610" fill="#eeeeee" font-family="DejaVu Sans Mono, monospace" font-size="16">web-02</text>
+  <text x="462" y="610" fill="#606060" font-family="DejaVu Sans Mono, monospace" font-size="15">OK · 38ms</text>
+
+  <text x="378" y="642" fill="#808080" font-family="DejaVu Sans Mono, monospace" font-size="15">Filesystem      Size  Used Avail Use% Mounted on</text>
+  <text x="378" y="668" fill="#eeeeee" font-family="DejaVu Sans Mono, monospace" font-size="15">/dev/sda1        80G   39G   37G  52% /</text>
+  <text x="378" y="694" fill="#eeeeee" font-family="DejaVu Sans Mono, monospace" font-size="15">tmpfs           4.0G     0  4.0G   0% /run</text>
+
+  <!-- Prompt -->
+  <line x1="0" y1="780" x2="1400" y2="780" stroke="#3c3c3c" stroke-width="1"/>
+  <text x="24" y="826" fill="#fab283" font-family="DejaVu Sans Mono, monospace" font-size="20" font-weight="bold">❯</text>
+  <text x="54" y="826" fill="#606060" font-family="DejaVu Sans Mono, monospace" font-size="19">Ask anything…</text>
+  <text x="24" y="856" fill="#808080" font-family="DejaVu Sans Mono, monospace" font-size="14">target: tag:web · balanced · claude (high)</text>
+  <text x="1376" y="856" fill="#606060" font-family="DejaVu Sans Mono, monospace" font-size="14" text-anchor="end">2/3 connected · Ctrl+P for commands</text>
+</svg>

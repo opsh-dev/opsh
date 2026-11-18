@@ -7,20 +7,21 @@
 - The flat header shows `❯ opsh`, the version, and `operator shell` on the left, and `● N/M hosts` plus compact token usage/cost on the right. A thin rule separates it from the body.
 - While the TUI runs, the terminal tab/window title shows `opsh` plus the active target, for example `opsh · web-01,web-02`, `opsh · all hosts (3)`, or `opsh · tag:web`. It updates when the target changes and is cleared on exit. Set `ui.terminalTitle: false` to leave the terminal title alone.
 - Usage is hidden while it is zero. Cost is hidden on narrow terminals.
-- The prompt status line below the input shows the target, approval policy, model, and, when set, the reasoning effort in parentheses after the model (for example `deepseek-vllm (high)`).
+- The prompt status line below the input shows the target, approval policy, model, and, when set, the reasoning effort in parentheses after the model (for example `deepseek-vllm (high)`). A blank row separates it from the input so the status text does not crowd the cursor.
 - The prompt shows `Ask anything…` while it is empty and focused. Narrow panes shorten the target expression and hide the effort suffix before truncating the model name.
-- The prompt uses a blinking block caret that sits on the character at the insertion point; at the end of a line it sits on a space. Host forms, the plan editor, and answer/secret prompts use the same caret.
+- The prompt is an OpenTUI textarea: the cursor, wrapping, selection, undo, and paste are native. The plan editor and host-form fields use native textareas/inputs, and answer choices use a native select. The secret prompt is still masked by opsh because OpenTUI has no password input.
 - Hints on the right side of that line appear only when relevant: running, scrolled, multiline, or slash completion.
 - `/status` shows the detailed input/output token split and cost.
-- Terminal resize events are debounced for 100 ms. Width changes and height growth keep the current frame while you drag and reflow once you stop. A height reduction flushes immediately, because terminals can discard rows right away and would otherwise show a blank area for the whole timeout.
+- OpenTUI debounces `SIGWINCH` for 100 ms (`debounceDelay` in the renderer config), so horizontal drags keep the current frame and reflow once the terminal has been quiet. opsh flushes height changes immediately: shrinking discards bottom rows and growing leaves a blank strip, so waiting for the debounce would look like flicker. Width-only changes stay debounced.
 - On narrow terminals the header drops the operator-shell label below 72 columns and the version/host labels below 50. The hosts sidebar shrinks with the window and hides when fewer than 40 columns would remain for the transcript (around 60 columns total), so the prompt stays usable.
+- Drag the sidebar's right divider to resize it, or press `Ctrl+←`/`Ctrl+→` while the sidebar has focus. The width is saved in `state.json`, minimum 18 columns, and capped at 64 columns or half the frame, whichever is smaller.
 
 ## Transcript
 
 - Prompts and replies are stacked as separate blocks with an indented body, so wrapped text stays visually attached to its label. Tool calls and their host results form one block. Top-level blocks are separated by one blank line; consecutive notices stay compact as a log run.
-- Assistant replies, plans, and summaries get light Markdown styling: headings, ordered/unordered/task lists, blockquotes, rules, inline code, emphasis, strikethrough, links, fenced code blocks, and GFM pipe tables with column alignment. Parsing uses `marked`; rendering stays a terminal-specific span model, so tables shrink and wrap cells to fit the transcript width and selection/copy geometry stays exact. Raw prompts are shown verbatim.
+- Assistant replies, plans, summaries, and reports use OpenTUI's native Markdown renderable: headings, lists, blockquotes, rules, inline code, emphasis, links, fenced code blocks, and GFM tables are parsed and wrapped by OpenTUI. Raw prompts are shown verbatim.
 - Tool calls render as a block header with a friendly label (`shell`, `read`, `write`), a colored risk badge (`read-only`, `modifying`, `destructive`), the command or path once, and a host count. Each host result is a nested section inside the same block.
-- Model reasoning appears as a dim `◇ thinking` block when the provider exposes it. It is hidden by default; show it with `/thinking show` or `Ctrl+T`. While hidden, a single `◇ thinking…` line indicates active reasoning.
+- Each agent turn shows the prompt, one compact execution summary (narrative, reasoning, commands, edits, and reads with live elapsed time), and the final answer. The execution block is collapsed by default; press `Ctrl+O` or click the summary line to expand it. Expanding the block reveals the chronological trace; reasoning rows start collapsed and show their text when clicked, while shell/edit blocks start expanded inside their own grey rail and collapse when their header is clicked.
 - Slash-command output appears in a `You` block: the exact command line first, then the table or report text. `/run` uses the same block shape with its per-host results.
 - Long plans are clipped in the transcript; the full text remains in the task history file.
 
@@ -30,8 +31,8 @@ Colors describe severity, not the command category:
 
 | Color | Meaning | Examples |
 | --- | --- | --- |
-| Pink | Neutral information, a listing, current state, or a no-op | `/status`, `/model list`, “Sidebar is already hidden” |
-| Green | A requested state change completed | `/reset`, `/clear`, `/target web`, `/disconnect`, `/sidebar hide` |
+| Pink | Neutral information, a listing, or current state | `/status`, `/context` |
+| Green | A successful command result | `/audit`, an approved plan |
 | Yellow | Partial or degraded result, or a condition that needs attention | Some target terms did not match; a canceled task |
 | Red | Failure or invalid input | Unknown command, failed connection, invalid argument |
 
@@ -39,20 +40,22 @@ When one command emits several messages, the strongest tone wins, so a failure n
 
 ## Scrolling and selection
 
-- Mouse wheel: 3 lines per notch.
+- Mouse wheel: native scrollbox scrolling.
 - `PgUp` / `PgDn`: one page.
 - `Ctrl+Home` / `Ctrl+End`: top of the transcript / follow new output.
 - `Home` / `End` also scroll the transcript when the sidebar is focused.
 
-When you are scrolled up, the prompt shows `scrolled ↑ N line(s) · Ctrl+End to follow`. New output does not move the content you are reading; at the bottom, the transcript follows new output automatically.
+When you are scrolled up, the prompt shows `scrolled ↑ N line(s) · Ctrl+End to follow`. The native scrollbox keeps your position while new output arrives; at the bottom, it sticks to new output automatically.
 
 Mouse reporting is enabled for the wheel and for selecting text:
 
-- Drag across the transcript to select text. Release the mouse button to copy the selection. The selection stays highlighted after the copy; a single left click or `Esc` clears it. The same works inside the prompt before you send it; clicking the prompt also positions the cursor there. The copy uses OSC 52 (which works over SSH) and falls back to the platform clipboard helper when one is available.
-- Selection is logical, not grid-based: wrapped rows are joined without adding newlines, and rails, borders, and other UI chrome are left out. This is the same model OpenCode uses, so copied text matches the message rather than the screen layout.
+- Drag across the transcript or prompt to select text. OpenTUI paints the highlight and owns cursor placement; release the mouse button to copy the finished selection.
+- Left-click a host in the sidebar to focus the pane and move the `›` cursor to it. Right-click a host for a context menu with the same actions as the keyboard: connect/disconnect/reconnect, edit/delete, and target/untarget. Use `↑`/`↓` and `Enter`, hover or click an item; `Esc` or a click elsewhere closes it.
+- Right-click a group heading for `Add host here`, `Rename group`, `Move group up/down`, and `Delete group`; right-click empty sidebar space for `New group` (`n`) and `Add host` (`a`).
+- Drag a host row onto a group heading or a host in another group to move it. The target group highlights while dragging; dropping on `ungrouped` clears the group. Drag a group heading onto another group: down inserts after it, up inserts before it. Drag below the list to move it last; an accent insertion line shows where it will land.
+- The copy uses OpenTUI's clipboard service: the native host clipboard locally, and OSC 52 through the renderer when opsh runs over SSH.
 - A temporary toast in the top-right corner confirms the copy. It auto-dismisses and never becomes a transcript entry.
-- Hold `Shift` while dragging to use the terminal's native selection instead. On some macOS terminals, hold `Option`.
-- Press `Esc` or click elsewhere to clear a selection.
+- Press `Esc`, click elsewhere, or edit the prompt to clear a selection. In terminals that support it, hold `Shift` while dragging to use the terminal's own selection instead.
 
 The TUI uses the alternate screen, so copy text while `opsh` is running; after exit, the original terminal screen is restored.
 
@@ -60,7 +63,7 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 
 | Key | Action |
 | --- | --- |
-| `Tab` | Complete a visible slash suggestion; otherwise switch focus between input and sidebar; next host-form field |
+| `Tab` | Complete a visible slash suggestion; otherwise switch focus between input and sidebar; next host-form field; switch a command menu field |
 | `Shift+Tab` | Previous field in a host form |
 | `←` / `→` | Move the prompt, host-form field, or plan cursor; choose the host-form auth method (`key path` appears only for `key` auth) |
 | `Home` / `End` | Prompt/host-form or plan line start / end (transcript top / bottom when the sidebar is focused) |
@@ -68,16 +71,19 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Backspace` / `Delete` | Delete before / at the prompt, host-form field, or plan cursor |
 | `Ctrl+U` | Clear the prompt |
 | `↑` / `↓` | Sidebar navigation; command history or line navigation; host-form fields; host-form key-path choices; answer choices; plan lines or approval scroll |
-| `Space` | Toggle the selected host in the target set |
+| `Space` | Toggle the selected host in the target set, or an item in a command menu |
 | `c` / `x` / `r` | Connect / disconnect / reconnect the selected host |
 | `a` / `e` / `d` | Add / edit / delete the selected host |
-| `Enter` | Send input; save a host form; choose an answer; add a line in the plan editor |
+| `g` | Open the group picker to rename, delete, or move a group up/down |
+| `m` | Move the selected host to another group |
+| `n` | Create a group |
+| `Ctrl+←/→` | Resize the sidebar while it has focus (saved in `state.json`) |
+| `Enter` | Send input; run a highlighted slash command; save a host form; choose an answer; add a line in the plan editor |
 | `Ctrl+J` | Insert a newline in the prompt (portable) |
 | `Shift+Enter` | Insert a newline on terminals that report modified Enter |
 | `Alt+Enter` | Insert a newline on terminals that send `ESC` + Enter |
 | `Ctrl+P` | Open the command palette |
-| `Ctrl+O` | Collapse or expand the newest host section |
-| `Ctrl+T` | Show or hide model reasoning |
+| `Ctrl+O` | Collapse or expand the newest agent turn (thinking + tool trace) |
 | `Ctrl+B` | Show or hide the hosts sidebar |
 | `PgUp` / `PgDn` | Scroll the transcript or a long approval/plan by a page |
 | `Ctrl+Home` / `Ctrl+End` | Transcript top / follow new output |
@@ -87,7 +93,7 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `y` / `n` | Approve / deny a pending request |
 | `e` | Edit a proposed plan |
 | `Ctrl+S` | Approve an inline-edited plan |
-| `Esc` | Cancel a modal or leave the sidebar |
+| `Esc` | Cancel a modal or command menu, or leave the sidebar |
 
 Use `Ctrl+J` to insert a newline. `Shift+Enter` only works when the terminal reports a distinct modified Enter sequence (for example Kitty, WezTerm, foot, or Ghostty via the Kitty keyboard protocol). If the terminal sends the same byte for Enter and Shift+Enter, Shift+Enter behaves like Enter; use Ctrl+J instead. `Alt+Enter` works in terminals that send `ESC` + Enter.
 
@@ -95,7 +101,7 @@ A multiline prompt shows at most eight visual lines (fewer on short terminals). 
 
 Approval prompts show the exact command and host list. `write_file` always shows a diff and requires approval.
 
-Approval dialogs and the command palette are centered panels inside the transcript pane. They grow with their content up to the available width and height, then scroll, so short prompts stay compact and long plans remain readable. The prompt is hidden while a panel is open. Long lines wrap, and long details or plans scroll with `↑`/`↓`, `PgUp`/`PgDn`, or `Home`/`End`; the footer shows the visible line range. In plan edit mode, the text wraps and the view follows the cursor.
+Approval dialogs, command pickers, and the command palette are centered panels inside the transcript pane. They grow with their content up to the available width and height, then scroll, so short prompts stay compact and long plans remain readable. Command pickers, the command palette, and the theme picker float over the transcript, which stays visible behind them, and the prompt stays visible too. Approval dialogs take over the pane and hide the prompt. Long lines wrap, and long details or plans scroll with `↑`/`↓`, `PgUp`/`PgDn`, or `Home`/`End`; the footer shows the visible line range. In plan edit mode, the text wraps and the view follows the cursor.
 
 Question prompts with options show a selectable list. Use `↑`/`↓` to move, `Enter` to choose, or select **Type your own answer** to type a custom response. In custom mode, `Enter` submits and `Esc` returns to the list.
 
@@ -103,30 +109,37 @@ Long options wrap instead of being truncated. The chooser is windowed by rendere
 
 ## Slash commands
 
-Typing `/` at the start of the prompt shows matching commands. The prompt displays a window of up to eight matches; use `↑`/`↓` to move through the full list, and the `N/M` counter shows your position. The menu overlays the bottom rows of the transcript: opening or resizing it does not scroll or reflow the transcript. `Tab` completes the selected command; commands that take an argument get a trailing space. `Enter` also completes a partial command instead of sending it; once the prompt holds the full command, the menu disappears and `Enter` sends it.
+Typing `/` at the start of the prompt shows matching commands. The menu renders on a slightly lighter panel background, separated from the input row by a blank line, and the selected row uses a brighter background. The prompt displays a window of up to eight matches; use `↑`/`↓` to move through the full list, and the `N/M` counter shows your position. The menu overlays the bottom rows of the transcript: opening or resizing it does not scroll or reflow the transcript. `Tab` completes the selected command into the prompt. `Enter` runs the highlighted command immediately, even when the prompt still holds a partial command name.
 
-Command output uses aligned columns inside the `You` block. `/status` groups the active policy, model, effort, target, host count, and token usage; `/hosts` aligns host name, status, endpoint, tags, and group; `/model` aligns id, provider, model, key state, and base URL; `/policy` and `/effort` mark the active choice with `*`; `/audit` shows time, host, risk, approval source, exit status, duration, and command. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines. Commands that only change state (`/target`, `/connect`, `/sidebar`, and similar) show their result lines in the same block. `/help` opens the palette, `/quit` exits, and `/clear`/`/reset` show a single confirmation block after clearing.
+Commands never take inline arguments. A command either performs an immediate action, prints a report, or opens a picker:
 
-Argument completion continues after the command: `/policy ` lists `read-only`, `strict`, `balanced`, `trusted`, and `yolo`; `/model ` lists configured model ids; `/effort ` lists `default`, `low`, `medium`, and `high`; `/connect` and `/disconnect` list hosts plus `all`; `/reconnect` lists hosts; and `/target` lists hosts, tags, and groups. Filtering uses the current token, and choosing a value replaces that token. The menu disappears once the command or value is complete, so `Enter` then runs it.
+- **Pickers**: `/target`, `/run`, `/models`, `/themes`, `/effort`, `/policy`, and `/hosts`.
+- **Reports**: `/status`, `/audit`, and `/context`.
+- **Immediate actions**: `/sidebar`, `/stop`, `/clear`, `/reset`, `/help`, `/quit`, and `/exit`.
 
-`/target` and `/connect`/`/disconnect` accept comma-separated values. Type a comma after a completed value to reopen the menu; it hides values already chosen in that input. For example, `/target node1,` suggests the remaining hosts, and `/target node1,node2,` narrows further. `all` is exclusive: once chosen, no other values are suggested, and once any other value is chosen, `all` is hidden. Complex target expressions with `AND`, `OR`, or `NOT` stay manual after a space.
+Pickers are content-sized floating panels centered over the transcript. Use `↑`/`↓` to move, `Enter` to apply, and `Esc` to cancel. In a multi-select picker, `Space` toggles the item under the cursor; `all` is exclusive. Mouse hover moves the cursor and a click selects the row. The active value is marked `· active`, and the hint line shows the available keys. `Tab` moves between a picker's list and its text field when it has one.
+
+The `/target` picker lists `all`, hosts, tags, and groups. Select any combination and press `Enter`, or press `Tab` (or `e`) to type a full target expression such as `tag:web AND NOT tag:staging`. Submitting a non-empty expression overrides the checkboxes.
+
+The `/run` picker has a single command field. Enter the command exactly as you would type it in a shell. The `--sudo` and `--timeout <seconds>` options are supported at the start of the field. `/run` still goes through target containment, risk classification, approvals, sudo prompting, timeouts, redaction, and auditing.
+
+The `/hosts` picker is a persistent workspace. On wide terminals, its left side is a compact preview of the main sidebar with group headings, status glyphs, and target markers; the right side changes between the grouped actions, host/group pickers, the host form, group prompt, and delete confirmations. The preview stays visible through every step, and the form or confirmation returns to the grouped actions when it closes. `Esc` steps back to the `/hosts` actions; from the actions view it closes the workspace.
+
+`/themes` opens a floating theme picker. Use `↑`/`↓` or hover with the mouse to preview a palette live across the whole TUI; the preview is temporary. Press `Enter` or click a row to apply the theme, or `Esc` to cancel and restore the previous one. The applied theme is saved in `state.json` and restored on the next start. Every panel, dialog, transcript block, native control, and Markdown style follows the active palette.
+
+Report commands use the same shape: a `You` prompt box followed by a neutral result rail. `/status` groups the active policy, model, effort, target, host count, and token usage; `/audit` shows time, host, risk, approval source, exit status, duration, and command. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines. The `/hosts` dialog shows host status directly, so it needs no separate list action. Immediate actions leave no transcript block; their effect appears in the status line, sidebar, or screen.
 
 | Command | Purpose |
 | --- | --- |
-| `/target <expr>` | Set the target set |
-| `/run [opts] <command>` | Run directly without the LLM |
-| `/model [id]` | List models or switch to one |
-| `/effort [level]` | Set reasoning effort: `default`, `low`, `medium`, `high` (saved per model) |
-| `/thinking [show\|hide]` | Show or hide model reasoning |
-| `/policy [name]` | List or switch approval policy: `read-only`, `strict`, `balanced`, `trusted`, `yolo` |
+| `/target` | Choose the target hosts, tags, groups, or a custom expression |
+| `/run` | Enter a command to run directly without the LLM |
+| `/models` | Choose the active model |
+| `/themes` | Preview and apply a color theme |
+| `/effort` | Choose reasoning effort: `default`, `low`, `medium`, `high` (saved per model) |
+| `/policy` | Choose the approval policy: `read-only`, `strict`, `balanced`, `trusted`, `yolo` |
 | `/status` | Show policy, model, effort, target, hosts, usage, and context size |
-| `/sidebar [hide\|show]` | Toggle the hosts sidebar |
-| `/hosts` | List hosts and status |
-| `/connect <host\|all>` | Open SSH sessions |
-| `/disconnect <host\|all>` | Close SSH sessions |
-| `/reconnect <host>` | Reconnect a host |
-| `/plan` | Show the current plan |
-| `/approve`, `/deny` | Answer a pending request |
+| `/sidebar` | Toggle the hosts sidebar |
+| `/hosts` | Manage hosts and groups with a live status preview |
 | `/audit` | Show recent audit entries |
 | `/stop` | Cancel the task and in-flight commands |
 | `/context` | Show the in-memory agent context |
@@ -135,7 +148,7 @@ Argument completion continues after the command: `/policy ` lists `read-only`, `
 | `/help` | Open the command palette and keys reference |
 | `/quit`, `/exit` | Exit opsh |
 
-`Ctrl+P` and `/help` open the same overlay. It has two views: **Commands** lets you pick a slash command, and **Keys** is the in-app shortcut reference. Use `Tab`, `←`, or `→` to switch views, `↑`/`↓` to move or scroll, `Enter` to insert the selected command into the prompt, and `Esc` to close. Commands that take an argument get a trailing space. Nothing executes from the palette; review the prompt and press `Enter` again to run it. Selecting `/help` in the Commands view jumps to the Keys view.
+`Ctrl+P` and `/help` open the same overlay. It has two views: **Commands** lets you pick a slash command, and **Keys** is the in-app shortcut reference. Use `Tab`, `←`, or `→` to switch views, `↑`/`↓` to move or scroll, `Enter` to run the selected command, and `Esc` to close. Selecting `/help` in the Commands view jumps to the Keys view.
 
 ## Context
 
@@ -160,25 +173,27 @@ Within a task, the agent sends the complete message/tool loop to the model. Acro
 
 opsh uses a restrained dark palette with a warm peach accent (`#fab283`) for interactive chrome, muted gray for secondary text, and semantic colors only for state: green success, amber warning, red error, and blue information. The status line colors the policy value directly: `read-only` gray, `strict` green, `balanced` peach, `trusted` amber, and `yolo` a bold white-on-red badge. The prompt's top and bottom rules and the sidebar divider use the accent while their pane has focus and the subtle border color otherwise. Target information uses blue.
 
-The header is flat with a single rule underneath, and the hosts sidebar is unframed apart from its vertical divider. The prompt uses matching top and bottom rules instead of a full box. Approval dialogs, the command palette, and the host form are centered, content-sized panels with single borders; nested data panels such as summaries, audit output, and approval details also use single borders. Long approval details scroll once the dialog reaches the available height.
+The header is flat with a single rule underneath, and the hosts sidebar is unframed apart from its vertical divider. The prompt uses matching top and bottom rules instead of a full box. Approval dialogs, command pickers, the command palette, and the host form are centered, content-sized panels with single borders; the pickers and palette float over the transcript; nested data panels such as summaries, audit output, and approval details also use single borders. Long approval details scroll once the dialog reaches the available height.
 
-`read-only` is a planning ceiling: the agent is told not to modify anything, `write_file` is not offered, and the engine rejects writes and every modifying or destructive command even if the model asks. Read-only diagnostics still run. Use another policy to execute the plan; the approved or proposed plan is kept in agent context, so after `/policy balanced` you can say “execute the plan.” Switching to `trusted` or `yolo` requires a confirmation. Policy changes are session-only and reset on restart. The active policy is shown in the prompt status line. Under `strict`, `balanced`, and `trusted`, `write_file`, sudo passwords, and SSH secrets still require their own prompts. Under `yolo`, file writes and multi-host targets are automatic, but SSH and sudo credentials still prompt when authentication needs them.
+`read-only` is a planning ceiling: the agent is told not to modify anything, `write_file` is not offered, and the engine rejects writes and every modifying or destructive command even if the model asks. Read-only diagnostics still run. Use another policy to execute the plan; the approved or proposed plan is kept in agent context, so after switching to `balanced` with `/policy` you can say “execute the plan.” Switching to `trusted` or `yolo` requires a confirmation. Policy changes are session-only and reset on restart. The active policy is shown in the prompt status line. Under `strict`, `balanced`, and `trusted`, `write_file`, sudo passwords, and SSH secrets still require their own prompts. Under `yolo`, file writes and multi-host targets are automatic, but SSH and sudo credentials still prompt when authentication needs them.
 
 A configuration with `approval.profile: read-only` is a lock: `/policy` cannot leave it. Edit the configuration and restart to change it.
 
 ## Targets
 
-Bare names match host names. Target expressions support `tag:`, `group:`, `name:`/`host:`, globs, parentheses, `AND`, `OR`, and `NOT`.
+Bare names match host names. The `/target` picker covers hosts, tags, groups, and `all`. For a boolean expression, open `/target`, press `Tab` (or `e`) to focus the expression field, and type it:
 
 ```text
-/target web-01
-/target web-01,web-02,db-01
-/target tag:web
-/target tag:web AND NOT tag:staging
-/target group:eu-west
-/target (tag:web OR tag:db) AND group:prod
-/target all
+web-01
+web-01,web-02,db-01
+tag:web
+tag:web AND NOT tag:staging
+group:eu-west
+(tag:web OR tag:db) AND group:prod
+all
 ```
+
+Expression syntax supports bare names, comma lists, `tag:`, `group:`, `name:`/`host:`, globs, parentheses, `AND`, `OR`, and `NOT`.
 
 The target set is fixed for the task and enforced for every tool call. Disconnected hosts appear as `skipped`, never silently replaced.
 
@@ -186,15 +201,15 @@ When the selected set contains every configured host, the prompt status shows `a
 
 ## Direct commands
 
-Use `/run` when you already know the command and do not need the model:
+Use `/run` when you already know the command and do not need the model. It opens a command field; type the command there:
 
 ```text
-/run df -P -h
-/run --timeout 15 systemctl status nginx
-/run --sudo tail -n 100 /var/log/syslog
+df -P -h
+--timeout 15 systemctl status nginx
+--sudo tail -n 100 /var/log/syslog
 ```
 
-Options must come before the command:
+Options go at the start of the field, before the command:
 
 - `--sudo` — run through sudo and prompt for the password (memory only).
 - `--timeout <seconds>` — override the command timeout.
@@ -211,7 +226,7 @@ Each tool call renders as one block, with a section per host result:
 - Each host section shows the host, status (`exit 0`, exit code, running, timed out, skipped, or blocked), duration, and hidden-line count when collapsed.
 - stdout and, when both are present, a `stderr` label make the streams easy to distinguish. Failed hosts also show the error text when one is available.
 - Long stdout/stderr is clipped in the TUI; the full redacted output is stored in the task history file.
-- `Ctrl+O` collapses or expands the newest host section.
+- `Ctrl+O` collapses or expands the newest agent turn without changing the transcript scroll position.
 - The transcript is line-scrollable, including within one long command output. A host result that arrives without a tool call still renders as a standalone block.
 
-The hosts sidebar shows group headings, connection-status glyphs, a `›` cursor on the focused row, and a `▌` target mark immediately before targeted host names. The markers use separate columns, so both can show at once without one hiding the other or drifting away from the name. It also shows `… more hosts` when the list is taller than the pane. Its footer uses shorter labels on narrow terminals. Editing a host updates it in place, so the row keeps its position and the selection stays on the same host.
+The hosts sidebar shows group headings, connection-status glyphs, a `›` cursor on the focused row, and a `▌` target mark immediately before targeted host names. The markers use separate columns, so both can show at once without one hiding the other or drifting away from the name. The list windows around the cursor, so the selected host stays visible; an overflow counter shows how many hosts are hidden above and below (`… ↑8 · ↓1`), and decorative gaps between groups are dropped before hosts are hidden. Targeted hosts always show the `▌` marker in the target accent color; host names brighten only when the set is a subset of all hosts. Its footer keeps the same four hint rows at every width, aligned with the prompt's top rule: connect, host actions, target, and group actions. The rule above the footer carries the `tab focus` hint. Editing a host updates it in place, so the row keeps its position and the selection stays on the same host.

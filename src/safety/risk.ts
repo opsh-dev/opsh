@@ -117,6 +117,3 @@ export class RiskClassifier {
   }
 }
 
-export function riskLabel(level: RiskLevel): string {
-  return level === 'read-only' ? 'read-only' : level === 'modifying' ? 'modifying' : 'DESTRUCTIVE';
-}

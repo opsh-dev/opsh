@@ -29,7 +29,7 @@ export async function proposePlan(
   const { options } = runtime;
   const text = typeof input.plan === 'string' ? options.redactor.redact(input.plan.trim()) : '';
   if (!text) return runtime.blockedResult('propose_plan', context.targetHosts, 'plan must be a non-empty string');
-  const decision = await options.approvals.approvePlan(context.taskId, text, context.signal);
+  const decision = await options.approvals.approvePlan(text, context.signal);
   if (!decision.approved) {
     const plan: TaskPlan = { text, status: 'rejected' };
     runtime.emit({ type: 'plan', plan });

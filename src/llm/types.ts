@@ -1,6 +1,6 @@
 import type { ReasoningEffort } from './effort.js';
 
-export interface LLMTextBlock {
+interface LLMTextBlock {
   type: 'text';
   text: string;
 }
@@ -14,7 +14,7 @@ export interface LLMToolUseBlock {
   thought_signature?: string;
 }
 
-export interface LLMToolResultBlock {
+interface LLMToolResultBlock {
   type: 'tool_result';
   tool_use_id: string;
   /** Tool name, needed by protocols (notably Gemini) that correlate by name. */
@@ -24,14 +24,14 @@ export interface LLMToolResultBlock {
 }
 
 /** Anthropic-style reasoning block. Signatures must be preserved across turns. */
-export interface LLMThinkingBlock {
+interface LLMThinkingBlock {
   type: 'thinking';
   thinking: string;
   signature: string;
 }
 
 /** Anthropic redacted reasoning block; the payload is opaque and must be preserved. */
-export interface LLMRedactedThinkingBlock {
+interface LLMRedactedThinkingBlock {
   type: 'redacted_thinking';
   data: string;
 }

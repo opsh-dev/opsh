@@ -1,11 +1,9 @@
 import React from 'react';
-import { Box, Text } from 'ink';
 import { OPSH_VERSION } from '../../config/defaults.js';
-import { inputSegments, promptTextWidth, splitCaret, visibleMultilineInput } from '../input.js';
-import { normalizeTextSelection, type TextSelectionRange } from '../selection.js';
 import { suggestionWindow, type Suggestion } from '../slash.js';
-import { policyColor, theme } from '../theme.js';
-import { Caret } from './Caret.js';
+import { policyColor } from '../theme.js';
+import { textAttributes } from './style.js';
+import { useTheme } from './ThemeProvider.js';
 
 function formatTokens(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
@@ -22,7 +20,8 @@ export const Header = React.memo(function Header(props: {
   connected: number;
   total: number;
   usage: { inputTokens: number; outputTokens: number; costUsd: number };
-}): React.ReactElement {
+}): React.ReactNode {
+  const theme = useTheme();
   const tokens = props.usage.inputTokens + props.usage.outputTokens;
   const usage = tokens > 0
     ? `${formatTokens(tokens)} tok${props.width >= 100 ? ` · $${props.usage.costUsd.toFixed(4)}` : ''}`
@@ -30,68 +29,47 @@ export const Header = React.memo(function Header(props: {
   const compact = props.width < 72;
   const minimal = props.width < 50;
   return (
-    <Box
+    <box
       flexDirection="row"
       height={2}
       flexShrink={0}
-      borderStyle="single"
-      borderTop={false}
-      borderLeft={false}
-      borderRight={false}
+      border={['bottom']}
       borderColor={theme.border}
       justifyContent="space-between"
       paddingX={1}
       overflow="hidden"
     >
-      <Box flexShrink={1} minWidth={0} marginRight={2}>
-        <Text wrap="truncate-end">
-          <Text bold color={theme.accent}>
+      <box flexShrink={1} minWidth={0} marginRight={2}>
+        <text selectable={false} wrapMode="none" truncate>
+          <span attributes={textAttributes({ bold: true })} fg={theme.accent}>
             ❯
-          </Text>
-          <Text bold color={theme.text}>
+          </span>
+          <span attributes={textAttributes({ bold: true })} fg={theme.text}>
             {' '}
             opsh
-          </Text>
-          {minimal ? null : <Text color={theme.faint}> v{OPSH_VERSION}</Text>}
-          {compact ? null : <Text color={theme.muted}> · operator shell</Text>}
-        </Text>
-      </Box>
-      <Box flexShrink={0}>
-        <Text wrap="truncate-end">
-          <Text color={props.connected > 0 ? theme.success : theme.faint}>●</Text>
-          <Text color={theme.text}> {props.connected}</Text>
-          <Text color={theme.muted}>/{props.total}</Text>
-          {minimal ? null : <Text color={theme.muted}> hosts</Text>}
-          {usage && !compact ? <Text color={theme.muted}> · {usage}</Text> : null}
-        </Text>
-      </Box>
-    </Box>
+          </span>
+          {minimal ? null : <span fg={theme.faint}> v{OPSH_VERSION}</span>}
+          {compact ? null : <span fg={theme.muted}> · operator shell</span>}
+        </text>
+      </box>
+      <box flexShrink={0}>
+        <text selectable={false} wrapMode="none" truncate>
+          <span fg={props.connected > 0 ? theme.success : theme.faint}>●</span>
+          <span fg={theme.text}> {props.connected}</span>
+          <span fg={theme.muted}>/{props.total}</span>
+          {minimal ? null : <span fg={theme.muted}> hosts</span>}
+          {usage && !compact ? <span fg={theme.muted}> · {usage}</span> : null}
+        </text>
+      </box>
+    </box>
   );
 });
 
-function highlightedText(
-  text: string,
-  absoluteStart: number,
-  selection: { start: number; end: number },
-): React.ReactNode {
-  const chars = Array.from(text);
-  const from = Math.max(0, Math.min(chars.length, selection.start - absoluteStart));
-  const to = Math.max(0, Math.min(chars.length, selection.end - absoluteStart));
-  if (to <= from) return text;
-  return (
-    <>
-      {chars.slice(0, from).join('')}
-      <Text inverse>{chars.slice(from, to).join('')}</Text>
-      {chars.slice(to).join('')}
-    </>
-  );
-}
-
 export function InputBar(props: {
   width: number;
-  input: string;
-  cursor: number;
-  maxInputLines: number;
+  editor: React.ReactNode;
+  inputRows: number;
+  totalInputLines: number;
   focused: boolean;
   targetLabel: string;
   modelLabel: string;
@@ -103,15 +81,8 @@ export function InputBar(props: {
   suggestions: Suggestion[];
   suggestionIndex: number;
   maxSuggestionRows?: number;
-  inputSelection?: TextSelectionRange;
-}): React.ReactElement {
-  const available = promptTextWidth(props.width);
-  const inputView = visibleMultilineInput(props.input, props.cursor, available, props.maxInputLines);
-  const segments = inputSegments(props.input, available);
-  const textSelection = props.inputSelection
-    ? normalizeTextSelection(props.inputSelection)
-    : undefined;
-  const selecting = Boolean(textSelection && textSelection.end > textSelection.start);
+}): React.ReactNode {
+  const theme = useTheme();
   const suggestionView = suggestionWindow(
     props.suggestions,
     props.suggestionIndex,
@@ -139,110 +110,100 @@ export function InputBar(props: {
   } else if (props.scrollBack > 0) {
     status = `scrolled ↑ ${props.scrollBack} line(s) · Ctrl+End to follow`;
     compactStatus = `↑ ${props.scrollBack} lines · Ctrl+End`;
-  } else if (inputView.totalLines > inputView.lines.length) {
-    status = `lines ${inputView.startLine + 1}-${inputView.endLine}/${inputView.totalLines} · ↑/↓ lines`;
-    compactStatus = `lines ${inputView.startLine + 1}-${inputView.endLine}/${inputView.totalLines} · ↑/↓`;
-  } else if (props.focused && inputView.totalLines > 1) {
+  } else if (props.totalInputLines > props.inputRows) {
+    status = `input · ${props.inputRows}/${props.totalInputLines} lines · ↑/↓ move`;
+    compactStatus = `input ${props.inputRows}/${props.totalInputLines}`;
+  } else if (props.focused && props.totalInputLines > 1) {
     status = '↑/↓ lines · Ctrl+J newline';
     compactStatus = '↑/↓ lines · Ctrl+J';
   }
   const statusWidth = Math.max(14, Math.floor((props.width - 2) * 0.42));
   const shownStatus = status.length <= statusWidth ? status : compactStatus;
-  const placeholder = props.input.length === 0 && props.focused;
 
   return (
-    <Box
+    <box
       flexDirection="column"
-      borderStyle="single"
-      borderLeft={false}
-      borderRight={false}
-      borderTopColor={props.focused ? theme.accent : theme.border}
-      borderBottomColor={props.focused ? theme.accent : theme.border}
-      paddingX={1}
+      border={['top', 'bottom']}
+      borderColor={props.focused ? theme.accent : theme.border}
       flexShrink={0}
     >
       {props.suggestions.length > 0 ? (
-        <Box flexDirection="column">
+        <box
+          flexDirection="column"
+          backgroundColor={theme.panel}
+          marginBottom={1}
+          flexShrink={0}
+        >
           {suggestionView.items.map((entry, offset) => {
             const index = suggestionView.start + offset;
             const selected = index === selectedSuggestion;
             return (
-              <Text
+              <box
                 key={`${entry.kind}-${entry.label}`}
-                color={selected ? theme.accent : undefined}
-                wrap="truncate-end"
+                paddingX={1}
+                backgroundColor={selected ? theme.border : undefined}
+                flexShrink={0}
               >
-                {selected ? '› ' : '  '}
-                <Text bold={selected} color={theme.text}>
-                  {entry.label.padEnd(labelWidth)}
-                </Text>
-                <Text color={theme.muted}> {entry.description}</Text>
-              </Text>
+                <text
+                  fg={selected ? theme.accent : undefined}
+                  wrapMode="none"
+                  truncate
+                >
+                  {selected ? '› ' : '  '}
+                  <span attributes={textAttributes({ bold: selected })} fg={theme.text}>
+                    {entry.label.padEnd(labelWidth)}
+                  </span>
+                  <span fg={theme.muted}> {entry.description}</span>
+                </text>
+              </box>
             );
           })}
-        </Box>
+        </box>
       ) : null}
-      <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
-        {inputView.lines.map((line, index) => {
-          const prefix = index === 0 ? (inputView.startLine === 0 ? '❯ ' : '… ') : '  ';
-          const atCursor = props.focused && line.cursor;
-          const caret = atCursor ? splitCaret(line.after) : undefined;
-          const segment = segments[inputView.startLine + index];
-          const lineStart = segment?.start ?? 0;
-          return (
-            <Box key={`${inputView.startLine + index}-${index}`} flexDirection="row">
-              <Text color={props.focused ? theme.accent : theme.faint}>{prefix}</Text>
-              {selecting && textSelection ? (
-                <Text>{highlightedText(line.before + line.after, lineStart, textSelection)}</Text>
-              ) : atCursor && caret ? (
+      <box flexDirection="column" paddingX={1} flexShrink={0}>
+        <box flexDirection="row" height={props.inputRows} flexShrink={0} minWidth={0}>
+          <text selectable={false} fg={props.focused ? theme.accent : theme.faint}>
+            ❯{' '}
+          </text>
+          <box flexGrow={1} flexShrink={1} minWidth={0}>
+            {props.editor}
+          </box>
+        </box>
+        {/* Keep the status row from crowding the cursor line. */}
+        <box height={1} flexShrink={0} />
+        <box flexDirection="row" justifyContent="space-between">
+          <box flexGrow={1} flexShrink={1} minWidth={0} marginRight={1}>
+            <text selectable={false} wrapMode="none" truncate>
+              <span fg={theme.info}>{props.targetLabel}</span>
+              <span fg={theme.faint}> · </span>
+              <span
+                fg={yolo ? theme.text : policyColor(theme, props.approvalMode)}
+                bg={yolo ? theme.error : undefined}
+                attributes={textAttributes({ bold: yolo })}
+              >
+                {props.approvalMode}
+                {props.approvalLocked ? ' (locked)' : ''}
+              </span>
+              <span fg={theme.faint}> · </span>
+              <span fg={theme.muted}>{props.modelLabel}</span>
+              {props.effort !== 'default' && props.width >= 64 ? (
                 <>
-                  <Text>{line.before}</Text>
-                  <Caret key={`${props.cursor}-${index}`} char={caret.caret} />
-                  <Text>{caret.rest}</Text>
+                  <span fg={theme.faint}> (</span>
+                  <span fg={theme.yellow}>{props.effort}</span>
+                  <span fg={theme.faint}>)</span>
                 </>
-              ) : (
-                <Text>
-                  {line.before}
-                  {line.after}
-                </Text>
-              )}
-              {placeholder && index === 0 ? <Text color={theme.faint}>Ask anything…</Text> : null}
-            </Box>
-          );
-        })}
-      </Box>
-      <Box justifyContent="space-between">
-        <Box flexGrow={1} flexShrink={1} minWidth={0} marginRight={1}>
-          <Text wrap="truncate-end">
-            <Text color={theme.info}>{props.targetLabel}</Text>
-            <Text color={theme.faint}> · </Text>
-            <Text
-              color={yolo ? theme.text : policyColor(props.approvalMode)}
-              backgroundColor={yolo ? theme.error : undefined}
-              bold={yolo}
-            >
-              {props.approvalMode}
-              {props.approvalLocked ? ' (locked)' : ''}
-            </Text>
-            <Text color={theme.faint}> · </Text>
-            <Text color={theme.muted}>{props.modelLabel}</Text>
-            {props.effort !== 'default' && props.width >= 64 ? (
-              <>
-                <Text color={theme.faint}> (</Text>
-                <Text color={theme.yellow}>{props.effort}</Text>
-                <Text color={theme.faint}>)</Text>
-              </>
-            ) : null}
-          </Text>
-        </Box>
-        {shownStatus ? (
-          <Box flexShrink={0} width={Math.min(shownStatus.length, statusWidth)}>
-            <Text color={theme.faint} wrap="truncate-end">
-              {shownStatus}
-            </Text>
-          </Box>
-        ) : null}
-      </Box>
-    </Box>
+              ) : null}
+            </text>
+          </box>
+          {shownStatus ? (
+            <box flexShrink={0} width={Math.min(shownStatus.length, statusWidth)}>
+              <text selectable={false} fg={theme.faint} wrapMode="none" truncate>
+                {shownStatus}
+              </text>
+            </box>
+          ) : null}
+        </box>
+      </box>
+    </box>
   );
 }

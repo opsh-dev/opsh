@@ -93,14 +93,9 @@ describe('architecture boundaries', () => {
   it('keeps render modules independent of the controller', async () => {
     const sources = await scanSources();
     const renderIds = [
-      'ui/markdown',
-      'ui/renderLine',
       'ui/theme',
       'ui/format',
-      'ui/transcriptBlocks',
-      'ui/transcriptLayout',
-      'ui/transcriptLines',
-      'ui/transcriptPanels',
+      'ui/transcriptModel',
     ];
     const found = violations(
       sources,
@@ -123,7 +118,6 @@ describe('architecture boundaries', () => {
       'ui/interactionController',
       'ui/navigationController',
       'ui/reports',
-      'ui/selectionController',
       'ui/store',
       'ui/transcriptStream',
     ];
@@ -134,9 +128,22 @@ describe('architecture boundaries', () => {
     expect(found, 'types.ts and state.ts must not import controllers').toEqual([]);
   });
 
-  it('keeps the controller layer free of React and Ink', async () => {
+  it('keeps UI color literals in the theme module', async () => {
+    const files = await listSources(path.join(SRC, 'ui'));
+    const found: string[] = [];
+    for (const file of files) {
+      if (file.endsWith('/theme.ts')) continue;
+      const source = await fs.readFile(file, 'utf8');
+      if (/#[0-9a-fA-F]{6}\b/.test(source) || /\bfg=["'](?:red|green|blue|yellow|white|black|gray|grey|cyan|magenta)["']/.test(source)) {
+        found.push(moduleId(file));
+      }
+    }
+    expect(found, 'panels must read colors from ui/theme.ts').toEqual([]);
+  });
+
+  it('keeps the controller layer free of React and OpenTUI', async () => {
     const sources = await scanSources();
-    const frameworkFiles = new Set(['ui/App', 'ui/keys']);
+    const frameworkFiles = new Set(['ui/App', 'ui/clipboard', 'ui/keys']);
     const found: string[] = [];
     for (const source of sources) {
       if (!source.id.startsWith('ui/')) continue;
@@ -145,8 +152,10 @@ describe('architecture boundaries', () => {
         if (
           specifier === 'react' ||
           specifier.startsWith('react/') ||
-          specifier === 'ink' ||
-          specifier.startsWith('ink/')
+          specifier === '@opentui/core' ||
+          specifier.startsWith('@opentui/core/') ||
+          specifier === '@opentui/react' ||
+          specifier.startsWith('@opentui/react/')
         ) {
           found.push(`${source.id} imports ${specifier}`);
         }
@@ -154,7 +163,7 @@ describe('architecture boundaries', () => {
     }
     expect(
       found,
-      'only App.tsx, keys.ts, and components may import React or Ink',
+      'only App.tsx, clipboard.ts, keys.ts, and components may import React or OpenTUI',
     ).toEqual([]);
   });
 });

@@ -50,13 +50,3 @@ export function toolResponse(name: string, input: Record<string, unknown>, id = 
   };
 }
 
-export function textAndToolResponse(text: string, name: string, input: Record<string, unknown>, id = `tool-${Date.now()}`): LLMResponse {
-  return {
-    content: [
-      { type: 'text', text },
-      { type: 'tool_use', id, name, input },
-    ],
-    stopReason: 'tool_use',
-    usage: { inputTokens: 100, outputTokens: 50 },
-  };
-}

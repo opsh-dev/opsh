@@ -43,14 +43,14 @@ export function backoffDelay(attempt: number, baseMs: number): number {
   return exponential + Math.floor(Math.random() * Math.max(1, baseMs));
 }
 
-export interface CombinedSignal {
+interface CombinedSignal {
   signal: AbortSignal;
   /** Remove the listener and timer. Call when the body is fully consumed. */
   cleanup: () => void;
 }
 
 /** Combine caller cancellation with a total request timeout. */
-export function combineSignals(signal: AbortSignal | undefined, timeoutMs: number): CombinedSignal {
+function combineSignals(signal: AbortSignal | undefined, timeoutMs: number): CombinedSignal {
   const controller = new AbortController();
   const onAbort = (): void => controller.abort();
   if (signal) {

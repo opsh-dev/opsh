@@ -77,7 +77,7 @@ export const PROVIDER_PRESETS: Record<string, ProviderPreset> = {
   },
 };
 
-export function providerPresetIds(): string[] {
+function providerPresetIds(): string[] {
   return Object.keys(PROVIDER_PRESETS).sort();
 }
 

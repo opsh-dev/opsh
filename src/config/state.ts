@@ -7,6 +7,12 @@ export interface OpshState {
   activeModel?: string;
   /** Last reasoning effort selected for each model id. */
   effortByModel?: Record<string, EffortSetting>;
+  /** Last confirmed TUI color theme. */
+  theme?: string;
+  /** Persisted sidebar width in columns. */
+  sidebarWidth?: number;
+  /** Persisted sidebar visibility. */
+  sidebarHidden?: boolean;
 }
 
 /** Validate persisted state without trusting arbitrary JSON. */
@@ -14,6 +20,9 @@ export function parseState(raw: unknown): OpshState {
   if (!raw || typeof raw !== 'object') return {};
   const activeModel = (raw as { activeModel?: unknown }).activeModel;
   const effortRaw = (raw as { effortByModel?: unknown }).effortByModel;
+  const theme = (raw as { theme?: unknown }).theme;
+  const sidebarWidth = (raw as { sidebarWidth?: unknown }).sidebarWidth;
+  const sidebarHidden = (raw as { sidebarHidden?: unknown }).sidebarHidden;
   const effortByModel: Record<string, EffortSetting> = {};
 
   if (effortRaw && typeof effortRaw === 'object' && !Array.isArray(effortRaw)) {
@@ -27,6 +36,11 @@ export function parseState(raw: unknown): OpshState {
   return {
     ...(typeof activeModel === 'string' && activeModel ? { activeModel } : {}),
     ...(Object.keys(effortByModel).length > 0 ? { effortByModel } : {}),
+    ...(typeof theme === 'string' && theme ? { theme } : {}),
+    ...(typeof sidebarWidth === 'number' && Number.isFinite(sidebarWidth) && sidebarWidth > 0
+      ? { sidebarWidth: Math.round(sidebarWidth) }
+      : {}),
+    ...(typeof sidebarHidden === 'boolean' ? { sidebarHidden } : {}),
   };
 }
 

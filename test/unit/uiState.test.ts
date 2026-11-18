@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { AppController } from '../../src/ui/AppController.js';
 import { UIStore } from '../../src/ui/store.js';
 import { TranscriptStream } from '../../src/ui/transcriptStream.js';
+import { buildTranscriptTurns } from '../../src/ui/transcriptModel.js';
+import { THEMES } from '../../src/ui/theme.js';
 
 function makeStream(store: UIStore): TranscriptStream {
   return new TranscriptStream({
@@ -11,8 +13,6 @@ function makeStream(store: UIStore): TranscriptStream {
     nextTranscriptId: () => store.nextTranscriptId(),
     notice: (text, tone) => store.notice(text, tone),
     error: (text) => store.error(text),
-    auditPath: () => '',
-    tasksDir: () => '',
   });
 }
 
@@ -34,7 +34,7 @@ describe('session context controls', () => {
         .getSnapshot()
         .transcript.some((item) => item.kind === 'notice' && item.text === 'first notice'),
     ).toBe(false);
-    expect(controller.getSnapshot().transcript).toHaveLength(1);
+    expect(controller.getSnapshot().transcript).toHaveLength(0);
 
     controller.showNotice('second notice');
     await controller.handleSlash('/reset');
@@ -43,20 +43,7 @@ describe('session context controls', () => {
         .getSnapshot()
         .transcript.some((item) => item.kind === 'notice' && item.text === 'second notice'),
     ).toBe(false);
-    expect(controller.getSnapshot().transcript).toHaveLength(1);
-  });
-});
-
-describe('thinking display', () => {
-  it('starts hidden and can be toggled from the prompt', async () => {
-    const controller = new AppController();
-    expect(controller.getSnapshot().showThinking).toBe(false);
-
-    controller.toggleThinking();
-    expect(controller.getSnapshot().showThinking).toBe(true);
-
-    await controller.handleSlash('/thinking hide');
-    expect(controller.getSnapshot().showThinking).toBe(false);
+    expect(controller.getSnapshot().transcript).toHaveLength(0);
   });
 });
 
@@ -84,6 +71,12 @@ describe('direct commands', () => {
     const stream = makeStream(store);
     store.addTranscript({ id: 'u1', kind: 'user', text: '/run hostname -I', at: 0 });
     stream.setDirectUserItem('u1');
+    // Direct commands emit task-start before the first tool event. It must not
+    // clear the marker that replaces the /run prompt with a user-owned block.
+    stream.handleAgentEvent({
+      type: 'task-start',
+      task: { id: 'direct-1', startedAt: new Date().toISOString() },
+    } as never);
     stream.handleAgentEvent({
       type: 'tool-event',
       event: {
@@ -103,6 +96,21 @@ describe('direct commands', () => {
       byUser: true,
       hosts: ['node1'],
     });
+    const blocks = buildTranscriptTurns(transcript, store.getSnapshot().turns);
+    expect(blocks[0]?.kind).toBe('command-turn');
+
+    stream.handleAgentEvent({
+      type: 'task-end',
+      task: {
+        id: 'direct-1',
+        status: 'completed',
+        summary: 'Command completed on 1 host.',
+        endedAt: new Date().toISOString(),
+      },
+    } as never);
+    const finished = store.getSnapshot().transcript;
+    expect(finished).toHaveLength(1);
+    expect(finished.some((item) => item.kind === 'summary')).toBe(false);
   });
 });
 
@@ -116,13 +124,26 @@ describe('slash command blocks', () => {
     expect(transcript.some((item) => item.kind === 'command' && item.command === '/status')).toBe(true);
   });
 
-  it('wraps /hosts output in a You command block', async () => {
+  it('opens the host maintenance menu from /hosts', async () => {
     const controller = new AppController();
     await controller.handleSlash('/hosts');
-    const transcript = controller.getSnapshot().transcript;
-    expect(transcript).toHaveLength(1);
-    expect(transcript[0]).toMatchObject({ kind: 'command', command: '/hosts' });
-    expect((transcript[0] as { text: string }).text).toContain('No hosts configured');
+    const menu = controller.getSnapshot().commandMenu;
+    expect(menu).toMatchObject({ kind: 'hosts' });
+    expect(menu?.items.map((item) => item.id)).toEqual([
+      'add',
+      'edit-host',
+      'delete-host',
+      'connect',
+      'disconnect',
+      'reconnect',
+      'create-group',
+      'rename-group',
+      'delete-group',
+      'move-host',
+      'move-group-up',
+      'move-group-down',
+    ]);
+    expect(controller.getSnapshot().transcript).toHaveLength(0);
   });
 
   it('wraps /status output and keeps the command line', async () => {
@@ -132,44 +153,89 @@ describe('slash command blocks', () => {
     expect(transcript).toHaveLength(1);
     expect(transcript[0]).toMatchObject({ kind: 'command', command: '/status' });
     expect((transcript[0] as { text: string }).text).toContain('policy');
+    expect(
+      (transcript[0] as { sections?: Array<{ kind: string; format?: string }> }).sections?.[0],
+    ).toMatchObject({ kind: 'report', format: 'text' });
   });
 
-  it('keeps report footers inside the command block', async () => {
+  it('opens a menu for commands that need a parameter', async () => {
     const controller = new AppController();
     await controller.handleSlash('/effort');
-    const item = controller.getSnapshot().transcript[0] as {
-      kind: string;
-      footer?: string;
-    };
-    expect(item.kind).toBe('command');
-    expect(item.footer).toContain('Saved per model');
+    expect(controller.getSnapshot().commandMenu).toMatchObject({ kind: 'effort' });
+    expect(controller.getSnapshot().transcript).toHaveLength(0);
+  });
+
+  it('opens the run form without running anything yet', async () => {
+    const controller = new AppController();
+    await controller.handleSlash('/run');
+    expect(controller.getSnapshot().commandMenu).toMatchObject({
+      kind: 'run',
+      inputFocused: true,
+    });
+    expect(controller.getSnapshot().transcript).toHaveLength(0);
   });
 
   it('creates one block per slash command', async () => {
     const controller = new AppController();
     await controller.handleSlash('/status');
-    await controller.handleSlash('/effort');
+    await controller.handleSlash('/context');
     const transcript = controller.getSnapshot().transcript;
     expect(transcript).toHaveLength(2);
-    expect(transcript[1]).toMatchObject({ kind: 'command', command: '/effort' });
+    expect(transcript[1]).toMatchObject({ kind: 'command', command: '/context' });
   });
 
-  it('wraps argument commands too', async () => {
+  it('does not create output blocks for state-only commands', async () => {
     const controller = new AppController();
     await controller.handleSlash('/target');
-    const transcript = controller.getSnapshot().transcript;
-    expect(transcript).toHaveLength(1);
-    expect(transcript[0]).toMatchObject({ kind: 'command', command: '/target' });
+    expect(controller.getSnapshot().commandMenu).toMatchObject({ kind: 'target' });
+    controller.closeCommandMenu();
+    await controller.handleSlash('/sidebar');
+    expect(controller.getSnapshot().transcript).toHaveLength(0);
+    expect(controller.getSnapshot().sidebarHidden).toBe(true);
   });
 
-  it('shows /clear as a command block after clearing', async () => {
+  it('clears without leaving a /clear block behind', async () => {
     const controller = new AppController();
     controller.showNotice('old output');
     await controller.handleSlash('/clear');
-    const transcript = controller.getSnapshot().transcript;
-    expect(transcript).toHaveLength(1);
-    expect(transcript[0]).toMatchObject({ kind: 'command', command: '/clear' });
-    expect((transcript[0] as { text: string }).text).toContain('Transcript cleared');
+    expect(controller.getSnapshot().transcript).toHaveLength(0);
+  });
+});
+
+describe('theme menu', () => {
+  it('opens from /themes without leaving a transcript block', async () => {
+    const controller = new AppController();
+    await controller.handleSlash('/themes');
+    expect(controller.getSnapshot().themeMenu).toEqual({
+      index: THEMES.findIndex((entry) => entry.id === controller.getSnapshot().themeId),
+    });
+    expect(controller.getSnapshot().transcript).toHaveLength(0);
+  });
+
+  it('previews live and restores on cancel until a theme is selected', async () => {
+    const controller = new AppController();
+    const original = controller.getSnapshot().themeId;
+    await controller.handleSlash('/themes');
+
+    controller.themeMove(1);
+    expect(controller.getSnapshot().themePreview).toBe(THEMES[1]?.id);
+    expect(controller.getSnapshot().themeId).toBe(original);
+
+    controller.closeThemes();
+    expect(controller.getSnapshot().themeMenu).toBeUndefined();
+    expect(controller.getSnapshot().themePreview).toBeUndefined();
+    expect(controller.getSnapshot().themeId).toBe(original);
+  });
+
+  it('commits a hovered theme only when it is selected', async () => {
+    const controller = new AppController();
+    await controller.handleSlash('/themes');
+    controller.previewTheme(2);
+    expect(controller.getSnapshot().themeId).not.toBe(THEMES[2]?.id);
+    controller.chooseTheme();
+    expect(controller.getSnapshot().themeId).toBe(THEMES[2]?.id);
+    expect(controller.getSnapshot().themePreview).toBeUndefined();
+    expect(controller.getSnapshot().themeMenu).toBeUndefined();
   });
 });
 
@@ -194,5 +260,71 @@ describe('sidebar visibility', () => {
 
     controller.toggleFocus();
     expect(controller.getSnapshot().focus).toBe('input');
+  });
+});
+
+describe('agent turn state', () => {
+  it('tracks live counters, finishes the turn, and deduplicates the final summary', () => {
+    const store = new UIStore();
+    const stream = makeStream(store);
+    const turnId = stream.beginTurn();
+    store.addTranscript({
+      id: 'user-1',
+      kind: 'user',
+      text: 'Check the servers',
+      at: Date.now(),
+      turnId,
+    });
+
+    stream.handleAgentEvent({
+      type: 'task-start',
+      task: { id: 'task-1', startedAt: new Date().toISOString() },
+    } as never);
+    stream.handleAgentEvent({ type: 'thinking-text', text: 'Plan the check.' });
+    stream.handleAgentEvent({
+      type: 'tool-event',
+      event: {
+        type: 'tool-start',
+        name: 'run_command',
+        summary: 'read-only: uptime',
+        hosts: ['web-01'],
+      },
+    });
+    stream.handleAgentEvent({ type: 'assistant-text', text: 'All servers are healthy.' });
+    stream.handleAgentEvent({
+      type: 'task-end',
+      task: {
+        id: 'task-1',
+        status: 'completed',
+        summary: 'All servers are healthy.',
+        endedAt: new Date(Date.now() + 1_500).toISOString(),
+      },
+    } as never);
+
+    const state = store.getSnapshot();
+    expect(state.turns[turnId]).toMatchObject({
+      expanded: false,
+      thoughts: 1,
+      commands: 1,
+      edits: 0,
+      reads: 0,
+    });
+    expect(state.turns[turnId]?.finishedAt).toBeTypeOf('number');
+    expect(state.activeTurnId).toBe(turnId);
+    expect(state.transcript.some((item) => item.kind === 'summary')).toBe(false);
+    expect(
+      state.transcript.some(
+        (item) => item.kind === 'assistant' && item.text === 'All servers are healthy.',
+      ),
+    ).toBe(true);
+  });
+
+  it('toggles the active turn from the controller', () => {
+    const controller = new AppController();
+    const state = controller.getSnapshot();
+    expect(state.turns).toEqual({});
+    controller.toggleTurn();
+    // No turn yet, so the legacy host-output fallback is a no-op notice.
+    expect(controller.getSnapshot().transcript.at(-1)?.kind).toBe('notice');
   });
 });

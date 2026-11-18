@@ -69,7 +69,6 @@ export const DEFAULT_CONFIG: OpshConfig = {
   ui: {
     color: true,
     terminalTitle: true,
-    thinking: false,
   },
 };
 
@@ -284,7 +283,7 @@ export const CONFIG_TEMPLATE = `# opsh configuration. Environment variables are 
 # This file is merged with ./opsh.yaml from the current directory (project wins).
 
 llm:
-  # Select the default model id. /model <id> in the TUI switches at runtime
+  # Select the default model id. /models in the TUI switches at runtime
   # and persists the selection under ~/.local/share/opsh/state.json.
   active: ""
   # Add known-provider and custom/local models here. API keys are NEVER stored
@@ -368,24 +367,4 @@ audit:
 ui:
   color: true
   terminalTitle: true        # set the tab title to opsh · target while the TUI runs
-  thinking: false            # show model reasoning in the transcript
-`;
-
-export const HOSTS_TEMPLATE = `# opsh hosts. Passwords and passphrases are NEVER stored here.
-# Auth types: agent, key, password, keyboard-interactive.
-# Password auth prompts at connection time; the password stays in memory only.
-version: 1
-hosts: []
-# Example:
-# hosts:
-#   - name: web-01
-#     address: 10.20.0.11
-#     port: 22
-#     user: deploy
-#     auth:
-#       type: key
-#       keyPath: ~/.ssh/id_ed25519
-#     tags: [web, prod]
-#     group: eu-west
-#     # proxyJump: bastion
 `;

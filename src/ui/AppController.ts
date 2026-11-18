@@ -1,6 +1,6 @@
 import type { HostConfig, OpshConfig } from '../config/types.js';
 import { saveHostsFile } from '../config/loader.js';
-import { rulesDir, tasksDir } from '../config/paths.js';
+import { rulesDir } from '../config/paths.js';
 import { ConnectionManager } from '../ssh/manager.js';
 import { Redactor } from '../safety/redaction.js';
 import { ApprovalManager } from '../safety/approval.js';
@@ -11,9 +11,8 @@ import { availableModels, modelApiKeyEnv, modelDisplay } from '../llm/registry.j
 import { resolveTarget, targetCountLabel } from '../core/target.js';
 import type { PaletteView } from './help.js';
 import { countLabel, type Tone } from './format.js';
-import type { InputView, TranscriptView, UIState } from './state.js';
+import type { CommandMenuKind, UIState } from './state.js';
 import { UIStore } from './store.js';
-import { SelectionController } from './selectionController.js';
 import { InteractionController } from './interactionController.js';
 import { dispatchSlash } from './commands.js';
 import { Reporter } from './reports.js';
@@ -21,9 +20,11 @@ import { TranscriptStream } from './transcriptStream.js';
 import { HostController } from './hostController.js';
 import { AgentRuntime } from './agentRuntime.js';
 import { NavigationController } from './navigationController.js';
+import { CommandMenuController } from './commandMenuController.js';
+import type { ModelChoice } from './commandMenu.js';
+import { UiPreferences } from './preferences.js';
 import { createServices } from './bootstrap.js';
 import type { HostFormValues, TranscriptItem } from './types.js';
-import { textLength } from './input.js';
 import type {
   ApprovalDecision,
   ApprovalRequest,
@@ -31,15 +32,11 @@ import type {
   HostView,
 } from '../core/types.js';
 import type { SshSecretPrompts } from '../ssh/connection.js';
-import type { MouseEvent } from './mouse.js';
 
 export class AppController implements Approver, SshSecretPrompts {
   private store = new UIStore();
-  private selection = new SelectionController({
-    getState: () => this.state,
-    update: (patch: Partial<UIState>) => this.update(patch),
-    showToast: (text, tone, durationMs) => this.showToast(text, tone, durationMs),
-  });
+  private preferences = new UiPreferences();
+  private clipboard?: (text: string) => Promise<void>;
   private nav = new NavigationController({
     getState: () => this.state,
     update: (patch) => this.update(patch),
@@ -48,6 +45,16 @@ export class AppController implements Approver, SshSecretPrompts {
       void this.runPrompt(input);
     },
     hostCount: () => this.hostConfigs.length,
+    // Before init the TUI is not interactive and state.json must stay untouched.
+    persistTheme: (theme) => {
+      if (this.state.ready) this.preferences.setTheme(theme);
+    },
+    persistSidebarWidth: (width) => {
+      if (this.state.ready) this.preferences.setSidebarWidth(width);
+    },
+    persistSidebarHidden: (hidden) => {
+      if (this.state.ready) this.preferences.setSidebarHidden(hidden);
+    },
   });
   private hostsUi = new HostController({
     getState: () => this.state,
@@ -55,6 +62,8 @@ export class AppController implements Approver, SshSecretPrompts {
     notice: (text, tone) => this.notice(text, tone),
     error: (text) => this.error(text),
     hosts: () => this.hostConfigs,
+    groups: () => this.groups,
+    setGroups: (groups) => this.setGroups(groups),
     manager: () => this.manager,
     projectHostNames: () => this.projectHostNames,
     configFile: () => this.configFile,
@@ -71,6 +80,9 @@ export class AppController implements Approver, SshSecretPrompts {
     error: (text) => this.error(text),
     applyApprovalMode: (mode) => this.runtime.applyApprovalMode(mode),
     deleteHost: (name) => this.hostsUi.deleteHost(name),
+    createGroup: (name) => this.hostsUi.createGroup(name),
+    renameGroup: (oldName, name) => this.hostsUi.renameGroup(oldName, name),
+    deleteGroup: (name) => this.hostsUi.deleteGroup(name),
     saveHostForm: (mode, originalName, values) => this.hostsUi.saveHostForm(mode, originalName, values),
     getPrivateKeys: () => this.privateKeys,
     setPrivateKeys: (keys) => {
@@ -98,8 +110,6 @@ export class AppController implements Approver, SshSecretPrompts {
     nextTranscriptId: () => this.nextTranscriptId(),
     notice: (text, tone) => this.notice(text, tone),
     error: (text) => this.error(text),
-    auditPath: () => this.config.audit.path,
-    tasksDir: () => tasksDir(),
   });
   private runtime = new AgentRuntime({
     getState: () => this.state,
@@ -116,6 +126,28 @@ export class AppController implements Approver, SshSecretPrompts {
     redactor: () => this.redactor,
     stream: () => this.stream,
     enqueueInteraction: (interaction) => this.dialogs.enqueueInteraction(interaction),
+    preferences: () => this.preferences,
+  });
+  private commandMenu = new CommandMenuController({
+    getState: () => this.state,
+    update: (patch) => this.update(patch),
+    notice: (text, tone) => this.notice(text, tone),
+    error: (text) => this.error(text),
+    models: () => this.commandModels(),
+    applyTarget: (expression) => this.applyTarget(expression),
+    selectModel: (id) => this.selectModel(id),
+    setEffort: (value) => this.setEffort(value),
+    requestApprovalMode: (mode) => this.requestApprovalMode(mode),
+    connectCommand: (arg) => this.connectCommand(arg),
+    disconnectCommand: (arg) => this.disconnectCommand(arg),
+    reconnectCommand: (arg) => this.reconnectCommand(arg),
+    runDirect: (raw) => this.runDirect(raw),
+    openHostForm: (mode, defaults, hosts) => this.openHostForm(mode, defaults, hosts),
+    requestDeleteHost: (name, hosts) => this.requestDeleteHost(name, hosts),
+    openGroupPrompt: (mode, originalName, hosts) => this.openGroupPrompt(mode, originalName, hosts),
+    requestDeleteGroup: (name, hosts) => this.requestDeleteGroup(name, hosts),
+    moveHostToGroup: (hostName, groupName) => this.moveHostToGroup(hostName, groupName),
+    shiftGroup: (source, delta) => this.shiftGroup(source, delta),
   });
 
   private get state(): UIState {
@@ -132,12 +164,22 @@ export class AppController implements Approver, SshSecretPrompts {
   private sudo!: InMemorySudo;
   private executor!: ToolExecutor;
   private hostConfigs: HostConfig[] = [];
+  private groups: string[] = [];
   private privateKeys: string[] = [];
   private projectHostNames = new Set<string>();
   private seenHostErrors = new Set<string>();
 
-  availableModelIds(): string[] {
-    return availableModels(this.config.llm).map((model) => model.id);
+  private commandModels(): ModelChoice[] {
+    if (!this.config) return [];
+    return availableModels(this.config.llm).map((model) => {
+      const env = modelApiKeyEnv(model);
+      const key = env ? (process.env[env] ? 'key set' : `key missing (${env})`) : 'no API key';
+      return {
+        id: model.id,
+        label: model.label ?? model.id,
+        description: `${modelDisplay(model)} · ${key}`,
+      };
+    });
   }
 
   terminalTitleEnabled(): boolean {
@@ -210,12 +252,16 @@ export class AppController implements Approver, SshSecretPrompts {
       this.warnings = services.warnings;
       this.projectHostNames = services.projectHostNames;
       this.hostConfigs = services.hostConfigs;
+      this.groups = services.groups;
       this.privateKeys = services.privateKeys;
       this.redactor = services.redactor;
       this.approvals = services.approvals;
       this.sudo = services.sudo;
       this.manager = services.manager;
       this.executor = services.executor;
+      this.preferences = new UiPreferences(services.savedState, (message) =>
+        this.notice(message, 'warn'),
+      );
       this.manager.on('status', (view?: HostView) => {
         this.syncHosts();
         if (!view) return;
@@ -228,21 +274,24 @@ export class AppController implements Approver, SshSecretPrompts {
         }
       });
       this.manager.on('hosts', () => this.syncHosts());
-      this.runtime.restore(services.savedState);
+      this.runtime.restore();
 
       const target = resolveTarget('all', this.hostConfigs);
       this.update({
         ready: true,
         hosts: this.orderedHosts(),
+        groups: this.groups,
         modelId: this.runtime.model?.id ?? '',
         modelLabel: modelDisplay(this.runtime.model),
         effort: this.runtime.modelEffort,
+        themeId: this.preferences.theme,
+        sidebarWidth: this.preferences.sidebarWidth,
+        sidebarHidden: this.preferences.sidebarHidden,
         targetExpression: 'all',
         targetHosts: target.hosts.map((host) => host.name),
         targetLabel: targetCountLabel('all', target.hosts.length, this.hostConfigs.length),
         approvalMode: this.config.approval.profile,
         approvalLocked: this.config.approval.profile === 'read-only',
-        showThinking: this.config.ui.thinking,
         lastAuditPath: this.config.audit.path,
       });
       if (this.warnings.length) for (const warning of this.warnings) this.notice(warning, 'warn');
@@ -298,10 +347,6 @@ export class AppController implements Approver, SshSecretPrompts {
     return this.dialogs.requestSecret('SSH key passphrase', `Passphrase for ${keyPath} (${host}):`, host, signal);
   }
 
-  async hostImport(): Promise<void> {
-    await this.hostsUi.hostImport();
-  }
-
   async runPrompt(raw: string): Promise<void> {
     const prompt = raw.trim();
     if (!prompt) return;
@@ -329,15 +374,10 @@ export class AppController implements Approver, SshSecretPrompts {
     this.stream.resetStreaming();
     this.update({
       transcript: [],
+      turns: {},
+      activeTurnId: undefined,
       scrollBack: 0,
-      maxScrollBack: 0,
-      selection: undefined,
-      inputSelection: undefined,
     });
-    this.notice(
-      'Session reset. Transcript and agent context cleared. Audit log and task history files are unaffected.',
-      'success',
-    );
     return true;
   }
 
@@ -345,36 +385,48 @@ export class AppController implements Approver, SshSecretPrompts {
     this.reporter.showStatus();
   }
 
-  showEffort(): void {
-    this.reporter.showEffort();
-  }
-
-  setThinking(show: boolean): void {
-    if (this.state.showThinking === show) {
-      this.notice(`Thinking display is already ${show ? 'shown' : 'hidden'}.`);
-      return;
-    }
-    this.update({ showThinking: show });
-    this.notice(
-      `Thinking display: ${show ? 'shown' : 'hidden'}${show ? '' : ' (reasoning is still generated and can be shown later)'}.`,
-      'success',
-    );
-  }
-
-  toggleThinking(): void {
-    this.setThinking(!this.state.showThinking);
-  }
-
   setEffort(value: string): void {
     this.runtime.setEffort(value);
   }
 
-  showApprovalModes(): void {
-    this.reporter.showApprovalModes();
-  }
-
   requestApprovalMode(arg: string): void {
     this.runtime.requestApprovalMode(arg);
+  }
+
+  openCommandMenu(kind: CommandMenuKind): void {
+    this.commandMenu.open(kind);
+  }
+
+  closeCommandMenu(): void {
+    this.commandMenu.close();
+  }
+
+  backCommandMenu(): void {
+    this.commandMenu.back();
+  }
+
+  commandMenuMove(delta: number): void {
+    this.commandMenu.move(delta);
+  }
+
+  toggleCommandMenuItem(): void {
+    this.commandMenu.toggle();
+  }
+
+  chooseCommandMenuItem(): void {
+    this.commandMenu.choose();
+  }
+
+  setCommandMenuInput(value: string): void {
+    this.commandMenu.setInput(value);
+  }
+
+  focusCommandMenuInput(focused: boolean): void {
+    this.commandMenu.focusInput(focused);
+  }
+
+  submitCommandMenuInput(): void {
+    this.commandMenu.submitInput();
   }
 
   applyApprovalMode(mode: ApprovalMode): void {
@@ -407,19 +459,10 @@ export class AppController implements Approver, SshSecretPrompts {
       targetHosts: resolved.hosts.map((host) => host.name),
       targetLabel: targetCountLabel(resolved.expression, resolved.hosts.length, this.hostConfigs.length),
     });
-    const label =
-      this.hostConfigs.length > 0 && resolved.hosts.length === this.hostConfigs.length
-        ? 'all hosts'
-        : resolved.expression;
-    this.notice(`Target set: ${label} → ${resolved.hosts.length}/${this.hostConfigs.length} hosts`, 'success');
   }
 
   showHosts(): void {
     this.reporter.showHosts();
-  }
-
-  showModels(): void {
-    this.reporter.showModels();
   }
 
   async selectModel(id: string): Promise<void> {
@@ -443,13 +486,9 @@ export class AppController implements Approver, SshSecretPrompts {
   }
 
   cancelTask(): void {
-    if (!this.state.taskRunning) {
-      this.notice('No task is running.');
-      return;
-    }
+    if (!this.state.taskRunning) return;
     this.runtime.cancel();
     this.respondApproval(false);
-    this.notice('Cancelling task and killing remote commands…', 'warn');
   }
 
   ctrlC(): void {
@@ -484,40 +523,24 @@ export class AppController implements Approver, SshSecretPrompts {
     this.nav.sidebarMove(delta);
   }
 
+  setSidebarWidth(width: number): void {
+    this.nav.setSidebarWidth(width);
+  }
+
   toggleSidebarTarget(): void {
     this.nav.toggleSidebarTarget();
+  }
+
+  selectSidebarHost(index: number): void {
+    this.nav.selectSidebarHost(index);
   }
 
   selectedHostName(): string | undefined {
     return this.nav.selectedHostName();
   }
 
-  setInput(input: string, cursor = textLength(input)): void {
-    this.nav.setInput(input, cursor);
-  }
-
-  setInputCursor(cursor: number): void {
-    this.nav.setInputCursor(cursor);
-  }
-
-  moveInputCursor(delta: number): void {
-    this.nav.moveInputCursor(delta);
-  }
-
-  moveInputCursorLine(delta: number, width: number): void {
-    this.nav.moveInputCursorLine(delta, width);
-  }
-
-  insertInput(text: string): void {
-    this.nav.insertInput(text);
-  }
-
-  backspaceInput(): void {
-    this.nav.backspaceInput();
-  }
-
-  deleteInput(): void {
-    this.nav.deleteInput();
+  setInput(input: string): void {
+    this.nav.setInput(input);
   }
 
   submitInput(): void {
@@ -528,33 +551,63 @@ export class AppController implements Approver, SshSecretPrompts {
     this.nav.history(delta);
   }
 
-  setMaxScrollBack(max: number): void {
-    this.nav.setMaxScrollBack(max);
+
+  /** The TUI installs OpenTUI's native clipboard service for a running renderer. */
+  setClipboard(writer: ((text: string) => Promise<void>) | undefined): void {
+    this.clipboard = writer;
   }
 
-  scrollTranscript(delta: number): void {
-    this.nav.scrollTranscript(delta);
+  /** Copy an OpenTUI native selection without blocking its event stack. */
+  copySelection(text: string): void {
+    if (!text.trim()) return;
+    const write = this.clipboard;
+    if (!write) {
+      this.showToast('Clipboard is not ready', 'error', 5000);
+      return;
+    }
+    void Promise.resolve()
+      .then(() => write(text))
+      .then(
+        () => this.showToast('Copied to clipboard', 'success'),
+        (error) =>
+          this.showToast(`Clipboard copy failed: ${(error as Error).message}`, 'error', 5000),
+      );
   }
 
-  /** The renderer publishes its current geometry for mouse hit testing. */
-  setTranscriptView(view: TranscriptView): void {
-    this.selection.setTranscriptView(view);
+  toggleTurn(turnId?: string): void {
+    this.nav.toggleTurn(turnId);
   }
 
-  setInputView(view: InputView): void {
-    this.selection.setInputView(view);
+  toggleActiveTurn(): void {
+    this.nav.toggleTurn();
   }
 
-  clearSelection(): void {
-    this.selection.clear();
-  }
-
-  handleMouseEvent(event: MouseEvent): void {
-    this.selection.handle(event);
+  toggleTurnExpanded(turnId?: string): void {
+    this.nav.toggleTurn(turnId);
   }
 
   toggleLastOutput(): void {
     this.nav.toggleLastOutput();
+  }
+
+  showThemes(): void {
+    this.nav.openThemes();
+  }
+
+  closeThemes(): void {
+    this.nav.closeThemes();
+  }
+
+  previewTheme(index: number): void {
+    this.nav.previewTheme(index);
+  }
+
+  themeMove(delta: number): void {
+    this.nav.themeMove(delta);
+  }
+
+  chooseTheme(): void {
+    this.nav.chooseTheme();
   }
 
   openPalette(view: PaletteView = 'commands'): void {
@@ -567,6 +620,10 @@ export class AppController implements Approver, SshSecretPrompts {
 
   togglePaletteView(): void {
     this.nav.togglePaletteView();
+  }
+
+  setPaletteIndex(index: number): void {
+    this.nav.setPaletteIndex(index);
   }
 
   paletteMove(delta: number): void {
@@ -590,6 +647,10 @@ export class AppController implements Approver, SshSecretPrompts {
     this.dialogs.submitApprovalAnswer();
   }
 
+  setAnswerIndex(index: number): void {
+    this.dialogs.setAnswerIndex(index);
+  }
+
   answerMove(delta: number): void {
     this.dialogs.answerMove(delta);
   }
@@ -602,36 +663,16 @@ export class AppController implements Approver, SshSecretPrompts {
     this.dialogs.backToAnswerChoices();
   }
 
-  approvalDraftInsert(text: string): void {
-    this.dialogs.approvalDraftInsert(text);
-  }
-
-  approvalDraftBackspace(): void {
-    this.dialogs.approvalDraftBackspace();
-  }
-
-  approvalDraftDelete(): void {
-    this.dialogs.approvalDraftDelete();
-  }
-
-  approvalDraftMoveCursor(delta: number): void {
-    this.dialogs.approvalDraftMoveCursor(delta);
-  }
-
-  approvalDraftMoveLine(delta: number): void {
-    this.dialogs.approvalDraftMoveLine(delta);
-  }
-
-  approvalDraftLineStart(): void {
-    this.dialogs.approvalDraftLineStart();
-  }
-
-  approvalDraftLineEnd(): void {
-    this.dialogs.approvalDraftLineEnd();
+  setApprovalDraft(text: string): void {
+    this.dialogs.setApprovalDraft(text);
   }
 
   scrollApprovalDetail(delta: number, maxScroll: number): void {
     this.dialogs.scrollApprovalDetail(delta, maxScroll);
+  }
+
+  setApprovalDetailScroll(offset: number): void {
+    this.dialogs.setApprovalDetailScroll(offset);
   }
 
   setApprovalAnswer(answer: string): void {
@@ -662,8 +703,12 @@ export class AppController implements Approver, SshSecretPrompts {
     this.dialogs.submitSecret();
   }
 
-  openHostForm(mode: 'add' | 'edit'): void {
-    this.dialogs.openHostForm(mode);
+  openHostForm(
+    mode: 'add' | 'edit',
+    defaults?: { group?: string; host?: string },
+    hosts = false,
+  ): void {
+    this.dialogs.openHostForm(mode, defaults, hosts);
   }
 
   hostFormNext(delta: number): void {
@@ -678,24 +723,8 @@ export class AppController implements Approver, SshSecretPrompts {
     return this.dialogs.hostFormKeyPathMove(delta);
   }
 
-  hostFormInsert(text: string): void {
-    this.dialogs.hostFormInsert(text);
-  }
-
-  hostFormBackspace(): void {
-    this.dialogs.hostFormBackspace();
-  }
-
-  hostFormDelete(): void {
-    this.dialogs.hostFormDelete();
-  }
-
-  hostFormMoveCursor(delta: number): void {
-    this.dialogs.hostFormMoveCursor(delta);
-  }
-
-  hostFormSetCursor(position: number): void {
-    this.dialogs.hostFormSetCursor(position);
+  hostFormSetValue(value: string): void {
+    this.dialogs.hostFormSetValue(value);
   }
 
   // Host management --------------------------------------------------------------
@@ -703,16 +732,49 @@ export class AppController implements Approver, SshSecretPrompts {
     this.hostsUi.saveHostForm(mode, originalName, values);
   }
 
-  requestDeleteHost(): void {
-    this.hostsUi.requestDeleteHost();
+  requestDeleteHost(name?: string, hosts = false): void {
+    this.hostsUi.requestDeleteHost(name, hosts);
+  }
+
+  openGroupPrompt(mode: 'create' | 'rename', originalName?: string, hosts = false): void {
+    this.dialogs.openGroupPrompt(mode, originalName, hosts);
+  }
+
+  setGroupValue(value: string): void {
+    this.dialogs.setGroupValue(value);
+  }
+
+  submitGroupPrompt(): void {
+    this.dialogs.submitGroupPrompt();
+  }
+
+  requestDeleteGroup(name: string, hosts = false): void {
+    this.hostsUi.requestDeleteGroup(name, hosts);
+  }
+
+  moveHostToGroup(hostName: string, groupName: string | null): void {
+    this.hostsUi.moveHostToGroup(hostName, groupName);
+  }
+
+  moveGroup(source: string, target: string | null): void {
+    this.hostsUi.moveGroup(source, target);
+  }
+
+  shiftGroup(source: string, delta: -1 | 1): void {
+    this.hostsUi.shiftGroup(source, delta);
   }
 
   private async persistHosts(): Promise<void> {
     try {
-      await saveHostsFile(this.hostConfigs);
+      await saveHostsFile(this.hostConfigs, this.groups);
     } catch (error) {
       this.error(`Could not save hosts.yaml: ${(error as Error).message}`);
     }
+  }
+
+  private setGroups(groups: string[]): void {
+    this.groups = groups;
+    this.update({ groups });
   }
 
   private recomputeTarget(): void {
@@ -755,7 +817,7 @@ export class AppController implements Approver, SshSecretPrompts {
     this.runtime.cancel();
     this.dialogs.cancelAll();
     this.sudo?.clear();
-    await this.runtime.flush();
+    await this.preferences.flush();
     await this.manager?.shutdown();
   }
 
