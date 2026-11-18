@@ -1,6 +1,6 @@
 # Models
 
-`opsh` uses a configuration-driven model registry. Add entries under `llm.models`, then choose one with `llm.active`, `/model <id>`, or `opsh models use <id>`.
+`opsh` uses a configuration-driven model registry. Add entries under `llm.models`, then choose one with `llm.active`, `/model`, or `opsh models use <id>`.
 
 Model names are never hard-coded. API keys are read only from environment variables; `opsh` never writes a key to configuration, state, task history, or logs.
 
@@ -191,12 +191,7 @@ opsh models use ollama       # persist the selection
 opsh config validate
 ```
 
-In the TUI:
-
-```text
-/model
-/model ollama
-```
+In the TUI, run `/model` and choose the model from the picker.
 
 The selection is stored in `~/.local/share/opsh/state.json` (mode `0600`) and overrides `llm.active` at startup. The file also stores the last reasoning effort for each model plus UI preferences such as the color theme and sidebar layout. Restart the TUI after adding or editing model entries; selection itself can change at runtime.
 
@@ -206,13 +201,7 @@ Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, `llm.b
 
 Reasoning effort is selected per session in the TUI; no configuration is required:
 
-```text
-/effort
-/effort default
-/effort low
-/effort medium
-/effort high
-```
+Run `/effort` and choose `default`, `low`, `medium`, or `high` from the picker. The value is saved per model.
 
 `default` sends no effort field, so the provider applies its own default. Effort is saved per model in `state.json`: switching models restores that model's previous setting, and the selection survives a restart.
 

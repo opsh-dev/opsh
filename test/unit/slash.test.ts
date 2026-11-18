@@ -3,44 +3,16 @@ import {
   slashQuery,
   slashSuggestions,
   suggestionWindow,
-  type ArgumentChoices,
   type SlashCommand,
 } from '../../src/ui/slash.js';
 
 const commands: SlashCommand[] = [
-  { command: '/target', description: 'Set target', needsArg: true },
-  { command: '/run', description: 'Run directly', needsArg: true },
-  { command: '/model', description: 'List or switch models' },
-  { command: '/reconnect', description: 'Reconnect a host', needsArg: true },
+  { command: '/target', description: 'Set target' },
+  { command: '/run', description: 'Run directly' },
+  { command: '/model', description: 'Choose a model' },
+  { command: '/reconnect', description: 'Reconnect a host' },
   { command: '/help', description: 'Show help' },
 ];
-
-const argumentsByCommand: ArgumentChoices = {
-  '/policy': {
-    values: [
-      { value: 'strict', description: 'ask before every command' },
-      { value: 'balanced', description: 'default' },
-      { value: 'trusted', description: 'auto-approve; destructive asks' },
-    ],
-  },
-  '/model': {
-    values: [
-      { value: 'local', description: 'model' },
-      { value: 'cloud', description: 'model' },
-    ],
-  },
-  '/target': {
-    values: [
-      { value: 'all', description: 'all hosts' },
-      { value: 'node1', description: 'host' },
-      { value: 'node2', description: 'host' },
-      { value: 'node3', description: 'host' },
-      { value: 'tag:web', description: 'tag' },
-    ],
-    multiple: true,
-    exclusiveValues: ['all'],
-  },
-};
 
 describe('slash command suggestions', () => {
   it('recognizes a command word but not arguments', () => {
@@ -77,95 +49,14 @@ describe('slash command suggestions', () => {
     expect(slashSuggestions(commands, '/help')).toEqual([]);
   });
 
-  it('adds a trailing space when completing a partial command', () => {
-    expect(slashSuggestions(commands, '/targ')[0]?.insert).toBe('/target ');
+  it('never adds a trailing space because commands take no arguments', () => {
+    expect(slashSuggestions(commands, '/targ')[0]?.insert).toBe('/target');
     expect(slashSuggestions(commands, '/mode')[0]?.insert).toBe('/model');
   });
 
-  it('hides argument suggestions when no choices are configured', () => {
+  it('offers nothing once the prompt contains an argument', () => {
     expect(slashSuggestions(commands, '/target ')).toEqual([]);
     expect(slashSuggestions(commands, '/target web-01')).toEqual([]);
-  });
-});
-
-describe('slash argument suggestions', () => {
-  it('shows the values after a command and a space', () => {
-    expect(
-      slashSuggestions([], '/policy ', argumentsByCommand).map((entry) => entry.label),
-    ).toEqual(['strict', 'balanced', 'trusted']);
-  });
-
-  it('filters values by the current prefix', () => {
-    expect(
-      slashSuggestions([], '/policy st', argumentsByCommand).map((entry) => entry.label),
-    ).toEqual(['strict']);
-    expect(
-      slashSuggestions([], '/model cl', argumentsByCommand).map((entry) => entry.label),
-    ).toEqual(['cloud']);
-  });
-
-  it('inserts the full command plus the chosen value', () => {
-    expect(slashSuggestions([], '/policy st', argumentsByCommand)[0]?.insert).toBe('/policy strict');
-    expect(slashSuggestions([], '/policy ', argumentsByCommand)[0]?.insert).toBe('/policy strict');
-  });
-
-  it('adds a trailing space when completing a command with argument choices', () => {
-    const cmds: SlashCommand[] = [
-      { command: '/policy', description: 'Switch policy' },
-      { command: '/status', description: 'Show status' },
-    ];
-    expect(slashSuggestions(cmds, '/poli', argumentsByCommand)[0]?.insert).toBe('/policy ');
-    expect(slashSuggestions(cmds, '/stat', argumentsByCommand)[0]?.insert).toBe('/status');
-  });
-
-  it('does not suggest arguments after a complete value or a second token', () => {
-    expect(slashSuggestions([], '/policy strict', argumentsByCommand)).toEqual([]);
-    expect(slashSuggestions([], '/policy strict ', argumentsByCommand)).toEqual([]);
-    expect(slashSuggestions([], '/policy strict extra', argumentsByCommand)).toEqual([]);
-  });
-
-  it('offers nothing for commands without choices', () => {
-    expect(slashSuggestions(commands, '/run ls', argumentsByCommand)).toEqual([]);
-  });
-
-  it('reopens after a comma and hides values already chosen', () => {
-    expect(
-      slashSuggestions([], '/target node1,', argumentsByCommand).map((entry) => entry.label),
-    ).toEqual(['node2', 'node3', 'tag:web']);
-    expect(
-      slashSuggestions([], '/target node1,node2,', argumentsByCommand).map(
-        (entry) => entry.label,
-      ),
-    ).toEqual(['node3', 'tag:web']);
-  });
-
-  it('inserts a multi-value choice at the current segment', () => {
-    expect(slashSuggestions([], '/target node1,', argumentsByCommand)[0]?.insert).toBe(
-      '/target node1,node2',
-    );
-    expect(slashSuggestions([], '/target node1, n', argumentsByCommand)[0]?.insert).toBe(
-      '/target node1, node2',
-    );
-  });
-
-  it('hides the menu after a complete multi-value selection', () => {
-    expect(slashSuggestions([], '/target node1,node2', argumentsByCommand)).toEqual([]);
-  });
-
-  it('keeps all exclusive', () => {
-    expect(
-      slashSuggestions([], '/target ', argumentsByCommand).map((entry) => entry.label),
-    ).toEqual(['all', 'node1', 'node2', 'node3', 'tag:web']);
-    expect(slashSuggestions([], '/target all,', argumentsByCommand)).toEqual([]);
-    expect(
-      slashSuggestions([], '/target node1,', argumentsByCommand).map((entry) => entry.label),
-    ).not.toContain('all');
-  });
-
-  it('does not suggest inside complex target expressions', () => {
-    expect(
-      slashSuggestions([], '/target tag:web AND NOT tag:staging', argumentsByCommand),
-    ).toEqual([]);
   });
 });
 

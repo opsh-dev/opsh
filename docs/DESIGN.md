@@ -54,7 +54,9 @@ src/ui/
   preferences.ts           persisted theme, sidebar layout, model, and effort
   agentRuntime.ts          provider, active model, effort, prompt/direct runs
   commands.ts              slash-command router
-  reports.ts               /status, /hosts, /models, /policy, /context, /audit
+  commandMenuController.ts menu state for /target, /run, /model, /effort, /policy, and connections
+  commandMenu.ts           pure menu models and option builders
+  reports.ts               /status, /hosts, /context, /audit
   bootstrap.ts             config/host/SSH/tool construction
   transcriptStream.ts      agent and tool events → transcript items
   keys.ts                  keyboard routing hook
@@ -87,7 +89,7 @@ SSH passwords, key passphrases, and sudo passwords live only in memory and are c
 
 `llm.models` is a list of model entries. Each entry carries an id, provider, served model name, optional key environment variable, base URL, stream settings, and per-model pricing. The registry falls back to legacy single-model fields when the list is empty.
 
-`llm.active` is the configuration default. `/model <id>` and `opsh models use <id>` persist an override in `state.json`. Reasoning effort is stored per model in the same file; switching a model restores that model's effort. `/themes` previews palettes live and persists the confirmed theme there as well. `UiPreferences` owns those writes together with the persisted sidebar layout, so concurrent UI and model changes cannot overwrite each other. Switching a model swaps the provider object; agent context and target state are unchanged. Keys are resolved per model at provider construction and are never written to disk.
+`llm.active` is the configuration default. `/model` and `opsh models use <id>` persist an override in `state.json`. Reasoning effort is stored per model in the same file; switching a model restores that model's effort. `/themes` previews palettes live and persists the confirmed theme there as well. `UiPreferences` owns those writes together with the persisted sidebar layout, so concurrent UI and model changes cannot overwrite each other. Switching a model swaps the provider object; agent context and target state are unchanged. Keys are resolved per model at provider construction and are never written to disk.
 
 ### Tasks
 

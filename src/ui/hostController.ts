@@ -334,7 +334,7 @@ export class HostController {
 
   async reconnectCommand(arg: string): Promise<void> {
     if (!arg) {
-      this.deps.error('Usage: /reconnect <host>');
+      this.deps.error('Use /reconnect to choose a host.');
       return;
     }
     try {

@@ -1,16 +1,7 @@
 import type { LlmModelConfig, OpshConfig } from '../config/types.js';
 import type { AuditEntry, HostView } from '../core/types.js';
-import { EFFORT_SETTINGS } from '../llm/effort.js';
-import {
-  availableModels,
-  modelApiKeyEnv,
-  modelCapabilities,
-  modelDisplay,
-  modelPricing,
-} from '../llm/registry.js';
-import { resolveModel } from '../llm/presets.js';
+import { modelDisplay } from '../llm/registry.js';
 import type { LLMMessage } from '../llm/types.js';
-import { APPROVAL_MODES, type ApprovalMode } from '../safety/modes.js';
 import { tailAuditFile } from '../safety/audit.js';
 import { countLabel, formatDuration, formatStatus, type Tone } from './format.js';
 import type { UIState } from './state.js';
@@ -86,25 +77,6 @@ function formatKeyValues(rows: ReadonlyArray<readonly [string, string]>, width: 
     .join('\n');
 }
 
-/** Marked choice rows with wrapped descriptions. */
-function formatChoices(
-  choices: ReadonlyArray<{ name: string; description: string; selected: boolean }>,
-  width: number,
-): string {
-  const nameWidth = Math.max(...choices.map((choice) => choice.name.length));
-  const prefixWidth = nameWidth + 3;
-  const descriptionWidth = Math.max(8, width - prefixWidth);
-  return choices
-    .map((choice) => {
-      const wrapped = wrapText(choice.description, descriptionWidth);
-      return [
-        `${choice.selected ? '*' : ' '} ${choice.name.padEnd(nameWidth)} ${wrapped[0] ?? ''}`,
-        ...wrapped.slice(1).map((line) => `${' '.repeat(prefixWidth)}${line}`),
-      ].join('\n');
-    })
-    .join('\n');
-}
-
 /** Structured, read-only views rendered as transcript report blocks. */
 export class Reporter {
   constructor(private readonly deps: ReporterDeps) {}
@@ -166,53 +138,6 @@ export class Reporter {
     this.deps.report('Status', formatKeyValues(rows, this.availableWidth()));
   }
 
-  showEffort(): void {
-    const current = this.deps.getState().effort;
-    const choices = EFFORT_SETTINGS.map((level) => ({
-      name: level,
-      selected: level === current,
-      description:
-        level === 'default'
-          ? 'provider default; send no effort field'
-          : level === 'low'
-            ? 'faster, less reasoning'
-            : level === 'medium'
-              ? 'balanced reasoning'
-              : 'more reasoning, slower',
-    }));
-    this.deps.report(
-      `Reasoning effort · ${current}`,
-      formatChoices(choices, this.availableWidth()),
-      'info',
-      'Saved per model. Switching models restores that model\'s setting.',
-    );
-  }
-
-  showApprovalModes(): void {
-    const state = this.deps.getState();
-    const current = state.approvalMode;
-    const choices = (Object.keys(APPROVAL_MODES) as ApprovalMode[]).map((mode) => ({
-      name: mode,
-      selected: mode === current,
-      description: APPROVAL_MODES[mode].description,
-    }));
-    const lock = state.approvalLocked
-      ? 'Read-only lock is active. /policy cannot change it; edit approval.profile and restart.'
-      : '';
-    const gates =
-      current === 'yolo'
-        ? 'No approval prompts. File writes and multi-host targets are automatic. SSH and sudo credentials still prompt when needed.'
-        : current === 'read-only'
-          ? 'Planning mode: no writes and no modifying or destructive commands. Switch to another policy to execute.'
-          : 'Write approvals, sudo passwords, and SSH secrets always prompt.';
-    this.deps.report(
-      `Approval policy · ${current}${state.approvalLocked ? ' (locked)' : ''}`,
-      formatChoices(choices, this.availableWidth()),
-      'info',
-      [gates, lock].filter(Boolean).join(' '),
-    );
-  }
-
   showHosts(): void {
     const state = this.deps.getState();
     if (this.deps.hostCount() === 0) {
@@ -269,86 +194,6 @@ export class Reporter {
       body,
       'info',
       `${state.targetHosts.length}/${this.deps.hostCount()} targeted · Space toggles · a/e/d edit`,
-    );
-  }
-
-  showModels(): void {
-    const models = availableModels(this.deps.config().llm);
-    if (models.length === 0) {
-      this.deps.notice(
-        'No models configured. Add entries under llm.models in ~/.config/opsh/config.yaml (Anthropic, OpenAI, Gemini, or an OpenAI-compatible endpoint).',
-        'warn',
-      );
-      return;
-    }
-    const activeModel = this.deps.activeModel();
-    const config = this.deps.config();
-    const resolved = models.map((model) => resolveModel(model, config.llm));
-    const available = this.availableWidth();
-    const infoOf = (model: (typeof resolved)[number]): string => {
-      const pricing = modelPricing(model, config.llm);
-      const caps = modelCapabilities(model);
-      return `${caps ? `${caps} · ` : ''}$${pricing.inputPerMTok}/$${pricing.outputPerMTok}`;
-    };
-    const keyStateOf = (model: (typeof resolved)[number]): { env?: string; state: string } => {
-      const env = modelApiKeyEnv(model);
-      return {
-        ...(env ? { env } : {}),
-        state: env ? (process.env[env] ? 'set' : 'missing') : 'none',
-      };
-    };
-
-    const idWidth = Math.max(2, ...resolved.map((model) => model.id.length));
-    const providerWidth = Math.max(8, ...resolved.map((model) => model.provider.length));
-    const modelWidth = Math.max(5, ...resolved.map((model) => model.model.length));
-    const infoWidth = Math.max(8, ...resolved.map(infoOf).map((text) => text.length));
-    const header = `  ${'ID'.padEnd(idWidth)}  ${'PROVIDER'.padEnd(providerWidth)}  ${'MODEL'.padEnd(modelWidth)}  KEY     ${'CAPS · $/MTok'.padEnd(infoWidth)}`;
-    const tableLines: string[] = [header];
-    models.forEach((_raw, index) => {
-      const model = resolved[index]!;
-      const active = model.id === activeModel?.id ? '*' : ' ';
-      const key = keyStateOf(model);
-      tableLines.push(
-        `${active} ${model.id.padEnd(idWidth)}  ${model.provider.padEnd(providerWidth)}  ${model.model.padEnd(modelWidth)}  ${key.state.padEnd(7)}  ${infoOf(model)}`,
-      );
-      const details = [
-        key.env && key.state === 'missing' ? `key: ${key.env} (missing)` : '',
-        model.baseURL ? `baseURL: ${model.baseURL}` : '',
-      ].filter(Boolean);
-      if (details.length > 0) tableLines.push(`    ${details.join(' · ')}`);
-    });
-
-    const tableWidth = Math.max(...tableLines.map((line) => line.length));
-    let body: string;
-    if (tableWidth <= available) {
-      body = tableLines.join('\n');
-    } else {
-      // Narrow panes use labeled fields so long ids, providers, and base URLs
-      // wrap without breaking column alignment.
-      const stacked: string[] = [];
-      models.forEach((_raw, index) => {
-        const model = resolved[index]!;
-        const active = model.id === activeModel?.id ? '*' : ' ';
-        const key = keyStateOf(model);
-        stacked.push(`${active} ${model.id}`);
-        stacked.push(`    provider  ${model.provider}`);
-        stacked.push(`    model     ${model.model}`);
-        stacked.push(`    key       ${key.state}`);
-        stacked.push(`    pricing   ${infoOf(model)}`);
-        if (key.env && key.state === 'missing') {
-          stacked.push(`    api key   ${key.env} (missing)`);
-        }
-        if (model.baseURL) stacked.push(`    base URL  ${model.baseURL}`);
-        if (index < models.length - 1) stacked.push('');
-      });
-      body = stacked.join('\n');
-    }
-
-    this.deps.report(
-      'Models',
-      body,
-      'info',
-      'Switch with /model <id>. Presets fill baseURL/apiKeyEnv; see docs/MODELS.md.',
     );
   }
 

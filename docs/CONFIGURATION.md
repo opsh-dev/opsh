@@ -168,7 +168,7 @@ Approval profiles:
 
 Under `strict`, `balanced`, and `trusted`, `write_file` always requires approval, regardless of profile. Under `yolo`, writes are automatic. Under `read-only`, writes are blocked outright.
 
-In the TUI, `/policy read-only|strict|balanced|trusted|yolo` changes the session approval policy. The policy presets also control multi-host confirmation and plan-first behavior:
+In the TUI, `/policy` opens a picker that changes the session approval policy. The policy presets also control multi-host confirmation and plan-first behavior:
 
 | Policy | Profile | Multi-host confirmation | Plan first |
 | --- | --- | --- | --- |
@@ -233,4 +233,4 @@ opsh models list
 opsh models use <id>
 ```
 
-Inside the TUI, `/model <id>` switches the active model and persists the selection to `~/.local/share/opsh/state.json` with mode `0600`. The file stores the model id, the last reasoning effort for each model, the confirmed color theme, and the sidebar width/visibility. Approval policy remains session-only.
+Inside the TUI, `/model` opens a picker that switches the active model and persists the selection to `~/.local/share/opsh/state.json` with mode `0600`. The file stores the model id, the last reasoning effort for each model, the confirmed color theme, and the sidebar width/visibility. Approval policy remains session-only.

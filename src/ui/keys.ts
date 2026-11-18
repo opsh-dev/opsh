@@ -128,6 +128,65 @@ export function useKeyBindings(
       return;
     }
 
+    if (state.commandMenu && !state.interaction) {
+      const menu = state.commandMenu;
+      if (key.escape) {
+        consume();
+        controller.closeCommandMenu();
+        return;
+      }
+      if (menu.inputFocused && menu.input) {
+        if (key.tab && menu.items.length > 0) {
+          consume();
+          controller.focusCommandMenuInput(false);
+          return;
+        }
+        if (isEnter(key, input)) {
+          consume();
+          controller.submitCommandMenuInput();
+          return;
+        }
+        // Expression and command editing belongs to the native <input>.
+        return;
+      }
+      if (key.upArrow) {
+        consume();
+        controller.commandMenuMove(-1);
+        return;
+      }
+      if (key.downArrow) {
+        consume();
+        controller.commandMenuMove(1);
+        return;
+      }
+      if (key.pageUp) {
+        consume();
+        controller.commandMenuMove(-5);
+        return;
+      }
+      if (key.pageDown) {
+        consume();
+        controller.commandMenuMove(5);
+        return;
+      }
+      if (menu.multiple && input === ' ') {
+        consume();
+        controller.toggleCommandMenuItem();
+        return;
+      }
+      if (isEnter(key, input)) {
+        consume();
+        controller.chooseCommandMenuItem();
+        return;
+      }
+      if (menu.input && (key.tab || input === 'e')) {
+        consume();
+        controller.focusCommandMenuInput(true);
+        return;
+      }
+      return;
+    }
+
     const interaction = state.interaction;
     if (interaction) {
       if (interaction.type === 'approval') {
@@ -295,15 +354,17 @@ export function useKeyBindings(
       return;
     }
     if (selectedSuggestion) {
-      // Enter completes a partial command or argument instead of sending it.
-      // Press Enter again once the prompt already holds the completed text.
-      const completed =
-        selectedSuggestion.kind === 'command'
-          ? state.input === selectedSuggestion.label
-          : state.input === selectedSuggestion.insert;
-      if (key.tab || (key.return && !completed)) {
+      // Tab completes the highlighted command. Enter runs it immediately,
+      // including when the prompt still holds a partial command name.
+      if (key.tab) {
         consume();
         controller.setInput(selectedSuggestion.insert);
+        return;
+      }
+      if (isEnter(key, input)) {
+        consume();
+        controller.setInput(selectedSuggestion.insert);
+        controller.submitInput();
         return;
       }
       if (key.upArrow) {

@@ -11,7 +11,7 @@ import { availableModels, modelApiKeyEnv, modelDisplay } from '../llm/registry.j
 import { resolveTarget, targetCountLabel } from '../core/target.js';
 import type { PaletteView } from './help.js';
 import { countLabel, type Tone } from './format.js';
-import type { UIState } from './state.js';
+import type { CommandMenuKind, UIState } from './state.js';
 import { UIStore } from './store.js';
 import { InteractionController } from './interactionController.js';
 import { dispatchSlash } from './commands.js';
@@ -20,6 +20,8 @@ import { TranscriptStream } from './transcriptStream.js';
 import { HostController } from './hostController.js';
 import { AgentRuntime } from './agentRuntime.js';
 import { NavigationController } from './navigationController.js';
+import { CommandMenuController } from './commandMenuController.js';
+import type { ModelChoice } from './commandMenu.js';
 import { UiPreferences } from './preferences.js';
 import { createServices } from './bootstrap.js';
 import type { HostFormValues, TranscriptItem } from './types.js';
@@ -126,6 +128,21 @@ export class AppController implements Approver, SshSecretPrompts {
     enqueueInteraction: (interaction) => this.dialogs.enqueueInteraction(interaction),
     preferences: () => this.preferences,
   });
+  private commandMenu = new CommandMenuController({
+    getState: () => this.state,
+    update: (patch) => this.update(patch),
+    notice: (text, tone) => this.notice(text, tone),
+    error: (text) => this.error(text),
+    models: () => this.commandModels(),
+    applyTarget: (expression) => this.applyTarget(expression),
+    selectModel: (id) => this.selectModel(id),
+    setEffort: (value) => this.setEffort(value),
+    requestApprovalMode: (mode) => this.requestApprovalMode(mode),
+    connectCommand: (arg) => this.connectCommand(arg),
+    disconnectCommand: (arg) => this.disconnectCommand(arg),
+    reconnectCommand: (arg) => this.reconnectCommand(arg),
+    runDirect: (raw) => this.runDirect(raw),
+  });
 
   private get state(): UIState {
     return this.store.getSnapshot();
@@ -146,8 +163,17 @@ export class AppController implements Approver, SshSecretPrompts {
   private projectHostNames = new Set<string>();
   private seenHostErrors = new Set<string>();
 
-  availableModelIds(): string[] {
-    return availableModels(this.config.llm).map((model) => model.id);
+  private commandModels(): ModelChoice[] {
+    if (!this.config) return [];
+    return availableModels(this.config.llm).map((model) => {
+      const env = modelApiKeyEnv(model);
+      const key = env ? (process.env[env] ? 'key set' : `key missing (${env})`) : 'no API key';
+      return {
+        id: model.id,
+        label: model.label ?? model.id,
+        description: `${modelDisplay(model)} · ${key}`,
+      };
+    });
   }
 
   terminalTitleEnabled(): boolean {
@@ -353,20 +379,44 @@ export class AppController implements Approver, SshSecretPrompts {
     this.reporter.showStatus();
   }
 
-  showEffort(): void {
-    this.reporter.showEffort();
-  }
-
   setEffort(value: string): void {
     this.runtime.setEffort(value);
   }
 
-  showApprovalModes(): void {
-    this.reporter.showApprovalModes();
-  }
-
   requestApprovalMode(arg: string): void {
     this.runtime.requestApprovalMode(arg);
+  }
+
+  openCommandMenu(kind: CommandMenuKind): void {
+    this.commandMenu.open(kind);
+  }
+
+  closeCommandMenu(): void {
+    this.commandMenu.close();
+  }
+
+  commandMenuMove(delta: number): void {
+    this.commandMenu.move(delta);
+  }
+
+  toggleCommandMenuItem(): void {
+    this.commandMenu.toggle();
+  }
+
+  chooseCommandMenuItem(): void {
+    this.commandMenu.choose();
+  }
+
+  setCommandMenuInput(value: string): void {
+    this.commandMenu.setInput(value);
+  }
+
+  focusCommandMenuInput(focused: boolean): void {
+    this.commandMenu.focusInput(focused);
+  }
+
+  submitCommandMenuInput(): void {
+    this.commandMenu.submitInput();
   }
 
   applyApprovalMode(mode: ApprovalMode): void {
@@ -403,10 +453,6 @@ export class AppController implements Approver, SshSecretPrompts {
 
   showHosts(): void {
     this.reporter.showHosts();
-  }
-
-  showModels(): void {
-    this.reporter.showModels();
   }
 
   async selectModel(id: string): Promise<void> {

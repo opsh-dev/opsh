@@ -19,6 +19,45 @@ export interface AgentTurnState {
   reads: number;
 }
 
+export type CommandMenuKind =
+  | 'model'
+  | 'effort'
+  | 'policy'
+  | 'target'
+  | 'connect'
+  | 'disconnect'
+  | 'reconnect'
+  | 'run';
+
+export interface CommandMenuItem {
+  id: string;
+  label: string;
+  description?: string;
+  /** Current value for single-select menus. */
+  selected?: boolean;
+}
+
+export interface CommandMenuInput {
+  label: string;
+  value: string;
+  placeholder: string;
+}
+
+/** A command parameter picker. Commands never take inline arguments. */
+export interface CommandMenuState {
+  kind: CommandMenuKind;
+  title: string;
+  hint: string;
+  items: CommandMenuItem[];
+  index: number;
+  multiple: boolean;
+  /** Checked item ids for multi-select menus. */
+  selected: string[];
+  /** Optional free-form field, used by /run and /target expressions. */
+  input?: CommandMenuInput;
+  inputFocused?: boolean;
+}
+
 export interface UIState {
   ready: boolean;
   startupError?: string;
@@ -46,6 +85,8 @@ export interface UIState {
   palette: boolean;
   paletteView: PaletteView;
   paletteIndex: number;
+  /** Command picker opened by a slash command. */
+  commandMenu?: CommandMenuState;
   /** Confirmed color theme. Preview selections do not change it until applied. */
   themeId: ThemeId;
   /** Theme under the cursor in the /themes menu; applied live but not persisted. */

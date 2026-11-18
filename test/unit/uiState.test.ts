@@ -145,33 +145,38 @@ describe('slash command blocks', () => {
     ).toMatchObject({ kind: 'report', format: 'text' });
   });
 
-  it('keeps report footers inside the command block', async () => {
+  it('opens a menu for commands that need a parameter', async () => {
     const controller = new AppController();
     await controller.handleSlash('/effort');
-    const item = controller.getSnapshot().transcript[0] as {
-      kind: string;
-      footer?: string;
-      sections?: Array<{ footer?: string }>;
-    };
-    expect(item.kind).toBe('command');
-    expect(item.footer).toContain('Saved per model');
-    // The command-level footer is the only copy.
-    expect(item.sections?.every((section) => section.footer === undefined)).toBe(true);
+    expect(controller.getSnapshot().commandMenu).toMatchObject({ kind: 'effort' });
+    expect(controller.getSnapshot().transcript).toHaveLength(0);
+  });
+
+  it('opens the run form without running anything yet', async () => {
+    const controller = new AppController();
+    await controller.handleSlash('/run');
+    expect(controller.getSnapshot().commandMenu).toMatchObject({
+      kind: 'run',
+      inputFocused: true,
+    });
+    expect(controller.getSnapshot().transcript).toHaveLength(0);
   });
 
   it('creates one block per slash command', async () => {
     const controller = new AppController();
     await controller.handleSlash('/status');
-    await controller.handleSlash('/effort');
+    await controller.handleSlash('/hosts');
     const transcript = controller.getSnapshot().transcript;
     expect(transcript).toHaveLength(2);
-    expect(transcript[1]).toMatchObject({ kind: 'command', command: '/effort' });
+    expect(transcript[1]).toMatchObject({ kind: 'command', command: '/hosts' });
   });
 
   it('does not create output blocks for state-only commands', async () => {
     const controller = new AppController();
     await controller.handleSlash('/target');
-    await controller.handleSlash('/sidebar hide');
+    expect(controller.getSnapshot().commandMenu).toMatchObject({ kind: 'target' });
+    controller.closeCommandMenu();
+    await controller.handleSlash('/sidebar');
     expect(controller.getSnapshot().transcript).toHaveLength(0);
     expect(controller.getSnapshot().sidebarHidden).toBe(true);
   });

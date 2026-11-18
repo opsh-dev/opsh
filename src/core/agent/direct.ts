@@ -40,7 +40,7 @@ export async function runDirectCommand(
 
   if (!command) {
     task.status = 'failed';
-    task.summary = 'No command was supplied. Usage: /run [--sudo] [--timeout seconds] <command>';
+    task.summary = 'No command was supplied. Use /run to enter one.';
     return runtime.finish(task, signal, run.signal, onAbort);
   }
   if (run.targetHosts.length === 0) {

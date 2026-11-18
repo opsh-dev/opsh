@@ -282,7 +282,7 @@ export class NavigationController {
       this.deps.update({ paletteView: 'keys', paletteIndex: 0 });
       return;
     }
-    const input = entry.needsArg ? `${entry.command} ` : entry.command;
-    this.deps.update({ palette: false, focus: 'input', input });
+    this.deps.update({ palette: false, focus: 'input', input: '' });
+    this.deps.runPrompt(entry.command);
   }
 }

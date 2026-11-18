@@ -123,17 +123,17 @@ A mismatch is shown in the sidebar and connection error text. `opsh` never silen
 
 ## Target expressions
 
-The target set controls every tool call. Select hosts in the sidebar with `Space`, or use `/target`:
+The target set controls every tool call. Select hosts in the sidebar with `Space`, or run `/target` and choose hosts, tags, and groups from the picker. For a boolean expression, press `Tab` (or `e`) in the picker to focus the expression field:
 
 ```text
-/target web-01
-/target web-01,web-02,db-01
-/target tag:web
-/target tag:web AND NOT tag:staging
-/target group:eu-west
-/target (tag:web OR tag:db) AND group:prod
-/target name:web-*
-/target all
+web-01
+web-01,web-02,db-01
+tag:web
+tag:web AND NOT tag:staging
+group:eu-west
+(tag:web OR tag:db) AND group:prod
+name:web-*
+all
 ```
 
 Supported terms:

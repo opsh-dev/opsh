@@ -75,7 +75,7 @@ const FIELD_HELP: Record<keyof HostFormValues, string> = {
   user: 'required · SSH login user · defaults to your local username',
   auth: 'required · SSH authentication method',
   keyPath: 'required for key auth · ↑/↓ pick a discovered key or type a path',
-  tags: 'optional · comma-separated tags for /target tag:<name>',
+  tags: 'optional · comma-separated tags shown in the /target picker',
   group: 'optional · sidebar group heading',
   proxyJump: 'optional · jump host: host, user@host, or user@host:port',
 };

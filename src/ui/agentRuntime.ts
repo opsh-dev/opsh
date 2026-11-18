@@ -159,7 +159,7 @@ export class AgentRuntime {
     }
     const command = rest.trim();
     if (!command) {
-      this.deps.error('Usage: /run [--sudo] [--timeout seconds] <command>');
+      this.deps.error('Enter a command in the /run menu. Options: --sudo and --timeout seconds.');
       return;
     }
     if (state.targetHosts.length === 0) {
@@ -287,7 +287,7 @@ export class AgentRuntime {
   private requireProvider(agent: AgentEngine): void {
     if (this.provider && agent.hasProvider()) return;
     if (!this.activeModel) {
-      throw new Error('opsh: no AI model is selected. Add llm.models entries in config.yaml, then use /model <id>.');
+      throw new Error('opsh: no AI model is selected. Add llm.models entries in config.yaml, then choose one with /model.');
     }
     try {
       this.provider = createProvider(this.activeModel, this.deps.config().llm);
@@ -309,7 +309,7 @@ export class AgentRuntime {
     }
     if (!isApprovalMode(arg)) {
       this.deps.error(
-        `Unknown approval policy "${arg}". Use /policy to list ${Object.keys(APPROVAL_MODES).join(', ')}.`,
+        `Unknown approval policy "${arg}". Use /policy to choose ${Object.keys(APPROVAL_MODES).join(', ')}.`,
       );
       return;
     }
@@ -348,7 +348,7 @@ export class AgentRuntime {
     }
     const model = findModel(config.llm, id);
     if (!model) {
-      this.deps.error(`Unknown model "${id}". Use /model to list configured models.`);
+      this.deps.error(`Unknown model "${id}". Use /model to choose a configured model.`);
       return;
     }
     let provider: LLMProvider | undefined;
@@ -387,7 +387,7 @@ export class AgentRuntime {
   setEffort(value: string): void {
     const effort = value.toLowerCase();
     if (!isEffortSetting(effort)) {
-      this.deps.error(`Unknown effort "${value}". Use /effort default, low, medium, or high.`);
+      this.deps.error(`Unknown effort "${value}". Use /effort to choose default, low, medium, or high.`);
       return;
     }
     if (this.deps.getState().taskRunning) {

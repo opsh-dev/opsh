@@ -18,6 +18,8 @@ import { Transcript } from './components/Transcript.js';
 import { Modal } from './components/Modal.js';
 import { Toast } from './components/Toast.js';
 import { Palette } from './components/Palette.js';
+import { CommandMenu } from './components/CommandMenu.js';
+import { FloatingPanel } from './components/FloatingPanel.js';
 import { ThemeMenu } from './components/ThemeMenu.js';
 import { ThemeProvider } from './components/ThemeProvider.js';
 import {
@@ -37,7 +39,6 @@ type OpenSidebarMenu =
   | { kind: 'collection'; x: number; y: number };
 import { wrappedLineCount } from './input.js';
 import { slashSuggestions } from './slash.js';
-import { completionChoices } from './completions.js';
 import { buildTranscriptTurns } from './transcriptModel.js';
 import { computeLayout } from './layout.js';
 import { useKeyBindings } from './keys.js';
@@ -136,13 +137,17 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   const previousInput = useRef(state.input);
   const inputEditor = useRef<TextareaRenderable>(null);
   const transcriptScroll = useRef<ScrollBoxRenderable>(null);
-  const argumentChoices = React.useMemo(
-    () => completionChoices(state.hosts, controller.availableModelIds()),
-    [state.hosts, controller],
-  );
+  const overlayOpen =
+    Boolean(state.palette) ||
+    Boolean(state.interaction) ||
+    Boolean(state.themeMenu) ||
+    Boolean(state.commandMenu);
+  // Menus and the command palette float over the transcript; they do not
+  // replace it or hide the prompt. Approval dialogs still take over the pane.
+  const promptHidden = Boolean(state.interaction);
   const suggestions =
-    state.focus === 'input' && !state.palette && !state.interaction && !state.themeMenu
-      ? slashSuggestions(PALETTE_COMMANDS, state.input, argumentChoices)
+    state.focus === 'input' && !overlayOpen
+      ? slashSuggestions(PALETTE_COMMANDS, state.input)
       : [];
   const selectedSuggestion = suggestions[Math.min(slashIndex, suggestions.length - 1)];
 
@@ -290,7 +295,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     sidebarMenuOpen: sidebarMenu !== null,
     closeSidebarMenu: () => setSidebarMenu(null),
     openGroupPicker: () => {
-      if (state.interaction || state.palette || state.themeMenu) return;
+      if (overlayOpen) return;
       const groups = groupOrder(
         state.hosts.map((view) => view.host),
         state.groups,
@@ -300,14 +305,14 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       setSidebarMenu({ kind: 'groups', x: 2, y: 5 });
     },
     openMoveHostMenu: () => {
-      if (state.interaction || state.palette || state.themeMenu) return;
+      if (overlayOpen) return;
       const host = state.hosts[state.sidebarIndex]?.host;
       if (!host) return;
       controller.setFocus('sidebar');
       setSidebarMenu({ kind: 'move-host', host: host.name, x: 2, y: 5 });
     },
     createGroupPrompt: () => {
-      if (state.interaction || state.palette || state.themeMenu) return;
+      if (overlayOpen) return;
       controller.openGroupPrompt('create');
     },
     resizeSidebar: (delta) => {
@@ -340,40 +345,40 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     if (event.button === 0) controller.setFocus('input');
   };
   const handleSidebarMouseDown = (event: OpenTuiMouseEvent): void => {
-    if (event.button !== 0 || state.interaction || state.palette || state.themeMenu) return;
+    if (event.button !== 0 || overlayOpen) return;
     controller.setFocus('sidebar');
   };
   const handleAppMouseDown = (): void => {
     if (sidebarMenu) setSidebarMenu(null);
   };
   const handleSelectHost = (index: number): void => {
-    if (state.interaction || state.palette || state.themeMenu) return;
+    if (overlayOpen) return;
     setSidebarMenu(null);
     controller.selectSidebarHost(index);
   };
   const handleHostMenu = (index: number, x: number, y: number): void => {
-    if (state.interaction || state.palette || state.themeMenu) return;
+    if (overlayOpen) return;
     const host = state.hosts[index];
     if (!host) return;
     controller.selectSidebarHost(index);
     setSidebarMenu({ kind: 'host', host: host.host.name, index, x, y });
   };
   const handleGroupMenu = (group: string, x: number, y: number): void => {
-    if (state.interaction || state.palette || state.themeMenu) return;
+    if (overlayOpen) return;
     controller.setFocus('sidebar');
     setSidebarMenu({ kind: 'group', group, x, y });
   };
   const handleCollectionMenu = (x: number, y: number): void => {
-    if (state.interaction || state.palette || state.themeMenu) return;
+    if (overlayOpen) return;
     controller.setFocus('sidebar');
     setSidebarMenu({ kind: 'collection', x, y });
   };
   const handleMoveHost = (host: string, group: string | null): void => {
-    if (state.interaction || state.palette || state.themeMenu) return;
+    if (overlayOpen) return;
     controller.moveHostToGroup(host, group);
   };
   const handleMoveGroup = (group: string, target: string | null): void => {
-    if (state.interaction || state.palette || state.themeMenu) return;
+    if (overlayOpen) return;
     controller.moveGroup(group, target);
   };
   const handleMenuSelect = (index: number): void => {
@@ -559,7 +564,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
             onMoveHost={handleMoveHost}
             onMoveGroup={handleMoveGroup}
             onResize={(width) => {
-              if (state.interaction || state.palette || state.themeMenu) return;
+              if (overlayOpen) return;
               controller.setSidebarWidth(
                 Math.max(18, Math.min(width, maxSidebar)),
               );
@@ -582,31 +587,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
             minHeight={0}
             overflow="hidden"
           >
-            {state.themeMenu ? (
-              <ThemeMenu
-                index={state.themeMenu.index}
-                confirmed={state.themeId}
-                width={Math.min(72, Math.max(12, transcriptWidth - 4))}
-                height={contentHeight}
-                onPreview={(index) => controller.previewTheme(index)}
-                onSelect={(index) => {
-                  controller.previewTheme(index);
-                  controller.chooseTheme();
-                }}
-              />
-            ) : state.palette ? (
-              <Palette
-                view={state.paletteView}
-                index={state.paletteIndex}
-                width={Math.min(92, Math.max(12, transcriptWidth - 4))}
-                height={contentHeight}
-                onChange={(index) => controller.setPaletteIndex(index)}
-                onSelect={(index) => {
-                  controller.setPaletteIndex(index);
-                  controller.choosePalette();
-                }}
-              />
-            ) : state.interaction ? (
+            {state.interaction ? (
               <Modal
                 interaction={state.interaction}
                 width={transcriptWidth}
@@ -645,7 +626,51 @@ export function App(props: { controller: AppController; onExit: () => void }): R
               </scrollbox>
             )}
           </box>
-          {state.interaction || state.palette || state.themeMenu ? null : (
+          {!state.interaction && state.commandMenu ? (
+            <FloatingPanel width={transcriptWidth} height={visibleBodyHeight}>
+              <CommandMenu
+                menu={state.commandMenu}
+                width={Math.min(92, Math.max(12, transcriptWidth - 4))}
+                maxHeight={Math.max(6, visibleBodyHeight - 2)}
+                onMove={(delta) => controller.commandMenuMove(delta)}
+                onToggle={() => controller.toggleCommandMenuItem()}
+                onChoose={() => controller.chooseCommandMenuItem()}
+                onInputChange={(value) => controller.setCommandMenuInput(value)}
+                onFocusInput={(focused) => controller.focusCommandMenuInput(focused)}
+                onSubmitInput={() => controller.submitCommandMenuInput()}
+              />
+            </FloatingPanel>
+          ) : null}
+          {!state.interaction && !state.commandMenu && state.themeMenu ? (
+            <FloatingPanel width={transcriptWidth} height={visibleBodyHeight}>
+              <ThemeMenu
+                index={state.themeMenu.index}
+                confirmed={state.themeId}
+                width={Math.min(72, Math.max(12, transcriptWidth - 4))}
+                onPreview={(index) => controller.previewTheme(index)}
+                onSelect={(index) => {
+                  controller.previewTheme(index);
+                  controller.chooseTheme();
+                }}
+              />
+            </FloatingPanel>
+          ) : null}
+          {!state.interaction && !state.commandMenu && !state.themeMenu && state.palette ? (
+            <FloatingPanel width={transcriptWidth} height={visibleBodyHeight}>
+              <Palette
+                view={state.paletteView}
+                index={state.paletteIndex}
+                width={Math.min(92, Math.max(12, transcriptWidth - 4))}
+                maxHeight={Math.max(8, visibleBodyHeight - 2)}
+                onChange={(index) => controller.setPaletteIndex(index)}
+                onSelect={(index) => {
+                  controller.setPaletteIndex(index);
+                  controller.choosePalette();
+                }}
+              />
+            </FloatingPanel>
+          ) : null}
+          {promptHidden ? null : (
             <box
               position="absolute"
               bottom={0}
@@ -663,10 +688,14 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                     ref={inputEditor}
                     width={promptWidth}
                     height={inputRows}
-                    focused={state.focus === 'input'}
+                    focused={state.focus === 'input' && !overlayOpen}
                     wrapMode="word"
                     keyBindings={PROMPT_KEY_BINDINGS}
-                    placeholder={state.input.length === 0 && state.focus === 'input' ? 'Ask anything…' : undefined}
+                    placeholder={
+                      state.input.length === 0 && state.focus === 'input' && !overlayOpen
+                        ? 'Ask anything…'
+                        : undefined
+                    }
                     placeholderColor={palette.faint}
                     textColor={palette.text}
                     focusedTextColor={palette.text}
@@ -677,7 +706,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                     onSubmit={() => controller.submitInput()}
                   />
                 }
-                focused={state.focus === 'input'}
+                focused={state.focus === 'input' && !overlayOpen}
                 targetLabel={targetStatus}
                 modelLabel={state.modelId || state.modelLabel}
                 effort={state.effort}
