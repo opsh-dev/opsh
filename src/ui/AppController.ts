@@ -98,7 +98,6 @@ export class AppController implements Approver, SshSecretPrompts {
     error: (text) => this.error(text),
     addTranscript: (item) => this.addTranscript(item),
     nextTranscriptId: () => this.nextTranscriptId(),
-    orderedHosts: () => this.orderedHosts(),
     contextMessages: () => this.runtime.contextMessages(),
     activeModel: () => this.runtime.model,
     config: () => this.config,
@@ -397,10 +396,6 @@ export class AppController implements Approver, SshSecretPrompts {
     this.commandMenu.open(kind);
   }
 
-  closeCommandMenu(): void {
-    this.commandMenu.close();
-  }
-
   backCommandMenu(): void {
     this.commandMenu.back();
   }
@@ -459,10 +454,6 @@ export class AppController implements Approver, SshSecretPrompts {
       targetHosts: resolved.hosts.map((host) => host.name),
       targetLabel: targetCountLabel(resolved.expression, resolved.hosts.length, this.hostConfigs.length),
     });
-  }
-
-  showHosts(): void {
-    this.reporter.showHosts();
   }
 
   async selectModel(id: string): Promise<void> {

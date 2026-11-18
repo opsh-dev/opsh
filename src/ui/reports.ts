@@ -1,5 +1,5 @@
 import type { LlmModelConfig, OpshConfig } from '../config/types.js';
-import type { AuditEntry, HostView } from '../core/types.js';
+import type { AuditEntry } from '../core/types.js';
 import { modelDisplay } from '../llm/registry.js';
 import type { LLMMessage } from '../llm/types.js';
 import { tailAuditFile } from '../safety/audit.js';
@@ -15,7 +15,6 @@ export interface ReporterDeps {
   error: (text: string) => void;
   addTranscript: (item: TranscriptItem) => void;
   nextTranscriptId: () => string;
-  orderedHosts: () => HostView[];
   contextMessages: () => LLMMessage[];
   activeModel: () => LlmModelConfig | undefined;
   config: () => OpshConfig;
@@ -138,64 +137,6 @@ export class Reporter {
     this.deps.report('Status', formatKeyValues(rows, this.availableWidth()));
   }
 
-  showHosts(): void {
-    const state = this.deps.getState();
-    if (this.deps.hostCount() === 0) {
-      this.deps.notice('No hosts configured. Add one with "a" in the sidebar or run "opsh hosts import".', 'warn');
-      return;
-    }
-    const views = this.deps.orderedHosts();
-    const available = this.availableWidth();
-    const nameWidth = Math.max(4, ...views.map((view) => view.host.name.length));
-    const statusWidth = Math.max(6, ...views.map((view) => formatStatus(view.status).length));
-    const endpointWidth = Math.max(
-      8,
-      ...views.map(
-        (view) => `${view.host.user}@${view.host.address}:${view.host.port}`.length,
-      ),
-    );
-    const header = `  ${'NAME'.padEnd(nameWidth)}  ${'STATUS'.padEnd(statusWidth)}  ${'ENDPOINT'.padEnd(endpointWidth)}  TAGS / GROUP`;
-    const tableLines = views.map((view) => {
-      const selected = state.targetHosts.includes(view.host.name) ? '*' : ' ';
-      const endpoint = `${view.host.user}@${view.host.address}:${view.host.port}`;
-      const extras = [
-        ...view.host.tags.map((tag) => `tag=${tag}`),
-        ...(view.host.group ? [`group=${view.host.group}`] : []),
-      ].join(' ');
-      const error = view.error ? `  ! ${view.error}` : '';
-      return `${selected} ${view.host.name.padEnd(nameWidth)}  ${formatStatus(view.status).padEnd(statusWidth)}  ${endpoint.padEnd(endpointWidth)}  ${extras}${error}`;
-    });
-    const tableWidth = Math.max(header.length, ...tableLines.map((line) => line.length));
-    let body: string;
-    if (tableWidth <= available) {
-      body = [header, ...tableLines].join('\n');
-    } else {
-      // Long endpoints and errors become labeled fields in narrow panes.
-      body = views
-        .map((view) => {
-          const selected = state.targetHosts.includes(view.host.name) ? '*' : ' ';
-          const endpoint = `${view.host.user}@${view.host.address}:${view.host.port}`;
-          const lines = [
-            `${selected} ${view.host.name}`,
-            `    status    ${formatStatus(view.status)}`,
-            `    endpoint  ${endpoint}`,
-          ];
-          if (view.host.tags.length > 0) {
-            lines.push(`    tags      ${view.host.tags.map((tag) => `tag=${tag}`).join(' ')}`);
-          }
-          if (view.host.group) lines.push(`    group     ${view.host.group}`);
-          if (view.error) lines.push(`    error     ${view.error}`);
-          return lines.join('\n');
-        })
-        .join('\n\n');
-    }
-    this.deps.report(
-      'Hosts',
-      body,
-      'info',
-      `${state.targetHosts.length}/${this.deps.hostCount()} targeted · Space toggles · a/e/d edit`,
-    );
-  }
 
   async showAudit(): Promise<void> {
     const path = this.deps.config().audit.path;

@@ -617,7 +617,6 @@ function Block(props: {
         </Rail>
       );
     case 'tool': {
-      const parts = toolParts(item);
       return (
         <ToolStep
           group={{ kind: 'tool-group', id: `tool-${item.id}`, tool: item, outputs: [] }}

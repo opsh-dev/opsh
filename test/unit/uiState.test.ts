@@ -188,7 +188,7 @@ describe('slash command blocks', () => {
     const controller = new AppController();
     await controller.handleSlash('/target');
     expect(controller.getSnapshot().commandMenu).toMatchObject({ kind: 'target' });
-    controller.closeCommandMenu();
+    controller.backCommandMenu();
     await controller.handleSlash('/sidebar');
     expect(controller.getSnapshot().transcript).toHaveLength(0);
     expect(controller.getSnapshot().sidebarHidden).toBe(true);
