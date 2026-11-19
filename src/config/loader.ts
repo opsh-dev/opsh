@@ -13,14 +13,7 @@ import {
   rulesDir,
   tasksDir,
 } from './paths.js';
-import type {
-  ApprovalMode,
-  HostConfig,
-  HostsFile,
-  LoadedConfig,
-  OpshConfig,
-  RiskRule,
-} from './types.js';
+import type { HostConfig, HostsFile, LoadedConfig, OpshConfig, RiskRule } from './types.js';
 import { deepMerge, UserError } from '../util/misc.js';
 import { PROVIDER_PRESETS } from '../llm/presets.js';
 
@@ -141,19 +134,7 @@ const configSchema = z
       .strict(),
     approval: z
       .object({
-        profile: z.enum([
-          'read-only',
-          'standard',
-          'trusted',
-          'unsafe',
-          // Legacy names accepted so existing configs keep loading.
-          'strict',
-          'balanced',
-          'yolo',
-        ]),
-        autoApproveReadOnly: z.boolean().optional(),
-        confirmMultiHost: z.boolean().optional(),
-        planFirst: z.boolean().optional(),
+        profile: z.enum(['plan', 'build']),
       })
       .strict(),
     audit: z
@@ -271,37 +252,6 @@ function resolveConfigPaths(config: OpshConfig, configFile: string): OpshConfig 
   };
 }
 
-const LEGACY_APPROVAL_NAMES: Record<string, ApprovalMode> = {
-  strict: 'standard',
-  balanced: 'standard',
-  yolo: 'unsafe',
-};
-
-/** Map legacy approval names and drop the old independent policy switches. */
-function normalizeApproval(config: OpshConfig, warnings: string[]): OpshConfig {
-  const raw = config.approval as {
-    profile: string;
-    autoApproveReadOnly?: boolean;
-    confirmMultiHost?: boolean;
-    planFirst?: boolean;
-  };
-  const profile = (LEGACY_APPROVAL_NAMES[raw.profile] ?? raw.profile) as ApprovalMode;
-  if (profile !== raw.profile) {
-    warnings.push(
-      `approval.profile "${raw.profile}" is deprecated; using "${profile}".`,
-    );
-  }
-  const legacy = (['autoApproveReadOnly', 'confirmMultiHost', 'planFirst'] as const).filter(
-    (key) => raw[key] !== undefined,
-  );
-  if (legacy.length > 0) {
-    warnings.push(
-      `approval.${legacy.join(', approval.')} ignored; the approval mode defines this behavior.`,
-    );
-  }
-  return { ...config, approval: { profile } };
-}
-
 export async function loadConfig(options: { cwd?: string; initialize?: boolean } = {}): Promise<LoadedConfig> {
   const cwd = options.cwd ?? process.cwd();
   if (options.initialize !== false) {
@@ -351,10 +301,7 @@ export async function loadConfig(options: { cwd?: string; initialize?: boolean }
   const parsed = configSchema.safeParse(merged);
   if (!parsed.success) throw formatZodError(parsed.error, projectRaw !== undefined ? `${userFile} + ${projectFile}` : userFile);
 
-  const config = resolveConfigPaths(
-    normalizeApproval(parsed.data as OpshConfig, warnings),
-    userFile,
-  );
+  const config = resolveConfigPaths(parsed.data as OpshConfig, userFile);
   const modelIds = new Set<string>();
   for (const model of config.llm.models) {
     if (modelIds.has(model.id)) {

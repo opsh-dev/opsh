@@ -57,7 +57,7 @@ export const DEFAULT_CONFIG: OpshConfig = {
     connectTimeoutMs: 15_000,
   },
   approval: {
-    profile: 'standard',
+    profile: 'build',
   },
   audit: {
     enabled: true,
@@ -352,8 +352,8 @@ ssh:
   connectTimeoutMs: 15000
 
 approval:
-  # read-only | standard | trusted | unsafe
-  profile: standard
+  # plan | build
+  profile: build
 
 audit:
   enabled: true

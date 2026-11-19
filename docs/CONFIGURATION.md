@@ -81,8 +81,8 @@ ssh:
   connectTimeoutMs: 15000
 
 approval:
-  # read-only | standard | trusted | unsafe
-  profile: standard
+  # plan | build
+  profile: build
 
 audit:
   enabled: true
@@ -149,28 +149,22 @@ Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, and op
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `profile` | `standard` | `read-only`, `standard`, `trusted`, or `unsafe`. |
+| `profile` | `build` | `plan` or `build`. |
 
-The mode is the single source of truth. There are no separate switches for read-only command approval, multi-host confirmation, or planning.
+The mode is the single source of truth. There are no separate switches for command approval, multi-host confirmation, or planning.
 
-| Mode | Read-only commands | Modifying | Destructive / unknown | `write_file` | Multi-host confirmation | Plan before multi-host run/write |
-| --- | --- | --- | --- | --- | --- | --- |
-| `read-only` | auto | block | block | block | off | off |
-| `standard` | auto | ask | ask | ask | on | on |
-| `trusted` | auto | auto | ask | ask | on | off |
-| `unsafe` | auto | auto | auto | auto | off | off |
+| Mode | Read-only commands | Modifying / destructive | `write_file` | Multi-host confirmation | Plan before multi-host run/write |
+| --- | --- | --- | --- | --- | --- |
+| `plan` | auto | block | block | off | off |
+| `build` | auto | ask | ask | on | on |
 
-- `standard` is the default.
-- `trusted` auto-approves commands recognized as routine changes, but still asks for destructive commands, unknown commands, file writes, and multi-host targets.
-- `unsafe` removes command and target approval gates. SSH and sudo credentials still prompt.
+- `build` is the default. It asks before modifying or destructive commands, file writes, and multi-host targets.
+- `plan` is a hard read-only ceiling. The model is told not to modify anything, `write_file` is removed from the offered tools, and `ApprovalManager` rejects every write and modifying/destructive command even if the model still attempts them. Read-only diagnostics run normally.
+- Plans are retained in agent context, so switching to `build` and asking to execute the plan works without repeating the investigation.
 
-Legacy names are mapped while loading: `strict` and `balanced` become `standard`, and `yolo` becomes `unsafe`. The old `autoApproveReadOnly`, `confirmMultiHost`, and `planFirst` keys are ignored with a warning.
+In the TUI, `/policy` switches between `plan` and `build`. Mode changes are operator-only, session-only, and reset on restart.
 
-In the TUI, `/policy` exposes the four visible modes. Policy changes are operator-only, session-only, and reset on restart. Switching to `trusted` or `unsafe` requires confirmation.
-
-`read-only` is a planning ceiling, not just an approval posture. The model is told not to modify anything, `write_file` is removed from the offered tools, and `ApprovalManager` rejects every write and modifying/destructive command even if the model still asks. Read-only diagnostics run normally. Plans are retained in agent context, so switching to `standard` and asking to execute the plan works without repeating the investigation.
-
-`approval.profile: read-only` is a hard lock: `/policy` cannot leave it. Change the configuration and restart.
+`approval.profile: plan` is a hard lock: `/policy` cannot leave it. Change the configuration and restart.
 
 ## `audit`
 

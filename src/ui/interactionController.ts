@@ -1,5 +1,4 @@
 import type { ApprovalDecision, ApprovalRequest } from '../core/types.js';
-import type { ApprovalMode } from '../safety/modes.js';
 import { discoverPrivateKeys, nextKeyPath } from '../ssh/keys.js';
 import type { Tone } from './format.js';
 import type { UIState } from './state.js';
@@ -18,7 +17,6 @@ export interface InteractionDeps {
   update: (patch: Partial<UIState>) => void;
   notice: (text: string, tone?: Tone) => void;
   error: (text: string) => void;
-  applyApprovalMode: (mode: ApprovalMode) => void;
   deleteHost: (name: string) => Promise<void>;
   createGroup: (name: string) => void;
   renameGroup: (oldName: string, name: string) => void;
@@ -221,9 +219,6 @@ export class InteractionController {
     }
     if (approved && interaction.action === 'delete-group') {
       this.deps.deleteGroup(interaction.group);
-    }
-    if (approved && interaction.action === 'set-mode') {
-      this.deps.applyApprovalMode(interaction.mode);
     }
     this.finishInteraction({ approved });
   }

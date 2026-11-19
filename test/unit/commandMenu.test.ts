@@ -71,8 +71,9 @@ describe('command menu builders', () => {
   });
 
   it('marks the active policy and effort', () => {
-    const policy = buildPolicyMenu('standard', false);
-    expect(policy.items.find((item) => item.selected)?.id).toBe('standard');
+    const policy = buildPolicyMenu('build', false);
+    expect(policy.items.map((item) => item.id)).toEqual(['plan', 'build']);
+    expect(policy.items.find((item) => item.selected)?.id).toBe('build');
     const effort = buildEffortMenu('high');
     expect(effort.items.find((item) => item.selected)?.id).toBe('high');
   });

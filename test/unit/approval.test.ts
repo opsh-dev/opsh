@@ -13,8 +13,8 @@ class RecordingApprover implements Approver {
   }
 }
 
-const standard: ApprovalConfig = {
-  profile: 'standard',
+const build: ApprovalConfig = {
+  profile: 'build',
 };
 
 function manager(patch: Partial<ApprovalConfig> = {}, approve?: (request: ApprovalRequest) => ApprovalDecision): {
@@ -25,7 +25,7 @@ function manager(patch: Partial<ApprovalConfig> = {}, approve?: (request: Approv
   return {
     approver,
     approvals: new ApprovalManager({
-      config: { ...standard, ...patch },
+      config: { ...build, ...patch },
       redactor: new Redactor(),
       approver,
     }),
@@ -33,30 +33,33 @@ function manager(patch: Partial<ApprovalConfig> = {}, approve?: (request: Approv
 }
 
 describe('approval policy', () => {
-  it('auto-approves read-only commands in standard mode', async () => {
+  it('auto-approves read-only commands in build mode', async () => {
     const { approvals, approver } = manager();
     const result = await approvals.approveCommand('df -h', 'read-only', ['web-01']);
     expect(result).toEqual({ approved: true, source: 'auto' });
     expect(approver.requests).toHaveLength(0);
   });
 
-  it('asks for modifying and destructive commands', async () => {
+  it('asks for modifying and destructive commands in build mode', async () => {
     const { approvals, approver } = manager();
     expect((await approvals.approveCommand('systemctl restart nginx', 'modifying', ['web-01'])).approved).toBe(true);
     expect((await approvals.approveCommand('rm -rf /tmp/x', 'destructive', ['web-01'])).approved).toBe(true);
     expect(approver.requests.map((request) => request.title)).toEqual(['Approve modifying command?', 'Approve DESTRUCTIVE command?']);
   });
 
-  it('blocks modifying commands in read-only profile without asking', async () => {
-    const { approvals, approver } = manager({ profile: 'read-only' });
-    const result = await approvals.approveCommand('systemctl restart nginx', 'modifying', ['web-01']);
-    expect(result.approved).toBe(false);
-    expect(result.source).toBe('policy');
+  it('blocks modifying and destructive commands in plan mode without asking', async () => {
+    const { approvals, approver } = manager({ profile: 'plan' });
+    for (const risk of ['modifying', 'destructive'] as const) {
+      const result = await approvals.approveCommand('systemctl restart nginx', risk, ['web-01']);
+      expect(result.approved).toBe(false);
+      expect(result.source).toBe('policy');
+      expect(result.reason).toContain('Plan mode');
+    }
     expect(approver.requests).toHaveLength(0);
   });
 
-  it('auto-approves read-only commands and denies file writes in read-only profile', async () => {
-    const { approvals, approver } = manager({ profile: 'read-only' });
+  it('auto-approves read-only commands and denies file writes in plan mode', async () => {
+    const { approvals, approver } = manager({ profile: 'plan' });
     expect(await approvals.approveCommand('df -h', 'read-only', ['web-01'])).toEqual({
       approved: true,
       source: 'auto',
@@ -64,30 +67,12 @@ describe('approval policy', () => {
     const write = await approvals.approveWrite('web-01', '/tmp/x', 'diff');
     expect(write.approved).toBe(false);
     expect(write.source).toBe('policy');
-    expect(write.reason).toContain('read-only');
+    expect(write.reason).toContain('Plan mode');
     expect(approver.requests).toHaveLength(0);
   });
 
-  it('auto-approves known modifying commands in trusted mode', async () => {
-    const { approvals, approver } = manager({ profile: 'trusted' });
-    expect((await approvals.approveCommand('systemctl restart nginx', 'modifying', ['web-01'])).source).toBe('auto');
-    expect((await approvals.approveCommand('rm -rf /tmp/x', 'destructive', ['web-01'])).approved).toBe(true);
-    expect(approver.requests).toHaveLength(1);
-  });
-
-  it('asks for unknown and destructive commands in trusted mode', async () => {
-    const { approvals, approver } = manager({ profile: 'trusted' });
-    expect(
-      (await approvals.approveCommand('some-unknown-tool --flag', 'modifying', ['web-01'], false)).source,
-    ).toBe('user');
-    expect(
-      (await approvals.approveCommand('rm -rf /tmp/x', 'destructive', ['web-01'])).source,
-    ).toBe('user');
-    expect(approver.requests).toHaveLength(2);
-  });
-
-  it('still asks for writes and multi-host targets in trusted mode', async () => {
-    const { approvals, approver } = manager({ profile: 'trusted' });
+  it('asks for writes and multi-host targets in build mode', async () => {
+    const { approvals, approver } = manager();
     expect(await approvals.approveWrite('web-01', '/tmp/x', 'diff')).toMatchObject({
       approved: true,
       source: 'user',
@@ -101,43 +86,28 @@ describe('approval policy', () => {
     ]);
   });
 
-  it('never asks in unsafe mode', async () => {
-    const { approvals, approver } = manager({ profile: 'unsafe' });
-    for (const risk of ['read-only', 'modifying', 'destructive'] as const) {
-      const result = await approvals.approveCommand('rm -rf /tmp/x', risk, ['web-01']);
-      expect(result).toEqual({ approved: true, source: 'auto' });
+  it('asks for plan approval and questions in both modes', async () => {
+    for (const profile of ['plan', 'build'] as const) {
+      const { approvals, approver } = manager({ profile });
+      expect(await approvals.approvePlan('1. do it')).toMatchObject({
+        approved: true,
+        source: 'user',
+      });
+      expect(await approvals.askUser('Proceed?', ['web-01'], ['yes', 'no'])).toMatchObject({
+        approved: true,
+        source: 'user',
+      });
+      expect(approver.requests.map((request) => request.kind)).toEqual(['plan', 'question']);
     }
-    expect(approver.requests).toHaveLength(0);
   });
 
-  it('auto-approves writes, plans, targets, and questions in unsafe mode', async () => {
-    const { approvals, approver } = manager({ profile: 'unsafe' });
-    expect(await approvals.approveWrite('web-01', '/tmp/x', 'diff')).toMatchObject({
-      approved: true,
-      source: 'auto',
-    });
-    expect(await approvals.approvePlan('1. do it')).toMatchObject({
-      approved: true,
-      source: 'auto',
-    });
-    expect(
-      await approvals.confirmTargetSet('t', ['web-01', 'web-02'], 'tag:web'),
-    ).toMatchObject({ approved: true, source: 'auto' });
-    expect(await approvals.askUser('Proceed?', ['web-01'], ['yes', 'no'])).toMatchObject({
-      approved: true,
-      source: 'auto',
-      answer: 'yes',
-    });
-    expect(approver.requests).toHaveLength(0);
-  });
-
-  it('supports changing the profile at runtime', async () => {
-    const { approvals, approver } = manager({ profile: 'standard' });
+  it('supports changing the mode at runtime', async () => {
+    const { approvals, approver } = manager({ profile: 'build' });
     expect((await approvals.approveCommand('systemctl restart nginx', 'modifying', ['web-01'])).source).toBe('user');
     expect(approver.requests).toHaveLength(1);
-    approvals.setMode('trusted');
-    expect(approvals.getMode()).toBe('trusted');
-    expect((await approvals.approveCommand('systemctl restart nginx', 'modifying', ['web-01'])).source).toBe('auto');
+    approvals.setMode('plan');
+    expect(approvals.getMode()).toBe('plan');
+    expect((await approvals.approveCommand('systemctl restart nginx', 'modifying', ['web-01'])).source).toBe('policy');
   });
 
   it('remembers denied commands for the rest of the session', async () => {
@@ -157,12 +127,5 @@ describe('approval policy', () => {
     expect(first.approved).toBe(true);
     expect(second.approved).toBe(true);
     expect(approver.requests).toHaveLength(1);
-  });
-
-  it('propagates plan edits', async () => {
-    const { approvals, approver } = manager({}, () => ({ approved: true, source: 'user', editedText: '1. revised' }));
-    const decision = await approvals.approvePlan('1. original');
-    expect(decision.editedText).toBe('1. revised');
-    expect(approver.requests[0]?.kind).toBe('plan');
   });
 });

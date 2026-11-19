@@ -1,9 +1,6 @@
 export type RiskLevel = 'read-only' | 'modifying' | 'destructive';
 
-export type ApprovalMode = 'read-only' | 'standard' | 'trusted' | 'unsafe';
-
-/** Backwards-compatible name for the mode stored in configuration and UI state. */
-export type ApprovalProfile = ApprovalMode;
+export type ApprovalMode = 'plan' | 'build';
 
 export type HostKeyPolicy = 'strict' | 'accept-new';
 

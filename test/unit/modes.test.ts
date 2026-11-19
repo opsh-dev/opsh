@@ -1,63 +1,37 @@
 import { describe, expect, it } from 'vitest';
 import {
   APPROVAL_MODES,
-  VISIBLE_APPROVAL_MODES,
+  APPROVAL_MODE_ORDER,
   isApprovalMode,
-  isVisibleApprovalMode,
 } from '../../src/safety/modes.js';
 
 describe('approval modes', () => {
-  it('defines the four selectable modes', () => {
-    expect(Object.keys(APPROVAL_MODES)).toEqual([
-      'read-only',
-      'standard',
-      'trusted',
-      'unsafe',
-    ]);
-    expect(VISIBLE_APPROVAL_MODES).toEqual([
-      'read-only',
-      'standard',
-      'trusted',
-      'unsafe',
-    ]);
+  it('defines exactly plan and build', () => {
+    expect(Object.keys(APPROVAL_MODES)).toEqual(['plan', 'build']);
+    expect(APPROVAL_MODE_ORDER).toEqual(['plan', 'build']);
   });
 
   it('makes each mode own approval, write, target, and plan behavior', () => {
-    expect(APPROVAL_MODES['read-only']).toMatchObject({
-      ask: 'modifications',
+    expect(APPROVAL_MODES.plan).toMatchObject({
       readOnly: true,
       writeApproval: 'block',
       multiHostConfirmation: false,
       planFirst: false,
     });
-    expect(APPROVAL_MODES.standard).toMatchObject({
-      ask: 'modifications',
+    expect(APPROVAL_MODES.build).toMatchObject({
       readOnly: false,
       writeApproval: 'ask',
       multiHostConfirmation: true,
       planFirst: true,
     });
-    expect(APPROVAL_MODES.trusted).toMatchObject({
-      ask: 'destructive',
-      readOnly: false,
-      writeApproval: 'ask',
-      multiHostConfirmation: true,
-      planFirst: false,
-    });
-    expect(APPROVAL_MODES.unsafe).toMatchObject({
-      ask: 'none',
-      readOnly: false,
-      writeApproval: 'auto',
-      multiHostConfirmation: false,
-      planFirst: false,
-    });
   });
 
-  it('recognizes only the four modes', () => {
-    expect(isApprovalMode('standard')).toBe(true);
-    expect(isApprovalMode('strict')).toBe(false);
-    expect(isVisibleApprovalMode('standard')).toBe(true);
-    expect(isVisibleApprovalMode('strict')).toBe(false);
-    expect(isVisibleApprovalMode('auto')).toBe(false);
+  it('recognizes only plan and build', () => {
+    expect(isApprovalMode('plan')).toBe(true);
+    expect(isApprovalMode('build')).toBe(true);
+    for (const old of ['read-only', 'standard', 'trusted', 'unsafe', 'strict', 'balanced', 'yolo']) {
+      expect(isApprovalMode(old)).toBe(false);
+    }
+    expect(isApprovalMode('toString')).toBe(false);
   });
 });

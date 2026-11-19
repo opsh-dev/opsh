@@ -1,5 +1,4 @@
 import type { ApprovalRequest } from '../core/types.js';
-import type { ApprovalMode } from '../safety/modes.js';
 
 export type CommandTone = 'info' | 'warn' | 'error' | 'success';
 
@@ -171,7 +170,6 @@ export type Interaction =
       /** Rendered inside the persistent /hosts workspace. */
       hosts?: boolean;
     }
-  | { type: 'confirm'; title: string; detail: string; action: 'set-mode'; mode: ApprovalMode }
   | {
       type: 'confirm';
       title: string;

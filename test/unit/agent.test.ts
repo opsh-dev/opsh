@@ -13,7 +13,7 @@ import { AuditLog } from '../../src/safety/audit.js';
 import { ToolExecutor } from '../../src/tools/executor.js';
 import { InMemorySudo } from '../../src/safety/sudo.js';
 import type { ApprovalDecision, ApprovalRequest, Approver, ConnectionStatus, ExecOptions, ExecResult } from '../../src/core/types.js';
-import type { ApprovalProfile, HostConfig } from '../../src/config/types.js';
+import type { ApprovalMode, HostConfig } from '../../src/config/types.js';
 import { host } from './fixtures.js';
 
 class FakeSessions {
@@ -64,7 +64,7 @@ interface SetupOptions {
   sessions?: FakeSessions;
   confirmThreshold?: number;
   withProvider?: boolean;
-  approvalProfile?: ApprovalProfile;
+  approvalProfile?: ApprovalMode;
   planFirst?: boolean;
 }
 
@@ -74,7 +74,7 @@ async function setup(options: SetupOptions) {
   const classifier = new RiskClassifier(DEFAULT_RISK_RULES);
   const approvals = new ApprovalManager({
     config: {
-      profile: options.approvalProfile ?? 'standard',
+      profile: options.approvalProfile ?? 'build',
     },
     redactor,
     approver: options.approver ?? new RecordingApprover(),
@@ -532,7 +532,7 @@ describe('agent loop', () => {
     expect(task.commandResults[0]?.risk).toBe('destructive');
   });
 
-  it('blocks a direct modifying command in read-only mode', async () => {
+  it('blocks a direct modifying command in plan mode', async () => {
     const approver = new RecordingApprover();
     const setupResult = await setup({
       hosts: [web],
@@ -540,7 +540,7 @@ describe('agent loop', () => {
       targetExpression: 'web-01',
       responses: [],
       approver,
-      approvalProfile: 'read-only',
+      approvalProfile: 'plan',
       withProvider: false,
     });
     const task = await setupResult.agent.runDirectCommand({
@@ -589,12 +589,12 @@ describe('agent loop', () => {
     expect(task.prompt).not.toContain('hunter2');
   });
 
-  it('read-only mode hides write_file and marks the system prompt', async () => {
+  it('plan mode hides write_file and marks the system prompt', async () => {
     const setupResult = await setup({
       hosts: [web],
       target: ['web-01'],
       targetExpression: 'web-01',
-      approvalProfile: 'read-only',
+      approvalProfile: 'plan',
       planFirst: false,
       responses: [textResponse('done')],
     });
@@ -606,18 +606,18 @@ describe('agent loop', () => {
     });
 
     const request = setupResult.provider.requests[0]!;
-    expect(request.system).toContain('MODE: READ-ONLY');
+    expect(request.system).toContain('MODE: PLAN');
     expect(request.tools.map((tool) => tool.name)).not.toContain('write_file');
     expect(request.tools.map((tool) => tool.name)).toContain('run_command');
     expect(request.tools.map((tool) => tool.name)).toContain('read_file');
   });
 
-  it('read-only mode blocks write_file and carries the plan into context', async () => {
+  it('plan mode blocks write_file and carries the plan into context', async () => {
     const setupResult = await setup({
       hosts: [web],
       target: ['web-01'],
       targetExpression: 'web-01',
-      approvalProfile: 'read-only',
+      approvalProfile: 'plan',
       planFirst: false,
       responses: [
         toolResponse('write_file', { hosts: ['web-01'], path: '/tmp/x', content: 'x' }, 'call-write'),
@@ -637,7 +637,7 @@ describe('agent loop', () => {
       summary: string;
     };
     expect(write.ok).toBe(false);
-    expect(write.summary).toContain('read-only');
+    expect(write.summary).toContain('plan mode');
     expect(JSON.stringify(setupResult.agent.contextMessages())).toContain('1. Update /tmp/x on web-01.');
   });
 });

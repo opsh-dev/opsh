@@ -123,7 +123,7 @@ export class Reporter {
     const connected = state.hosts.filter((host) => host.status === 'connected').length;
     const usage = state.usage;
     const rows: Array<[string, string]> = [
-      ['policy', `${state.approvalMode}${state.approvalLocked ? ' (locked)' : ''}`],
+      ['mode', `${state.approvalMode}${state.approvalLocked ? ' (locked)' : ''}`],
       ['model', model ? modelDisplay(model) : '(no model configured)'],
       ['effort', state.effort],
       ['context', countLabel(this.deps.contextMessages().length, 'message')],

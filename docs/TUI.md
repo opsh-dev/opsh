@@ -7,7 +7,7 @@
 - The flat header shows `❯ opsh`, the version, and `operator shell` on the left, and `● N/M hosts` plus compact token usage/cost on the right. A thin rule separates it from the body.
 - While the TUI runs, the terminal tab/window title shows `opsh` plus the active target, for example `opsh · web-01,web-02`, `opsh · all hosts (3)`, or `opsh · tag:web`. It updates when the target changes and is cleared on exit. Set `ui.terminalTitle: false` to leave the terminal title alone.
 - Usage is hidden while it is zero. Cost is hidden on narrow terminals.
-- The prompt status line below the input shows the target, approval policy, model, and, when set, the reasoning effort in parentheses after the model (for example `deepseek-vllm (high)`). A blank row separates it from the input so the status text does not crowd the cursor.
+- The prompt status line below the input shows the target, mode, model, and, when set, the reasoning effort in parentheses after the model (for example `deepseek-vllm (high)`). A blank row separates it from the input so the status text does not crowd the cursor.
 - The prompt shows `Ask anything…` while it is empty and focused. Narrow panes shorten the target expression and hide the effort suffix before truncating the model name.
 - The prompt is an OpenTUI textarea: the cursor, wrapping, selection, undo, and paste are native. The plan editor and host-form fields use native textareas/inputs, and answer choices use a native select. The secret prompt is still masked by opsh because OpenTUI has no password input.
 - Hints on the right side of that line appear only when relevant: scrolled, multiline, or slash completion. While a task runs, a dedicated activity bar appears between the transcript and the prompt with an animated spinner, elapsed time, host count, and `Esc to cancel`. The first `Esc` changes it to `Esc again to cancel`; a second `Esc` within two seconds cancels. `Ctrl+C` only clears the prompt and never cancels a running task.
@@ -135,8 +135,8 @@ Report commands use the same shape: a `You` prompt box followed by a neutral res
 | `/models` | Choose the active model |
 | `/themes` | Preview and apply a color theme |
 | `/effort` | Choose reasoning effort: `default`, `low`, `medium`, `high` (saved per model) |
-| `/policy` | Choose the approval policy: `read-only`, `standard`, `trusted`, `unsafe` |
-| `/status` | Show policy, model, effort, target, hosts, usage, and context size |
+| `/policy` | Switch between `plan` and `build` |
+| `/status` | Show mode, model, effort, target, hosts, usage, and context size |
 | `/sidebar` | Toggle the hosts sidebar |
 | `/hosts` | Manage hosts and groups with a live status preview |
 | `/audit` | Show recent audit entries |
@@ -158,24 +158,22 @@ Within a task, the agent sends the complete message/tool loop to the model. Acro
 - `/reset` clears both the transcript and the agent context.
 - `/status` shows the current context size.
 
-## Approval policy
+## Mode
 
-`/policy` changes the session approval policy:
+`/policy` switches the session between `plan` and `build`:
 
-| Policy | Read-only commands | Modifying | Destructive / unknown | `write_file` | Target confirmation | Plan first |
-| --- | --- | --- | --- | --- | --- | --- |
-| `read-only` | auto | block | block | block | No | No |
-| `standard` (default) | auto | ask | ask | ask | Yes | Yes |
-| `trusted` | auto | auto | ask | ask | Yes | No |
-| `unsafe` | auto | auto | auto | auto | No | No |
+| Mode | Read-only commands | Modifying / destructive | `write_file` | Target confirmation | Plan first |
+| --- | --- | --- | --- | --- | --- |
+| `plan` | auto | block | block | No | No |
+| `build` (default) | auto | ask | ask | Yes | Yes |
 
-opsh uses a restrained dark palette with a warm peach accent (`#fab283`) for interactive chrome, muted gray for secondary text, and semantic colors only for state: green success, amber warning, red error, and blue information. The status line colors the policy value directly: `read-only` gray, `standard` peach, `trusted` amber, and `unsafe` a bold white-on-red badge. The prompt's top and bottom rules and the sidebar divider use the accent while their pane has focus and the subtle border color otherwise. Target information uses blue.
+opsh uses a restrained dark palette with a warm peach accent (`#fab283`) for interactive chrome, muted gray for secondary text, and semantic colors only for state: green success, amber warning, red error, and blue information. The status line colors the mode directly: `plan` purple and `build` amber. The prompt's top and bottom rules and the sidebar divider use the accent while their pane has focus and the subtle border color otherwise. Target information uses blue.
 
 The header is flat with a single rule underneath, and the hosts sidebar is unframed apart from its vertical divider. The prompt uses matching top and bottom rules instead of a full box. Approval dialogs, command pickers, the command palette, and the host form are centered, content-sized panels with single borders; the pickers and palette float over the transcript; nested data panels such as summaries, audit output, and approval details also use single borders. Long approval details scroll once the dialog reaches the available height.
 
-`read-only` is a planning ceiling: the agent is told not to modify anything, `write_file` is not offered, and the engine rejects writes and every modifying or destructive command even if the model asks. Read-only diagnostics still run. Use another policy to execute the plan; the approved or proposed plan is kept in agent context, so after switching to `standard` with `/policy` you can say “execute the plan.” Switching to `trusted` or `unsafe` requires a confirmation. Policy changes are session-only and reset on restart. The active policy is shown in the prompt status line. Under `standard` and `trusted`, `write_file`, sudo passwords, and SSH secrets still require their own prompts. Under `unsafe`, file writes and multi-host targets are automatic, but SSH and sudo credentials still prompt when authentication needs them.
+`plan` is a hard ceiling: the agent is told not to modify anything, `write_file` is not offered, and the engine rejects writes and every modifying or destructive command even if the model asks. Read-only diagnostics still run. Use build to execute the plan; the approved or proposed plan is kept in agent context, so after switching to `build` with `/policy` you can say “execute the plan.” Mode changes are session-only and reset on restart. The active mode is shown in the prompt status line. `build` still asks for `write_file`, sudo passwords, SSH secrets, and multi-host targets.
 
-A configuration with `approval.profile: read-only` is a lock: `/policy` cannot leave it. Edit the configuration and restart to change it.
+A configuration with `approval.profile: plan` is a lock: `/policy` cannot leave it. Edit the configuration and restart to change it.
 
 ## Targets
 

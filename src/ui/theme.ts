@@ -143,12 +143,10 @@ export function themeFor(id: ThemeId): ThemePalette {
   return (THEMES.find((entry) => entry.id === id) ?? THEMES[0]!).palette;
 }
 
-/** Approval policy colors. The policy is a safety state, so it stays semantic. */
-export function policyColor(theme: ThemePalette, policy: string): string {
-  if (policy === 'read-only') return theme.muted;
-  if (policy === 'standard') return theme.accent;
-  if (policy === 'trusted') return theme.warning;
-  if (policy === 'unsafe') return theme.error;
+/** Mode colors. The mode is a safety state, so it stays semantic. */
+export function policyColor(theme: ThemePalette, mode: string): string {
+  if (mode === 'plan') return theme.purple;
+  if (mode === 'build') return theme.warning;
   return theme.text;
 }
 

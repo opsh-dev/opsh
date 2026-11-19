@@ -2,16 +2,11 @@ import type { ApprovalMode } from '../config/types.js';
 
 export type { ApprovalMode };
 
-export type ApprovalAsk = 'modifications' | 'destructive' | 'none';
-export type WriteApproval = 'block' | 'ask' | 'auto';
-
 export interface ApprovalModePreset {
   description: string;
-  /** Which command risks prompt. `destructive` also asks for unknown commands. */
-  ask: ApprovalAsk;
-  /** Read-only mode blocks every mutating command and file write. */
+  /** Plan mode blocks every mutating command and file write. */
   readOnly: boolean;
-  writeApproval: WriteApproval;
+  writeApproval: 'block' | 'ask';
   /** Confirm the resolved host list before a multi-host task. */
   multiHostConfirmation: boolean;
   /** Require an approved plan before run/write on a multi-host target. */
@@ -23,52 +18,25 @@ export interface ApprovalModePreset {
  * separate config switches for read-only commands, target confirmation, or plans.
  */
 export const APPROVAL_MODES: Record<ApprovalMode, ApprovalModePreset> = {
-  'read-only': {
+  plan: {
     description: 'Plan only: read-only diagnostics, no writes or mutating commands.',
-    ask: 'modifications',
     readOnly: true,
     writeApproval: 'block',
     multiHostConfirmation: false,
     planFirst: false,
   },
-  standard: {
-    description: 'Auto-approve read-only commands; ask before every change.',
-    ask: 'modifications',
+  build: {
+    description: 'Execute changes: ask before every modification, write, or multi-host target.',
     readOnly: false,
     writeApproval: 'ask',
     multiHostConfirmation: true,
     planFirst: true,
   },
-  trusted: {
-    description: 'Auto-approve known routine changes; ask for destructive or unknown commands.',
-    ask: 'destructive',
-    readOnly: false,
-    writeApproval: 'ask',
-    multiHostConfirmation: true,
-    planFirst: false,
-  },
-  unsafe: {
-    description: 'No approval prompts or target confirmation. Credentials still prompt.',
-    ask: 'none',
-    readOnly: false,
-    writeApproval: 'auto',
-    multiHostConfirmation: false,
-    planFirst: false,
-  },
 };
 
-/** Modes exposed by /policy. */
-export const VISIBLE_APPROVAL_MODES: readonly ApprovalMode[] = [
-  'read-only',
-  'standard',
-  'trusted',
-  'unsafe',
-];
+/** Modes exposed by /policy, in display order. */
+export const APPROVAL_MODE_ORDER: readonly ApprovalMode[] = ['plan', 'build'];
 
 export function isApprovalMode(value: string): value is ApprovalMode {
-  return value in APPROVAL_MODES;
-}
-
-export function isVisibleApprovalMode(value: string): value is ApprovalMode {
-  return VISIBLE_APPROVAL_MODES.includes(value as ApprovalMode);
+  return Object.hasOwn(APPROVAL_MODES, value);
 }

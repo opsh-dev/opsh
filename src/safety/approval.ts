@@ -76,14 +76,6 @@ export class ApprovalManager {
     this.deniedCommands.clear();
   }
 
-  needsApproval(risk: RiskLevel, known = true): boolean {
-    if (this.preset.ask === 'none') return false;
-    if (this.preset.ask === 'modifications') return risk !== 'read-only';
-    // Trusted: destructive commands and anything the classifier did not
-    // recognize still require an explicit decision.
-    return risk === 'destructive' || !known;
-  }
-
   /** Confirm a target set once per task when the mode asks for it. */
   async confirmTargetSet(
     taskId: string,
@@ -131,7 +123,6 @@ export class ApprovalManager {
     command: string,
     risk: RiskLevel,
     hosts: string[],
-    known = true,
     signal?: AbortSignal,
   ): Promise<CommandApprovalResult> {
     if (this.isCommandDenied(command)) {
@@ -141,15 +132,17 @@ export class ApprovalManager {
         reason: 'This command was denied earlier in this session and will not be run again.',
       };
     }
-    if (this.preset.readOnly && risk !== 'read-only') {
-      return {
-        approved: false,
-        source: 'policy',
-        reason:
-          'Approval policy "read-only" blocks modifying and destructive commands. Switch to another policy to execute.',
-      };
+    if (this.preset.readOnly) {
+      if (risk !== 'read-only') {
+        return {
+          approved: false,
+          source: 'policy',
+          reason: 'Plan mode blocks modifying and destructive commands. Switch to build mode to execute.',
+        };
+      }
+      return { approved: true, source: 'auto' };
     }
-    if (!this.needsApproval(risk, known)) return { approved: true, source: 'auto' };
+    if (risk === 'read-only') return { approved: true, source: 'auto' };
     if (!this.approver) {
       throw new UserError('opsh: approval is required, but no interactive approver is available.');
     }
@@ -180,9 +173,6 @@ export class ApprovalManager {
   }
 
   async approvePlan(plan: string, signal?: AbortSignal): Promise<ApprovalDecision> {
-    if (this.preset.ask === 'none') {
-      return { approved: true, source: 'auto' };
-    }
     if (!this.approver) throw new UserError('opsh: plan approval requires an interactive approver.');
     return this.approver.requestApproval(
       {
@@ -207,12 +197,8 @@ export class ApprovalManager {
       return {
         approved: false,
         source: 'policy',
-        reason:
-          'Approval policy "read-only" blocks file writes. Switch to another policy to execute.',
+        reason: 'Plan mode blocks file writes. Switch to build mode to write files.',
       };
-    }
-    if (this.preset.writeApproval === 'auto') {
-      return { approved: true, source: 'auto' };
     }
     if (!this.approver) {
       return {
@@ -240,9 +226,6 @@ export class ApprovalManager {
   }
 
   async askUser(question: string, hosts: string[], options?: string[], signal?: AbortSignal): Promise<ApprovalDecision> {
-    if (this.preset.ask === 'none') {
-      return { approved: true, source: 'auto', answer: options?.[0] ?? 'No interactive user is available.' };
-    }
     if (!this.approver) {
       return { approved: true, source: 'auto', answer: options?.[0] ?? 'No interactive user is available.' };
     }

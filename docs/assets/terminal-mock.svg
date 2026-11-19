@@ -31,8 +31,8 @@
   <line x1="24" y1="310" x2="276" y2="310" stroke="#272727" stroke-width="1"/>
   <text x="24" y="342" fill="#606060" font-family="DejaVu Sans, sans-serif" font-size="12" letter-spacing="2">TARGET</text>
   <text x="24" y="366" fill="#fab283" font-family="DejaVu Sans Mono, monospace" font-size="16">tag:web</text>
-  <text x="24" y="404" fill="#606060" font-family="DejaVu Sans, sans-serif" font-size="12" letter-spacing="2">POLICY</text>
-  <text x="24" y="428" fill="#f5a742" font-family="DejaVu Sans Mono, monospace" font-size="16">standard</text>
+  <text x="24" y="404" fill="#606060" font-family="DejaVu Sans, sans-serif" font-size="12" letter-spacing="2">MODE</text>
+  <text x="24" y="428" fill="#f5a742" font-family="DejaVu Sans Mono, monospace" font-size="16">build</text>
   <text x="24" y="466" fill="#606060" font-family="DejaVu Sans, sans-serif" font-size="12" letter-spacing="2">MODEL</text>
   <text x="24" y="490" fill="#eeeeee" font-family="DejaVu Sans Mono, monospace" font-size="16">claude</text>
   <text x="24" y="528" fill="#606060" font-family="DejaVu Sans, sans-serif" font-size="12" letter-spacing="2">EFFORT</text>
@@ -79,6 +79,6 @@
   <line x1="0" y1="780" x2="1400" y2="780" stroke="#3c3c3c" stroke-width="1"/>
   <text x="24" y="826" fill="#fab283" font-family="DejaVu Sans Mono, monospace" font-size="20" font-weight="bold">❯</text>
   <text x="54" y="826" fill="#606060" font-family="DejaVu Sans Mono, monospace" font-size="19">Ask anything…</text>
-  <text x="24" y="856" fill="#808080" font-family="DejaVu Sans Mono, monospace" font-size="14">target: tag:web · standard · claude (high)</text>
+  <text x="24" y="856" fill="#808080" font-family="DejaVu Sans Mono, monospace" font-size="14">target: tag:web · build · claude (high)</text>
   <text x="1376" y="856" fill="#606060" font-family="DejaVu Sans Mono, monospace" font-size="14" text-anchor="end">2/3 connected · Ctrl+P for commands</text>
 </svg>

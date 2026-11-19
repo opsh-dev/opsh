@@ -32,8 +32,7 @@ export function executeTool(
         return {
           tool: 'write_file',
           ok: false,
-          summary:
-            'BLOCKED: this session is read-only. Switch to another approval policy to write files.',
+          summary: 'BLOCKED: this session is in plan mode. Switch to build mode to write files.',
           results: [],
         };
       }

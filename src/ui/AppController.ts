@@ -5,7 +5,6 @@ import { ConnectionManager } from '../ssh/manager.js';
 import { Redactor } from '../safety/redaction.js';
 import { ApprovalManager } from '../safety/approval.js';
 import { InMemorySudo } from '../safety/sudo.js';
-import type { ApprovalMode } from '../safety/modes.js';
 import { ToolExecutor } from '../tools/executor.js';
 import { availableModels, modelApiKeyEnv, modelDisplay } from '../llm/registry.js';
 import { resolveTarget, targetCountLabel } from '../core/target.js';
@@ -78,7 +77,6 @@ export class AppController implements Approver, SshSecretPrompts {
     update: (patch: Partial<UIState>) => this.update(patch),
     notice: (text, tone) => this.notice(text, tone),
     error: (text) => this.error(text),
-    applyApprovalMode: (mode) => this.runtime.applyApprovalMode(mode),
     deleteHost: (name) => this.hostsUi.deleteHost(name),
     createGroup: (name) => this.hostsUi.createGroup(name),
     renameGroup: (oldName, name) => this.hostsUi.renameGroup(oldName, name),
@@ -292,7 +290,7 @@ export class AppController implements Approver, SshSecretPrompts {
         targetHosts: target.hosts.map((host) => host.name),
         targetLabel: targetCountLabel('all', target.hosts.length, this.hostConfigs.length),
         approvalMode: this.config.approval.profile,
-        approvalLocked: this.config.approval.profile === 'read-only',
+        approvalLocked: this.config.approval.profile === 'plan',
         lastAuditPath: this.config.audit.path,
       });
       if (this.warnings.length) for (const warning of this.warnings) this.notice(warning, 'warn');
@@ -428,10 +426,6 @@ export class AppController implements Approver, SshSecretPrompts {
 
   submitCommandMenuInput(): void {
     this.commandMenu.submitInput();
-  }
-
-  applyApprovalMode(mode: ApprovalMode): void {
-    this.runtime.applyApprovalMode(mode);
   }
 
   async handleSlash(raw: string): Promise<void> {

@@ -152,7 +152,7 @@ describe('slash command blocks', () => {
     const transcript = controller.getSnapshot().transcript;
     expect(transcript).toHaveLength(1);
     expect(transcript[0]).toMatchObject({ kind: 'command', command: '/status' });
-    expect((transcript[0] as { text: string }).text).toContain('policy');
+    expect((transcript[0] as { text: string }).text).toContain('mode');
     expect(
       (transcript[0] as { sections?: Array<{ kind: string; format?: string }> }).sections?.[0],
     ).toMatchObject({ kind: 'report', format: 'text' });

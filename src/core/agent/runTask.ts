@@ -39,7 +39,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
   runtime.currentTask = task;
   runtime.currentOnEvent = onEvent;
   options.approvals.resetTask(task.id);
-  runtime.readOnly = options.approvals.getMode() === 'read-only';
+  runtime.readOnly = options.approvals.getMode() === 'plan';
   runtime.emit({ type: 'task-start', task });
 
   const targetSet = new Set(run.targetHosts);

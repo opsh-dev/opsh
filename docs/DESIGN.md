@@ -112,7 +112,7 @@ The target set is resolved once per task from an expression and copied into the 
 
 `ApprovalManager` is the central policy gate. Auto-approved read-only commands still pass through it. Multi-host confirmation is cached per task and target set. Denied commands are stored in a session-wide set of normalized command strings, so a retry cannot slip through later in the same process.
 
-The operator can switch the session between `read-only`, `standard`, `trusted`, and `unsafe` with `/policy`. The mode is the single source of truth for approval risk, writes, target confirmation, and plan-first behavior; configuration does not carry separate switches. Policy selection is operator-only and session-only. `read-only` is a planning ceiling: the system prompt and tool list are rebuilt for the next task, `write_file` is withheld, and `ApprovalManager` rejects writes and non-read-only commands even if the model attempts them. A failed write is therefore a policy denial, not an approvals prompt. A configured `read-only` profile is a hard lock that `/policy` cannot override. Under `unsafe`, all approval gates are automatic, but SSH and sudo credentials still prompt when authentication needs them.
+The operator can switch the session between `plan` and `build` with `/policy`. The mode is the single source of truth for approval risk, writes, target confirmation, and plan-first behavior; configuration does not carry separate switches. Mode selection is operator-only and session-only. `plan` is a hard ceiling: the system prompt and tool list are rebuilt for the next task, `write_file` is withheld, and `ApprovalManager` rejects writes and non-read-only commands even if the model attempts them. A failed write is therefore a policy denial, not an approvals prompt. A configured `plan` profile is a hard lock that `/policy` cannot override. `build` keeps the normal approval gates for modifying commands, writes, multi-host targets, sudo, and SSH credentials.
 
 ## Agent protocol
 
@@ -133,7 +133,7 @@ model tool call
   -> risk classification
   -> sudo risk escalation
   -> denied-command check
-  -> approval policy + interactive approval
+  -> mode + interactive approval
   -> remote execution via ConnectionManager
   -> streaming redaction
   -> audit append (redacted)
@@ -166,7 +166,7 @@ Defaults live in code. `config.yaml` and `./opsh.yaml` are deep-merged, then val
 - Disconnected hosts: skipped, never silently executed elsewhere.
 - Denied commands: blocked for the session.
 - Project config can override user config, but redaction patterns can only be extended.
-- `read_file` and `write_file` are target-checked; writes always require approval, except that `read-only` blocks them entirely.
+- `read_file` and `write_file` are target-checked; writes always require approval, except that `plan` blocks them entirely.
 
 ## TUI rendering
 

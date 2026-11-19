@@ -1,5 +1,6 @@
 import React from 'react';
 import { OPSH_VERSION } from '../../config/defaults.js';
+import type { ApprovalMode } from '../../config/types.js';
 import { suggestionWindow, type Suggestion } from '../slash.js';
 import { policyColor } from '../theme.js';
 import { textAttributes } from './style.js';
@@ -76,7 +77,7 @@ export function InputBar(props: {
   targetLabel: string;
   modelLabel: string;
   effort: string;
-  approvalMode: string;
+  approvalMode: ApprovalMode;
   approvalLocked: boolean;
   scrollBack: number;
   suggestions: Suggestion[];
@@ -94,8 +95,6 @@ export function InputBar(props: {
     18,
     Math.max(0, ...suggestionView.items.map((entry) => entry.label.length)),
   );
-  const unsafe = props.approvalMode === 'unsafe';
-
   let status = '';
   let compactStatus = '';
   if (props.suggestions.length > 0) {
@@ -174,11 +173,7 @@ export function InputBar(props: {
             <text selectable={false} wrapMode="none" truncate>
               <span fg={theme.info}>{props.targetLabel}</span>
               <span fg={theme.faint}> · </span>
-              <span
-                fg={unsafe ? theme.text : policyColor(theme, props.approvalMode)}
-                bg={unsafe ? theme.error : undefined}
-                attributes={textAttributes({ bold: unsafe })}
-              >
+              <span fg={policyColor(theme, props.approvalMode)}>
                 {props.approvalMode}
                 {props.approvalLocked ? ' (locked)' : ''}
               </span>

@@ -13,8 +13,8 @@ import type { LLMProvider } from '../llm/types.js';
 import type { ApprovalManager } from '../safety/approval.js';
 import {
   APPROVAL_MODES,
-  VISIBLE_APPROVAL_MODES,
-  isVisibleApprovalMode,
+  APPROVAL_MODE_ORDER,
+  isApprovalMode,
   type ApprovalMode,
 } from '../safety/modes.js';
 import type { Redactor } from '../safety/redaction.js';
@@ -308,37 +308,22 @@ export class AgentRuntime {
   requestApprovalMode(arg: string): void {
     const state = this.deps.getState();
     if (state.approvalLocked) {
-      this.deps.error('Approval is locked to read-only by configuration. Edit approval.profile and restart to change it.');
+      this.deps.error('Mode is locked to plan by configuration. Edit approval.profile and restart to change it.');
       return;
     }
     if (state.taskRunning) {
-      this.deps.error('Cannot change approval policy while a task is running. Stop it with /stop or Esc twice.');
+      this.deps.error('Cannot change mode while a task is running. Stop it with /stop or Esc twice.');
       return;
     }
-    if (!isVisibleApprovalMode(arg)) {
-      this.deps.error(
-        `Approval policy "${arg}" is not selectable. Use /policy to choose ${VISIBLE_APPROVAL_MODES.join(', ')}.`,
-      );
+    if (!isApprovalMode(arg)) {
+      this.deps.error(`Mode "${arg}" is not selectable. Use /policy to choose ${APPROVAL_MODE_ORDER.join(' or ')}.`);
       return;
     }
     if (arg === state.approvalMode) return;
-    if (arg === 'trusted' || arg === 'unsafe') {
-      const unsafe = arg === 'unsafe';
-      this.deps.enqueueInteraction({
-        type: 'confirm',
-        title: unsafe ? 'Enable unsafe approval policy?' : 'Enable trusted approval policy?',
-        detail: unsafe
-          ? 'Every approval is automatic: destructive commands, file writes, plans, and multi-host targets run without prompts. SSH and sudo credentials still prompt when needed.'
-          : 'Known read-only and modifying commands run without prompts. Destructive and unknown commands, file writes, multi-host targets, sudo, and SSH secrets still require approval.',
-        action: 'set-mode',
-        mode: arg,
-      });
-      return;
-    }
     this.applyApprovalMode(arg);
   }
 
-  applyApprovalMode(mode: ApprovalMode): void {
+  private applyApprovalMode(mode: ApprovalMode): void {
     if (this.deps.getState().approvalLocked) return;
     const preset = APPROVAL_MODES[mode];
     this.deps.approvals().setMode(mode);

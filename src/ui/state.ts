@@ -1,4 +1,4 @@
-import type { ApprovalProfile } from '../config/types.js';
+import type { ApprovalMode } from '../config/types.js';
 import type { EffortSetting } from '../llm/effort.js';
 import type { HostView } from '../core/types.js';
 import type { Tone } from './format.js';
@@ -121,7 +121,7 @@ export interface UIState {
   taskStartedAt?: number;
   /** First Esc on a running task arms cancellation; the second cancels. */
   cancelArmed: boolean;
-  approvalMode: ApprovalProfile;
+  approvalMode: ApprovalMode;
   approvalLocked: boolean;
   usage: {
     inputTokens: number;
@@ -168,7 +168,7 @@ export function initialUIState(): UIState {
     themeId: DEFAULT_THEME_ID,
     taskRunning: false,
     cancelArmed: false,
-    approvalMode: 'standard',
+    approvalMode: 'build',
     approvalLocked: false,
     usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
     lastAuditPath: '',
