@@ -169,7 +169,7 @@ export function InputBar(props: {
         {/* Keep the status row from crowding the cursor line. */}
         <box height={1} flexShrink={0} />
         <box flexDirection="row" justifyContent="space-between">
-          <box flexGrow={1} flexShrink={1} minWidth={0} marginRight={1}>
+          <box flexGrow={1} flexShrink={1} minWidth={0} marginRight={1} paddingLeft={2}>
             <text selectable={false} wrapMode="none" truncate>
               <span fg={policyColor(theme, props.approvalMode)}>
                 {props.approvalMode}
