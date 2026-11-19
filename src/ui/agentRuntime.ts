@@ -96,7 +96,7 @@ export class AgentRuntime {
     const prompt = raw.trim();
     if (!prompt) return;
     if (state.taskRunning) {
-      this.deps.error('A task is already running. Use /stop or Ctrl+C first.');
+      this.deps.error('A task is already running. Use /stop or Esc twice.');
       return;
     }
     const target = state.targetHosts;
@@ -152,7 +152,7 @@ export class AgentRuntime {
   async runDirect(raw: string): Promise<void> {
     const state = this.deps.getState();
     if (state.taskRunning) {
-      this.deps.error('A task is already running. Use /stop or Ctrl+C first.');
+      this.deps.error('A task is already running. Use /stop or Esc twice.');
       return;
     }
     let rest = raw.trim();
@@ -312,7 +312,7 @@ export class AgentRuntime {
       return;
     }
     if (state.taskRunning) {
-      this.deps.error('Cannot change approval policy while a task is running. Stop it with /stop or Ctrl+C first.');
+      this.deps.error('Cannot change approval policy while a task is running. Stop it with /stop or Esc twice.');
       return;
     }
     if (!isVisibleApprovalMode(arg)) {
@@ -398,7 +398,7 @@ export class AgentRuntime {
       return;
     }
     if (this.deps.getState().taskRunning) {
-      this.deps.error('Cannot change reasoning effort while a task is running. Stop it with /stop or Ctrl+C first.');
+      this.deps.error('Cannot change reasoning effort while a task is running. Stop it with /stop or Esc twice.');
       return;
     }
     this.deps.update({ effort });

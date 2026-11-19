@@ -85,11 +85,6 @@ export function useKeyBindings(
       controller.ctrlC();
       return;
     }
-    if (key.ctrl && (input === 'x' || input === 'X')) {
-      consume();
-      controller.setInput('');
-      return;
-    }
     if (context.sidebarMenuOpen) {
       if (key.escape) {
         consume();

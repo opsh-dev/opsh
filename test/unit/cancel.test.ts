@@ -6,7 +6,7 @@ afterEach(() => {
 });
 
 describe('prompt clearing and cancellation', () => {
-  it('clears a non-empty prompt with Ctrl+C when idle', () => {
+  it('clears a non-empty prompt with Ctrl+C', () => {
     const controller = new AppController();
     controller.setInput('ls -la');
     controller.ctrlC();
@@ -44,12 +44,14 @@ describe('prompt clearing and cancellation', () => {
     expect(controller.getSnapshot().cancelArmed).toBe(false);
   });
 
-  it('clears an armed cancel when Ctrl+C cancels the task', () => {
+  it('does not cancel or disarm a running task with Ctrl+C', () => {
     const controller = new AppController();
     controller.update({ taskRunning: true });
     controller.requestCancelWithEscape();
-    expect(controller.getSnapshot().cancelArmed).toBe(true);
+    controller.setInput('clear me');
     controller.ctrlC();
-    expect(controller.getSnapshot().cancelArmed).toBe(false);
+    expect(controller.getSnapshot().input).toBe('');
+    expect(controller.getSnapshot().cancelArmed).toBe(true);
+    expect(controller.getSnapshot().taskRunning).toBe(true);
   });
 });

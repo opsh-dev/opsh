@@ -10,7 +10,7 @@
 - The prompt status line below the input shows the target, approval policy, model, and, when set, the reasoning effort in parentheses after the model (for example `deepseek-vllm (high)`). A blank row separates it from the input so the status text does not crowd the cursor.
 - The prompt shows `Ask anything…` while it is empty and focused. Narrow panes shorten the target expression and hide the effort suffix before truncating the model name.
 - The prompt is an OpenTUI textarea: the cursor, wrapping, selection, undo, and paste are native. The plan editor and host-form fields use native textareas/inputs, and answer choices use a native select. The secret prompt is still masked by opsh because OpenTUI has no password input.
-- Hints on the right side of that line appear only when relevant: scrolled, multiline, or slash completion. While a task runs, a dedicated activity bar appears between the transcript and the prompt with an animated spinner, elapsed time, host count, and `Esc to cancel`. The first `Esc` changes it to `Esc again to cancel`; a second `Esc` within two seconds cancels. `Ctrl+C` cancels immediately.
+- Hints on the right side of that line appear only when relevant: scrolled, multiline, or slash completion. While a task runs, a dedicated activity bar appears between the transcript and the prompt with an animated spinner, elapsed time, host count, and `Esc to cancel`. The first `Esc` changes it to `Esc again to cancel`; a second `Esc` within two seconds cancels. `Ctrl+C` only clears the prompt and never cancels a running task.
 - `/status` shows the detailed input/output token split and cost.
 - OpenTUI debounces `SIGWINCH` for 100 ms (`debounceDelay` in the renderer config), so horizontal drags keep the current frame and reflow once the terminal has been quiet. opsh flushes height changes immediately: shrinking discards bottom rows and growing leaves a blank strip, so waiting for the debounce would look like flicker. Width-only changes stay debounced.
 - On narrow terminals the header drops the operator-shell label below 72 columns and the version/host labels below 50. The hosts sidebar shrinks with the window and hides when fewer than 40 columns would remain for the transcript (around 60 columns total), so the prompt stays usable.
@@ -87,8 +87,7 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Ctrl+B` | Show or hide the hosts sidebar |
 | `PgUp` / `PgDn` | Scroll the transcript or a long approval/plan by a page |
 | `Ctrl+Home` / `Ctrl+End` | Transcript top / follow new output |
-| `Ctrl+X` | Clear the prompt |
-| `Ctrl+C` | Stop the running task; clear the prompt when idle |
+| `Ctrl+C` | Clear the prompt |
 | `/exit`, `/quit` | Exit opsh |
 | `y` / `n` | Approve / deny a pending request |
 | `e` | Edit a proposed plan |

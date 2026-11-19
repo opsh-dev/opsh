@@ -368,7 +368,7 @@ export class AppController implements Approver, SshSecretPrompts {
 
   resetSession(): boolean {
     if (this.state.taskRunning) {
-      this.error('Cannot reset while a task is running. Stop it with /stop or Ctrl+C first.');
+      this.error('Cannot reset while a task is running. Stop it with /stop or Esc twice.');
       return false;
     }
     this.runtime.clearContext();
@@ -509,10 +509,6 @@ export class AppController implements Approver, SshSecretPrompts {
   }
 
   ctrlC(): void {
-    if (this.state.taskRunning) {
-      this.cancelTask();
-      return;
-    }
     if (this.state.input) this.setInput('');
   }
 
