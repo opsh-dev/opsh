@@ -38,10 +38,18 @@ describe('color themes', () => {
 
   it('derives policy and risk colors from the supplied palette', () => {
     const light = themeFor('light');
-    expect(policyColor(light, 'plan')).toBe(light.purple);
-    expect(policyColor(light, 'build')).toBe(light.warning);
+    expect(policyColor(light, 'plan')).toBe(light.plan);
+    expect(policyColor(light, 'build')).toBe(light.build);
     expect(riskColor(light, 'destructive')).toBe(light.error);
     expect(riskColor(light, 'modifying')).toBe(light.warning);
     expect(riskColor(light, undefined)).toBe(light.muted);
+  });
+
+  it('keeps mode colors distinct from the interactive accent', () => {
+    for (const entry of THEMES) {
+      expect(entry.palette.plan).not.toBe(entry.palette.accent);
+      expect(entry.palette.build).not.toBe(entry.palette.accent);
+      expect(entry.palette.plan).not.toBe(entry.palette.build);
+    }
   });
 });

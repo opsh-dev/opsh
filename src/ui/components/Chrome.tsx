@@ -171,12 +171,12 @@ export function InputBar(props: {
         <box flexDirection="row" justifyContent="space-between">
           <box flexGrow={1} flexShrink={1} minWidth={0} marginRight={1}>
             <text selectable={false} wrapMode="none" truncate>
-              <span fg={theme.info}>{props.targetLabel}</span>
-              <span fg={theme.faint}> · </span>
               <span fg={policyColor(theme, props.approvalMode)}>
                 {props.approvalMode}
                 {props.approvalLocked ? ' (locked)' : ''}
               </span>
+              <span fg={theme.faint}> · </span>
+              <span fg={theme.text}>{props.targetLabel}</span>
               <span fg={theme.faint}> · </span>
               <span fg={theme.muted}>{props.modelLabel}</span>
               {props.effort !== 'default' && props.width >= 64 ? (

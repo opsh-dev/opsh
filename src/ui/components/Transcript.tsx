@@ -110,7 +110,12 @@ function UserPrompt(props: { item: Extract<TranscriptItem, { kind: 'user' }> }):
     <Rail color={color} background={theme.panel}>
       <text attributes={textAttributes({ bold: true })}>
         <span fg={color}>You</span>
-        {props.item.mode ? <span fg={theme.faint}> · {props.item.mode}</span> : null}
+        {props.item.mode ? (
+          <>
+            <span fg={theme.faint}> · </span>
+            <span fg={color}>{props.item.mode}</span>
+          </>
+        ) : null}
       </text>
       <text wrapMode="word" fg={theme.text}>{props.item.text}</text>
     </Rail>

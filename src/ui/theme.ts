@@ -13,6 +13,10 @@ export interface ThemePalette {
   faint: string;
   border: string;
   accent: string;
+  /** Plan mode indicator. Kept distinct from the interactive accent. */
+  plan: string;
+  /** Build mode indicator. Kept distinct from the interactive accent. */
+  build: string;
   info: string;
   purple: string;
   success: string;
@@ -45,6 +49,8 @@ export const THEMES: readonly ThemeOption[] = [
       faint: '#606060',
       border: '#3c3c3c',
       accent: '#fab283',
+      plan: '#9d7cd8',
+      build: '#5c9cf5',
       info: '#5c9cf5',
       purple: '#9d7cd8',
       success: '#7fd88f',
@@ -65,6 +71,8 @@ export const THEMES: readonly ThemeOption[] = [
       faint: '#5b6685',
       border: '#2c3a5c',
       accent: '#7aa2f7',
+      plan: '#bb9af7',
+      build: '#7dcfff',
       info: '#7dcfff',
       purple: '#bb9af7',
       success: '#9ece6a',
@@ -85,6 +93,8 @@ export const THEMES: readonly ThemeOption[] = [
       faint: '#7b869a',
       border: '#4c566a',
       accent: '#88c0d0',
+      plan: '#b48ead',
+      build: '#5e81ac',
       info: '#81a1c1',
       purple: '#b48ead',
       success: '#a3be8c',
@@ -105,6 +115,8 @@ export const THEMES: readonly ThemeOption[] = [
       faint: '#7c6f64',
       border: '#3c3836',
       accent: '#fabd2f',
+      plan: '#d3869b',
+      build: '#83a598',
       info: '#83a598',
       purple: '#d3869b',
       success: '#b8bb26',
@@ -125,6 +137,8 @@ export const THEMES: readonly ThemeOption[] = [
       faint: '#8c959f',
       border: '#d0d7de',
       accent: '#0969da',
+      plan: '#8250df',
+      build: '#0f766e',
       info: '#0969da',
       purple: '#8250df',
       success: '#1a7f37',
@@ -143,10 +157,10 @@ export function themeFor(id: ThemeId): ThemePalette {
   return (THEMES.find((entry) => entry.id === id) ?? THEMES[0]!).palette;
 }
 
-/** Mode colors. The mode is a safety state, so it stays semantic. */
+/** Mode colors. Each theme picks a categorical pair, not a warning color. */
 export function policyColor(theme: ThemePalette, mode: string): string {
-  if (mode === 'plan') return theme.purple;
-  if (mode === 'build') return theme.warning;
+  if (mode === 'plan') return theme.plan;
+  if (mode === 'build') return theme.build;
   return theme.text;
 }
 
