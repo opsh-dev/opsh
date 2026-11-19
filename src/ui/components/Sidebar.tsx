@@ -155,9 +155,15 @@ export const Sidebar = React.memo(function Sidebar(props: {
         : -1;
       if (targetIndex >= 0) {
         if (sourceIndex >= 0 && sourceIndex < targetIndex) {
-          // Dragging down: the line goes after the target group's hosts.
+          // Dragging down: the line goes after the target group's contents.
+          // An empty group has a placeholder row that belongs to the group.
           let end = targetIndex + 1;
-          while (end < visible.length && visible[end]?.kind === 'host') end += 1;
+          while (
+            end < visible.length &&
+            (visible[end]?.kind === 'host' || visible[end]?.kind === 'empty')
+          ) {
+            end += 1;
+          }
           if (end < visible.length && visible[end]?.kind === 'gap') {
             replaceGap = end;
           } else {
