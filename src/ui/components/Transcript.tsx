@@ -1,7 +1,7 @@
 import React from 'react';
 import type { SyntaxStyle } from '@opentui/core';
 import type { TranscriptItem } from '../types.js';
-import { riskColor, type ThemePalette } from '../theme.js';
+import { policyColor, riskColor, type ThemePalette } from '../theme.js';
 import { countLabel, formatDuration, formatStatus } from '../format.js';
 import {
   blockGapBefore,
@@ -105,9 +105,13 @@ function useActiveTicker(active: boolean): void {
 /** Left accent bar and subtle fill framing the operator's prompt. */
 function UserPrompt(props: { item: Extract<TranscriptItem, { kind: 'user' }> }): React.ReactNode {
   const theme = useTheme();
+  const color = props.item.mode ? policyColor(theme, props.item.mode) : theme.accent;
   return (
-    <Rail color={theme.accent} background={theme.panel}>
-      <text attributes={textAttributes({ bold: true })} fg={theme.muted}>You</text>
+    <Rail color={color} background={theme.panel}>
+      <text attributes={textAttributes({ bold: true })}>
+        <span fg={color}>You</span>
+        {props.item.mode ? <span fg={theme.faint}> · {props.item.mode}</span> : null}
+      </text>
       <text wrapMode="word" fg={theme.text}>{props.item.text}</text>
     </Rail>
   );
@@ -196,6 +200,7 @@ function ToolGroupBlock(props: {
             kind: 'user',
             text: group.tool.userCommand ?? parts.summary,
             at: group.tool.at,
+            ...(group.tool.userMode ? { mode: group.tool.userMode } : {}),
           }}
         />
         <box marginTop={1}>

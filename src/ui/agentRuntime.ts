@@ -123,6 +123,7 @@ export class AgentRuntime {
       text: this.deps.redactor().redact(prompt),
       at: Date.now(),
       turnId,
+      mode: state.approvalMode,
     });
     this.deps.update({
       taskRunning: true,
@@ -199,6 +200,7 @@ export class AgentRuntime {
       kind: 'user',
       text: this.deps.redactor().redact(`/run ${sudo ? '--sudo ' : ''}${command}`),
       at: Date.now(),
+      mode: state.approvalMode,
     });
     this.deps.update({
       taskRunning: true,

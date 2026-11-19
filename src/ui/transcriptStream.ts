@@ -303,6 +303,7 @@ export class TranscriptStream {
           ? this.deps.getState().transcript.find((item) => item.id === directId)
           : undefined;
         const userCommand = directItem?.kind === 'user' ? directItem.text : undefined;
+        const userMode = directItem?.kind === 'user' ? directItem.mode : undefined;
         const transcript = directId
           ? this.deps.getState().transcript.filter((item) => item.id !== directId)
           : [...this.deps.getState().transcript];
@@ -317,6 +318,7 @@ export class TranscriptStream {
           hosts: event.hosts,
           ...(directId ? { byUser: true } : {}),
           ...(userCommand ? { userCommand } : {}),
+          ...(userMode ? { userMode } : {}),
           ...(turnId ? { turnId } : {}),
         });
         const count =

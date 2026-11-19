@@ -24,7 +24,15 @@ export type CommandOutputSection =
  * it survives token streams and re-renders.
  */
 export type TranscriptItem =
-  | { id: string; kind: 'user'; text: string; at: number; turnId?: string }
+  | {
+      id: string;
+      kind: 'user';
+      text: string;
+      at: number;
+      turnId?: string;
+      /** Approval mode active when the prompt was sent. */
+      mode?: 'plan' | 'build';
+    }
   | {
       id: string;
       kind: 'assistant';
@@ -75,6 +83,8 @@ export type TranscriptItem =
       hosts?: string[];
       byUser?: boolean;
       userCommand?: string;
+      /** Approval mode when a `/run` prompt was sent. */
+      userMode?: 'plan' | 'build';
       turnId?: string;
     }
   | { id: string; kind: 'plan'; text: string; at: number; status: string; turnId?: string }

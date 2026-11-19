@@ -69,7 +69,7 @@ describe('direct commands', () => {
   it('replaces the /run prompt with a user-owned command block', () => {
     const store = new UIStore();
     const stream = makeStream(store);
-    store.addTranscript({ id: 'u1', kind: 'user', text: '/run hostname -I', at: 0 });
+    store.addTranscript({ id: 'u1', kind: 'user', text: '/run hostname -I', at: 0, mode: 'plan' });
     stream.setDirectUserItem('u1');
     // Direct commands emit task-start before the first tool event. It must not
     // clear the marker that replaces the /run prompt with a user-owned block.
@@ -94,6 +94,7 @@ describe('direct commands', () => {
       text: 'read-only: hostname -I',
       tool: 'run_command',
       byUser: true,
+      userMode: 'plan',
       hosts: ['node1'],
     });
     const blocks = buildTranscriptTurns(transcript, store.getSnapshot().turns);
