@@ -86,18 +86,28 @@ describe('approval policy', () => {
     ]);
   });
 
-  it('asks for plan approval and questions in both modes', async () => {
+  it('asks for plan approval only when execution is possible', async () => {
+    const plan = manager({ profile: 'plan' });
+    expect(plan.approvals.planRequiresApproval()).toBe(false);
+    expect(plan.approver.requests).toHaveLength(0);
+
+    const build = manager({ profile: 'build' });
+    expect(build.approvals.planRequiresApproval()).toBe(true);
+    expect(await build.approvals.approvePlan('1. do it')).toMatchObject({
+      approved: true,
+      source: 'user',
+    });
+    expect(build.approver.requests.map((request) => request.kind)).toEqual(['plan']);
+  });
+
+  it('asks questions in both modes', async () => {
     for (const profile of ['plan', 'build'] as const) {
       const { approvals, approver } = manager({ profile });
-      expect(await approvals.approvePlan('1. do it')).toMatchObject({
-        approved: true,
-        source: 'user',
-      });
       expect(await approvals.askUser('Proceed?', ['web-01'], ['yes', 'no'])).toMatchObject({
         approved: true,
         source: 'user',
       });
-      expect(approver.requests.map((request) => request.kind)).toEqual(['plan', 'question']);
+      expect(approver.requests.map((request) => request.kind)).toEqual(['question']);
     }
   });
 

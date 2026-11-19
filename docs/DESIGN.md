@@ -112,14 +112,14 @@ The target set is resolved once per task from an expression and copied into the 
 
 `ApprovalManager` is the central policy gate. Auto-approved read-only commands still pass through it. Multi-host confirmation is cached per task and target set. Denied commands are stored in a session-wide set of normalized command strings, so a retry cannot slip through later in the same process.
 
-The operator can switch the session between `plan` and `build` with `/policy`. The mode is the single source of truth for approval risk, writes, target confirmation, and plan-first behavior; configuration does not carry separate switches. Mode selection is operator-only and session-only. `plan` is a hard ceiling: the system prompt and tool list are rebuilt for the next task, `write_file` is withheld, and `ApprovalManager` rejects writes and non-read-only commands even if the model attempts them. A failed write is therefore a policy denial, not an approvals prompt. A configured `plan` profile is a hard lock that `/policy` cannot override. `build` keeps the normal approval gates for modifying commands, writes, multi-host targets, sudo, and SSH credentials.
+The operator can switch the session between `plan` and `build` with `/policy`. The mode is the single source of truth for approval risk, writes, target confirmation, and plan-first behavior; configuration does not carry separate switches. Mode selection is operator-only and session-only. `plan` is a hard ceiling: the system prompt and tool list are rebuilt for the next task, `write_file` and `propose_plan` are withheld, and `ApprovalManager` rejects writes and non-read-only commands even if the model attempts them. A failed write is therefore a policy denial, not an approvals prompt. A configured `plan` profile is a hard lock that `/policy` cannot override. `build` keeps the normal approval gates for modifying commands, writes, multi-host targets, sudo, and SSH credentials.
 
 ## Agent protocol
 
 1. Confirm the target set if it exceeds the configured threshold.
 2. Send the model the fixed target list, host metadata, safety rules, and conversation.
 3. Stream text and structured tool calls.
-4. For multi-host targets, refuse `run_command`/`write_file` until `propose_plan` is approved. The operator can edit the plan inline; edits become the approved plan.
+4. In build mode, refuse `run_command`/`write_file` on multi-host targets until `propose_plan` is approved. The operator can edit the plan inline; edits become the approved plan. In plan mode, `propose_plan` is not offered: the plan is the assistant's normal final answer, with no approval dialog, because nothing can execute.
 5. Execute one tool call at a time; a call may fan out across hosts in parallel (`app.concurrency`, default 10).
 6. Send truncated tool results with omission notes back to the model. Full redacted results stay in `TaskRecord`.
 7. End on `summarize` or a plain final assistant message.

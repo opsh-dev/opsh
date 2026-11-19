@@ -172,6 +172,11 @@ export class ApprovalManager {
     };
   }
 
+  /** Plan mode never executes, so a proposed plan is informational and needs no decision. */
+  planRequiresApproval(): boolean {
+    return !this.preset.readOnly;
+  }
+
   async approvePlan(plan: string, signal?: AbortSignal): Promise<ApprovalDecision> {
     if (!this.approver) throw new UserError('opsh: plan approval requires an interactive approver.');
     return this.approver.requestApproval(

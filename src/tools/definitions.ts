@@ -4,7 +4,7 @@ const TOOL_DEFINITIONS: LLMToolDefinition[] = [
   {
     name: 'propose_plan',
     description:
-      'Propose a short numbered plan before a multi-step or multi-host task. The user will approve, edit, or reject it. Call this before run_command when operating on more than one host or when the task needs several steps.',
+      'Propose a short numbered plan before a multi-step or multi-host task. The operator can approve, edit, or reject it before commands run. Call this before run_command when operating on more than one host or when the task needs several steps.',
     input_schema: {
       type: 'object',
       properties: {
@@ -99,7 +99,12 @@ const TOOL_DEFINITIONS: LLMToolDefinition[] = [
   },
 ];
 
-/** Tools offered to the model. Read-only sessions never expose file writes. */
+/**
+ * Tools offered to the model. Read-only sessions never expose file writes or
+ * plan approval: in plan mode the plan is the assistant's answer.
+ */
 export function toolsForMode(readOnly: boolean): LLMToolDefinition[] {
-  return readOnly ? TOOL_DEFINITIONS.filter((tool) => tool.name !== 'write_file') : TOOL_DEFINITIONS;
+  return readOnly
+    ? TOOL_DEFINITIONS.filter((tool) => tool.name !== 'write_file' && tool.name !== 'propose_plan')
+    : TOOL_DEFINITIONS;
 }

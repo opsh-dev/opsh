@@ -589,7 +589,7 @@ describe('agent loop', () => {
     expect(task.prompt).not.toContain('hunter2');
   });
 
-  it('plan mode hides write_file and marks the system prompt', async () => {
+  it('plan mode hides write_file and propose_plan and marks the system prompt', async () => {
     const setupResult = await setup({
       hosts: [web],
       target: ['web-01'],
@@ -607,22 +607,25 @@ describe('agent loop', () => {
 
     const request = setupResult.provider.requests[0]!;
     expect(request.system).toContain('MODE: PLAN');
+    expect(request.system).toContain('your reply is the plan');
     expect(request.tools.map((tool) => tool.name)).not.toContain('write_file');
+    expect(request.tools.map((tool) => tool.name)).not.toContain('propose_plan');
     expect(request.tools.map((tool) => tool.name)).toContain('run_command');
     expect(request.tools.map((tool) => tool.name)).toContain('read_file');
   });
 
-  it('plan mode blocks write_file and carries the plan into context', async () => {
+  it('plan mode blocks write_file and keeps the plan in context without approval', async () => {
+    const approver = new RecordingApprover();
     const setupResult = await setup({
       hosts: [web],
       target: ['web-01'],
       targetExpression: 'web-01',
       approvalProfile: 'plan',
       planFirst: false,
+      approver,
       responses: [
         toolResponse('write_file', { hosts: ['web-01'], path: '/tmp/x', content: 'x' }, 'call-write'),
-        toolResponse('propose_plan', { plan: '1. Update /tmp/x on web-01.' }, 'call-plan'),
-        toolResponse('summarize', { findings: 'Plan prepared.' }, 'call-summary'),
+        textResponse('1. Update /tmp/x on web-01.'),
       ],
     });
 
@@ -638,6 +641,10 @@ describe('agent loop', () => {
     };
     expect(write.ok).toBe(false);
     expect(write.summary).toContain('plan mode');
+    // The plan is the assistant's answer, not an approval flow.
+    expect(task.plan).toBeUndefined();
+    expect(task.summary).toContain('1. Update /tmp/x on web-01.');
+    expect(approver.requests).toHaveLength(0);
     expect(JSON.stringify(setupResult.agent.contextMessages())).toContain('1. Update /tmp/x on web-01.');
   });
 });

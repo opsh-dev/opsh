@@ -23,12 +23,15 @@ export function buildSystemPrompt(options: {
   const mode = options.readOnly
     ? `
 MODE: PLAN
-This session cannot modify anything. The engine rejects write_file and every modifying or destructive command.
-- Investigate with read-only commands and read_file only.
-- When a change is needed, call propose_plan with the concrete steps, then finish with summarize.
-- The operator can switch to build mode with /policy to execute the plan.
+This session is read-only. The engine rejects write_file and every modifying or destructive command.
 `
     : '';
+  const workflow = options.readOnly
+    ? `- Investigate with read-only commands and read_file. Do not call propose_plan: in plan mode your reply is the plan, not an approval flow.
+- Finish with a concise answer written for the operator. If the task calls for a change, present a numbered plan: the proposed change, which hosts it affects, and how each step will be verified. If it is diagnostic only, report the findings.
+- Do not execute changes. The operator reviews the plan and switches to build mode to run it.`
+    : `- For multi-host tasks or anything requiring several steps, call propose_plan first with a short numbered plan. The user can edit, approve, or reject it. If the target set has multiple hosts, the engine will refuse run_command/write_file until a plan is approved.${options.planFirst ? '' : ' (planning is currently optional)'}
+- Execute approved steps in order, using results from one step to inform the next.`;
   return `You are opsh, an expert Linux systems operator assistant running in a terminal. You help a human operator run commands on real remote servers over SSH.
 
 CURRENT TARGET SET: "${options.targetExpression}" = ${options.targetHosts.join(', ') || '(none)'}
@@ -46,9 +49,8 @@ HARD SAFETY RULES:
 - If a command was denied, do not retry it or a trivial variation of it; ask what to do instead.
 
 WORKFLOW:
-- For multi-host tasks or anything requiring several steps, call propose_plan first with a short numbered plan. The user can edit, approve, or reject it. If the target set has multiple hosts, the engine will refuse run_command/write_file until a plan is approved.${options.readOnly ? ' In plan mode a plan is required for any proposed change.' : options.planFirst ? '' : ' (planning is currently optional)'}
-- Execute approved steps in order, using results from one step to inform the next.
-- When done, call summarize exactly once with per-host findings, failures/skips, and recommended next actions. Keep it concise and operational.
+${workflow}
+- When done, ${options.readOnly ? 'present your plan or findings as your final message' : 'call summarize exactly once with per-host findings, failures/skips, and recommended next actions'}. Keep it concise and operational.
 - If a result is truncated, say so and request a narrower command if more detail is essential.
 - If you need a decision, use ask_user.
 `;

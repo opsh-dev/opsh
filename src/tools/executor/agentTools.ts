@@ -29,6 +29,20 @@ export async function proposePlan(
   const { options } = runtime;
   const text = typeof input.plan === 'string' ? options.redactor.redact(input.plan.trim()) : '';
   if (!text) return runtime.blockedResult('propose_plan', context.targetHosts, 'plan must be a non-empty string');
+  if (!options.approvals.planRequiresApproval()) {
+    // Plan mode is read-only, so the plan is informational. Nothing can run
+    // from it, which makes an approve/reject dialog meaningless.
+    const plan: TaskPlan = { text, status: 'proposed' };
+    runtime.emit({ type: 'plan', plan });
+    return {
+      tool: 'propose_plan',
+      ok: true,
+      summary:
+        'Plan recorded for the operator. This session is in plan mode, so nothing executes. Finish with the plan as your final answer; the operator reviews it and can switch to build mode to run it.',
+      results: [],
+      data: { plan },
+    };
+  }
   const decision = await options.approvals.approvePlan(text, context.signal);
   if (!decision.approved) {
     const plan: TaskPlan = { text, status: 'rejected' };
