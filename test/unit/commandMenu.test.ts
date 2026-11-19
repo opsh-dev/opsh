@@ -166,6 +166,17 @@ function makeController() {
 }
 
 describe('command menu interaction', () => {
+  it('sets the menu index absolutely for repeated hover events', () => {
+    const { store, controller } = makeController();
+    controller.open('hosts');
+    controller.setIndex(2);
+    controller.setIndex(2);
+    controller.setIndex(2);
+    expect(store.getSnapshot().commandMenu?.index).toBe(2);
+    controller.setIndex(1);
+    expect(store.getSnapshot().commandMenu?.index).toBe(1);
+  });
+
   it('keeps all exclusive in multi-select menus', () => {
     const { store, controller } = makeController();
     controller.open('target');

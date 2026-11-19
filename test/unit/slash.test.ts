@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   slashQuery,
   slashSuggestions,
+  stableSuggestionWindow,
   suggestionWindow,
   type SlashCommand,
 } from '../../src/ui/slash.js';
@@ -79,5 +80,33 @@ describe('suggestion window', () => {
 
   it('handles an empty suggestion list', () => {
     expect(suggestionWindow([], 0, 8)).toEqual({ items: [], start: 0 });
+  });
+
+  it('keeps a stable window while the selection stays inside it', () => {
+    const items = Array.from({ length: 10 }, (_, index) => index);
+    expect(stableSuggestionWindow(items, 1, 4, 0)).toEqual({
+      items: [0, 1, 2, 3],
+      start: 0,
+    });
+    expect(stableSuggestionWindow(items, 2, 4, 0)).toEqual({
+      items: [0, 1, 2, 3],
+      start: 0,
+    });
+  });
+
+  it('scrolls a stable window only when the selection leaves it', () => {
+    const items = Array.from({ length: 10 }, (_, index) => index);
+    expect(stableSuggestionWindow(items, 4, 4, 0)).toEqual({
+      items: [1, 2, 3, 4],
+      start: 1,
+    });
+    expect(stableSuggestionWindow(items, 6, 4, 4)).toEqual({
+      items: [4, 5, 6, 7],
+      start: 4,
+    });
+    expect(stableSuggestionWindow(items, 9, 4, 4)).toEqual({
+      items: [6, 7, 8, 9],
+      start: 6,
+    });
   });
 });

@@ -1,5 +1,5 @@
 import React from 'react';
-import { suggestionWindow } from '../slash.js';
+import { stableSuggestionWindow } from '../slash.js';
 import type { CommandMenuState } from '../state.js';
 import { textAttributes } from './style.js';
 import { useTheme } from './ThemeProvider.js';
@@ -13,7 +13,7 @@ export function CommandMenu(props: {
   menu: CommandMenuState;
   width: number;
   maxHeight: number;
-  onMove: (delta: number) => void;
+  onHover: (index: number) => void;
   onToggle: () => void;
   onChoose: () => void;
   onInputChange: (value: string) => void;
@@ -28,7 +28,14 @@ export function CommandMenu(props: {
   const maxRows = Math.max(1, props.maxHeight - chromeRows);
   const overflow = menu.items.length > maxRows;
   const visibleRows = Math.max(1, maxRows - (overflow ? 2 : 0));
-  const view = suggestionWindow(menu.items, menu.index, visibleRows);
+  const scrollStart = React.useRef(0);
+  const view = stableSuggestionWindow(
+    menu.items,
+    menu.index,
+    visibleRows,
+    scrollStart.current,
+  );
+  scrollStart.current = view.start;
   const labelWidth = Math.min(
     24,
     Math.max(10, ...menu.items.map((item) => item.label.length)),
@@ -97,14 +104,14 @@ export function CommandMenu(props: {
                 backgroundColor={cursor ? theme.border : undefined}
                 onMouseMove={() => {
                   props.onFocusInput(false);
-                  if (index !== menu.index) props.onMove(index - menu.index);
+                  props.onHover(index);
                 }}
                 onMouseDown={(event) => {
                   event.stopPropagation();
                   if (event.button !== 0) return;
                   event.preventDefault();
                   props.onFocusInput(false);
-                  if (index !== menu.index) props.onMove(index - menu.index);
+                  props.onHover(index);
                   if (menu.multiple) props.onToggle();
                   else props.onChoose();
                 }}

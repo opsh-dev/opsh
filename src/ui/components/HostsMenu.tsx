@@ -2,7 +2,7 @@ import React from 'react';
 import type { HostView } from '../../core/types.js';
 import { hostStatusStyle } from '../hostStatus.js';
 import { buildSidebarEntries, windowSidebar } from '../sidebarModel.js';
-import { suggestionWindow } from '../slash.js';
+import { stableSuggestionWindow } from '../slash.js';
 import type { CommandMenuState } from '../state.js';
 import { textAttributes } from './style.js';
 import { useTheme } from './ThemeProvider.js';
@@ -11,7 +11,7 @@ import { useTheme } from './ThemeProvider.js';
 export function HostsActionList(props: {
   menu: CommandMenuState;
   maxRows: number;
-  onMove: (delta: number) => void;
+  onHover: (index: number) => void;
   onToggle: () => void;
   onChoose: () => void;
 }): React.ReactNode {
@@ -23,7 +23,14 @@ export function HostsActionList(props: {
   const maxItemRows = Math.max(1, props.maxRows - sectionCount);
   const overflow = menu.items.length > maxItemRows;
   const visibleItemRows = Math.max(1, maxItemRows - (overflow ? 2 : 0));
-  const view = suggestionWindow(menu.items, menu.index, visibleItemRows);
+  const scrollStart = React.useRef(0);
+  const view = stableSuggestionWindow(
+    menu.items,
+    menu.index,
+    visibleItemRows,
+    scrollStart.current,
+  );
+  scrollStart.current = view.start;
   const labelWidth = Math.min(
     24,
     Math.max(10, ...menu.items.map((item) => item.label.length)),
@@ -54,13 +61,13 @@ export function HostsActionList(props: {
               paddingX={1}
               backgroundColor={cursor ? theme.border : undefined}
               onMouseMove={() => {
-                if (index !== menu.index) props.onMove(index - menu.index);
+                props.onHover(index);
               }}
               onMouseDown={(event) => {
                 event.stopPropagation();
                 if (event.button !== 0) return;
                 event.preventDefault();
-                if (index !== menu.index) props.onMove(index - menu.index);
+                props.onHover(index);
                 if (menu.multiple) props.onToggle();
                 else props.onChoose();
               }}

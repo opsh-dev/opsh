@@ -163,6 +163,14 @@ export class CommandMenuController {
     this.deps.update({ commandMenu: { ...menu, index } });
   }
 
+  /** Absolute selection for mouse hover; repeated events are idempotent. */
+  setIndex(index: number): void {
+    const menu = this.deps.getState().commandMenu;
+    if (!menu || menu.items.length === 0) return;
+    const next = Math.max(0, Math.min(menu.items.length - 1, Math.trunc(index)));
+    if (next !== menu.index) this.deps.update({ commandMenu: { ...menu, index: next } });
+  }
+
   /** Toggle the item under the cursor in a multi-select menu. */
   toggle(): void {
     const menu = this.deps.getState().commandMenu;

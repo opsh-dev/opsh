@@ -406,6 +406,10 @@ export class AppController implements Approver, SshSecretPrompts {
     this.commandMenu.move(delta);
   }
 
+  setCommandMenuIndex(index: number): void {
+    this.commandMenu.setIndex(index);
+  }
+
   toggleCommandMenuItem(): void {
     this.commandMenu.toggle();
   }

@@ -691,7 +691,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                     <HostsActionList
                       menu={hostMenu}
                       maxRows={height}
-                      onMove={(delta) => controller.commandMenuMove(delta)}
+                      onHover={(index) => controller.setCommandMenuIndex(index)}
                       onToggle={() => controller.toggleCommandMenuItem()}
                       onChoose={() => controller.chooseCommandMenuItem()}
                     />
@@ -705,7 +705,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 menu={state.commandMenu}
                 width={Math.min(92, Math.max(12, transcriptWidth - 4))}
                 maxHeight={Math.max(6, visibleBodyHeight - 2)}
-                onMove={(delta) => controller.commandMenuMove(delta)}
+                onHover={(index) => controller.setCommandMenuIndex(index)}
                 onToggle={() => controller.toggleCommandMenuItem()}
                 onChoose={() => controller.chooseCommandMenuItem()}
                 onInputChange={(value) => controller.setCommandMenuInput(value)}

@@ -68,3 +68,25 @@ export function suggestionWindow<T>(
   const start = Math.max(0, Math.min(selected - Math.floor(size / 2), suggestions.length - size));
   return { items: suggestions.slice(start, start + size), start };
 }
+
+/**
+ * A window that only scrolls when the selection leaves it. Hovering a row keeps
+ * the rows under the mouse still; centering on every change makes the row under
+ * the pointer shift and can oscillate between two selections.
+ */
+export function stableSuggestionWindow<T>(
+  suggestions: readonly T[],
+  index: number,
+  limit: number,
+  previousStart = 0,
+): SuggestionWindow<T> {
+  const size = Math.max(1, Math.min(limit, suggestions.length));
+  if (suggestions.length <= size) return { items: [...suggestions], start: 0 };
+
+  const selected = Math.max(0, Math.min(index, suggestions.length - 1));
+  const maxStart = suggestions.length - size;
+  let start = Math.max(0, Math.min(previousStart, maxStart));
+  if (selected < start) start = selected;
+  else if (selected >= start + size) start = selected - size + 1;
+  return { items: suggestions.slice(start, start + size), start };
+}
