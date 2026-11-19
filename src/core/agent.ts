@@ -5,6 +5,7 @@ import { toReasoningEffort, type EffortSetting, type ReasoningEffort } from '../
 import type { ToolResult, ToolStreamEvent } from '../tools/executor.js';
 import type { TaskRecord } from './types.js';
 import { runDirectCommand } from './agent/direct.js';
+import { ConversationContext } from './agent/context.js';
 import type { AgentRuntime } from './agent/runtime.js';
 import { runTask } from './agent/runTask.js';
 import { executeTool } from './agent/tools.js';
@@ -29,7 +30,7 @@ export type {
  */
 export class AgentEngine implements AgentRuntime {
   readonly options: AgentEngineOptions;
-  history: LLMMessage[] = [];
+  private readonly context = new ConversationContext();
   provider?: LLMProvider;
   currentTask?: TaskRecord;
   currentOnEvent?: (event: AgentEvent) => void;
@@ -87,12 +88,16 @@ export class AgentEngine implements AgentRuntime {
 
   /** Messages retained for cross-task context. This is in-memory only. */
   contextMessages(): LLMMessage[] {
-    return structuredClone(this.history);
+    return this.context.messages();
+  }
+
+  contextView(): ReturnType<ConversationContext['view']> {
+    return this.context.view();
   }
 
   /** Clear the cross-task context without touching transcripts or task files. */
   clearContext(): void {
-    this.history = [];
+    this.context.clear();
   }
 
   hasProvider(): boolean {
@@ -138,20 +143,7 @@ export class AgentEngine implements AgentRuntime {
     task.endedAt = task.endedAt ?? new Date().toISOString();
     if (task.status === 'running') task.status = 'completed';
     this.options.approvals.resetTask(task.id);
-    if (task.summary) {
-      const planText =
-        task.plan && task.plan.status !== 'rejected' && !task.summary.includes(task.plan.text)
-          ? `\n\nPlan (${task.plan.status}):\n${task.plan.text}`
-          : '';
-      this.history.push({ role: 'user', content: [{ type: 'text', text: task.prompt }] });
-      this.history.push({
-        role: 'assistant',
-        content: [
-          { type: 'text', text: this.options.redactor.redact(`${task.summary}${planText}`) },
-        ],
-      });
-      this.history = this.history.slice(-20);
-    }
+    this.context.record(task, this.options.redactor);
     try {
       await fs.mkdir(this.options.tasksDir, { recursive: true });
       await fs.writeFile(

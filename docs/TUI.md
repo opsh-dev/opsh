@@ -152,9 +152,9 @@ Report commands use the same shape: a `You` prompt box followed by a neutral res
 
 ## Context
 
-Within a task, the agent sends the complete message/tool loop to the model. Across tasks, opsh keeps an in-memory context of the last 10 prompt/summary pairs, or 20 messages. It does not retain full command output, plans, reasoning, or every prior tool result, and the context is not persisted across restarts.
+Within a task, the agent sends the complete message/tool loop to the model. Across tasks, opsh keeps structured in-memory turns: the prompt, plan, bounded per-host tool and command outcomes, and the final summary. Recent turns are kept raw; older turns are condensed into a rolling summary. Requests are assembled within an approximate 12k-token budget. The context is not persisted across restarts.
 
-- `/context` shows exactly what the agent will carry into the next task.
+- `/context` shows the summary and recent turns that will be sent with the next task, plus the approximate token size.
 - `/clear` clears the transcript only. The agent context remains.
 - `/reset` clears both the transcript and the agent context.
 - `/status` shows the current context size.

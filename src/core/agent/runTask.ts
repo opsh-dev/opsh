@@ -96,7 +96,10 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
         text: options.redactor.redact(run.prompt),
       },
     ];
-    const messages: LLMMessage[] = [...runtime.history, { role: 'user', content: userContent }];
+    const messages: LLMMessage[] = [
+      ...runtime.contextMessages(),
+      { role: 'user', content: userContent },
+    ];
     let finalSummary: string | undefined;
     let planApproved = false;
     let lastText = '';

@@ -70,6 +70,17 @@ export class AgentRuntime {
     return this.agent?.contextMessages() ?? [];
   }
 
+  contextView(): ReturnType<AgentEngine['contextView']> {
+    return (
+      this.agent?.contextView() ?? {
+        summary: '',
+        turns: [],
+        messages: [],
+        estimatedTokens: 0,
+      }
+    );
+  }
+
   clearContext(): void {
     this.agent?.clearContext();
   }

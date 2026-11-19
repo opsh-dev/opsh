@@ -99,6 +99,7 @@ export class AppController implements Approver, SshSecretPrompts {
     addTranscript: (item) => this.addTranscript(item),
     nextTranscriptId: () => this.nextTranscriptId(),
     contextMessages: () => this.runtime.contextMessages(),
+    contextView: () => this.runtime.contextView(),
     activeModel: () => this.runtime.model,
     config: () => this.config,
   });

@@ -7,7 +7,7 @@ import type { AgentEngineOptions, AgentEvent, RunTaskOptions } from './types.js'
 /** Shared state exposed by `AgentEngine` to the task and tool modules. */
 export interface AgentRuntime {
   readonly options: AgentEngineOptions;
-  readonly history: LLMMessage[];
+  contextMessages(): LLMMessage[];
   provider?: LLMProvider;
   currentTask?: TaskRecord;
   currentOnEvent?: (event: AgentEvent) => void;

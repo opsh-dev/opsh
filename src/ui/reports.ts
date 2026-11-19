@@ -1,4 +1,5 @@
 import type { LlmModelConfig, OpshConfig } from '../config/types.js';
+import type { ContextView } from '../core/agent/context.js';
 import type { AuditEntry } from '../core/types.js';
 import { modelDisplay } from '../llm/registry.js';
 import type { LLMMessage } from '../llm/types.js';
@@ -16,6 +17,7 @@ export interface ReporterDeps {
   addTranscript: (item: TranscriptItem) => void;
   nextTranscriptId: () => string;
   contextMessages: () => LLMMessage[];
+  contextView: () => ContextView;
   activeModel: () => LlmModelConfig | undefined;
   config: () => OpshConfig;
 }
@@ -92,7 +94,8 @@ export class Reporter {
   }
 
   showContext(): void {
-    const messages = this.deps.contextMessages();
+    const view = this.deps.contextView();
+    const messages = view.messages.length > 0 ? view.messages : this.deps.contextMessages();
     if (messages.length === 0) {
       this.deps.notice(
         'Agent context is empty. It is populated after the first task and cleared by /reset.',
@@ -106,12 +109,11 @@ export class Reporter {
           `${index + 1}. ${message.role}\n${indentLines(contextMessageText(message.content), '   ')}`,
       )
       .join('\n\n');
-    const tasks = messages.filter((message) => message.role === 'user').length;
     this.deps.report(
       'Agent context',
       body,
       'info',
-      `In-memory only · ${countLabel(messages.length, 'message')} · ${countLabel(tasks, 'task')} · /reset clears it`,
+      `In-memory only · ~${view.estimatedTokens} tokens · ${countLabel(view.turns.length, 'retained turn')} · /reset clears it`,
     );
   }
 

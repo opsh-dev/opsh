@@ -102,7 +102,7 @@ TaskRecord:
 
 The engine emits `AgentEvent`s (streaming text, tool starts, host output, plans, usage, completion). The TUI is one consumer; tests consume the same events without a terminal.
 
-Within a task, the agent resends the full message/tool loop to the model. Across tasks, it keeps only the last 10 prompt/summary pairs in memory. Full command output, plans, reasoning, and tool results are not carried forward, and the context is not persisted. `/context` shows the retained messages, `/clear` clears the transcript only, and `/reset` clears both the transcript and the context.
+Within a task, the agent resends the full message/tool loop to the model. Across tasks, `ConversationContext` keeps structured turns in memory: prompt, plan, bounded per-host tool/command outcomes, and summary. The newest turns stay raw; older turns are condensed into a rolling summary, and the request is assembled within an approximate 12k-token budget. The context is not persisted. `/context` shows the summary and retained messages, `/clear` clears the transcript only, and `/reset` clears both the transcript and the context.
 
 ### Targets
 
