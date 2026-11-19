@@ -26,7 +26,7 @@ export const KEY_BINDINGS: readonly KeyBinding[] = [
   { keys: 'Enter', description: 'Send input; run a highlighted slash command; save a host form; choose an answer; add a line in the plan editor' },
   { keys: 'Ctrl+J', description: 'Insert a newline (Shift+Enter on supported terminals)' },
   { keys: 'Ctrl+X / Ctrl+U', description: 'Clear the prompt' },
-  { keys: 'Ctrl+C', description: 'Stop the running task' },
+  { keys: 'Ctrl+C', description: 'Stop the running task; clear the prompt when idle' },
   { keys: 'Ctrl+O', description: 'Collapse or expand the newest agent turn (thinking + tool trace)' },
   { keys: 'Ctrl+B', description: 'Show or hide the hosts sidebar' },
   { keys: 'PgUp/PgDn', description: 'Scroll the transcript or a long approval/plan by a page' },
@@ -34,5 +34,5 @@ export const KEY_BINDINGS: readonly KeyBinding[] = [
   { keys: 'Ctrl+P', description: 'Open this command palette and keys reference' },
   { keys: 'y / n / e', description: 'Approve / deny / edit a pending request' },
   { keys: 'Ctrl+S', description: 'Approve an inline-edited plan' },
-  { keys: 'Esc', description: 'Cancel a modal, clear a text selection, or leave the sidebar' },
+  { keys: 'Esc', description: 'Cancel a modal/menu, clear a selection, leave the sidebar, or press twice to cancel a running task' },
 ];

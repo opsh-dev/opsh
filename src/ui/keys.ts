@@ -378,6 +378,16 @@ export function useKeyBindings(
         return;
       }
     }
+    if (
+      key.escape &&
+      state.taskRunning &&
+      state.focus === 'input' &&
+      suggestions.length === 0
+    ) {
+      consume();
+      controller.requestCancelWithEscape();
+      return;
+    }
     const page = Math.max(1, rows - 9);
     if (key.pageUp) {
       consume();

@@ -78,7 +78,6 @@ export function InputBar(props: {
   effort: string;
   approvalMode: string;
   approvalLocked: boolean;
-  running: boolean;
   scrollBack: number;
   suggestions: Suggestion[];
   suggestionIndex: number;
@@ -106,9 +105,6 @@ export function InputBar(props: {
         : '';
     status = `Tab/Enter complete · ↑/↓ move${counter}`;
     compactStatus = `Tab/Enter · ↑/↓${counter}`;
-  } else if (props.running) {
-    status = 'running · /stop or Ctrl+C to cancel';
-    compactStatus = 'running · /stop';
   } else if (props.scrollBack > 0) {
     status = `scrolled ↑ ${props.scrollBack} line(s) · Ctrl+End to follow`;
     compactStatus = `↑ ${props.scrollBack} lines · Ctrl+End`;

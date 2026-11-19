@@ -18,6 +18,7 @@ import { Transcript } from './components/Transcript.js';
 import { Modal } from './components/Modal.js';
 import { Toast } from './components/Toast.js';
 import { Palette } from './components/Palette.js';
+import { ActivityBar } from './components/ActivityBar.js';
 import { CommandMenu } from './components/CommandMenu.js';
 import { FloatingPanel } from './components/FloatingPanel.js';
 import { HostsActionList, HostsWorkspace } from './components/HostsMenu.js';
@@ -187,12 +188,16 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   const inputRows = Math.max(1, Math.min(maxInputLines, totalInputLines));
   // The open menu adds a row of separation below itself, so it needs one more
   // row of clearance than the prompt alone.
-  const maxSuggestionRows = Math.max(1, Math.min(8, bodyHeight - inputRows - 1));
+  const activityRows = state.taskRunning ? 1 : 0;
+  const maxSuggestionRows = Math.max(
+    1,
+    Math.min(8, bodyHeight - inputRows - 1 - activityRows),
+  );
   const suggestionRows =
     suggestions.length > 0 ? Math.min(suggestions.length, maxSuggestionRows) : 0;
   const transcriptInset = Math.max(
     0,
-    suggestionRows + inputRows - 1 + (suggestionRows > 0 ? 1 : 0),
+    suggestionRows + inputRows - 1 + (suggestionRows > 0 ? 1 : 0) + activityRows,
   );
   // Thinking stays in the model so the collapsed summary can count it, and the
   // expanded execution block shows the reasoning in place.
@@ -748,6 +753,14 @@ export function App(props: { controller: AppController; onExit: () => void }): R
               opacity={dimOpacity}
               onMouseDown={handlePromptMouseDown}
             >
+              {state.taskRunning ? (
+                <ActivityBar
+                  hosts={state.targetHosts.length}
+                  armed={state.cancelArmed}
+                  startedAt={state.taskStartedAt ?? Date.now()}
+                  width={transcriptWidth}
+                />
+              ) : null}
               <InputBar
                 width={transcriptWidth}
                 inputRows={inputRows}
@@ -781,7 +794,6 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 effort={state.effort}
                 approvalMode={state.approvalMode}
                 approvalLocked={state.approvalLocked}
-                running={state.taskRunning}
                 scrollBack={state.scrollBack}
                 suggestions={suggestions}
                 suggestionIndex={Math.min(slashIndex, Math.max(0, suggestions.length - 1))}

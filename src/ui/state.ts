@@ -117,6 +117,10 @@ export interface UIState {
   themePreview?: ThemeId;
   themeMenu?: { index: number };
   taskRunning: boolean;
+  /** Epoch time when the current task started, used for the activity elapsed time. */
+  taskStartedAt?: number;
+  /** First Esc on a running task arms cancellation; the second cancels. */
+  cancelArmed: boolean;
   approvalMode: ApprovalProfile;
   approvalLocked: boolean;
   usage: {
@@ -163,6 +167,7 @@ export function initialUIState(): UIState {
     paletteIndex: 0,
     themeId: DEFAULT_THEME_ID,
     taskRunning: false,
+    cancelArmed: false,
     approvalMode: 'standard',
     approvalLocked: false,
     usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },

@@ -168,6 +168,7 @@ export class AppController implements Approver, SshSecretPrompts {
   private privateKeys: string[] = [];
   private projectHostNames = new Set<string>();
   private seenHostErrors = new Set<string>();
+  private cancelArmTimer?: ReturnType<typeof setTimeout>;
 
   private commandModels(): ModelChoice[] {
     if (!this.config) return [];
@@ -477,10 +478,34 @@ export class AppController implements Approver, SshSecretPrompts {
     return this.reporter.showAudit();
   }
 
+  private clearCancelArm(): void {
+    if (this.cancelArmTimer) {
+      clearTimeout(this.cancelArmTimer);
+      this.cancelArmTimer = undefined;
+    }
+    if (this.state.cancelArmed) this.update({ cancelArmed: false });
+  }
+
+  /** First Esc arms cancellation; a second Esc within the window cancels. */
+  requestCancelWithEscape(): void {
+    if (!this.state.taskRunning) return;
+    if (this.state.cancelArmed) {
+      this.cancelTask();
+      return;
+    }
+    this.update({ cancelArmed: true });
+    this.cancelArmTimer = setTimeout(() => {
+      this.cancelArmTimer = undefined;
+      if (this.state.cancelArmed) this.update({ cancelArmed: false });
+    }, 2000);
+    this.cancelArmTimer.unref?.();
+  }
+
   cancelTask(): void {
+    this.clearCancelArm();
     if (!this.state.taskRunning) return;
     this.runtime.cancel();
-    this.respondApproval(false);
+    if (this.state.interaction?.type === 'approval') this.respondApproval(false);
   }
 
   ctrlC(): void {
@@ -488,7 +513,7 @@ export class AppController implements Approver, SshSecretPrompts {
       this.cancelTask();
       return;
     }
-    this.notice('No task is running. Use /exit to quit, or Ctrl+X to clear the prompt.');
+    if (this.state.input) this.setInput('');
   }
 
   requestExit(): void {
