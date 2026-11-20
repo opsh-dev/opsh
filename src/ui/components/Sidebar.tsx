@@ -36,21 +36,20 @@ export const Sidebar = React.memo(function Sidebar(props: {
   const theme = useTheme();
   const entries = buildSidebarEntries(props.hosts, props.groups);
 
-  // Keep the footer at five rows at every width: the `tab focus` rule, three
-  // hint rows, and a bottom rule. The top and bottom rules then align with the
-  // prompt bar's top and bottom borders. Group actions stay available in the
-  // host and collection menus and the command palette.
+  // Keep the footer at four hint rows at every width so its rule lines up with
+  // the top rule of the prompt bar. One layout avoids the sidebar changing
+  // shape when the terminal width crosses a breakpoint.
   const footer: Array<[string, string]> = [
     ['c/x/r', 'connect'],
     ['a/e/d', 'host'],
     ['space', 'target'],
+    ['g/m/n', 'group'],
   ];
 
-  // The header, the footer rule, the hint rows, and the bottom rule take six
-  // rows; an overflow counter takes one more. The rest is the host window. The
-  // scroll position is remembered so the list only moves when the cursor
-  // leaves the visible area.
-  const capacity = Math.max(1, props.height - 2 - footer.length - 1);
+  // The header and the footer rule take two rows; an overflow counter takes one
+  // more. The rest is the host window. The scroll position is remembered so the
+  // list only moves when the cursor leaves the visible area.
+  const capacity = Math.max(1, props.height - 2 - footer.length);
   // Gap rows are decorative. Drop them before hiding hosts from the counter.
   let list = entries;
   if (entries.length > capacity) {
@@ -406,9 +405,6 @@ export const Sidebar = React.memo(function Sidebar(props: {
           <span fg={theme.faint}>{action}</span>
         </text>
       ))}
-      <text fg={theme.border} wrapMode="none" truncate>
-        {'─'.repeat(ruleWidth)}
-      </text>
     </box>
   );
 });
