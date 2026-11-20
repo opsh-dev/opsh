@@ -85,6 +85,9 @@ export function InputBar(props: {
   maxSuggestionRows?: number;
 }): React.ReactNode {
   const theme = useTheme();
+  // The input area is where the operator acts, so it carries the mode color.
+  // Peach stays the brand/focus accent for the rest of the chrome.
+  const modeColor = policyColor(theme, props.approvalMode);
   const suggestionView = suggestionWindow(
     props.suggestions,
     props.suggestionIndex,
@@ -121,7 +124,7 @@ export function InputBar(props: {
     <box
       flexDirection="column"
       border={['top', 'bottom']}
-      borderColor={props.focused ? theme.accent : theme.border}
+      borderColor={props.focused ? modeColor : theme.border}
       flexShrink={0}
     >
       {props.suggestions.length > 0 ? (
@@ -159,7 +162,7 @@ export function InputBar(props: {
       ) : null}
       <box flexDirection="column" paddingX={1} flexShrink={0}>
         <box flexDirection="row" height={props.inputRows} flexShrink={0} minWidth={0}>
-          <text selectable={false} fg={props.focused ? theme.accent : theme.faint}>
+          <text selectable={false} fg={props.focused ? modeColor : theme.faint}>
             ❯{' '}
           </text>
           <box flexGrow={1} flexShrink={1} minWidth={0}>
