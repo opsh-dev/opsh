@@ -29,9 +29,9 @@
     "node": ">=26.4.0"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.10.0",
-    "@opentui/core": "^0.9.4",
-    "@opentui/react": "^0.9.4",
+    "@anthropic-ai/sdk": "^1.12.0",
+    "@opentui/core": "^0.9.7",
+    "@opentui/react": "^0.9.7",
     "diff": "^9.0.0",
     "react": "^19.3.1",
     "ssh2": "^1.17.0",
