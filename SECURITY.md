@@ -34,7 +34,7 @@ Every command is classified before execution. Rules live in `~/.config/opsh/rule
 | `plan` | auto | block | block | off |
 | `build` (default) | auto | ask | ask | on |
 
-`build` asks before every modifying or destructive command and every write. `write_file` shows a diff and requires approval. Targets above `confirmThreshold` require confirmation. A denied command is remembered in memory for the session, so an identical retry is blocked.
+`build` asks before every modifying or destructive command and every write. `write_file` shows a diff and requires approval; changes too large to diff inline get a bounded preview and an explicit warning. Targets above `confirmThreshold` require confirmation. A denied command is remembered in memory for the session, so an identical retry is blocked.
 
 The operator can switch between `plan` and `build` at runtime with `/policy`; the change is session-only and is never available to the model. `plan` is a hard ceiling: `write_file` is withheld from the model and `ApprovalManager` rejects writes and modifying/destructive commands even if the model attempts them; the system prompt also tells the model not to modify anything. A `plan` configured profile is a hard lock that `/policy` cannot override. Otherwise, changing the configured default requires editing configuration and restarting.
 
@@ -92,7 +92,7 @@ Every executed command is appended to `~/.local/share/opsh/audit.jsonl` as JSON 
 7. **Known-hosts coverage.** Common OpenSSH formats are parsed. Certificate-authority lines are skipped rather than validated; revoked markers cause refusal. Exotic key types and custom verification callbacks are not supported.
 8. **Host identity changes on legitimate rebuilds.** Strict mode refuses until the operator verifies the new fingerprint and updates `known_hosts`. That friction is intentional.
 9. **Audit integrity.** The log is append-only by convention, not cryptographically signed, fsynced per line, or protected from a local attacker with write access. Rotate it externally.
-10. **Task history and transcripts.** Full redacted output is stored in task JSON files. It may contain sensitive infrastructure details that are not recognized as secrets.
+10. **Task history and transcripts.** Redacted output is stored in task JSON files up to `app.maxCaptureBytes` per stream; the transcript keeps a smaller head/tail preview. Both may contain sensitive infrastructure details that are not recognized as secrets.
 11. **Terminal output.** Remote output is displayed as text, but `opsh` does not sanitize every possible terminal control sequence. Use a modern terminal and avoid commands that emit hostile escape sequences.
 12. **Provider support.** Anthropic, OpenAI, and OpenAI-compatible endpoints are implemented. Other APIs need a new `LLMProvider` implementation and a security review.
 13. **Local inference trust.** A local or remote model server sees the same prompts, host metadata, command text, and redacted output as a hosted provider. If it is untrusted, it can log or leak that data.

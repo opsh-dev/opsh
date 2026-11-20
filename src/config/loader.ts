@@ -111,6 +111,7 @@ const configSchema = z
         commandTimeoutMs: z.number().int().min(1000),
         maxToolIterations: z.number().int().min(1).max(200),
         maxOutputBytes: z.number().int().min(1024),
+        maxCaptureBytes: z.number().int().min(1024),
         maxToolResultChars: z.number().int().min(1024),
         maxContextChars: z.number().int().min(4096),
         failFast: z.boolean(),

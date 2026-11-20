@@ -7,6 +7,7 @@ const { Client, utils } = ssh2;
 import type { HostConfig, SshConfig } from '../config/types.js';
 import { expandHome } from '../config/paths.js';
 import type { ExecOptions, ExecResult } from '../core/types.js';
+import { CappedText } from './capture.js';
 import { KnownHosts, keyTypeFromBlob, hostKeyErrorMessage, type HostKeyVerification } from './knownHosts.js';
 
 export class SshAuthError extends Error {
@@ -239,8 +240,8 @@ export class SshConnection {
     const timeoutMs = options.timeoutMs;
     let timedOut = false;
     let remoteKilled = false;
-    let stdout = '';
-    let stderr = '';
+    const stdout = new CappedText(options.maxCaptureBytes);
+    const stderr = new CappedText(options.maxCaptureBytes);
     let markerPid: number | undefined;
     let markerConsumed = false;
     let preamble = '';
@@ -266,8 +267,12 @@ export class SshConnection {
         const result: ExecResult = {
           exitCode,
           ...(signal ? { signal } : {}),
-          stdout,
-          stderr,
+          stdout: stdout.text,
+          stderr: stderr.text,
+          ...(stdout.truncated ? { stdoutTruncated: true } : {}),
+          ...(stderr.truncated ? { stderrTruncated: true } : {}),
+          stdoutBytes: stdout.totalBytes,
+          stderrBytes: stderr.totalBytes,
           timedOut,
           remoteKilled,
           durationMs: Date.now() - started,
@@ -341,13 +346,13 @@ export class SshConnection {
             markerConsumed = true;
           }
           if (text) {
-            stdout += text;
+            stdout.append(text);
             options.onStdout?.(text);
           }
         });
         channel.stderr.on('data', (chunk: Buffer) => {
           const text = chunk.toString('utf8');
-          stderr += text;
+          stderr.append(text);
           options.onStderr?.(text);
         });
         channel.on('exit', (code: number | null, receivedSignal?: string) => {

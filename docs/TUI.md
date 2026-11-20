@@ -98,7 +98,7 @@ Use `Ctrl+J` to insert a newline. `Shift+Enter` only works when the terminal rep
 
 A multiline prompt shows at most eight visual lines (fewer on short terminals). Long lines wrap at word boundaries. It scrolls to keep the cursor line visible and shows a `lines X-Y/Z` counter when lines are hidden. Use `↑`/`↓` to move between visual lines; when the prompt fits on one visual line, they navigate prompt history instead.
 
-Approval prompts show the exact command and host list. `write_file` always shows a diff and requires approval.
+Approval prompts show the exact command and host list. `write_file` always shows a diff and requires approval. For very large or very different files, the inline diff is replaced with a bounded current/new preview and an explicit warning, so the approval cannot freeze the TUI.
 
 Approval dialogs, command pickers, and the command palette are centered panels inside the transcript pane. They grow with their content up to the available width and height, then scroll, so short prompts stay compact and long plans remain readable. Command pickers, the command palette, and the theme picker float over the transcript, which stays visible behind them, and the prompt stays visible too. Approval dialogs take over the pane and hide the prompt. Long lines wrap, and long details or plans scroll with `↑`/`↓`, `PgUp`/`PgDn`, or `Home`/`End`; the footer shows the visible line range. In plan edit mode, the text wraps and the view follows the cursor.
 
@@ -151,7 +151,7 @@ Report commands use the same shape: a `You` prompt box followed by a neutral res
 
 ## Context
 
-Within a task, the agent sends the message/tool loop to the model on each iteration. Before a request, the history is kept inside `app.maxContextChars`: the newest tool results stay intact, older output is shortened and then omitted, and old `write_file` bodies are stubbed. Each tool result is also capped at `app.maxToolResultChars` across all hosts. The transcript and task history keep the full redacted output. Across tasks, opsh keeps structured in-memory turns: the prompt, plan, bounded per-host tool and command outcomes, and the final summary. Recent turns are kept raw; older turns are condensed into a rolling summary. Requests are assembled within an approximate 12k-token budget. The context is not persisted across restarts.
+Within a task, the agent sends the message/tool loop to the model on each iteration. Before a request, the history is kept inside `app.maxContextChars`: the newest tool results stay intact, older output is shortened and then omitted, and old `write_file` bodies are stubbed. Each tool result is also capped at `app.maxToolResultChars` across all hosts. Task history retains the redacted output up to `app.maxCaptureBytes` per stream; the transcript keeps a bounded preview with a truncation marker. Across tasks, opsh keeps structured in-memory turns: the prompt, plan, bounded per-host tool and command outcomes, and the final summary. Recent turns are kept raw; older turns are condensed into a rolling summary. Requests are assembled within an approximate 12k-token budget. The context is not persisted across restarts.
 
 - `/context` shows the summary and recent turns that will be sent with the next task, plus the approximate token size.
 - `/clear` clears the transcript only. The agent context remains.

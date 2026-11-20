@@ -117,6 +117,7 @@ export class ToolExecutor implements ToolRuntime {
     }
     const stdout = this.outputForModel(this.options.redactor.redact(result.stdout));
     const stderr = this.outputForModel(this.options.redactor.redact(result.stderr));
+    const captureTruncated = result.stdoutTruncated === true || result.stderrTruncated === true;
     return {
       host: result.host,
       status: result.timedOut ? 'timeout' : result.exitCode === 0 ? 'ok' : 'failed',
@@ -124,10 +125,12 @@ export class ToolExecutor implements ToolRuntime {
       durationMs: result.durationMs,
       stdout: stdout.text,
       stderr: stderr.text,
-      ...(stdout.truncated || stderr.truncated
+      ...(stdout.truncated || stderr.truncated || captureTruncated
         ? {
             truncated: true,
-            originalBytes: stdout.originalBytes + stderr.originalBytes,
+            originalBytes: captureTruncated
+              ? (result.stdoutBytes ?? stdout.originalBytes) + (result.stderrBytes ?? stderr.originalBytes)
+              : stdout.originalBytes + stderr.originalBytes,
           }
         : {}),
       ...(result.error ? { error: this.options.redactor.redact(result.error) } : {}),

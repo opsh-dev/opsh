@@ -11,6 +11,7 @@ import { Redactor } from '../../src/safety/redaction.js';
 import { ApprovalManager } from '../../src/safety/approval.js';
 import { AuditLog } from '../../src/safety/audit.js';
 import { ToolExecutor } from '../../src/tools/executor.js';
+import { MAX_DIFF_INPUT_CHARS } from '../../src/tools/executor/files.js';
 import { InMemorySudo } from '../../src/safety/sudo.js';
 import type { ApprovalDecision, ApprovalRequest, Approver, ConnectionStatus, ExecOptions, ExecResult } from '../../src/core/types.js';
 import type { ApprovalMode, HostConfig } from '../../src/config/types.js';
@@ -629,6 +630,40 @@ describe('agent loop', () => {
     expect(history).not.toContain('hunter2');
     expect(history).not.toContain('supersecret');
     expect(task.prompt).not.toContain('hunter2');
+  });
+
+  it('uses a bounded preview instead of a full diff for a very large write', async () => {
+    const approver = new RecordingApprover();
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      approver,
+      planFirst: false,
+      responses: [
+        toolResponse(
+          'write_file',
+          {
+            hosts: ['web-01'],
+            path: '/tmp/large.conf',
+            content: `${'x'.repeat(MAX_DIFF_INPUT_CHARS + 100)}\n`,
+          },
+          'call-large-write',
+        ),
+        textResponse('Write reviewed.'),
+      ],
+    });
+
+    await setupResult.agent.runTask({
+      prompt: 'write the large config',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+
+    const write = approver.requests.find((request) => request.kind === 'write-file');
+    expect(write?.detail).toContain('Large change on /tmp/large.conf');
+    expect(write?.detail).toContain('The inline diff was not generated');
+    expect(write?.detail).toContain('--- new content (preview) ---');
   });
 
   it('plan mode hides write_file and propose_plan and marks the system prompt', async () => {

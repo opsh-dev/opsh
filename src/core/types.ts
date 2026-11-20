@@ -24,6 +24,12 @@ export interface CommandResult {
   signal?: string;
   stdout: string;
   stderr: string;
+  /** True when the capture ceiling dropped bytes from this stream. */
+  stdoutTruncated?: boolean;
+  stderrTruncated?: boolean;
+  /** Total bytes seen before the capture ceiling was applied. */
+  stdoutBytes?: number;
+  stderrBytes?: number;
   durationMs: number;
   timedOut: boolean;
   remoteKilled: boolean;
@@ -38,6 +44,8 @@ export interface ExecOptions {
   timeoutMs: number;
   sudoPassword?: string;
   signal?: AbortSignal;
+  /** Hard ceiling per stream retained in memory; defaults to the SSH capture limit. */
+  maxCaptureBytes?: number;
   onStdout?: (chunk: string) => void;
   onStderr?: (chunk: string) => void;
 }
@@ -47,6 +55,10 @@ export interface ExecResult {
   signal?: string;
   stdout: string;
   stderr: string;
+  stdoutTruncated?: boolean;
+  stderrTruncated?: boolean;
+  stdoutBytes?: number;
+  stderrBytes?: number;
   timedOut: boolean;
   remoteKilled: boolean;
   durationMs: number;

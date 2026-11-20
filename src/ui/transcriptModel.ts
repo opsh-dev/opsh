@@ -117,14 +117,90 @@ export function blockGapBefore(
   return 1;
 }
 
+interface HostOutputCache {
+  stdout?: string;
+  stderr?: string;
+  lineCount?: number;
+  stdoutDisplay?: string;
+  stderrDisplay?: string;
+  tail?: { earlier: number; text: string };
+}
+
+const HOST_OUTPUT_CACHE = new WeakMap<HostOutputItem, HostOutputCache>();
+
+function cacheFor(item: HostOutputItem): HostOutputCache {
+  let cache = HOST_OUTPUT_CACHE.get(item);
+  if (!cache) {
+    cache = {};
+    HOST_OUTPUT_CACHE.set(item, cache);
+  }
+  return cache;
+}
+
+function normalizedStream(text: string): string {
+  return text.replace(/\r\n/g, '\n').replace(/^\n+|\n+$/g, '');
+}
+
+function stdoutText(item: HostOutputItem): string {
+  const cache = cacheFor(item);
+  if (cache.stdout === undefined) cache.stdout = normalizedStream(item.stdout);
+  return cache.stdout;
+}
+
+function stderrText(item: HostOutputItem): string {
+  const cache = cacheFor(item);
+  if (cache.stderr === undefined) cache.stderr = normalizedStream(item.stderr);
+  return cache.stderr;
+}
+
+function countLines(text: string): number {
+  if (!text) return 0;
+  let count = 1;
+  for (let index = 0; index < text.length; index++) {
+    if (text.charCodeAt(index) === 10) count++;
+  }
+  return count;
+}
+
+function clipFirstLines(
+  text: string,
+  maxLines: number,
+  note: (remaining: number) => string,
+): string {
+  let total = 1;
+  let cut = -1;
+  for (let index = 0; index < text.length; index++) {
+    if (text.charCodeAt(index) !== 10) continue;
+    total++;
+    if (total === maxLines + 1 && cut < 0) cut = index;
+  }
+  if (total <= maxLines) return text;
+  return `${text.slice(0, cut)}\n${note(total - maxLines)}`;
+}
+
+function lastLines(text: string, maxLines: number): { earlier: number; text: string } {
+  const total = countLines(text);
+  if (total <= maxLines) return { earlier: 0, text };
+  let seen = 0;
+  let start = 0;
+  for (let index = text.length - 1; index >= 0; index--) {
+    if (text.charCodeAt(index) !== 10) continue;
+    seen++;
+    if (seen === maxLines) {
+      start = index + 1;
+      break;
+    }
+  }
+  return { earlier: total - maxLines, text: text.slice(start) };
+}
+
 /** Number of stdout and stderr lines in a host result. */
 export function hostLineCount(item: HostOutputItem): number {
-  const count = (text: string) => {
-    const trimmed = text.replace(/\r\n/g, '\n').replace(/^\n+|\n+$/g, '');
-    if (!trimmed) return 0;
-    return trimmed.split('\n').length;
-  };
-  return count(item.stdout) + count(item.stderr);
+  const cache = cacheFor(item);
+  if (cache.lineCount === undefined) {
+    cache.lineCount = countLines(stdoutText(item)) + countLines(stderrText(item));
+  }
+  return cache.lineCount;
 }
 
 /** Short status shown in a host section header. */
@@ -147,30 +223,32 @@ export function hostStatusLabel(item: HostOutputItem): string {
   }
 }
 
-function clipLines(text: string, maxLines: number, note: (remaining: number) => string): string {
-  const lines = text.replace(/\r\n/g, '\n').split('\n');
-  if (lines.length <= maxLines) return lines.join('\n');
-  return `${lines.slice(0, maxLines).join('\n')}\n${note(lines.length - maxLines)}`;
-}
-
 export function hostStdout(item: HostOutputItem): string {
-  const text = item.stdout.replace(/\r\n/g, '\n').replace(/^\n+|\n+$/g, '');
+  const text = stdoutText(item);
   if (!text) return '';
-  return clipLines(
-    text,
-    120,
-    (remaining) => `… ${countLabel(remaining, 'more line')} (full output is saved with the task)`,
-  );
+  const cache = cacheFor(item);
+  if (cache.stdoutDisplay === undefined) {
+    cache.stdoutDisplay = clipFirstLines(
+      text,
+      120,
+      (remaining) => `… ${countLabel(remaining, 'more line')} (full output is saved with the task)`,
+    );
+  }
+  return cache.stdoutDisplay;
 }
 
 export function hostStderr(item: HostOutputItem): string {
-  const text = item.stderr.replace(/\r\n/g, '\n').replace(/^\n+|\n+$/g, '');
+  const text = stderrText(item);
   if (!text) return '';
-  return clipLines(
-    text,
-    60,
-    (remaining) => `… ${countLabel(remaining, 'more line')} (full output is saved with the task)`,
-  );
+  const cache = cacheFor(item);
+  if (cache.stderrDisplay === undefined) {
+    cache.stderrDisplay = clipFirstLines(
+      text,
+      60,
+      (remaining) => `… ${countLabel(remaining, 'more line')} (full output is saved with the task)`,
+    );
+  }
+  return cache.stderrDisplay;
 }
 
 /** Aggregate step counters shown in a collapsed agent turn. */
@@ -362,16 +440,16 @@ export function hostTailPreview(
   item: HostOutputItem,
   maxLines = 3,
 ): { earlier: number; text: string } {
-  const stdout = item.stdout.replace(/\r\n/g, '\n').replace(/^\n+|\n+$/g, '');
-  const stderr = item.stderr.replace(/\r\n/g, '\n').replace(/^\n+|\n+$/g, '');
-  const text = [stdout, stderr].filter(Boolean).join('\n');
-  if (!text) return { earlier: 0, text: '' };
-  const lines = text.split('\n');
-  if (lines.length <= maxLines) return { earlier: 0, text };
-  return {
-    earlier: lines.length - maxLines,
-    text: lines.slice(-maxLines).join('\n'),
-  };
+  if (maxLines === 3) {
+    const cache = cacheFor(item);
+    if (cache.tail === undefined) {
+      const text = [stdoutText(item), stderrText(item)].filter(Boolean).join('\n');
+      cache.tail = text ? lastLines(text, 3) : { earlier: 0, text: '' };
+    }
+    return cache.tail;
+  }
+  const text = [stdoutText(item), stderrText(item)].filter(Boolean).join('\n');
+  return text ? lastLines(text, maxLines) : { earlier: 0, text: '' };
 }
 
 /**

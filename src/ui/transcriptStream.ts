@@ -2,6 +2,7 @@ import type { AgentEvent } from '../core/agent.js';
 import type { TaskRecord } from '../core/types.js';
 import type { ToolResult, ToolStreamEvent } from '../tools/executor.js';
 import type { Tone } from './format.js';
+import { appendHostChunk, capHostOutput } from './hostOutput.js';
 import type { UIState } from './state.js';
 import type { TranscriptItem } from './types.js';
 
@@ -363,8 +364,8 @@ export class TranscriptStream {
           ) {
             const updated = {
               ...item,
-              stdout: event.stream === 'stdout' ? item.stdout + event.chunk : item.stdout,
-              stderr: event.stream === 'stderr' ? item.stderr + event.chunk : item.stderr,
+              stdout: event.stream === 'stdout' ? appendHostChunk(item.stdout, event.chunk) : item.stdout,
+              stderr: event.stream === 'stderr' ? appendHostChunk(item.stderr, event.chunk) : item.stderr,
             };
             transcript[i] = updated;
             break;
@@ -396,8 +397,8 @@ export class TranscriptStream {
               status,
               exitCode: event.result.exitCode,
               durationMs: event.result.durationMs,
-              stdout: event.result.stdout || item.stdout,
-              stderr: event.result.stderr || item.stderr,
+              stdout: capHostOutput(event.result.stdout || item.stdout),
+              stderr: capHostOutput(event.result.stderr || item.stderr),
               ...(event.result.skipReason ? { skippedReason: event.result.skipReason } : {}),
               ...(event.result.error ? { error: event.result.error } : {}),
               ...(!event.result.skipped && event.result.exitCode !== null
@@ -422,8 +423,8 @@ export class TranscriptStream {
             at: Date.now(),
             host: event.result.host,
             command: event.result.command,
-            stdout: event.result.stdout,
-            stderr: event.result.stderr,
+            stdout: capHostOutput(event.result.stdout),
+            stderr: capHostOutput(event.result.stderr),
             status,
             exitCode: event.result.exitCode,
             durationMs: event.result.durationMs,
@@ -532,8 +533,8 @@ export class TranscriptStream {
             status: hostResult.status,
             exitCode: hostResult.exitCode,
             durationMs: hostResult.durationMs,
-            stdout: hostResult.stdout || item.stdout,
-            stderr: hostResult.stderr || item.stderr,
+            stdout: capHostOutput(hostResult.stdout || item.stdout),
+            stderr: capHostOutput(hostResult.stderr || item.stderr),
             ...(hostResult.skippedReason ? { skippedReason: hostResult.skippedReason } : {}),
             ...(hostResult.error ? { error: hostResult.error } : {}),
           };
@@ -549,8 +550,8 @@ export class TranscriptStream {
           at: Date.now(),
           host: hostResult.host,
           command: result.tool,
-          stdout: hostResult.stdout,
-          stderr: hostResult.stderr,
+          stdout: capHostOutput(hostResult.stdout),
+          stderr: capHostOutput(hostResult.stderr),
           status: hostResult.status,
           exitCode: hostResult.exitCode,
           durationMs: hostResult.durationMs,

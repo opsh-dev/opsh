@@ -65,6 +65,8 @@ app:
   commandTimeoutMs: 60000
   maxToolIterations: 25
   maxOutputBytes: 16384
+  # Hard ceiling per stdout/stderr stream kept in memory and task history.
+  maxCaptureBytes: 1048576
   maxToolResultChars: 12000
   maxContextChars: 80000
   failFast: false
@@ -129,7 +131,8 @@ Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, and op
 | `confirmThreshold` | `1` | Targets with more hosts than this require confirmation. `0` means any non-empty target needs confirmation. |
 | `commandTimeoutMs` | `60000` | Default per-command timeout. |
 | `maxToolIterations` | `25` | Maximum agent tool rounds per task, 1–200. |
-| `maxOutputBytes` | `16384` | Maximum bytes per stdout/stderr stream and per file read. Full output remains in task history. |
+| `maxOutputBytes` | `16384` | Maximum bytes per stdout/stderr stream and per file read sent to the model. |
+| `maxCaptureBytes` | `1048576` | Hard ceiling per stdout/stderr stream retained in memory and task history. Bytes beyond it are dropped (head and tail kept) and marked truncated. |
 | `maxToolResultChars` | `12000` | Aggregate characters of one tool result sent back to the model across all hosts. Full output remains in task history. |
 | `maxContextChars` | `80000` | Character budget for the in-task model message history. Older tool output is shortened first; the newest results stay intact. |
 | `failFast` | `false` | Abort remaining hosts after the first failure. |

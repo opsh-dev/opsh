@@ -23,6 +23,7 @@ export const DEFAULT_CONFIG: OpshConfig = {
     commandTimeoutMs: 60_000,
     maxToolIterations: 25,
     maxOutputBytes: 16_384,
+    maxCaptureBytes: 1_048_576,
     maxToolResultChars: 12_000,
     maxContextChars: 80_000,
     failFast: false,
@@ -338,6 +339,8 @@ app:
   commandTimeoutMs: 60000
   maxToolIterations: 25
   maxOutputBytes: 16384
+  # Hard ceiling per stdout/stderr stream kept in memory and task history.
+  maxCaptureBytes: 1048576
   maxToolResultChars: 12000
   maxContextChars: 80000
   failFast: false

@@ -15,6 +15,8 @@ interface RemoteSessions {
 interface ToolExecutorConfig {
   concurrency: number;
   maxOutputBytes: number;
+  /** Optional hard ceiling for captured stdout/stderr; SSH uses a default when omitted. */
+  maxCaptureBytes?: number;
   commandTimeoutMs: number;
   failFast: boolean;
   auditPath?: string;

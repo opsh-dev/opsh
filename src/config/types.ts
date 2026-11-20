@@ -36,6 +36,8 @@ export interface AppConfig {
   commandTimeoutMs: number;
   maxToolIterations: number;
   maxOutputBytes: number;
+  /** Hard ceiling per stdout/stderr stream retained in memory and task history. */
+  maxCaptureBytes: number;
   /** Aggregate characters of one tool result sent back to the model. */
   maxToolResultChars: number;
   /** Character budget for the in-task model message history. */

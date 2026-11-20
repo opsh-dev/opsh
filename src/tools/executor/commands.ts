@@ -103,6 +103,7 @@ export async function runCommand(
     try {
       const execResult = await options.sessions.exec(host, command, {
         timeoutMs,
+        ...(options.config.maxCaptureBytes ? { maxCaptureBytes: options.config.maxCaptureBytes } : {}),
         ...(sudoPassword ? { sudoPassword } : {}),
         signal: combinedSignal,
         onStdout: (chunk) => runtime.emit({ type: 'host-data', host, stream: 'stdout', chunk: options.redactor.redact(chunk) }),
@@ -116,6 +117,10 @@ export async function runCommand(
         ...(execResult.signal ? { signal: execResult.signal } : {}),
         stdout: options.redactor.redact(execResult.stdout),
         stderr: options.redactor.redact(execResult.stderr),
+        ...(execResult.stdoutTruncated ? { stdoutTruncated: true } : {}),
+        ...(execResult.stderrTruncated ? { stderrTruncated: true } : {}),
+        ...(execResult.stdoutBytes !== undefined ? { stdoutBytes: execResult.stdoutBytes } : {}),
+        ...(execResult.stderrBytes !== undefined ? { stderrBytes: execResult.stderrBytes } : {}),
         durationMs: execResult.durationMs,
         timedOut: execResult.timedOut,
         remoteKilled: execResult.remoteKilled,

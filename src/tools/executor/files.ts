@@ -3,6 +3,74 @@ import { mapLimit } from '../../util/misc.js';
 import type { ToolRuntime } from './runtime.js';
 import type { ToolContext, ToolHostResult, ToolResult } from './types.js';
 
+/** Above this input size the inline diff is replaced with a bounded preview. */
+export const MAX_DIFF_INPUT_CHARS = 200_000;
+const DIFF_TIMEOUT_MS = 500;
+const MAX_DIFF_EDIT_LENGTH = 20_000;
+const LARGE_WRITE_PREVIEW_CHARS = 6_000;
+
+function lineCount(text: string): number {
+  if (!text) return 0;
+  let count = 1;
+  for (let index = 0; index < text.length; index++) {
+    if (text.charCodeAt(index) === 10) count++;
+  }
+  return count;
+}
+
+function previewText(text: string): string {
+  if (text.length <= LARGE_WRITE_PREVIEW_CHARS) return text;
+  const headSize = Math.floor(LARGE_WRITE_PREVIEW_CHARS * 0.75);
+  const tailSize = LARGE_WRITE_PREVIEW_CHARS - headSize;
+  return `${text.slice(0, headSize)}\n… [preview truncated: ${text.length - LARGE_WRITE_PREVIEW_CHARS} characters not shown] …\n${text.slice(-tailSize)}`;
+}
+
+/**
+ * Build the approval preview for a write. Normal writes get a real unified
+ * diff; very large or very different files get a bounded summary instead so a
+ * pathological diff cannot freeze the TUI or the agent loop.
+ */
+export function buildWritePreview(
+  oldText: string,
+  newText: string,
+  host: string,
+  path: string,
+): { diff: string; abbreviated: boolean } {
+  if (oldText.length <= MAX_DIFF_INPUT_CHARS && newText.length <= MAX_DIFF_INPUT_CHARS) {
+    const diff = createTwoFilesPatch(
+      `/remote/${host}${path} (current)`,
+      `/remote/${host}${path} (new)`,
+      oldText,
+      newText,
+      oldText ? '' : 'new file',
+      '',
+      { context: 3, timeout: DIFF_TIMEOUT_MS, maxEditLength: MAX_DIFF_EDIT_LENGTH },
+    );
+    if (diff !== undefined) return { diff, abbreviated: false };
+  }
+
+  const oldBytes = Buffer.byteLength(oldText, 'utf8');
+  const newBytes = Buffer.byteLength(newText, 'utf8');
+  const oldSummary = oldText
+    ? `${lineCount(oldText)} lines, ${oldBytes} bytes`
+    : 'new file';
+  const summary = [
+    `Large change on ${path} (${host})`,
+    `Current: ${oldSummary}`,
+    `New: ${lineCount(newText)} lines, ${newBytes} bytes`,
+    '',
+    'The inline diff was not generated because the change is too large to review in the terminal.',
+    'Review the previews below before approving.',
+    '',
+    '--- current content (preview) ---',
+    previewText(oldText) || '(empty)',
+    '',
+    '--- new content (preview) ---',
+    previewText(newText),
+  ].join('\n');
+  return { diff: summary, abbreviated: true };
+}
+
 export async function readFile(
   runtime: ToolRuntime,
   input: Record<string, unknown>,
@@ -127,16 +195,8 @@ export async function writeFile(
     } catch {
       old = '';
     }
-    const diff = createTwoFilesPatch(
-      `/remote/${host}${path} (current)`,
-      `/remote/${host}${path} (new)`,
-      old,
-      content,
-      old ? '' : 'new file',
-      '',
-      { context: 3 },
-    );
-    const approval = await options.approvals.approveWrite(host, path, diff, context.signal);
+    const preview = buildWritePreview(old, content, host, path);
+    const approval = await options.approvals.approveWrite(host, path, preview.diff, context.signal);
     if (!approval.approved) {
       runtime.emit({ type: 'blocked', name: 'write_file', reason: approval.reason ?? 'Write denied', hosts: [host] });
       return {

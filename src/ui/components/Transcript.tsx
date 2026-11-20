@@ -116,19 +116,22 @@ function UserPrompt(props: { item: Extract<TranscriptItem, { kind: 'user' }> }):
   );
 }
 
-function HostSection(props: { item: HostOutputItem; compact?: boolean }): React.ReactNode {
+const HostSection = React.memo(function HostSection(props: {
+  item: HostOutputItem;
+  compact?: boolean;
+}): React.ReactNode {
   const theme = useTheme();
   const { item } = props;
   const color = statusColor(theme, item.status);
   const duration = item.durationMs > 0 ? ` · ${formatDuration(item.durationMs)}` : '';
-  const lines = hostLineCount(item);
+  const lines = item.collapsed ? hostLineCount(item) : 0;
   const hidden = item.collapsed
     ? ` · ${lines > 0 ? `${countLabel(lines, 'line')} hidden · ` : ''}ctrl+o`
     : '';
-  const stdout = hostStdout(item);
-  const stderr = hostStderr(item);
+  const stdout = item.collapsed || props.compact ? '' : hostStdout(item);
+  const stderr = item.collapsed || props.compact ? '' : hostStderr(item);
   const both = Boolean(stdout && stderr);
-  const tail = props.compact ? hostTailPreview(item) : undefined;
+  const tail = item.collapsed || !props.compact ? undefined : hostTailPreview(item);
   return (
     <box flexDirection="column" paddingLeft={2}>
       <text wrapMode="word" fg={theme.text}>
@@ -175,7 +178,7 @@ function HostSection(props: { item: HostOutputItem; compact?: boolean }): React.
       )}
     </box>
   );
-}
+});
 
 function ToolGroupBlock(props: {
   group: ToolGroup;
@@ -250,12 +253,14 @@ function ToolGroupBlock(props: {
   );
 }
 
-function StandaloneHost(props: { item: HostOutputItem }): React.ReactNode {
+const StandaloneHost = React.memo(function StandaloneHost(props: {
+  item: HostOutputItem;
+}): React.ReactNode {
   const theme = useTheme();
   const { item } = props;
   const color = statusColor(theme, item.status);
-  const stdout = hostStdout(item);
-  const stderr = hostStderr(item);
+  const stdout = item.collapsed ? '' : hostStdout(item);
+  const stderr = item.collapsed ? '' : hostStderr(item);
   const both = Boolean(stdout && stderr);
   return (
     <box flexDirection="column">
@@ -281,7 +286,7 @@ function StandaloneHost(props: { item: HostOutputItem }): React.ReactNode {
       )}
     </box>
   );
-}
+});
 
 /** A reasoning row inside the expanded execution block. */
 function ReasoningRow(props: { item: ThinkingItem }): React.ReactNode {

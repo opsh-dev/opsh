@@ -48,6 +48,21 @@ describe.skipIf(!sshdAvailable)('real OpenSSH integration', () => {
     await manager.shutdown();
   });
 
+  it('bounds captured output and reports truncation', async () => {
+    const manager = managerFor([target.hostConfig()], target.knownHostsFile);
+    await manager.connect('local');
+    const result = await manager.exec('local', `head -c 5000 /dev/zero | tr '\\000' x`, {
+      timeoutMs: 5000,
+      maxCaptureBytes: 1024,
+    });
+    expect(result.exitCode).toBe(0);
+    expect(result.stdoutTruncated).toBe(true);
+    expect(result.stdoutBytes).toBe(5000);
+    expect(result.stdout).toContain('bytes omitted');
+    expect(result.stdout.length).toBeLessThan(2000);
+    await manager.shutdown();
+  });
+
   it('runs commands on 3 hosts in parallel', async () => {
     const hosts = ['web-01', 'web-02', 'web-03'].map((name) => target.hostConfig(name));
     const manager = managerFor(hosts, target.knownHostsFile);
