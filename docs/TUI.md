@@ -171,7 +171,7 @@ opsh uses a restrained dark palette with a warm peach accent (`#fab283`) for int
 
 The header is flat with a single rule underneath, and the hosts sidebar is unframed apart from its vertical divider. The prompt uses matching top and bottom rules instead of a full box. Approval dialogs, command pickers, the command palette, and the host form are centered, content-sized panels with single borders; the pickers and palette float over the transcript; nested data panels such as summaries, audit output, and approval details also use single borders. Long approval details scroll once the dialog reaches the available height.
 
-`plan` is a hard ceiling: the agent is told not to modify anything, `write_file` and `propose_plan` are not offered, and the engine rejects writes and every modifying or destructive command even if the model asks. Read-only diagnostics still run. Plan mode never asks you to approve a plan: since nothing can execute, the plan is written as the assistant's normal reply for review only. Use build to execute it; the plan is kept in agent context, so after switching to `build` with `/policy` you can say “execute the plan.” Each transcript prompt records the mode it was sent in: the `You` label and its rail use the mode color, and the label reads `You · Plan` or `You · Build`. Mode changes are session-only and reset on restart. The active mode is shown in the prompt status line. `build` still asks for `write_file`, sudo passwords, SSH secrets, multi-host targets, and plan approval.
+`plan` is a hard ceiling: the agent is told not to modify anything, `write_file` and `propose_plan` are not offered, and the engine rejects writes and every modifying or destructive command even if the model asks. Read-only diagnostics still run. Plan mode never asks you to approve a plan: since nothing can execute, the plan is written as the assistant's normal reply for review only. Use build to execute it; the plan is kept in agent context, so after switching to `build` with `/policy` you can say “execute the plan.” Each transcript prompt records the mode it was sent in: the label and its rail use the mode color, and the label reads `Plan` or `Build`. Prompts without a recorded mode, such as older transcripts and slash-command output, keep the `You` label. Mode changes are session-only and reset on restart. The active mode is shown in the prompt status line. `build` still asks for `write_file`, sudo passwords, SSH secrets, multi-host targets, and plan approval.
 
 A configuration with `approval.profile: plan` is a lock: `/policy` cannot leave it. Edit the configuration and restart to change it.
 
@@ -210,7 +210,7 @@ Options go at the start of the field, before the command:
 - `--sudo` — run through sudo and prompt for the password (memory only).
 - `--timeout <seconds>` — override the command timeout.
 
-A `/run` command is shown as a `You` block containing the command and its per-host results, instead of a separate user message followed by a tool block.
+A `/run` command is shown as a prompt block containing the command and its per-host results, instead of a separate user message followed by a tool block. Its label is the mode it ran in (`Plan` or `Build`).
 
 `/run` skips the LLM and plan gate, but not the safety gate. Target containment, risk classification, approvals, multi-host confirmation, sudo prompting, timeout/kill, redaction, audit, and task history still apply.
 

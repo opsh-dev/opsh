@@ -15,6 +15,11 @@ export function formatStatus(status: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/** Label for an operator prompt: the recorded mode when there is one, otherwise `You`. */
+export function promptLabel(mode?: 'plan' | 'build'): string {
+  return mode ? formatStatus(mode) : 'You';
+}
+
 const TONE_RANK: Record<Tone, number> = { info: 0, success: 1, warn: 2, error: 3 };
 
 /**

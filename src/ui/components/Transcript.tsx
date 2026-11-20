@@ -2,7 +2,7 @@ import React from 'react';
 import type { SyntaxStyle } from '@opentui/core';
 import type { TranscriptItem } from '../types.js';
 import { policyColor, riskColor, type ThemePalette } from '../theme.js';
-import { countLabel, formatDuration, formatStatus } from '../format.js';
+import { countLabel, formatDuration, formatStatus, promptLabel } from '../format.js';
 import {
   blockGapBefore,
   groupTone,
@@ -109,13 +109,7 @@ function UserPrompt(props: { item: Extract<TranscriptItem, { kind: 'user' }> }):
   return (
     <Rail color={color} background={theme.panel}>
       <text attributes={textAttributes({ bold: true })}>
-        <span fg={color}>You</span>
-        {props.item.mode ? (
-          <>
-            <span fg={theme.faint}> · </span>
-            <span fg={color}>{formatStatus(props.item.mode)}</span>
-          </>
-        ) : null}
+        <span fg={color}>{promptLabel(props.item.mode)}</span>
       </text>
       <text wrapMode="word" fg={theme.text}>{props.item.text}</text>
     </Rail>

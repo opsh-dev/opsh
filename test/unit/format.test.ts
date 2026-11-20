@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { countLabel, formatDuration, formatStatus, statusTone } from '../../src/ui/format.js';
+import {
+  countLabel,
+  formatDuration,
+  formatStatus,
+  promptLabel,
+  statusTone,
+} from '../../src/ui/format.js';
 
 describe('TUI formatting', () => {
   it('formats durations for humans', () => {
@@ -15,6 +21,12 @@ describe('TUI formatting', () => {
     expect(formatStatus('ok')).toBe('OK');
     expect(formatStatus('awaiting-approval')).toBe('Awaiting approval');
     expect(formatStatus('auth-failed')).toBe('Auth failed');
+  });
+
+  it('labels operator prompts by mode', () => {
+    expect(promptLabel('plan')).toBe('Plan');
+    expect(promptLabel('build')).toBe('Build');
+    expect(promptLabel()).toBe('You');
   });
 
   it('maps statuses to tones', () => {
