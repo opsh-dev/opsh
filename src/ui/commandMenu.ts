@@ -88,13 +88,13 @@ export function buildEffortMenu(current: EffortSetting): CommandMenuState {
 export function buildPolicyMenu(current: ApprovalMode, locked: boolean): CommandMenuState {
   const items = APPROVAL_MODE_ORDER.map((mode) => ({
     id: mode,
-    label: mode,
+    label: formatStatus(mode),
     description: APPROVAL_MODES[mode].description,
     selected: mode === current,
   }));
   return {
     kind: 'policy',
-    title: `Mode · ${current}${locked ? ' (locked)' : ''}`,
+    title: `Mode · ${formatStatus(current)}${locked ? ' (locked)' : ''}`,
     hint: locked
       ? 'Plan lock is active. Edit approval.profile and restart to change it.'
       : 'Enter applies · Esc cancels',

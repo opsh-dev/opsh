@@ -310,7 +310,7 @@ export class AgentRuntime {
   requestApprovalMode(arg: string): void {
     const state = this.deps.getState();
     if (state.approvalLocked) {
-      this.deps.error('Mode is locked to plan by configuration. Edit approval.profile and restart to change it.');
+      this.deps.error('Mode is locked to Plan by configuration. Edit approval.profile and restart to change it.');
       return;
     }
     if (state.taskRunning) {

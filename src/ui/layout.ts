@@ -21,7 +21,10 @@ export function computeLayout(
   sidebarHidden = false,
   sidebarOverride?: number,
 ): AppLayout {
-  const appWidth = Math.max(1, columns - 1);
+  // Leave one column unused on each side. The right column avoids terminals
+  // wrapping or scrolling when a frame writes the final cell; the matching
+  // left inset keeps the frame centered.
+  const appWidth = Math.max(1, columns - 2);
   const requestedSidebar = Math.min(32, Math.max(21, Math.floor(appWidth * 0.25)));
   // Leave room for a usable transcript, and never let the sidebar take more
   // than half the frame.

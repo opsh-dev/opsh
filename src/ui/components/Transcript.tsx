@@ -113,7 +113,7 @@ function UserPrompt(props: { item: Extract<TranscriptItem, { kind: 'user' }> }):
         {props.item.mode ? (
           <>
             <span fg={theme.faint}> · </span>
-            <span fg={color}>{props.item.mode}</span>
+            <span fg={color}>{formatStatus(props.item.mode)}</span>
           </>
         ) : null}
       </text>

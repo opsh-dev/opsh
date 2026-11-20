@@ -2,6 +2,7 @@ import React from 'react';
 import { OPSH_VERSION } from '../../config/defaults.js';
 import type { ApprovalMode } from '../../config/types.js';
 import { suggestionWindow, type Suggestion } from '../slash.js';
+import { formatStatus } from '../format.js';
 import { policyColor } from '../theme.js';
 import { textAttributes } from './style.js';
 import { useTheme } from './ThemeProvider.js';
@@ -118,7 +119,16 @@ export function InputBar(props: {
     compactStatus = '↑/↓ lines · Ctrl+J';
   }
   const statusWidth = Math.max(14, Math.floor((props.width - 2) * 0.42));
-  const shownStatus = status.length <= statusWidth ? status : compactStatus;
+  // Keep the palette hint visible when no contextual hint is active. It
+  // shortens before it crowds the mode/target/model on narrow panes.
+  const idleStatus =
+    props.width >= 48 ? 'Ctrl+P commands' : props.width >= 28 ? 'Ctrl+P' : '';
+  const contextualStatus = status.length > 0;
+  const shownStatus = contextualStatus
+    ? status.length <= statusWidth
+      ? status
+      : compactStatus
+    : idleStatus;
 
   return (
     <box
@@ -183,7 +193,7 @@ export function InputBar(props: {
           <box flexGrow={1} flexShrink={1} minWidth={0} marginRight={1} paddingLeft={2}>
             <text selectable={false} wrapMode="none" truncate>
               <span fg={policyColor(theme, props.approvalMode)}>
-                {props.approvalMode}
+                {formatStatus(props.approvalMode)}
                 {props.approvalLocked ? ' (locked)' : ''}
               </span>
               <span fg={theme.faint}> · </span>
@@ -202,7 +212,16 @@ export function InputBar(props: {
           {shownStatus ? (
             <box flexShrink={0} width={Math.min(shownStatus.length, statusWidth)}>
               <text selectable={false} fg={theme.faint} wrapMode="none" truncate>
-                {shownStatus}
+                {contextualStatus ? (
+                  shownStatus
+                ) : (
+                  <>
+                    <span fg={theme.text}>Ctrl+P</span>
+                    {shownStatus.length > 'Ctrl+P'.length ? (
+                      <span fg={theme.faint}> commands</span>
+                    ) : null}
+                  </>
+                )}
               </text>
             </box>
           ) : null}

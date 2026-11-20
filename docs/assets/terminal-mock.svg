@@ -79,6 +79,6 @@
   <line x1="0" y1="780" x2="1400" y2="780" stroke="#3c3c3c" stroke-width="1"/>
   <text x="24" y="826" fill="#fab283" font-family="DejaVu Sans Mono, monospace" font-size="20" font-weight="bold">❯</text>
   <text x="54" y="826" fill="#606060" font-family="DejaVu Sans Mono, monospace" font-size="19">Ask anything…</text>
-  <text x="24" y="856" fill="#808080" font-family="DejaVu Sans Mono, monospace" font-size="14">target: tag:web · build · claude (high)</text>
+  <text x="24" y="856" fill="#808080" font-family="DejaVu Sans Mono, monospace" font-size="14">target: tag:web · Build · claude (high)</text>
   <text x="1376" y="856" fill="#606060" font-family="DejaVu Sans Mono, monospace" font-size="14" text-anchor="end">2/3 connected · Ctrl+P for commands</text>
 </svg>

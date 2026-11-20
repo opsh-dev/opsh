@@ -89,7 +89,7 @@ export class Reporter {
     const sidebarWidth = state.sidebarHidden
       ? 0
       : (state.sidebarWidth ??
-        Math.min(32, Math.max(21, Math.floor((columns - 1) * 0.25))));
+        Math.min(32, Math.max(21, Math.floor((columns - 2) * 0.25))));
     return Math.max(24, columns - sidebarWidth - 8);
   }
 
@@ -123,7 +123,7 @@ export class Reporter {
     const connected = state.hosts.filter((host) => host.status === 'connected').length;
     const usage = state.usage;
     const rows: Array<[string, string]> = [
-      ['mode', `${state.approvalMode}${state.approvalLocked ? ' (locked)' : ''}`],
+      ['mode', `${formatStatus(state.approvalMode)}${state.approvalLocked ? ' (locked)' : ''}`],
       ['model', model ? modelDisplay(model) : '(no model configured)'],
       ['effort', state.effort],
       ['context', countLabel(this.deps.contextMessages().length, 'message')],

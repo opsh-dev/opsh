@@ -171,8 +171,9 @@ export function App(props: { controller: AppController; onExit: () => void }): R
 
   // Header is a one-line bar with a rule underneath. InputBar has top and
   // bottom rules, a prompt row, a spacer, and one status row; input lines and
-  // slash suggestions grow inside it. Leave the last terminal column unused
-  // for terminals that wrap when a frame writes the final cell.
+  // slash suggestions grow inside it. One terminal column is left unused on
+  // each side: the right column avoids terminals that wrap when a frame writes
+  // the final cell, and the left inset keeps the frame centered.
   const {
     appWidth,
     sidebarWidth,
@@ -558,6 +559,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
         flexDirection="column"
         width={appWidth}
         height={rows}
+        marginLeft={1}
         overflow="hidden"
         backgroundColor={palette.background}
         onMouseDown={handleAppMouseDown}
