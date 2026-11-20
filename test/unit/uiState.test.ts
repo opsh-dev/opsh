@@ -328,4 +328,27 @@ describe('agent turn state', () => {
     // No turn yet, so the legacy host-output fallback is a no-op notice.
     expect(controller.getSnapshot().transcript.at(-1)?.kind).toBe('notice');
   });
+
+  it('keeps Ctrl+O on the newest turn after an older summary is clicked', () => {
+    const controller = new AppController();
+    controller.update({
+      transcript: [
+        { id: 'u1', kind: 'user', text: 'first', at: 1, turnId: 'turn-1' },
+        { id: 'a1', kind: 'assistant', text: 'first answer', at: 2, turnId: 'turn-1' },
+        { id: 'u2', kind: 'user', text: 'second', at: 3, turnId: 'turn-2' },
+        { id: 'a2', kind: 'assistant', text: 'second answer', at: 4, turnId: 'turn-2' },
+      ],
+      activeTurnId: 'turn-1',
+    });
+
+    // Clicking an older summary still toggles that turn.
+    controller.toggleTurn('turn-1');
+    expect(controller.getSnapshot().turns['turn-1']?.expanded).toBe(true);
+
+    // Ctrl+O ignores the click and stays on the newest turn.
+    controller.toggleTurn();
+    const state = controller.getSnapshot();
+    expect(state.turns['turn-2']?.expanded).toBe(true);
+    expect(state.activeTurnId).toBe('turn-2');
+  });
 });

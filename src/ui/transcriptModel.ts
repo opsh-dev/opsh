@@ -314,7 +314,7 @@ export function formatTurnDuration(ms: number): string {
 /** Full summary line for the collapsed execution block. */
 export function turnSummaryLine(
   turn: Pick<AgentTurnBlock, 'counts' | 'startedAt' | 'finishedAt' | 'expanded'>,
-  options: { now?: number; spinner?: string } = {},
+  options: { now?: number; spinner?: string; showHint?: boolean } = {},
 ): string {
   const active = turn.finishedAt === undefined;
   const spinner =
@@ -325,9 +325,13 @@ export function turnSummaryLine(
         ]!
       : '∴');
   const duration = formatTurnDuration(turnDurationMs(turn, options.now));
-  return `${spinner} ${turnStatsLine(turn.counts)} · ${duration} · ctrl+o to ${
-    turn.expanded ? 'collapse' : 'expand'
-  }`;
+  // Only the turn Ctrl+O actually targets advertises the shortcut; older
+  // summaries remain clickable but would otherwise show a dead hint.
+  const hint =
+    options.showHint === false
+      ? ''
+      : ` · ctrl+o to ${turn.expanded ? 'collapse' : 'expand'}`;
+  return `${spinner} ${turnStatsLine(turn.counts)} · ${duration}${hint}`;
 }
 
 /** Status glyph for a grouped tool result. */

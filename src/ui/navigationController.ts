@@ -129,10 +129,11 @@ export class NavigationController {
     const newest = [...state.transcript]
       .reverse()
       .find((item) => 'turnId' in item && item.turnId !== undefined);
-    const id =
-      turnId ??
-      state.activeTurnId ??
-      (newest && 'turnId' in newest ? newest.turnId : undefined);
+    const newestId = newest && 'turnId' in newest ? newest.turnId : undefined;
+    // Ctrl+O always targets the newest turn, matching the documented shortcut.
+    // An older turn can still be toggled by clicking its summary line, which
+    // passes an explicit id.
+    const id = turnId ?? newestId ?? state.activeTurnId;
     if (!id) {
       this.toggleLastHostOutput();
       return;

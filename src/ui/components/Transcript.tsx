@@ -392,6 +392,7 @@ function StepBlock(props: {
 function TurnSummary(props: {
   turn: AgentTurnBlock;
   onToggleTurn?: (id: string) => void;
+  showHint?: boolean;
 }): React.ReactNode {
   const theme = useTheme();
   const active = props.turn.finishedAt === undefined;
@@ -399,7 +400,7 @@ function TurnSummary(props: {
   const spinner = active
     ? TURN_SPINNER_FRAMES[Math.floor(Date.now() / 120) % TURN_SPINNER_FRAMES.length]!
     : '∴';
-  const line = turnSummaryLine(props.turn, { spinner });
+  const line = turnSummaryLine(props.turn, { spinner, showHint: props.showHint });
   return (
     <box
       flexDirection="column"
@@ -517,6 +518,7 @@ function AgentTurnView(props: {
   syntaxStyle: SyntaxStyle;
   finalSyntaxStyle?: SyntaxStyle;
   onToggleTurn?: (id: string) => void;
+  showHint?: boolean;
 }): React.ReactNode {
   const theme = useTheme();
   const { turn } = props;
@@ -525,7 +527,11 @@ function AgentTurnView(props: {
       {turn.user ? <UserPrompt item={turn.user} /> : null}
       {turn.steps.length > 0 ? (
         <box marginTop={1}>
-          <TurnSummary turn={turn} onToggleTurn={props.onToggleTurn} />
+          <TurnSummary
+            turn={turn}
+            onToggleTurn={props.onToggleTurn}
+            showHint={props.showHint}
+          />
         </box>
       ) : null}
       {turn.expanded && turn.steps.length > 0 ? (
@@ -664,6 +670,16 @@ export const Transcript = React.memo(function Transcript(props: {
   finalSyntaxStyle?: SyntaxStyle;
   onToggleTurn?: (id: string) => void;
 }): React.ReactNode {
+  // Ctrl+O targets the newest agent turn. Only that summary advertises the
+  // shortcut; older summaries still toggle on click but no longer show it.
+  const hintTurnId = React.useMemo(() => {
+    for (let index = props.blocks.length - 1; index >= 0; index--) {
+      const block = props.blocks[index]!;
+      if (block.kind === 'agent-turn') return block.id;
+    }
+    return undefined;
+  }, [props.blocks]);
+
   return (
     <box flexDirection="column" minHeight={0} paddingX={1} paddingBottom={1}>
       {props.blocks.map((block, index) => (
@@ -678,6 +694,7 @@ export const Transcript = React.memo(function Transcript(props: {
               syntaxStyle={props.syntaxStyle}
               finalSyntaxStyle={props.finalSyntaxStyle}
               onToggleTurn={props.onToggleTurn}
+              showHint={block.id === hintTurnId}
             />
           ) : block.kind === 'command-turn' ? (
             <CommandTurnView turn={block} syntaxStyle={props.syntaxStyle} />

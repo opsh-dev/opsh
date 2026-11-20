@@ -149,6 +149,8 @@ describe('agent turn layout', () => {
     expect(turnSummaryLine(turn)).toContain('1 command, 1 thought');
     expect(turnSummaryLine(turn)).toContain('18.4s');
     expect(turnSummaryLine(turn)).toContain('ctrl+o to expand');
+    expect(turnSummaryLine(turn, { showHint: false })).not.toContain('ctrl+o');
+    expect(turnSummaryLine(turn, { showHint: false })).toContain('1 command, 1 thought');
   });
 
   it('reads expansion and live timestamps from turn state', () => {
