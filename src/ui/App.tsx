@@ -811,9 +811,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
         ) : null}
         <InfoBar
           running={state.taskRunning}
-          hosts={state.targetHosts.length}
           armed={state.cancelArmed}
-          startedAt={state.taskStartedAt ?? Date.now()}
           width={transcriptWidth}
           paused={promptHidden}
           opacity={dimOpacity}

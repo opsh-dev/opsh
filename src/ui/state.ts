@@ -117,8 +117,6 @@ export interface UIState {
   themePreview?: ThemeId;
   themeMenu?: { index: number };
   taskRunning: boolean;
-  /** Epoch time when the current task started, used for the activity elapsed time. */
-  taskStartedAt?: number;
   /** First Esc on a running task arms cancellation; the second cancels. */
   cancelArmed: boolean;
   approvalMode: ApprovalMode;

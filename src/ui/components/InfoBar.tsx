@@ -5,14 +5,12 @@ const SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', 
 
 /**
  * Permanent transparent status bar below the prompt. The left side shows live
- * task activity or `ready`; the right side carries the command-palette hint.
- * While a modal prompt owns the pane the bar is blank and its timer pauses.
+ * task activity or `∴ Ready`; the right side carries the command-palette hint.
+ * While a modal prompt owns the pane the bar is blank.
  */
 export function InfoBar(props: {
   running: boolean;
-  hosts: number;
   armed: boolean;
-  startedAt: number;
   width: number;
   /** True while an approval or other modal prompt is open. */
   paused: boolean;
@@ -20,26 +18,11 @@ export function InfoBar(props: {
   opacity?: number;
 }): React.ReactNode {
   const theme = useTheme();
-  const [now, setNow] = React.useState(() => Date.now());
-  const pausedMs = React.useRef(0);
-  const pauseStartedAt = React.useRef<number | null>(null);
+  const [tick, setTick] = React.useState(0);
 
   React.useEffect(() => {
-    if (!props.running) {
-      pausedMs.current = 0;
-      pauseStartedAt.current = null;
-      return;
-    }
-    if (props.paused) {
-      if (pauseStartedAt.current === null) pauseStartedAt.current = Date.now();
-      return;
-    }
-    if (pauseStartedAt.current !== null) {
-      pausedMs.current += Date.now() - pauseStartedAt.current;
-      pauseStartedAt.current = null;
-    }
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 100);
+    if (!props.running || props.paused) return;
+    const timer = setInterval(() => setTick((value) => value + 1), 100);
     return () => clearInterval(timer);
   }, [props.running, props.paused]);
 
@@ -53,21 +36,15 @@ export function InfoBar(props: {
   const hintWidth = paletteHint.length > 0 ? paletteHint.length + 1 : 0;
   const leftWidth = Math.max(1, props.width - 2 - hintWidth);
 
-  let left = 'ready';
+  let left = '∴ Ready';
   let leftColor = theme.faint;
   if (props.running) {
-    const frame = SPINNER_FRAMES[Math.floor(now / 100) % SPINNER_FRAMES.length] ?? '⠋';
-    const elapsed = Math.max(0, now - props.startedAt - pausedMs.current);
-    const seconds = Math.floor(elapsed / 1000);
-    const hostLabel = `${props.hosts} host${props.hosts === 1 ? '' : 's'}`;
+    const frame = SPINNER_FRAMES[tick % SPINNER_FRAMES.length] ?? '⠋';
     const full = props.armed
-      ? `${frame} running ${seconds}s · ${hostLabel} · Esc again to cancel`
-      : `${frame} running ${seconds}s · ${hostLabel} · Esc to cancel`;
-    const medium = props.armed
-      ? `${frame} ${seconds}s · Esc again to cancel`
-      : `${frame} ${seconds}s · Esc to cancel`;
-    const compact = props.armed ? `${frame} Esc again` : `${frame} ${seconds}s`;
-    left = full.length <= leftWidth ? full : medium.length <= leftWidth ? medium : compact;
+      ? `${frame} Esc again to cancel`
+      : `${frame} Esc to cancel`;
+    const compact = props.armed ? `${frame} Esc again` : `${frame} Esc`;
+    left = full.length <= leftWidth ? full : compact;
     leftColor = props.armed ? theme.warning : theme.faint;
   }
 

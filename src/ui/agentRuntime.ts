@@ -127,7 +127,6 @@ export class AgentRuntime {
     });
     this.deps.update({
       taskRunning: true,
-      taskStartedAt: Date.now(),
       cancelArmed: false,
       scrollBack: 0,
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
@@ -145,7 +144,7 @@ export class AgentRuntime {
       this.deps.error(this.deps.redactor().redact((error as Error).message));
     } finally {
       this.deps.stream().finishTurn();
-      this.deps.update({ taskRunning: false, taskStartedAt: undefined, cancelArmed: false });
+      this.deps.update({ taskRunning: false, cancelArmed: false });
       this.abortController = undefined;
     }
   }
@@ -204,7 +203,6 @@ export class AgentRuntime {
     });
     this.deps.update({
       taskRunning: true,
-      taskStartedAt: Date.now(),
       cancelArmed: false,
       scrollBack: 0,
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
@@ -225,7 +223,7 @@ export class AgentRuntime {
       this.deps.error(this.deps.redactor().redact((error as Error).message));
     } finally {
       this.deps.stream().setDirectUserItem(undefined);
-      this.deps.update({ taskRunning: false, taskStartedAt: undefined, cancelArmed: false });
+      this.deps.update({ taskRunning: false, cancelArmed: false });
       this.abortController = undefined;
     }
   }
