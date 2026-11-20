@@ -119,16 +119,7 @@ export function InputBar(props: {
     compactStatus = '↑/↓ lines · Ctrl+J';
   }
   const statusWidth = Math.max(14, Math.floor((props.width - 2) * 0.42));
-  // Keep the palette hint visible when no contextual hint is active. It
-  // shortens before it crowds the mode/target/model on narrow panes.
-  const idleStatus =
-    props.width >= 48 ? 'Ctrl+P commands' : props.width >= 28 ? 'Ctrl+P' : '';
-  const contextualStatus = status.length > 0;
-  const shownStatus = contextualStatus
-    ? status.length <= statusWidth
-      ? status
-      : compactStatus
-    : idleStatus;
+  const shownStatus = status.length <= statusWidth ? status : compactStatus;
 
   return (
     <box
@@ -212,16 +203,7 @@ export function InputBar(props: {
           {shownStatus ? (
             <box flexShrink={0} width={Math.min(shownStatus.length, statusWidth)}>
               <text selectable={false} fg={theme.faint} wrapMode="none" truncate>
-                {contextualStatus ? (
-                  shownStatus
-                ) : (
-                  <>
-                    <span fg={theme.text}>Ctrl+P</span>
-                    {shownStatus.length > 'Ctrl+P'.length ? (
-                      <span fg={theme.faint}> commands</span>
-                    ) : null}
-                  </>
-                )}
+                {shownStatus}
               </text>
             </box>
           ) : null}

@@ -21,7 +21,14 @@ describe('TUI layout', () => {
 
   it('reserves the full input bar height, including the spacer row', () => {
     const layout = computeLayout(100, 30);
-    expect(layout.bodyHeight).toBe(30 - layout.headerHeight - 5);
+    expect(layout.bodyHeight).toBe(layout.contentHeight - 5);
+  });
+
+  it('reserves a permanent row for the info bar below the body', () => {
+    const layout = computeLayout(100, 30);
+    expect(layout.infoBarHeight).toBe(1);
+    expect(layout.contentHeight).toBe(30 - layout.headerHeight - layout.infoBarHeight);
+    expect(layout.bodyHeight).toBe(layout.contentHeight - 5);
   });
 
   it('uses a requested sidebar width and clamps it', () => {

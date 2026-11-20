@@ -12,6 +12,8 @@ export interface AppLayout {
   headerHeight: number;
   contentHeight: number;
   bodyHeight: number;
+  /** Permanent status row below the prompt. */
+  infoBarHeight: number;
   maxInputLines: number;
 }
 
@@ -45,10 +47,11 @@ export function computeLayout(
   const transcriptWidth = Math.max(12, appWidth - sidebarWidth - paneGap);
   const promptWidth = promptTextWidth(transcriptWidth);
   const headerHeight = 2;
-  const contentHeight = Math.max(1, rows - headerHeight);
+  const infoBarHeight = 1;
+  const contentHeight = Math.max(1, rows - headerHeight - infoBarHeight);
   // Input bar: top rule, prompt row, spacer, status row, bottom rule.
   const inputBarHeight = 5;
-  const bodyHeight = Math.max(1, rows - headerHeight - inputBarHeight);
+  const bodyHeight = Math.max(1, contentHeight - inputBarHeight);
   const maxInputLines = Math.max(1, Math.min(8, bodyHeight + 1));
   return {
     appWidth,
@@ -61,6 +64,7 @@ export function computeLayout(
     headerHeight,
     contentHeight,
     bodyHeight,
+    infoBarHeight,
     maxInputLines,
   };
 }
