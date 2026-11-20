@@ -274,6 +274,8 @@ export class AgentRuntime {
       hosts: this.deps.hosts(),
       getStatus: (host) => this.deps.manager().status(host),
       maxToolIterations: config.app.maxToolIterations,
+      maxToolResultChars: config.app.maxToolResultChars,
+      maxContextChars: config.app.maxContextChars,
       maxTokens,
       temperature: config.llm.temperature,
       ...(toReasoningEffort(this.deps.getState().effort)

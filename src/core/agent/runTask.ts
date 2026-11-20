@@ -1,8 +1,18 @@
 import type { LLMContentBlock, LLMMessage, LLMToolUseBlock } from '../../llm/types.js';
+import { debugLog } from '../../llm/http.js';
 import { toolsForMode } from '../../tools/definitions.js';
-import { toolResultForModel, type ToolResult } from '../../tools/executor.js';
+import {
+  DEFAULT_MAX_TOOL_RESULT_CHARS,
+  toolResultForModel,
+  type ToolResult,
+} from '../../tools/executor.js';
 import { newTaskId, UserError } from '../../util/misc.js';
 import type { TaskPlan, TaskRecord } from '../types.js';
+import {
+  compactMessages,
+  DEFAULT_MAX_CONTEXT_CHARS,
+  estimateMessagesChars,
+} from './compaction.js';
 import type { AgentRuntime } from './runtime.js';
 import { buildSystemPrompt } from './systemPrompt.js';
 import type { RunTaskOptions } from './types.js';
@@ -96,7 +106,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
         text: options.redactor.redact(run.prompt),
       },
     ];
-    const messages: LLMMessage[] = [
+    let messages: LLMMessage[] = [
       ...runtime.contextMessages(),
       { role: 'user', content: userContent },
     ];
@@ -111,6 +121,22 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
         break;
       }
       task.iterations++;
+      // Keep the live loop bounded too. The cross-task budget in
+      // `ConversationContext` only covers what came before this task; tool
+      // results can dominate the in-task history.
+      const beforeChars = estimateMessagesChars(messages);
+      messages = compactMessages(messages, {
+        maxChars: options.maxContextChars ?? DEFAULT_MAX_CONTEXT_CHARS,
+      });
+      const afterChars = estimateMessagesChars(messages);
+      if (afterChars !== beforeChars) {
+        debugLog('context-compacted', {
+          iteration: task.iterations,
+          beforeChars,
+          afterChars,
+          messages: messages.length,
+        });
+      }
       const response = await provider.stream(
         {
           system,
@@ -241,7 +267,11 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
           type: 'tool_result',
           tool_use_id: toolUse.id,
           tool_name: toolUse.name,
-          content: toolResultForModel(result, options.redactor),
+          content: toolResultForModel(
+            result,
+            options.redactor,
+            options.maxToolResultChars ?? DEFAULT_MAX_TOOL_RESULT_CHARS,
+          ),
           ...(result.ok ? {} : { is_error: true }),
         });
         if (toolUse.name === 'propose_plan') {

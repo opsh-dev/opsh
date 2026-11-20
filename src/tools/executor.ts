@@ -208,7 +208,81 @@ export class ToolExecutor implements ToolRuntime {
   }
 }
 
-export function toolResultForModel(result: ToolResult, redactor: Redactor): string {
+/** Aggregate characters of one tool result sent back to the model. */
+export const DEFAULT_MAX_TOOL_RESULT_CHARS = 12_000;
+
+/** Clip the middle of output so the start and the end (often the error) both survive. */
+function clipText(text: string, maxChars: number): string {
+  const chars = Array.from(text);
+  if (chars.length <= maxChars) return text;
+  const note = `\n[... ${chars.length - maxChars} characters omitted; full output is in the task history]\n`;
+  const budget = Math.max(0, maxChars - note.length);
+  if (budget === 0) return note.trim();
+  const head = Math.floor(budget * 0.7);
+  const tail = budget - head;
+  return `${chars.slice(0, head).join('')}${note}${tail > 0 ? chars.slice(-tail).join('') : ''}`;
+}
+
+/** A proposed or edited plan is model-visible context, unlike the rest of `data`. */
+function planText(data: unknown): string | undefined {
+  if (!data || typeof data !== 'object') return undefined;
+  const plan = (data as { plan?: unknown }).plan;
+  if (!plan || typeof plan !== 'object') return undefined;
+  const { text, status } = plan as { text?: unknown; status?: unknown };
+  if (typeof text !== 'string' || text.length === 0) return undefined;
+  return `plan${typeof status === 'string' ? ` (${status})` : ''}:\n${text}`;
+}
+
+function hostHeader(host: ToolHostResult): string {
+  const parts = [`host: ${host.host}`, host.status];
+  if (host.exitCode !== null) parts.push(`exit=${host.exitCode}`);
+  if (host.durationMs > 0) parts.push(`${host.durationMs}ms`);
+  if (host.truncated) parts.push(`truncated=${host.originalBytes ?? '?'}B`);
+  return parts.join(' | ');
+}
+
+/**
+ * Serialize a tool result for the model in a compact, line-oriented form.
+ * JSON with indentation costs tokens on every retry; this keeps the facts and
+ * drops internal metadata (`data`, duplicated summaries). `maxChars` is an
+ * aggregate cap across every host in the result, not a per-host cap.
+ */
+export function toolResultForModel(
+  result: ToolResult,
+  redactor: Redactor,
+  maxChars = DEFAULT_MAX_TOOL_RESULT_CHARS,
+): string {
   const safe = redactor.redactObject(result);
-  return JSON.stringify(safe, null, 2);
+  const limit = Math.max(1_024, Math.floor(maxChars));
+  const head = [`tool: ${safe.tool} (${safe.ok ? 'ok' : 'failed'})`, `summary: ${safe.summary}`];
+  if (safe.blocked && safe.blocked.length > 0) head.push(`blocked: ${safe.blocked.join(', ')}`);
+  const plan = planText(safe.data);
+  if (plan) head.push(clipText(plan, limit));
+
+  const hosts = safe.results ?? [];
+  const headers = hosts.map((host) => {
+    const lines = [hostHeader(host)];
+    if (host.skippedReason) lines.push(`skipped: ${host.skippedReason}`);
+    if (host.error) lines.push(`error: ${host.error}`);
+    return lines.join('\n');
+  });
+
+  const outputCount = hosts.reduce(
+    (count, host) => count + (host.stdout ? 1 : 0) + (host.stderr ? 1 : 0),
+    0,
+  );
+  const fixed = head.join('\n') + (headers.length > 0 ? `\n${headers.join('\n')}` : '');
+  const available = Math.max(0, limit - fixed.length);
+  // Leave room for each stream's truncation note so the bodies fit the budget.
+  const share = outputCount > 0 ? Math.max(1, Math.floor(available / outputCount) - 80) : 0;
+
+  const sections = hosts.map((host, index) => {
+    const lines = [headers[index]!];
+    if (host.stdout) lines.push(`stdout:\n${clipText(host.stdout, share)}`);
+    if (host.stderr) lines.push(`stderr:\n${clipText(host.stderr, share)}`);
+    return lines.join('\n');
+  });
+
+  const text = [head.join('\n'), ...sections].join('\n');
+  return clipText(text, limit);
 }

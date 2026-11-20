@@ -32,6 +32,10 @@ export interface AgentEngineOptions {
   hosts: HostConfig[];
   getStatus?: (host: string) => ConnectionStatus;
   maxToolIterations: number;
+  /** Aggregate characters of one tool result sent to the model. */
+  maxToolResultChars?: number;
+  /** Character budget for the in-task model message history. */
+  maxContextChars?: number;
   maxTokens: number;
   temperature: number;
   reasoningEffort?: ReasoningEffort;

@@ -66,6 +66,8 @@ interface SetupOptions {
   withProvider?: boolean;
   approvalProfile?: ApprovalMode;
   planFirst?: boolean;
+  maxContextChars?: number;
+  maxToolResultChars?: number;
 }
 
 async function setup(options: SetupOptions) {
@@ -106,6 +108,10 @@ async function setup(options: SetupOptions) {
     hosts: options.hosts,
     getStatus: (name) => sessions.status(name),
     maxToolIterations: 10,
+    ...(options.maxContextChars !== undefined ? { maxContextChars: options.maxContextChars } : {}),
+    ...(options.maxToolResultChars !== undefined
+      ? { maxToolResultChars: options.maxToolResultChars }
+      : {}),
     maxTokens: 4096,
     temperature: 0,
     maxTokensPerTask: 100_000,
@@ -233,6 +239,42 @@ describe('agent loop', () => {
     ]);
     setupResult.agent.clearContext();
     expect(setupResult.agent.contextMessages()).toEqual([]);
+  });
+
+  it('compacts older tool output in the live request without touching the task record', async () => {
+    const sessions = new FakeSessions(['web-01']);
+    const output = 'log line\n'.repeat(500);
+    sessions.outputs.set('*', output);
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      sessions,
+      maxContextChars: 5_000,
+      maxToolResultChars: 2_000,
+      responses: [
+        toolResponse('run_command', { hosts: ['web-01'], command: 'uptime' }, 'call-1'),
+        toolResponse('run_command', { hosts: ['web-01'], command: 'uptime' }, 'call-2'),
+        toolResponse('run_command', { hosts: ['web-01'], command: 'uptime' }, 'call-3'),
+        textResponse('done'),
+      ],
+    });
+
+    const task = await setupResult.agent.runTask({
+      prompt: 'check uptime',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+
+    expect(task.status).toBe('completed');
+    const last = JSON.stringify(setupResult.provider.requests[3]?.messages);
+    expect(last).toContain('tool output omitted');
+    expect(last).not.toContain(output);
+    const record = task.toolCalls[0]?.result as
+      | { results: Array<{ stdout: string }> }
+      | undefined;
+    expect(record?.results[0]?.stdout).toContain('log line');
+    expect(record?.results[0]?.stdout.length).toBeGreaterThan(1_000);
   });
 
   it('blocks a command on a host outside the target set', async () => {

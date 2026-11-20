@@ -122,6 +122,15 @@ export class Reporter {
     const model = this.deps.activeModel();
     const connected = state.hosts.filter((host) => host.status === 'connected').length;
     const usage = state.usage;
+    // `inputTokens` includes cache reads and writes. Showing the uncached part
+    // separately keeps a cached task from looking like new input spend.
+    const cacheRead = usage.cacheReadTokens ?? 0;
+    const cacheWrite = usage.cacheWriteTokens ?? 0;
+    const cached = cacheRead + cacheWrite;
+    const uncached = Math.max(0, usage.inputTokens - cached);
+    const cacheLabel = cached > 0
+      ? ` + ${cached} cached${cacheWrite > 0 ? ` (${cacheWrite} written)` : ''}`
+      : '';
     const rows: Array<[string, string]> = [
       ['mode', `${formatStatus(state.approvalMode)}${state.approvalLocked ? ' (locked)' : ''}`],
       ['model', model ? modelDisplay(model) : '(no model configured)'],
@@ -131,9 +140,7 @@ export class Reporter {
       ['hosts', `${connected}/${this.deps.hostCount()} connected`],
       [
         'tokens',
-        `${usage.inputTokens} in / ${usage.outputTokens} out${
-          usage.cacheReadTokens ? ` · ${usage.cacheReadTokens} cached` : ''
-        } · $${usage.costUsd.toFixed(4)}`,
+        `${uncached} in${cacheLabel} / ${usage.outputTokens} out · $${usage.costUsd.toFixed(4)}`,
       ],
     ];
     this.deps.report('Status', formatKeyValues(rows, this.availableWidth()));

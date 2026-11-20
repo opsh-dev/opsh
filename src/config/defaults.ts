@@ -23,6 +23,8 @@ export const DEFAULT_CONFIG: OpshConfig = {
     commandTimeoutMs: 60_000,
     maxToolIterations: 25,
     maxOutputBytes: 16_384,
+    maxToolResultChars: 12_000,
+    maxContextChars: 80_000,
     failFast: false,
     reconnect: {
       enabled: true,
@@ -336,6 +338,8 @@ app:
   commandTimeoutMs: 60000
   maxToolIterations: 25
   maxOutputBytes: 16384
+  maxToolResultChars: 12000
+  maxContextChars: 80000
   failFast: false
   reconnect:
     enabled: true

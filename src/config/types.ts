@@ -36,6 +36,10 @@ export interface AppConfig {
   commandTimeoutMs: number;
   maxToolIterations: number;
   maxOutputBytes: number;
+  /** Aggregate characters of one tool result sent back to the model. */
+  maxToolResultChars: number;
+  /** Character budget for the in-task model message history. */
+  maxContextChars: number;
   failFast: boolean;
   reconnect: ReconnectConfig;
   redactionPatterns: string[];

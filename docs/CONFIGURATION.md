@@ -65,6 +65,8 @@ app:
   commandTimeoutMs: 60000
   maxToolIterations: 25
   maxOutputBytes: 16384
+  maxToolResultChars: 12000
+  maxContextChars: 80000
   failFast: false
   reconnect:
     enabled: true
@@ -127,7 +129,9 @@ Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, and op
 | `confirmThreshold` | `1` | Targets with more hosts than this require confirmation. `0` means any non-empty target needs confirmation. |
 | `commandTimeoutMs` | `60000` | Default per-command timeout. |
 | `maxToolIterations` | `25` | Maximum agent tool rounds per task, 1–200. |
-| `maxOutputBytes` | `16384` | Maximum bytes sent back to the model and used for file reads. Full output remains in task history. |
+| `maxOutputBytes` | `16384` | Maximum bytes per stdout/stderr stream and per file read. Full output remains in task history. |
+| `maxToolResultChars` | `12000` | Aggregate characters of one tool result sent back to the model across all hosts. Full output remains in task history. |
+| `maxContextChars` | `80000` | Character budget for the in-task model message history. Older tool output is shortened first; the newest results stay intact. |
 | `failFast` | `false` | Abort remaining hosts after the first failure. |
 | `reconnect.enabled` | `true` | Retry dropped connections. |
 | `reconnect.initialDelayMs` | `1000` | Initial retry delay. |
