@@ -3,6 +3,7 @@ import {
   countLabel,
   formatDuration,
   formatStatus,
+  formatTokens,
   promptLabel,
   statusTone,
 } from '../../src/ui/format.js';
@@ -27,6 +28,14 @@ describe('TUI formatting', () => {
     expect(promptLabel('plan')).toBe('Plan');
     expect(promptLabel('build')).toBe('Build');
     expect(promptLabel()).toBe('You');
+  });
+
+  it('formats token counts compactly', () => {
+    expect(formatTokens(0)).toBe('0');
+    expect(formatTokens(999)).toBe('999');
+    expect(formatTokens(1_000)).toBe('1.0k');
+    expect(formatTokens(12_345)).toBe('12.3k');
+    expect(formatTokens(1_250_000)).toBe('1.3M');
   });
 
   it('maps statuses to tones', () => {

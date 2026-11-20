@@ -1,17 +1,19 @@
 import React from 'react';
+import { formatTokens } from '../format.js';
 import { useTheme } from './ThemeProvider.js';
 
 const SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
 /**
  * Permanent transparent status bar below the prompt. The left side shows live
- * task activity or `∴ Ready`; the right side carries the command-palette hint.
- * While a modal prompt owns the pane the bar is blank.
+ * task activity or `∴ Ready`; the right side carries compact usage and the
+ * command-palette hint. While a modal prompt owns the pane the bar is blank.
  */
 export function InfoBar(props: {
   running: boolean;
   armed: boolean;
   width: number;
+  usage: { inputTokens: number; outputTokens: number };
   /** True while an approval or other modal prompt is open. */
   paused: boolean;
   /** Dim the bar while a floating menu owns the foreground. */
@@ -31,10 +33,13 @@ export function InfoBar(props: {
     return <box width={props.width} height={1} flexShrink={0} opacity={props.opacity} />;
   }
 
+  const tokens = props.usage.inputTokens + props.usage.outputTokens;
+  const usageText = props.width >= 40 ? `${formatTokens(tokens)} tok` : '';
   const paletteHint =
     props.width >= 48 ? 'Ctrl+P commands' : props.width >= 32 ? 'Ctrl+P' : '';
-  const hintWidth = paletteHint.length > 0 ? paletteHint.length + 1 : 0;
-  const leftWidth = Math.max(1, props.width - 2 - hintWidth);
+  const rightWidth =
+    usageText.length + paletteHint.length + (usageText && paletteHint ? 3 : 0);
+  const leftWidth = Math.max(1, props.width - 2 - rightWidth);
 
   let left = '∴ Ready';
   let leftColor = theme.faint;
@@ -62,12 +67,18 @@ export function InfoBar(props: {
             {left}
           </text>
         </box>
-        {paletteHint ? (
+        {usageText || paletteHint ? (
           <box flexShrink={0}>
             <text selectable={false} wrapMode="none">
-              <span fg={theme.text}>Ctrl+P</span>
-              {paletteHint.length > 'Ctrl+P'.length ? (
-                <span fg={theme.faint}> commands</span>
+              {usageText ? <span fg={theme.muted}>{usageText}</span> : null}
+              {usageText && paletteHint ? <span fg={theme.faint}> · </span> : null}
+              {paletteHint ? (
+                <>
+                  <span fg={theme.text}>Ctrl+P</span>
+                  {paletteHint.length > 'Ctrl+P'.length ? (
+                    <span fg={theme.faint}> commands</span>
+                  ) : null}
+                </>
               ) : null}
             </text>
           </box>

@@ -567,7 +567,6 @@ export function App(props: { controller: AppController; onExit: () => void }): R
         width={appWidth}
         connected={connected}
         total={state.hosts.length}
-        usage={state.usage}
         opacity={dimOpacity}
       />
       <box flexDirection="row" flexGrow={1} flexShrink={1} minHeight={0}>
@@ -813,6 +812,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           running={state.taskRunning}
           armed={state.cancelArmed}
           width={transcriptWidth}
+          usage={state.usage}
           paused={promptHidden}
           opacity={dimOpacity}
         />

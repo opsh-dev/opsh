@@ -20,6 +20,13 @@ export function promptLabel(mode?: 'plan' | 'build'): string {
   return mode ? formatStatus(mode) : 'You';
 }
 
+/** Compact token count for the status bar. */
+export function formatTokens(tokens: number): string {
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
+  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}k`;
+  return String(tokens);
+}
+
 const TONE_RANK: Record<Tone, number> = { info: 0, success: 1, warn: 2, error: 3 };
 
 /**

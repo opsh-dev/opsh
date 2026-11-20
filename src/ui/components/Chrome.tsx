@@ -7,28 +7,17 @@ import { policyColor } from '../theme.js';
 import { textAttributes } from './style.js';
 import { useTheme } from './ThemeProvider.js';
 
-function formatTokens(tokens: number): string {
-  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
-  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}k`;
-  return String(tokens);
-}
-
 /**
- * Flat top bar: brand and secondary labels on the left, connection state and
- * usage on the right. A single rule underneath separates it from the body.
+ * Flat top bar: brand and secondary labels on the left, connection state on
+ * the right. A single rule underneath separates it from the body.
  */
 export const Header = React.memo(function Header(props: {
   width: number;
   connected: number;
   total: number;
-  usage: { inputTokens: number; outputTokens: number; costUsd: number };
   opacity?: number;
 }): React.ReactNode {
   const theme = useTheme();
-  const tokens = props.usage.inputTokens + props.usage.outputTokens;
-  const usage = tokens > 0
-    ? `${formatTokens(tokens)} tok${props.width >= 100 ? ` · $${props.usage.costUsd.toFixed(4)}` : ''}`
-    : '';
   const compact = props.width < 72;
   const minimal = props.width < 50;
   return (
@@ -62,7 +51,6 @@ export const Header = React.memo(function Header(props: {
           <span fg={theme.text}> {props.connected}</span>
           <span fg={theme.muted}>/{props.total}</span>
           {minimal ? null : <span fg={theme.muted}> hosts</span>}
-          {usage && !compact ? <span fg={theme.muted}> · {usage}</span> : null}
         </text>
       </box>
     </box>
