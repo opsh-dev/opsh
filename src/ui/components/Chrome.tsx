@@ -162,9 +162,17 @@ export function InputBar(props: {
       ) : null}
       <box flexDirection="column" paddingX={1} flexShrink={0}>
         <box flexDirection="row" height={props.inputRows} flexShrink={0} minWidth={0}>
-          <text selectable={false} fg={props.focused ? modeColor : theme.faint}>
-            ❯{' '}
-          </text>
+          <box flexDirection="column" width={2} flexShrink={0}>
+            {Array.from({ length: props.inputRows }, (_, index) => (
+              <text
+                key={index}
+                selectable={false}
+                fg={index === 0 ? (props.focused ? modeColor : theme.faint) : theme.faint}
+              >
+                {index === 0 ? '❯ ' : '│ '}
+              </text>
+            ))}
+          </box>
           <box flexGrow={1} flexShrink={1} minWidth={0}>
             {props.editor}
           </box>
