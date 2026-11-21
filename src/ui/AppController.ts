@@ -138,6 +138,7 @@ export class AppController implements Approver, SshSecretPrompts {
     providers: () => this.providerChoices(),
     applyTarget: (expression) => this.applyTarget(expression),
     selectModel: (id) => this.selectModel(id),
+    ensureProviderKey: (providerId) => this.ensureProviderKey(providerId),
     selectCatalogModel: (providerId, modelId) => this.selectCatalogModel(providerId, modelId),
     updateProviderKey: (providerId) => this.updateProviderKey(providerId),
     setEffort: (value) => this.setEffort(value),
@@ -177,57 +178,25 @@ export class AppController implements Approver, SshSecretPrompts {
 
   private commandModels(): ModelChoice[] {
     if (!this.config) return [];
-    return availableModels(this.config.llm).map((model) => {
-      const env = modelApiKeyEnv(model);
-      const status = modelKeySource(model);
-      const key =
-        status === 'env'
-          ? 'key set'
-          : status === 'stored'
-            ? 'key stored'
-            : status === 'missing'
-              ? `key missing (${env})`
-              : 'no API key';
-      return {
-        id: model.id,
-        label: model.label ?? model.id,
-        description: `${modelDisplay(model)} · ${key}`,
-      };
-    });
+    return availableModels(this.config.llm).map((model) => ({
+      id: model.id,
+      label: model.label ?? model.id,
+    }));
   }
 
   private providerChoices(): ProviderChoice[] {
     return getModelCatalog().map((provider) => {
-      const sources = provider.models.map((model) => modelKeySource(model));
-      const key = !provider.apiKeyEnv
-        ? 'no key needed'
-        : sources.includes('env')
-          ? 'key set (environment)'
-          : sources.includes('stored')
-            ? 'key stored'
-            : `key missing (${provider.apiKeyEnv})`;
+      const hasEnvKey = provider.models.some((model) => modelKeySource(model) === 'env');
       return {
         id: provider.id,
         name: provider.name,
-        description: `${provider.models.length} model${provider.models.length === 1 ? '' : 's'} · ${key}`,
-        keywords: provider.models
-          .map((model) => `${model.label ?? ''} ${model.model}`)
-          .join(' '),
-        canSetKey: Boolean(provider.apiKeyEnv) && !sources.includes('env'),
+        canSetKey: Boolean(provider.apiKeyEnv) && !hasEnvKey,
         models: provider.models.map((model) => ({
           id: model.id,
           label: model.label ?? model.id,
-          description: `${model.model} · ${this.keyLabel(modelKeySource(model))}`,
         })),
       };
     });
-  }
-
-  private keyLabel(source: ReturnType<typeof modelKeySource>): string {
-    if (source === 'env') return 'key set';
-    if (source === 'stored') return 'key stored';
-    if (source === 'missing') return 'key required';
-    return 'no key';
   }
 
   private async promptAndStoreKey(provider: CatalogProvider): Promise<boolean> {
@@ -556,6 +525,23 @@ export class AppController implements Approver, SshSecretPrompts {
 
   async selectModel(id: string): Promise<void> {
     await this.runtime.selectModel(id);
+  }
+
+  async ensureProviderKey(providerId: string): Promise<boolean> {
+    const provider = findCatalogProvider(providerId);
+    if (!provider) {
+      this.error(`Unknown provider preset "${providerId}". Open /models again.`);
+      return false;
+    }
+    if (!provider.apiKeyEnv) return true;
+    const status = provider.models[0] ? modelKeySource(provider.models[0]) : 'missing';
+    if (status !== 'missing') return true;
+    const saved = await this.promptAndStoreKey(provider);
+    if (!saved) {
+      this.notice(`No API key was stored for ${provider.name}.`, 'warn');
+      return false;
+    }
+    return true;
   }
 
   async selectCatalogModel(providerId: string, modelId: string): Promise<boolean> {

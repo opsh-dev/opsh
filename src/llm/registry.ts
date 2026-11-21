@@ -68,7 +68,11 @@ export type ModelKeySource = CredentialSource | 'missing' | 'none';
 export function modelKeySource(model: LlmModelConfig | undefined): ModelKeySource {
   const env = modelApiKeyEnv(model);
   if (!env) return 'none';
-  return credentialSource(env) ?? 'missing';
+  const primary = credentialSource(env);
+  if (primary) return primary;
+  // Gemini accepts either variable; the provider already falls back this way.
+  if (env === 'GEMINI_API_KEY') return credentialSource('GOOGLE_API_KEY') ?? 'missing';
+  return 'missing';
 }
 
 export interface ModelPricing {

@@ -53,8 +53,6 @@ export interface CommandMenuItem {
   id: string;
   label: string;
   description?: string;
-  /** Extra text matched by searchable menus but not rendered. */
-  keywords?: string;
   /** Current value for single-select menus. */
   selected?: boolean;
   /** Optional heading used by grouped menus such as /hosts. */

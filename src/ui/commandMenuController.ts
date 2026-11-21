@@ -38,6 +38,7 @@ export interface CommandMenuDeps {
   providers: () => ProviderChoice[];
   applyTarget: (expression: string) => void;
   selectModel: (id: string) => Promise<void>;
+  ensureProviderKey: (providerId: string) => Promise<boolean>;
   selectCatalogModel: (providerId: string, modelId: string) => Promise<boolean>;
   updateProviderKey: (providerId: string) => Promise<boolean>;
   setEffort: (value: string) => void;
@@ -321,7 +322,9 @@ export class CommandMenuController {
         void this.deps.selectModel(item.id);
         return;
       case 'provider':
-        this.openProviderModels(item.id);
+        void this.deps.ensureProviderKey(item.id).then((ready) => {
+          if (ready) this.openProviderModels(item.id);
+        });
         return;
       case 'provider-model': {
         const providerId = menu.provider;

@@ -113,7 +113,6 @@ describe('command menu builders', () => {
       {
         id: 'anthropic',
         name: 'Anthropic',
-        description: '3 models · key missing',
         canSetKey: true,
         models: [
           { id: 'claude-x', label: 'Claude X', description: 'claude-x · key required' },
@@ -133,13 +132,13 @@ describe('command menu builders', () => {
     expect(models.items.at(-1)?.id).toBe(SET_KEY_MENU_ITEM);
   });
 
-  it('filters searchable rows by label and description', () => {
+  it('filters searchable rows by the visible name only', () => {
     const items = [
       { id: 'a', label: 'Anthropic', description: 'Claude models' },
       { id: 'o', label: 'OpenAI', description: 'GPT models' },
     ];
-    expect(filterMenuItems(items, 'gpt').map((item) => item.id)).toEqual(['o']);
-    expect(filterMenuItems(items, 'claude').map((item) => item.id)).toEqual(['a']);
+    expect(filterMenuItems(items, 'open').map((item) => item.id)).toEqual(['o']);
+    expect(filterMenuItems(items, 'claude')[0]?.id).toBe(NO_MATCH_MENU_ITEM);
     expect(filterMenuItems(items, 'missing')[0]?.id).toBe(NO_MATCH_MENU_ITEM);
     expect(filterMenuItems(items, '').map((item) => item.id)).toEqual(['a', 'o']);
   });
@@ -186,6 +185,7 @@ function makeController(
   const moveHostToGroup = vi.fn();
   const shiftGroup = vi.fn();
   const selectModel = vi.fn(async () => {});
+  const ensureProviderKey = vi.fn(async () => true);
   const selectCatalogModel = vi.fn(async () => true);
   const updateProviderKey = vi.fn(async () => true);
   const controller = new CommandMenuController({
@@ -197,6 +197,7 @@ function makeController(
     providers: () => options.providers ?? [],
     applyTarget,
     selectModel,
+    ensureProviderKey,
     selectCatalogModel,
     updateProviderKey,
     setEffort: vi.fn(),
@@ -227,6 +228,7 @@ function makeController(
     moveHostToGroup,
     shiftGroup,
     selectModel,
+    ensureProviderKey,
     selectCatalogModel,
     updateProviderKey,
   };
@@ -381,14 +383,12 @@ describe('command menu interaction', () => {
       {
         id: 'anthropic',
         name: 'Anthropic',
-        description: '1 model · key missing',
         canSetKey: true,
         models: [{ id: 'claude-x', label: 'Claude X', description: 'claude-x · key required' }],
       },
       {
         id: 'openai',
         name: 'OpenAI',
-        description: '1 model · key missing',
         canSetKey: true,
         models: [{ id: 'gpt-x', label: 'GPT X', description: 'gpt-x · key required' }],
       },
@@ -398,7 +398,7 @@ describe('command menu interaction', () => {
     controller.setInput('open');
     expect(store.getSnapshot().commandMenu?.items.map((item) => item.id)).toEqual(['openai']);
     controller.choose(); // open the filtered provider
-    expect(store.getSnapshot().commandMenu?.kind).toBe('provider-model');
+    await vi.waitFor(() => expect(store.getSnapshot().commandMenu?.kind).toBe('provider-model'));
     expect(store.getSnapshot().commandMenu?.provider).toBe('openai');
     controller.setInput('gpt');
     expect(store.getSnapshot().commandMenu?.items.map((item) => item.id)).toEqual(['gpt-x']);
@@ -411,7 +411,6 @@ describe('command menu interaction', () => {
       {
         id: 'anthropic',
         name: 'Anthropic',
-        description: '1 model · key missing',
         canSetKey: true,
         models: [{ id: 'claude-x', label: 'Claude X', description: 'claude-x · key required' }],
       },
@@ -438,7 +437,6 @@ describe('command menu interaction', () => {
       {
         id: 'anthropic',
         name: 'Anthropic',
-        description: '3 models · key missing',
         canSetKey: true,
         models: [{ id: 'claude-x', label: 'Claude X', description: 'claude-x · key required' }],
       },
@@ -454,7 +452,6 @@ describe('command menu interaction', () => {
       {
         id: 'anthropic',
         name: 'Anthropic',
-        description: '1 model · key missing',
         canSetKey: true,
         models: [{ id: 'claude-x', label: 'Claude X', description: 'claude-x · key required' }],
       },
@@ -468,7 +465,7 @@ describe('command menu interaction', () => {
     controller.choose();
     expect(store.getSnapshot().commandMenu?.kind).toBe('provider');
     controller.choose(); // provider
-    expect(store.getSnapshot().commandMenu?.kind).toBe('provider-model');
+    await vi.waitFor(() => expect(store.getSnapshot().commandMenu?.kind).toBe('provider-model'));
     controller.choose(); // model
     await vi.waitFor(() => expect(selectCatalogModel).toHaveBeenCalledWith('anthropic', 'claude-x'));
     await vi.waitFor(() => expect(store.getSnapshot().commandMenu).toBeUndefined());
@@ -479,7 +476,6 @@ describe('command menu interaction', () => {
       {
         id: 'anthropic',
         name: 'Anthropic',
-        description: '1 model · key missing',
         canSetKey: true,
         models: [{ id: 'claude-x', label: 'Claude X', description: 'claude-x · key required' }],
       },
@@ -488,6 +484,7 @@ describe('command menu interaction', () => {
     selectCatalogModel.mockResolvedValueOnce(false);
     controller.open('model');
     controller.choose(); // provider
+    await vi.waitFor(() => expect(store.getSnapshot().commandMenu?.kind).toBe('provider-model'));
     controller.choose(); // model
     await vi.waitFor(() => expect(selectCatalogModel).toHaveBeenCalled());
     expect(store.getSnapshot().commandMenu?.kind).toBe('provider-model');
@@ -498,7 +495,6 @@ describe('command menu interaction', () => {
       {
         id: 'anthropic',
         name: 'Anthropic',
-        description: '1 model · key missing',
         canSetKey: true,
         models: [{ id: 'claude-x', label: 'Claude X', description: 'claude-x · key required' }],
       },
@@ -506,9 +502,27 @@ describe('command menu interaction', () => {
     const { store, controller, updateProviderKey } = makeController({ providers });
     controller.open('model');
     controller.choose(); // provider
+    await vi.waitFor(() => expect(store.getSnapshot().commandMenu?.kind).toBe('provider-model'));
     controller.move(1); // Set/update API key…
     controller.choose();
     await vi.waitFor(() => expect(updateProviderKey).toHaveBeenCalledWith('anthropic'));
     await vi.waitFor(() => expect(store.getSnapshot().commandMenu?.kind).toBe('provider-model'));
+  });
+
+  it('keeps the provider picker open when the key prompt is cancelled', async () => {
+    const providers: ProviderChoice[] = [
+      {
+        id: 'anthropic',
+        name: 'Anthropic',
+        canSetKey: true,
+        models: [{ id: 'claude-x', label: 'Claude X', description: 'claude-x · key required' }],
+      },
+    ];
+    const { store, controller, ensureProviderKey } = makeController({ providers });
+    ensureProviderKey.mockResolvedValueOnce(false);
+    controller.open('model');
+    controller.choose(); // provider
+    await vi.waitFor(() => expect(ensureProviderKey).toHaveBeenCalledWith('anthropic'));
+    expect(store.getSnapshot().commandMenu?.kind).toBe('provider');
   });
 });

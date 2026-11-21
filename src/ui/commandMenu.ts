@@ -8,16 +8,13 @@ import type { CommandMenuItem, CommandMenuState } from './state.js';
 export interface ModelChoice {
   id: string;
   label: string;
-  description: string;
+  description?: string;
 }
 
 /** A catalog provider shown by the preset picker. */
 export interface ProviderChoice {
   id: string;
   name: string;
-  description: string;
-  /** Model names and ids used by provider search. */
-  keywords?: string;
   /** Offer a separate "set/update API key" row in the model picker. */
   canSetKey: boolean;
   models: ModelChoice[];
@@ -30,23 +27,20 @@ export const SET_KEY_MENU_ITEM = '__set-key';
 /** Synthetic row shown when a search has no matches. */
 export const NO_MATCH_MENU_ITEM = '__no-match';
 
-/** Filter searchable menu rows by label and description. */
+/** Filter searchable menu rows by their visible label. */
 export function filterMenuItems(
   items: readonly CommandMenuItem[],
   query: string,
 ): CommandMenuItem[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return [...items];
-  const matches = items.filter((item) =>
-    `${item.label} ${item.description ?? ''} ${item.keywords ?? ''}`.toLowerCase().includes(needle),
-  );
+  const matches = items.filter((item) => item.label.toLowerCase().includes(needle));
   return matches.length > 0
     ? matches
     : [
         {
           id: NO_MATCH_MENU_ITEM,
           label: 'No matches',
-          description: 'backspace to change the search',
         },
       ];
 }
@@ -94,7 +88,6 @@ export function buildModelMenu(
   const items: CommandMenuItem[] = models.map((model) => ({
     id: model.id,
     label: model.label,
-    description: model.description,
     selected: model.id === currentId,
   }));
   if (hasProviders) {
@@ -119,8 +112,6 @@ export function buildProviderMenu(providers: readonly ProviderChoice[]): Command
   const items = providers.map((provider) => ({
     id: provider.id,
     label: provider.name,
-    description: provider.description,
-    keywords: provider.keywords,
   }));
   return {
     kind: 'provider',
@@ -144,14 +135,12 @@ export function buildProviderModelMenu(
   const items: CommandMenuItem[] = provider.models.map((model) => ({
     id: model.id,
     label: model.label,
-    description: model.description,
     selected: model.id === currentId,
   }));
   if (provider.canSetKey) {
     items.push({
       id: SET_KEY_MENU_ITEM,
       label: 'Set/update API key…',
-      description: 'stored locally with mode 0600',
     });
   }
   return {

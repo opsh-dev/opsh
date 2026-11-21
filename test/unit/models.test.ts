@@ -81,4 +81,22 @@ describe('model registry', () => {
     expect(modelKeySource(model)).toBe(process.env.ANTHROPIC_API_KEY ? 'env' : 'missing');
     expect(modelKeySource(findModel(llm({ models: [], model: '' }), 'none'))).toBe('none');
   });
+
+  it('accepts GOOGLE_API_KEY for Gemini models', () => {
+    const previousGemini = process.env.GEMINI_API_KEY;
+    const previousGoogle = process.env.GOOGLE_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    process.env.GOOGLE_API_KEY = 'test-google-key';
+    resetCredentialCacheForTests();
+    try {
+      const model = findAnyModel(llm({ models: [], model: '' }), 'gemini-3-1-pro');
+      expect(modelKeySource(model)).toBe('env');
+    } finally {
+      if (previousGemini === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = previousGemini;
+      if (previousGoogle === undefined) delete process.env.GOOGLE_API_KEY;
+      else process.env.GOOGLE_API_KEY = previousGoogle;
+      resetCredentialCacheForTests();
+    }
+  });
 });

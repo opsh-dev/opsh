@@ -48,7 +48,7 @@ opsh hosts list
 
 ## Add a model
 
-The fastest path is to start `opsh` and run `/models`. If nothing is configured, the provider catalog opens directly: choose a provider, choose a model, and paste the API key when prompted. The key is stored in `~/.local/share/opsh/auth.json` (mode `0600`) and the model is selected immediately.
+The fastest path is to start `opsh` and run `/models`. If nothing is configured, the provider catalog opens directly: choose a provider, paste the API key when prompted, then choose any model from that provider. The key is stored in `~/.local/share/opsh/auth.json` (mode `0600`) and the selected model becomes active immediately.
 
 To keep models in configuration instead, add entries under `llm.models` in `~/.config/opsh/config.yaml`, then select one:
 

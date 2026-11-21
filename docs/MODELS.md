@@ -6,18 +6,19 @@ Model ids live in configuration or the provider catalog, never in the agent loop
 
 ## Provider presets in the TUI
 
-`/models` lists configured models first. When no models are configured, it opens the provider catalog directly. Otherwise the last row, **Connect a provider…**, opens the same catalog. Both the provider and model pickers have a search field.
+`/models` lists configured models first. When no models are configured, it opens the provider catalog directly. Otherwise the last row, **Connect a provider…**, opens the same catalog. Both the provider and model pickers have a search field that matches the visible name. Provider and model rows show names only.
 
 The catalog is fetched from [models.dev](https://models.dev), cached for five minutes, and refreshed in the background. The cache lives at `~/.local/share/opsh/models.json` (mode `0600`). If the network is unavailable, opsh uses the last cached catalog, then falls back to a small bundled list. When it has to use that bundled list, it shows a warning and points to `llm.models` for anything else. Providers whose API cannot be reached through one of opsh's adapters are skipped, as are deprecated and non-chat models.
 
 ```text
 /models
   → Connect a provider…
-    → search provider (Anthropic, OpenAI, OpenRouter, …)
-      → search model
+    → search provider
+      → API key prompt, if the provider has no key yet
+        → search model
 ```
 
-Choosing a preset model whose key is missing opens a hidden input for the API key. The key is saved to `~/.local/share/opsh/auth.json` with mode `0600`, then the model becomes active. Environment variables named by `apiKeyEnv` take precedence over stored keys. Providers backed by an environment key do not offer the update row; edit that variable in the shell that starts `opsh` instead.
+Choosing a provider whose key is missing opens a hidden input for the API key. The key is saved to `~/.local/share/opsh/auth.json` with mode `0600`, then every model from that provider is available. Environment variables named by `apiKeyEnv` take precedence over stored keys. Providers backed by an environment key do not offer the update row; edit that variable in the shell that starts `opsh` instead.
 
 The same menu has **Set/update API key…** for providers with a stored or missing key, so a rotated key can be replaced without editing files.
 
