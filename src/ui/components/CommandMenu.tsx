@@ -72,7 +72,10 @@ export function CommandMenu(props: {
     24,
     Math.max(10, ...menu.items.map((item) => item.label.length)),
   );
-  const inputWidth = Math.max(8, width - labelWidth - 8);
+  // The search label is content-sized; padding it to the item-column width
+  // would push the textbox far from the label in lists with long names.
+  const inputLabelWidth = menu.input ? menu.input.label.length : 0;
+  const inputWidth = Math.max(8, width - inputLabelWidth - 8);
   const counter =
     menu.items.length > 1 ? `${menu.index + 1}/${menu.items.length}` : '';
 
@@ -116,7 +119,7 @@ export function CommandMenu(props: {
       {menu.input ? (
         <box flexDirection="row" onMouseDown={() => props.onFocusInput(true)}>
           <text fg={menu.inputFocused ? theme.accent : theme.muted}>
-            {menu.input.label.padEnd(labelWidth)}:{' '}
+            {menu.input.label}:{' '}
           </text>
           <input
             width={inputWidth}
