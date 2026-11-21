@@ -153,6 +153,50 @@ describe('agent turn layout', () => {
     expect(turnSummaryLine(turn, { showHint: false })).toContain('1 command, 1 thought');
   });
 
+  it('keeps queued prompts out of the running turn grouping', () => {
+    const items: TranscriptItem[] = [
+      { id: 'u1', kind: 'user', text: 'first', at: 0, turnId: 'turn-1' },
+      { id: 'a1', kind: 'assistant', text: 'working', at: 10, turnId: 'turn-1' },
+      {
+        id: 'q1',
+        kind: 'user',
+        text: 'second',
+        at: 20,
+        mode: 'plan',
+        queued: true,
+      },
+      {
+        id: 'tool1',
+        kind: 'tool',
+        text: 'read-only: uptime',
+        at: 30,
+        tool: 'run_command',
+        hosts: ['web-01'],
+        turnId: 'turn-1',
+      },
+      { ...host(1, 'tool1', { at: 40 }), turnId: 'turn-1' },
+    ];
+    const blocks = buildTranscriptTurns(items, {
+      'turn-1': {
+        id: 'turn-1',
+        expanded: false,
+        startedAt: 0,
+        thoughts: 0,
+        commands: 1,
+        edits: 0,
+        reads: 0,
+      },
+    });
+
+    expect(blocks.map((block) => block.kind)).toEqual(['agent-turn', 'agent-turn']);
+    const running = blocks[0] as AgentTurnBlock;
+    expect(running.id).toBe('turn-1');
+    expect(running.steps.map((step) => step.kind)).toContain('tool-group');
+    const waiting = blocks[1] as AgentTurnBlock;
+    expect(waiting.user).toMatchObject({ text: 'second', queued: true, mode: 'plan' });
+    expect(waiting.steps).toHaveLength(0);
+  });
+
   it('reads expansion and live timestamps from turn state', () => {
     const items: TranscriptItem[] = [
       { id: 'u2', kind: 'user', text: 'Check', at: 0, turnId: 'turn-2' },

@@ -105,13 +105,18 @@ function useActiveTicker(active: boolean): void {
 /** Left accent bar and subtle fill framing the operator's prompt. */
 function UserPrompt(props: { item: Extract<TranscriptItem, { kind: 'user' }> }): React.ReactNode {
   const theme = useTheme();
-  const color = props.item.mode ? policyColor(theme, props.item.mode) : theme.accent;
+  const queued = props.item.queued === true;
+  const color = queued
+    ? theme.muted
+    : props.item.mode
+      ? policyColor(theme, props.item.mode)
+      : theme.accent;
   return (
     <Rail color={color} background={theme.panel}>
       <text attributes={textAttributes({ bold: true })}>
-        <span fg={color}>{promptLabel(props.item.mode)}</span>
+        <span fg={color}>{queued ? 'Queued' : promptLabel(props.item.mode)}</span>
       </text>
-      <text wrapMode="word" fg={theme.text}>{props.item.text}</text>
+      <text wrapMode="word" fg={queued ? theme.muted : theme.text}>{props.item.text}</text>
     </Rail>
   );
 }
@@ -674,7 +679,7 @@ export const Transcript = React.memo(function Transcript(props: {
   const hintTurnId = React.useMemo(() => {
     for (let index = props.blocks.length - 1; index >= 0; index--) {
       const block = props.blocks[index]!;
-      if (block.kind === 'agent-turn') return block.id;
+      if (block.kind === 'agent-turn' && block.user?.queued !== true) return block.id;
     }
     return undefined;
   }, [props.blocks]);

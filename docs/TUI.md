@@ -135,12 +135,12 @@ Report commands use the same shape: a `You` prompt box followed by a neutral res
 | `/models` | Choose the active model |
 | `/themes` | Preview and apply a color theme |
 | `/effort` | Choose reasoning effort: `default`, `low`, `medium`, `high` (saved per model) |
-| `/policy` | Switch between `plan` and `build` |
+| `/policy` | Switch between `plan` and `build` for the next prompt |
 | `/status` | Show mode, model, effort, target, hosts, usage, and context size |
 | `/sidebar` | Toggle the hosts sidebar |
 | `/hosts` | Manage hosts and groups with a live status preview |
 | `/audit` | Show recent audit entries |
-| `/stop` | Cancel the task and in-flight commands |
+| `/stop` | Cancel the running task, in-flight commands, and queued prompts |
 | `/context` | Show the in-memory agent context |
 | `/clear` | Clear the transcript only; agent context is kept |
 | `/reset` | Clear the transcript and the agent context |
@@ -171,7 +171,9 @@ opsh uses a restrained dark palette with a warm peach accent (`#fab283`) for int
 
 The header is flat with a single rule underneath, and the hosts sidebar is unframed apart from its vertical divider. The prompt uses matching top and bottom rules instead of a full box. Approval dialogs, command pickers, the command palette, and the host form are centered, content-sized panels with single borders; the pickers and palette float over the transcript; nested data panels such as summaries, audit output, and approval details also use single borders. Long approval details scroll once the dialog reaches the available height.
 
-`plan` is a hard ceiling: the agent is told not to modify anything, `write_file` and `propose_plan` are not offered, and the engine rejects writes and every modifying or destructive command even if the model asks. Read-only diagnostics still run. Plan mode never asks you to approve a plan: since nothing can execute, the plan is written as the assistant's normal reply for review only. Use build to execute it; the plan is kept in agent context, so after switching to `build` with `/policy` you can say “execute the plan.” Each transcript prompt records the mode it was sent in: the label and its rail use the mode color, and the label reads `Plan` or `Build`. Prompts without a recorded mode, such as older transcripts and slash-command output, keep the `You` label. Mode changes are session-only and reset on restart. The active mode is shown in the prompt status line. `build` still asks for `write_file`, sudo passwords, SSH secrets, multi-host targets, and plan approval.
+`plan` is a hard ceiling: the agent is told not to modify anything, `write_file` and `propose_plan` are not offered, and the engine rejects writes and every modifying or destructive command even if the model asks. Read-only diagnostics still run. Plan mode never asks you to approve a plan: since nothing can execute, the plan is written as the assistant's normal reply for review only. Use build to execute it; the plan is kept in agent context, so after switching to `build` with `/policy` you can say “execute the plan.” Each transcript prompt records the mode it was sent in: the label and its rail use the mode color, and the label reads `Plan` or `Build`. Prompts without a recorded mode, such as older transcripts and slash-command output, keep the `You` label. Mode changes are session-only and reset on restart. The prompt status line shows the mode the next prompt will use. `build` still asks for `write_file`, sudo passwords, SSH secrets, multi-host targets, and plan approval.
+
+The mode can be changed while a task is running. The running task keeps the mode it started with; the prompt status line shows the mode that will be used for the next prompt. Prompts submitted during a task are queued: they appear in grey with a `Queued` label, keep the mode that was selected when they were sent, and start in order when the running task ends. Double `Esc` or `/stop` cancels the running task and clears the queue.
 
 A configuration with `approval.profile: plan` is a lock: `/policy` cannot leave it. Edit the configuration and restart to change it.
 

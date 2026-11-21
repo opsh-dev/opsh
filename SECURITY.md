@@ -36,7 +36,7 @@ Every command is classified before execution. Rules live in `~/.config/opsh/rule
 
 `build` asks before every modifying or destructive command and every write. `write_file` shows a diff and requires approval; changes too large to diff inline get a bounded preview and an explicit warning. Targets above `confirmThreshold` require confirmation. A denied command is remembered in memory for the session, so an identical retry is blocked.
 
-The operator can switch between `plan` and `build` at runtime with `/policy`; the change is session-only and is never available to the model. `plan` is a hard ceiling: `write_file` is withheld from the model and `ApprovalManager` rejects writes and modifying/destructive commands even if the model attempts them; the system prompt also tells the model not to modify anything. A `plan` configured profile is a hard lock that `/policy` cannot override. Otherwise, changing the configured default requires editing configuration and restarting.
+The operator can switch between `plan` and `build` at runtime with `/policy`; the change is session-only and is never available to the model. Changing the mode during a task affects the next task only: the running task keeps the mode it started with. `plan` is a hard ceiling: `write_file` is withheld from the model and `ApprovalManager` rejects writes and modifying/destructive commands even if the model attempts them; the system prompt also tells the model not to modify anything. A `plan` configured profile is a hard lock that `/policy` cannot override. Otherwise, changing the configured default requires editing configuration and restarting.
 
 ### Sudo and SSH secrets
 

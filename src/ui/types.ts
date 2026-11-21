@@ -32,6 +32,8 @@ export type TranscriptItem =
       turnId?: string;
       /** Approval mode active when the prompt was sent. */
       mode?: 'plan' | 'build';
+      /** Waiting behind the running task; rendered neutrally until it starts. */
+      queued?: boolean;
     }
   | {
       id: string;

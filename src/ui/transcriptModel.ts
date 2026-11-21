@@ -520,6 +520,7 @@ export function buildTranscriptTurns(
   turns: Record<string, AgentTurnState> = {},
 ): TurnBlock[] {
   const output: TurnBlock[] = [];
+  const queued: UserItem[] = [];
   let current:
     | { id: string; user?: UserItem; items: TranscriptItem[]; direct?: boolean }
     | undefined;
@@ -615,6 +616,13 @@ export function buildTranscriptTurns(
       continue;
     }
     if (item.kind === 'user') {
+      // A queued prompt can be appended while its predecessor is still
+      // streaming. Keep it out of turn grouping until it starts; otherwise it
+      // would split the running turn into two visual blocks.
+      if (item.queued) {
+        queued.push(item);
+        continue;
+      }
       flush();
       current = { id: item.turnId ?? item.id, user: item, items: [] };
       continue;
@@ -640,5 +648,18 @@ export function buildTranscriptTurns(
     output.push(item);
   }
   flush();
+  for (const item of queued) {
+    output.push({
+      kind: 'agent-turn',
+      id: item.id,
+      user: item,
+      intermediate: [],
+      steps: [],
+      notes: [],
+      startedAt: item.at,
+      expanded: false,
+      counts: { thoughts: 0, commands: 0, edits: 0, reads: 0 },
+    });
+  }
   return output;
 }

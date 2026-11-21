@@ -44,6 +44,28 @@ export interface AgentRuntimeDeps {
   preferences: () => UiPreferences;
 }
 
+interface QueuedPromptRun {
+  kind: 'prompt';
+  id: string;
+  prompt: string;
+  targetExpression: string;
+  targetHosts: string[];
+  mode: ApprovalMode;
+}
+
+interface QueuedDirectRun {
+  kind: 'direct';
+  id: string;
+  command: string;
+  sudo: boolean;
+  timeout?: number;
+  targetExpression: string;
+  targetHosts: string[];
+  mode: ApprovalMode;
+}
+
+type QueuedRun = QueuedPromptRun | QueuedDirectRun;
+
 /**
  * Owns the agent, provider, active model, reasoning-effort persistence, and
  * the task/direct-command entry points. Host and UI state are reached through
@@ -55,6 +77,8 @@ export class AgentRuntime {
   private activeModel?: LlmModelConfig;
   private effortByModel: Record<string, EffortSetting> = {};
   private abortController?: AbortController;
+  private readonly queue: QueuedRun[] = [];
+  private draining = false;
 
   constructor(private readonly deps: AgentRuntimeDeps) {}
 
@@ -92,69 +116,28 @@ export class AgentRuntime {
   }
 
   async runPrompt(raw: string): Promise<void> {
-    const state = this.deps.getState();
     const prompt = raw.trim();
     if (!prompt) return;
-    if (state.taskRunning) {
-      this.deps.error('A task is already running. Use /stop or Esc twice.');
-      return;
-    }
-    const target = state.targetHosts;
-    if (target.length === 0) {
+    const state = this.deps.getState();
+    if (state.targetHosts.length === 0) {
       this.deps.error('Target set is empty. Use /target or select hosts in the sidebar.');
       return;
     }
-    let agent: AgentEngine;
-    try {
-      agent = await this.ensureAgent();
-      this.requireProvider(agent);
-    } catch (error) {
-      this.deps.error((error as Error).message);
-      return;
-    }
-    const controller = new AbortController();
-    this.abortController = controller;
-    this.deps.stream().resetStreaming();
-    this.deps.stream().setDirectUserItem(undefined);
-    const turnId = this.deps.stream().beginTurn();
-    this.deps.addTranscript({
-      id: this.deps.nextTranscriptId(),
-      kind: 'user',
-      text: this.deps.redactor().redact(prompt),
-      at: Date.now(),
-      turnId,
+    const busy = state.taskRunning || this.draining || this.queue.length > 0;
+    const id = this.addRunItem(prompt, state.approvalMode, busy);
+    this.queue.push({
+      kind: 'prompt',
+      id,
+      prompt,
+      targetExpression: state.targetExpression,
+      targetHosts: [...state.targetHosts],
       mode: state.approvalMode,
     });
-    this.deps.update({
-      taskRunning: true,
-      cancelArmed: false,
-      scrollBack: 0,
-      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
-    });
-    try {
-      const task = await agent.runTask({
-        prompt,
-        targetExpression: state.targetExpression,
-        targetHosts: target,
-        signal: controller.signal,
-        onEvent: (event) => this.handleEvent(event),
-      });
-      this.deps.stream().setCurrentTask(task);
-    } catch (error) {
-      this.deps.error(this.deps.redactor().redact((error as Error).message));
-    } finally {
-      this.deps.stream().finishTurn();
-      this.deps.update({ taskRunning: false, cancelArmed: false });
-      this.abortController = undefined;
-    }
+    await this.drain();
   }
 
   async runDirect(raw: string): Promise<void> {
     const state = this.deps.getState();
-    if (state.taskRunning) {
-      this.deps.error('A task is already running. Use /stop or Esc twice.');
-      return;
-    }
     let rest = raw.trim();
     let sudo = false;
     let timeout: number | undefined;
@@ -183,39 +166,130 @@ export class AgentRuntime {
       this.deps.error('Target set is empty. Use /target or select hosts in the sidebar.');
       return;
     }
+    const busy = state.taskRunning || this.draining || this.queue.length > 0;
+    const id = this.addRunItem(
+      `/run ${sudo ? '--sudo ' : ''}${command}`,
+      state.approvalMode,
+      busy,
+    );
+    this.queue.push({
+      kind: 'direct',
+      id,
+      command,
+      sudo,
+      ...(timeout ? { timeout } : {}),
+      targetExpression: state.targetExpression,
+      targetHosts: [...state.targetHosts],
+      mode: state.approvalMode,
+    });
+    await this.drain();
+  }
+
+  private addRunItem(text: string, mode: ApprovalMode, queued: boolean): string {
+    const id = this.deps.nextTranscriptId();
+    this.deps.addTranscript({
+      id,
+      kind: 'user',
+      text: this.deps.redactor().redact(text),
+      at: Date.now(),
+      mode,
+      ...(queued ? { queued: true } : {}),
+    });
+    return id;
+  }
+
+  private async drain(): Promise<void> {
+    if (this.draining) return;
+    this.draining = true;
+    try {
+      while (this.queue.length > 0) {
+        const run = this.queue.shift()!;
+        try {
+          await this.startRun(run);
+        } catch (error) {
+          this.removeRunItem(run.id);
+          this.deps.error(this.deps.redactor().redact((error as Error).message));
+        }
+      }
+    } finally {
+      this.draining = false;
+    }
+  }
+
+  private async startRun(run: QueuedRun): Promise<void> {
+    this.setActiveApprovalMode(run.mode);
+    if (run.kind === 'prompt') await this.startPrompt(run);
+    else await this.startDirect(run);
+  }
+
+  private async startPrompt(run: QueuedPromptRun): Promise<void> {
     let agent: AgentEngine;
     try {
-      agent = await this.ensureAgent();
+      agent = await this.ensureAgent(run.mode);
+      this.requireProvider(agent);
     } catch (error) {
+      this.removeRunItem(run.id);
       this.deps.error((error as Error).message);
       return;
     }
     const controller = new AbortController();
     this.abortController = controller;
     this.deps.stream().resetStreaming();
-    const userItemId = this.deps.nextTranscriptId();
-    this.deps.addTranscript({
-      id: userItemId,
-      kind: 'user',
-      text: this.deps.redactor().redact(`/run ${sudo ? '--sudo ' : ''}${command}`),
-      at: Date.now(),
-      mode: state.approvalMode,
-    });
+    this.deps.stream().setDirectUserItem(undefined);
+    const turnId = this.deps.stream().beginTurn();
+    this.activateRunItem(run.id, turnId);
     this.deps.update({
       taskRunning: true,
       cancelArmed: false,
       scrollBack: 0,
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
     });
-    this.deps.stream().setDirectUserItem(userItemId);
+    try {
+      const task = await agent.runTask({
+        prompt: run.prompt,
+        targetExpression: run.targetExpression,
+        targetHosts: run.targetHosts,
+        signal: controller.signal,
+        onEvent: (event) => this.handleEvent(event),
+      });
+      this.deps.stream().setCurrentTask(task);
+    } catch (error) {
+      this.deps.error(this.deps.redactor().redact((error as Error).message));
+    } finally {
+      this.deps.stream().finishTurn();
+      this.deps.update({ taskRunning: false, cancelArmed: false });
+      this.abortController = undefined;
+    }
+  }
+
+  private async startDirect(run: QueuedDirectRun): Promise<void> {
+    let agent: AgentEngine;
+    try {
+      agent = await this.ensureAgent(run.mode);
+    } catch (error) {
+      this.removeRunItem(run.id);
+      this.deps.error((error as Error).message);
+      return;
+    }
+    const controller = new AbortController();
+    this.abortController = controller;
+    this.deps.stream().resetStreaming();
+    this.activateRunItem(run.id);
+    this.deps.stream().setDirectUserItem(run.id);
+    this.deps.update({
+      taskRunning: true,
+      cancelArmed: false,
+      scrollBack: 0,
+      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+    });
     try {
       await agent.runDirectCommand({
-        command,
-        prompt: `/run ${command}`,
-        targetExpression: state.targetExpression,
-        targetHosts: state.targetHosts,
-        ...(sudo ? { sudo: true } : {}),
-        ...(timeout ? { timeout } : {}),
+        command: run.command,
+        prompt: `/run ${run.command}`,
+        targetExpression: run.targetExpression,
+        targetHosts: run.targetHosts,
+        ...(run.sudo ? { sudo: true } : {}),
+        ...(run.timeout ? { timeout: run.timeout } : {}),
         signal: controller.signal,
         onEvent: (event) => this.handleEvent(event),
       });
@@ -228,12 +302,50 @@ export class AgentRuntime {
     }
   }
 
+  private activateRunItem(id: string, turnId?: string): void {
+    const transcript = this.deps.getState().transcript;
+    const item = transcript.find((entry) => entry.kind === 'user' && entry.id === id);
+    if (!item || item.kind !== 'user') return;
+    const active = {
+      ...item,
+      queued: false,
+      ...(turnId ? { turnId } : {}),
+    };
+    // A queued prompt was appended while its predecessor was still running, so
+    // older task output (and the final summary) can sit after it in the array.
+    // Move the starting prompt below all finished output but keep later queued
+    // prompts behind it, in their original order.
+    const settled = transcript.filter(
+      (entry) => entry.id !== id && !(entry.kind === 'user' && entry.queued),
+    );
+    const waiting = transcript.filter(
+      (entry) => entry.kind === 'user' && entry.queued && entry.id !== id,
+    );
+    this.deps.update({ transcript: [...settled, active, ...waiting] });
+  }
+
+  private removeRunItem(id: string): void {
+    const transcript = this.deps
+      .getState()
+      .transcript.filter((item) => !(item.kind === 'user' && item.id === id));
+    this.deps.update({ transcript });
+  }
+
+  private clearQueue(): void {
+    this.queue.length = 0;
+    const transcript = this.deps.getState().transcript;
+    if (!transcript.some((item) => item.kind === 'user' && item.queued)) return;
+    this.deps.update({
+      transcript: transcript.filter((item) => !(item.kind === 'user' && item.queued)),
+    });
+  }
+
   private handleEvent(event: AgentEvent): void {
     this.deps.stream().handleAgentEvent(event);
   }
 
-  private approvalPolicy(): { confirmMultiHost: boolean; planFirst: boolean } {
-    const preset = APPROVAL_MODES[this.deps.getState().approvalMode];
+  private approvalPolicy(mode: ApprovalMode): { confirmMultiHost: boolean; planFirst: boolean } {
+    const preset = APPROVAL_MODES[mode];
     return {
       confirmMultiHost: preset.multiHostConfirmation,
       planFirst: preset.planFirst,
@@ -250,7 +362,7 @@ export class AgentRuntime {
     await Promise.allSettled(pending.map((name) => manager.connect(name)));
   }
 
-  private async ensureAgent(): Promise<AgentEngine> {
+  private async ensureAgent(mode: ApprovalMode = this.deps.getState().approvalMode): Promise<AgentEngine> {
     if (this.agent) return this.agent;
     const config = this.deps.config();
     if (!config) throw new Error('opsh is not initialized');
@@ -286,7 +398,7 @@ export class AgentRuntime {
       cacheReadCostPerMTok: pricing.cacheReadPerMTok,
       cacheWriteCostPerMTok: pricing.cacheWritePerMTok,
       confirmThreshold: config.app.confirmThreshold,
-      ...this.approvalPolicy(),
+      ...this.approvalPolicy(mode),
       prepareHosts: (hosts, signal) => this.prepareTargetHosts(hosts, signal),
       tasksDir: tasksDir(),
       onEvent: (event) => this.handleEvent(event),
@@ -313,23 +425,28 @@ export class AgentRuntime {
       this.deps.error('Mode is locked to Plan by configuration. Edit approval.profile and restart to change it.');
       return;
     }
-    if (state.taskRunning) {
-      this.deps.error('Cannot change mode while a task is running. Stop it with /stop or Esc twice.');
-      return;
-    }
     if (!isApprovalMode(arg)) {
       this.deps.error(`Mode "${arg}" is not selectable. Use /policy to choose ${APPROVAL_MODE_ORDER.join(' or ')}.`);
       return;
     }
     if (arg === state.approvalMode) return;
-    this.applyApprovalMode(arg);
+    // The prompt box always shows the operator's next choice. A running task
+    // keeps the mode it started with; the next queued or fresh task applies it.
+    this.deps.update({ approvalMode: arg });
+    if (!state.taskRunning && !this.draining && this.queue.length === 0) {
+      this.applyApprovalMode(arg);
+    }
+  }
+
+  private setActiveApprovalMode(mode: ApprovalMode): void {
+    const preset = APPROVAL_MODES[mode];
+    this.deps.approvals().setMode(mode);
+    this.agent?.setApprovalPolicy(preset.multiHostConfirmation, preset.planFirst);
   }
 
   private applyApprovalMode(mode: ApprovalMode): void {
     if (this.deps.getState().approvalLocked) return;
-    const preset = APPROVAL_MODES[mode];
-    this.deps.approvals().setMode(mode);
-    this.agent?.setApprovalPolicy(preset.multiHostConfirmation, preset.planFirst);
+    this.setActiveApprovalMode(mode);
     this.deps.update({ approvalMode: mode });
   }
 
@@ -396,8 +513,9 @@ export class AgentRuntime {
     }
   }
 
-  /** Abort a running task. */
+  /** Abort a running task and discard everything waiting behind it. */
   cancel(): void {
+    this.clearQueue();
     this.abortController?.abort();
   }
 }
