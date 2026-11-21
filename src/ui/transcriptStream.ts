@@ -3,7 +3,7 @@ import type { TaskRecord } from '../core/types.js';
 import type { ToolResult, ToolStreamEvent } from '../tools/executor.js';
 import type { Tone } from './format.js';
 import { appendHostChunk, capHostOutput } from './hostOutput.js';
-import type { UIState } from './state.js';
+import type { AgentTurnState, UIState } from './state.js';
 import type { TranscriptItem } from './types.js';
 
 function sameText(left: string, right: string): boolean {
@@ -91,6 +91,18 @@ export class TranscriptStream {
     return this.directTask ? undefined : this.activeTurnId;
   }
 
+  private setRetry(retry: AgentTurnState['retry']): void {
+    const id = this.turnId();
+    if (!id) return;
+    const state = this.deps.getState();
+    const turn = state.turns[id];
+    if (!turn) return;
+    const next = { ...turn };
+    if (retry) next.retry = retry;
+    else delete next.retry;
+    this.deps.update({ turns: { ...state.turns, [id]: next } });
+  }
+
   /** Keep task-scoped notices inside the turn so collapsing cannot hide errors. */
   private addTurnNotice(text: string, tone: Tone): void {
     const turnId = this.turnId();
@@ -128,20 +140,24 @@ export class TranscriptStream {
       case 'task-start': {
         this.currentTask = event.task;
         if (!this.directTask && !this.activeTurnId) this.beginTurn(`turn-${event.task.id}`);
+        this.setRetry(undefined);
         this.resetStreaming();
         break;
       }
       case 'assistant-text': {
+        this.setRetry(undefined);
         if (this.streamingThinkingId) this.closeStreamingText('thinking');
         this.appendStreamingText('assistant', event.text);
         break;
       }
       case 'thinking-text': {
+        this.setRetry(undefined);
         if (this.streamingAssistantId) this.closeStreamingText('assistant');
         this.appendStreamingText('thinking', event.text);
         break;
       }
       case 'tool-event':
+        this.setRetry(undefined);
         this.finishStreamingItems();
         this.handleToolEvent(event.event);
         break;
@@ -159,6 +175,14 @@ export class TranscriptStream {
           },
         });
         break;
+      case 'llm-retry':
+        this.setRetry({
+          attempt: event.attempt,
+          maxAttempts: event.maxAttempts,
+          retryAt: event.retryAt,
+          message: event.message,
+        });
+        break;
       case 'notice':
         this.addTurnNotice(event.message, 'info');
         break;
@@ -166,6 +190,7 @@ export class TranscriptStream {
         this.addTurnNotice(event.message, 'error');
         break;
       case 'task-end': {
+        this.setRetry(undefined);
         this.finishStreamingItems();
         if (event.task.plan) this.upsertPlan(event.task.plan.text, event.task.plan.status);
         const transcript = [...this.deps.getState().transcript];
@@ -183,7 +208,21 @@ export class TranscriptStream {
         // The streamed final answer and the task summary are the same text.
         // Keep the streamed item so the answer appears in place, without a
         // duplicate summary block.
-        const duplicate = lastAssistant !== undefined && sameText(lastAssistant.text, summary);
+        const duplicateAssistant = lastAssistant !== undefined && sameText(lastAssistant.text, summary);
+        // A failed task emits its error as a turn notice before task-end. The
+        // summary is the same text; keep the red notice and suppress the white
+        // duplicate. Tasks that fail before emitting a notice still get a
+        // summary because there is nothing to match here.
+        const duplicateNotice = turnId
+          ? transcript.some(
+              (item) =>
+                item.kind === 'notice' &&
+                item.turnId === turnId &&
+                item.tone === 'error' &&
+                sameText(item.text, summary),
+            )
+          : false;
+        const duplicate = duplicateAssistant || duplicateNotice;
         // Direct commands already render their result under the /run block;
         // a separate summary would repeat it as a free-floating reply.
         if (!duplicate && !direct) {

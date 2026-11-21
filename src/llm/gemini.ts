@@ -1,5 +1,6 @@
 import type { LlmModelConfig } from '../config/types.js';
-import { LLMError, debugLog, fetchWithRetry } from './http.js';
+import { LLMError, classifyFailure, numericStatus } from './errors.js';
+import { debugLog, fetchOnce, readWithIdleTimeout } from './http.js';
 import { credentialFor } from './credentials.js';
 import { resolveModel } from './presets.js';
 import type {
@@ -26,6 +27,13 @@ interface GeminiContent {
   parts: GeminiPart[];
 }
 
+interface GeminiError {
+  code?: number;
+  message?: string;
+  status?: string;
+  details?: unknown[];
+}
+
 interface GeminiChunk {
   candidates?: Array<{
     content?: { parts?: GeminiPart[]; role?: string };
@@ -39,6 +47,7 @@ interface GeminiChunk {
     totalTokenCount?: number;
   };
   promptFeedback?: { blockReason?: string };
+  error?: GeminiError;
 }
 
 function sanitizeSchema(value: unknown): unknown {
@@ -136,6 +145,10 @@ function timeoutOf(model: LlmModelConfig): number {
   return model.requestTimeoutMs ?? 120_000;
 }
 
+function idleTimeoutOf(model: LlmModelConfig): number {
+  return model.streamIdleTimeoutMs ?? 60_000;
+}
+
 export class GeminiProvider implements LLMProvider {
   readonly name: string;
   readonly model: string;
@@ -208,7 +221,7 @@ export class GeminiProvider implements LLMProvider {
       stream: true,
     });
 
-    const { response, signal: requestSignal, cleanup } = await fetchWithRetry(
+    const { response, signal: requestSignal, abort, cleanup } = await fetchOnce(
       this.endpoint,
       {
         method: 'POST',
@@ -218,8 +231,6 @@ export class GeminiProvider implements LLMProvider {
       {
         provider: this.name,
         model: this.model,
-        maxRetries: this.config.maxRetries ?? 2,
-        baseDelayMs: this.config.retryBaseDelayMs ?? 500,
         timeoutMs: timeoutOf(this.config),
         ...(signal ? { signal } : {}),
       },
@@ -231,13 +242,21 @@ export class GeminiProvider implements LLMProvider {
         if (contentType.includes('application/json') || !response.body) {
           return await this.readJson(response, request, onEvent);
         }
-        return await this.readStreaming(response, request, onEvent, requestSignal);
+        return await this.readStreaming(
+          response,
+          request,
+          onEvent,
+          requestSignal,
+          signal,
+          abort,
+        );
       } catch (error) {
         if (error instanceof LLMError) throw error;
         if (signal?.aborted) {
           throw new LLMError('opsh: LLM request cancelled', {
             provider: this.name,
             model: this.model,
+            kind: 'aborted',
             retryable: false,
             cause: error,
           });
@@ -246,23 +265,42 @@ export class GeminiProvider implements LLMProvider {
           throw new LLMError(`opsh: ${this.name} request timed out (${timeoutOf(this.config)}ms)`, {
             provider: this.name,
             model: this.model,
+            kind: 'timeout',
             retryable: true,
             cause: error,
           });
         }
-        throw new LLMError(
-          `opsh: ${this.name} stream failed (${this.model}): ${(error as Error).message}`,
-          {
-            provider: this.name,
-            model: this.model,
-            retryable: true,
-            cause: error,
-          },
-        );
+        throw classifyFailure({
+          provider: this.name,
+          model: this.model,
+          phase: 'stream',
+          cause: error,
+          message: error instanceof Error ? error.message : String(error),
+        });
       }
     } finally {
       cleanup();
     }
+  }
+
+  private failureForChunk(chunk: GeminiChunk, raw: string): LLMError | undefined {
+    if (!chunk.error) return undefined;
+    const status = numericStatus(chunk.error.code);
+    return classifyFailure({
+      provider: this.name,
+      model: this.model,
+      phase: 'stream',
+      ...(status !== undefined ? { status } : {}),
+      data: chunk.error,
+      body: raw,
+      ...(chunk.error.message ? { message: chunk.error.message } : {}),
+    });
+  }
+
+  private processChunk(accumulator: ReturnType<GeminiProvider['newAccumulator']>, chunk: GeminiChunk, raw: string): void {
+    const failure = this.failureForChunk(chunk, raw);
+    if (failure) throw failure;
+    accumulator.process(chunk);
   }
 
   private async readJson(
@@ -272,7 +310,9 @@ export class GeminiProvider implements LLMProvider {
   ): Promise<LLMResponse> {
     const json = (await response.json()) as GeminiChunk | GeminiChunk[];
     const accumulator = this.newAccumulator(onEvent);
-    for (const chunk of Array.isArray(json) ? json : [json]) accumulator.process(chunk);
+    for (const chunk of Array.isArray(json) ? json : [json]) {
+      this.processChunk(accumulator, chunk, JSON.stringify(chunk));
+    }
     return accumulator.finish();
   }
 
@@ -281,6 +321,8 @@ export class GeminiProvider implements LLMProvider {
     _request: LLMRequest,
     onEvent: (event: LLMStreamEvent) => void,
     signal: AbortSignal,
+    callerSignal: AbortSignal | undefined,
+    abort: () => void,
   ): Promise<LLMResponse> {
     const reader = response.body!.getReader();
     const decoder = new TextDecoder();
@@ -289,7 +331,14 @@ export class GeminiProvider implements LLMProvider {
     try {
       while (true) {
         if (signal.aborted) throw new Error('opsh: LLM request cancelled');
-        const { done, value } = await reader.read();
+        const { done, value } = await readWithIdleTimeout(() => reader.read(), {
+          provider: this.name,
+          model: this.model,
+          idleMs: idleTimeoutOf(this.config),
+          requestSignal: signal,
+          ...(callerSignal ? { callerSignal } : {}),
+          abort,
+        });
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         let newline = buffer.indexOf('\n');
@@ -300,11 +349,13 @@ export class GeminiProvider implements LLMProvider {
           if (trimmed.startsWith('data:')) {
             const data = trimmed.slice(5).trim();
             if (data && data !== '[DONE]') {
+              let chunk: GeminiChunk | undefined;
               try {
-                accumulator.process(JSON.parse(data) as GeminiChunk);
+                chunk = JSON.parse(data) as GeminiChunk;
               } catch {
                 // Ignore malformed chunks; the next valid chunk can still complete the response.
               }
+              if (chunk) this.processChunk(accumulator, chunk, data);
             }
           }
           newline = buffer.indexOf('\n');
@@ -314,15 +365,18 @@ export class GeminiProvider implements LLMProvider {
       if (tail.startsWith('data:')) {
         const data = tail.slice(5).trim();
         if (data && data !== '[DONE]') {
+          let chunk: GeminiChunk | undefined;
           try {
-            accumulator.process(JSON.parse(data) as GeminiChunk);
+            chunk = JSON.parse(data) as GeminiChunk;
           } catch {
             // Ignore a truncated final chunk.
           }
+          if (chunk) this.processChunk(accumulator, chunk, data);
         }
       }
       return accumulator.finish();
     } finally {
+      await reader.cancel().catch(() => undefined);
       reader.releaseLock();
     }
   }
@@ -344,7 +398,12 @@ export class GeminiProvider implements LLMProvider {
         if (chunk.promptFeedback?.blockReason) {
           throw new LLMError(
             `opsh: Gemini blocked the request (${chunk.promptFeedback.blockReason})`,
-            { provider: 'gemini', model: this.model, retryable: false },
+            {
+              provider: 'gemini',
+              model: this.model,
+              kind: 'content_policy',
+              retryable: false,
+            },
           );
         }
         const chunkUsage = usageOf(chunk.usageMetadata);

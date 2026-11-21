@@ -1,11 +1,37 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import {
+  AnthropicProvider,
   anthropicUsageOf,
   buildAnthropicMessages,
   buildAnthropicSystem,
   buildAnthropicTools,
 } from '../../src/llm/anthropic.js';
 import type { LLMRequest } from '../../src/llm/types.js';
+import type { LlmModelConfig } from '../../src/config/types.js';
+
+let server: http.Server | undefined;
+
+afterEach(async () => {
+  delete process.env.OPSH_TEST_ANTHROPIC_KEY;
+  if (!server) return;
+  server.closeAllConnections();
+  await new Promise<void>((resolve) => server!.close(() => resolve()));
+  server = undefined;
+});
+
+function model(baseURL: string): LlmModelConfig {
+  return {
+    id: 'claude',
+    provider: 'anthropic',
+    model: 'claude-test',
+    baseURL,
+    apiKeyEnv: 'OPSH_TEST_ANTHROPIC_KEY',
+    requestTimeoutMs: 5_000,
+    streamIdleTimeoutMs: 100,
+  };
+}
 
 const request: LLMRequest = {
   system: 'be careful',
@@ -77,5 +103,23 @@ describe('Anthropic prompt caching', () => {
       cacheReadTokens: 2,
       cacheWriteTokens: 3,
     });
+  });
+
+  it('cancels a stream that stalls after response headers', async () => {
+    process.env.OPSH_TEST_ANTHROPIC_KEY = 'anthropic-test-key';
+    server = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.flushHeaders();
+      // Keep the connection open without sending a body.
+    });
+    await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
+    const address = server.address() as AddressInfo;
+    const provider = new AnthropicProvider(model(`http://127.0.0.1:${address.port}`));
+    const started = Date.now();
+    const error = await provider
+      .stream(request, () => undefined)
+      .catch((caught: unknown) => caught as { kind?: string; message: string });
+    expect(error.kind).toBe('timeout');
+    expect(Date.now() - started).toBeLessThan(2_000);
   });
 });

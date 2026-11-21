@@ -65,6 +65,83 @@ describe('streaming text', () => {
   });
 });
 
+describe('retry state', () => {
+  it('shows a retry line and clears it when output resumes', () => {
+    const store = new UIStore();
+    const stream = makeStream(store);
+    const turnId = stream.beginTurn();
+    stream.handleAgentEvent({
+      type: 'llm-retry',
+      provider: 'gemini',
+      model: 'gemini-2.5-pro',
+      attempt: 2,
+      maxAttempts: 3,
+      delayMs: 4_000,
+      retryAt: Date.now() + 4_000,
+      kind: 'rate_limit',
+      status: 429,
+      message: 'gemini rate limited (HTTP 429)',
+    });
+    expect(store.getSnapshot().turns[turnId]?.retry).toMatchObject({
+      attempt: 2,
+      maxAttempts: 3,
+      message: 'gemini rate limited (HTTP 429)',
+    });
+
+    stream.handleAgentEvent({ type: 'assistant-text', text: 'done' });
+    expect(store.getSnapshot().turns[turnId]?.retry).toBeUndefined();
+  });
+});
+
+describe('task errors', () => {
+  it('keeps the red error notice and suppresses the duplicate task summary', () => {
+    const store = new UIStore();
+    const stream = makeStream(store);
+    stream.beginTurn();
+    const message =
+      'opsh: gemini rejected the request (HTTP 404): This model models/gemini-2.5-flash is no longer available.';
+    stream.handleAgentEvent({ type: 'error', message } as never);
+    stream.handleAgentEvent({
+      type: 'task-end',
+      task: {
+        id: 'failed-task',
+        status: 'failed',
+        summary: message,
+        endedAt: new Date().toISOString(),
+      },
+    } as never);
+
+    const transcript = store.getSnapshot().transcript;
+    expect(
+      transcript.filter((item) => item.kind === 'notice' && item.text === message),
+    ).toHaveLength(1);
+    expect(
+      transcript.some((item) => item.kind === 'summary' && item.text === message),
+    ).toBe(false);
+  });
+
+  it('keeps a summary when a task fails before emitting an error notice', () => {
+    const store = new UIStore();
+    const stream = makeStream(store);
+    stream.beginTurn();
+    const message = 'The target set is empty. Select hosts with /target or Space in the sidebar.';
+    stream.handleAgentEvent({
+      type: 'task-end',
+      task: {
+        id: 'empty-target',
+        status: 'failed',
+        summary: message,
+        endedAt: new Date().toISOString(),
+      },
+    } as never);
+
+    const transcript = store.getSnapshot().transcript;
+    expect(
+      transcript.some((item) => item.kind === 'summary' && item.text === message),
+    ).toBe(true);
+  });
+});
+
 describe('direct commands', () => {
   it('replaces the /run prompt with a user-owned command block', () => {
     const store = new UIStore();

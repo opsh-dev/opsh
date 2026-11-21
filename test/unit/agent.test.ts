@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { AgentEngine, type AgentEvent } from '../../src/core/agent.js';
+import { LLMError } from '../../src/llm/errors.js';
 import { MockLLMProvider, textResponse, toolResponse } from '../../src/llm/mock.js';
 import type { LLMProvider, LLMResponse } from '../../src/llm/types.js';
 import { DEFAULT_RISK_RULES } from '../../src/config/defaults.js';
@@ -148,6 +149,100 @@ describe('agent loop', () => {
     });
     expect(task.status).toBe('completed');
     expect(setupResult.provider.requests[0]?.reasoningEffort).toBe('high');
+  });
+
+  it('retries a rate-limited model call before output and emits retry state', async () => {
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [],
+    });
+    setupResult.agent.setLlmRetry({
+      maxRetries: 2,
+      baseDelayMs: 0,
+      maxDelayMs: 1,
+      maxElapsedMs: 10_000,
+    });
+    let calls = 0;
+    const provider: LLMProvider = {
+      name: 'scripted',
+      model: 'model',
+      async stream() {
+        calls++;
+        if (calls === 1) {
+          throw new LLMError('rate limited', {
+            provider: 'scripted',
+            model: 'model',
+            kind: 'rate_limit',
+            status: 429,
+            retryable: true,
+          });
+        }
+        return textResponse('done');
+      },
+    };
+    setupResult.agent.setProvider(provider);
+    const events: AgentEvent[] = [];
+    const task = await setupResult.agent.runTask({
+      prompt: 'check disk',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+      onEvent: (event) => events.push(event),
+    });
+
+    expect(task.status).toBe('completed');
+    expect(calls).toBe(2);
+    expect(task.retries).toHaveLength(1);
+    const retry = events.find((event) => event.type === 'llm-retry');
+    expect(retry).toMatchObject({
+      type: 'llm-retry',
+      attempt: 2,
+      maxAttempts: 3,
+      kind: 'rate_limit',
+      status: 429,
+    });
+  });
+
+  it('ends a task with a failed summary when a rate limit persists', async () => {
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [],
+    });
+    setupResult.agent.setLlmRetry({
+      maxRetries: 1,
+      baseDelayMs: 0,
+      maxDelayMs: 1,
+      maxElapsedMs: 10_000,
+    });
+    const provider: LLMProvider = {
+      name: 'scripted',
+      model: 'model',
+      async stream() {
+        throw new LLMError('rate limited', {
+          provider: 'scripted',
+          model: 'model',
+          kind: 'rate_limit',
+          status: 429,
+          retryable: true,
+        });
+      },
+    };
+    setupResult.agent.setProvider(provider);
+    const events: AgentEvent[] = [];
+    const task = await setupResult.agent.runTask({
+      prompt: 'check disk',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+      onEvent: (event) => events.push(event),
+    });
+
+    expect(task.status).toBe('failed');
+    expect(task.summary).toContain('rate limited');
+    expect(events.some((event) => event.type === 'task-end')).toBe(true);
+    expect(events.some((event) => event.type === 'error')).toBe(true);
   });
 
   it('forwards reasoning and preserves thinking blocks across tool turns', async () => {

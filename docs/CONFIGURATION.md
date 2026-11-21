@@ -113,9 +113,12 @@ Model entries and provider details are covered in [Models](MODELS.md). Global fi
 | `temperature` | `0` | Sampling temperature, 0–2. |
 | `cacheReadCostPerMTok` | input price | Cached-input price per million tokens. |
 | `cacheWriteCostPerMTok` | input price | Cache-write price per million tokens. |
-| `requestTimeoutMs` | `120000` | Total request timeout, including the stream. |
-| `maxRetries` | `2` | Retries for `408`, `409`, `425`, `429`, `5xx`, and network failures. |
+| `requestTimeoutMs` | `120000` | Total deadline for one model attempt, including the stream. |
+| `streamIdleTimeoutMs` | `60000` | Maximum gap between streamed chunks before the attempt is cancelled. |
+| `maxRetries` | `2` | Retries after the first attempt for rate limits, transient server/network failures, timeouts, and bounded unknown failures. |
 | `retryBaseDelayMs` | `500` | Base delay for exponential backoff. |
+| `retryMaxDelayMs` | `10000` | Maximum delay for one backoff wait. |
+| `retryMaxElapsedMs` | `300000` | Total retry budget for one model call, including waits. |
 | `promptCaching` | `true` | Anthropic prompt-cache breakpoints on system, tools, and newest message. |
 
 Per-model pricing, timeout, retry, and caching fields override the global values. Set local prices to `0`.

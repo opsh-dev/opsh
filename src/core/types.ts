@@ -109,6 +109,14 @@ interface ToolCallRecord {
   error?: string;
 }
 
+export interface TaskRetryRecord {
+  attempt: number;
+  delayMs: number;
+  at: string;
+  kind: string;
+  message: string;
+}
+
 export interface TaskRecord {
   id: string;
   prompt: string;
@@ -119,6 +127,8 @@ export interface TaskRecord {
   plan?: TaskPlan;
   commandResults: CommandResult[];
   toolCalls: ToolCallRecord[];
+  /** Visible retry attempts, persisted in the task history. */
+  retries?: TaskRetryRecord[];
   summary?: string;
   iterations: number;
   usage: {

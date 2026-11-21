@@ -67,7 +67,7 @@ llm:
 | `contextWindow` | no | Context size used for prompt budgeting. |
 | `supportsThinking` / `supportsVision` | no | Capability hints passed to the provider. |
 | `promptCaching` | no | Anthropic prompt caching; defaults to `llm.promptCaching`. |
-| `requestTimeoutMs` / `maxRetries` | no | Per-model overrides for the global transport settings. |
+| `requestTimeoutMs`, `streamIdleTimeoutMs`, `maxRetries`, `retryBaseDelayMs`, `retryMaxDelayMs`, `retryMaxElapsedMs` | no | Per-model overrides for the global transport and retry settings. |
 | `streamUsage` | no | Set `false` if the server rejects `stream_options`. |
 | `maxTokensField` | no | `max_tokens` (default) or `max_completion_tokens`. |
 | `inputCostPerMTok` | no | Per-model input price. Overrides the global price. |
@@ -269,7 +269,9 @@ Reasoning is redacted before display and is not written to task history. It can 
 - `maxTokensField: max_completion_tokens` is for servers that reject `max_tokens`.
 - The model must support OpenAI-style tool/function calls to drive the agent loop. A chat-only model can be selected, but it cannot run remote commands; `/run` remains available.
 - `opsh` enforces a per-request output cap and a per-task token/cost cap. `contextWindow` is informational; the inference server still enforces its own limit.
-- Transient `408`, `409`, `425`, `429`, and `5xx` responses and network failures are retried with exponential backoff. Tune this with `llm.maxRetries`, `llm.retryBaseDelayMs`, and `llm.requestTimeoutMs`.
+- Transient `408`, `409`, `425`, `429`, `5xx`, network failures, and stream timeouts are retried with exponential backoff and jitter. Retries stop at `llm.maxRetries`, `llm.retryMaxElapsedMs`, or when the provider reports an exhausted quota. A stalled stream is cancelled after `llm.streamIdleTimeoutMs`; one attempt is bounded by `llm.requestTimeoutMs`.
+- Provider failures are normalized before retry decisions. A `429` with rate-limit details is retried, while account/quota exhaustion (`insufficient_quota`, Google `QuotaFailure`, billing limits) fails immediately with an actionable message. Errors delivered inside a `200` SSE stream, such as a Gemini `RESOURCE_EXHAUSTED` event, are handled the same way as an HTTP failure.
+- The active turn shows a retry countdown and attempt number. Pressing Esc twice or running `/stop` cancels the request or the backoff wait. A model call is not retried after assistant text or reasoning has started, so partial answers are never duplicated.
 - Anthropic prompt caching is enabled by default (`llm.promptCaching: true`). Cache reads and writes are counted separately and priced with `cacheReadCostPerMTok` / `cacheWriteCostPerMTok` when set.
 - Set per-model prices to `0` for local inference so cost caps do not treat local tokens as spend.
 

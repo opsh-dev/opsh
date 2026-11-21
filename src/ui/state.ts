@@ -6,6 +6,13 @@ import type { PaletteView } from './help.js';
 import { DEFAULT_THEME_ID, type ThemeId } from './theme.js';
 import type { Interaction, TranscriptItem } from './types.js';
 
+export interface AgentTurnRetryState {
+  attempt: number;
+  maxAttempts: number;
+  retryAt: number;
+  message: string;
+}
+
 /** Live, per-turn state for the collapsible reasoning and tool trace. */
 export interface AgentTurnState {
   id: string;
@@ -17,6 +24,7 @@ export interface AgentTurnState {
   commands: number;
   edits: number;
   reads: number;
+  retry?: AgentTurnRetryState;
 }
 
 export type CommandMenuKind =

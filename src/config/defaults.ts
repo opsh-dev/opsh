@@ -48,8 +48,11 @@ export const DEFAULT_CONFIG: OpshConfig = {
     outputCostPerMTok: 15,
     temperature: 0,
     requestTimeoutMs: 120_000,
+    streamIdleTimeoutMs: 60_000,
     maxRetries: 2,
     retryBaseDelayMs: 500,
+    retryMaxDelayMs: 10_000,
+    retryMaxElapsedMs: 300_000,
     promptCaching: true,
   },
   ssh: {
@@ -329,9 +332,14 @@ llm:
   # cacheReadCostPerMTok: 0.3
   # cacheWriteCostPerMTok: 3.75
   temperature: 0
+  # Total deadline for one model attempt, including the response stream.
   requestTimeoutMs: 120000
+  # Maximum gap between streamed chunks before the attempt is cancelled.
+  streamIdleTimeoutMs: 60000
   maxRetries: 2
   retryBaseDelayMs: 500
+  retryMaxDelayMs: 10000
+  retryMaxElapsedMs: 300000
   promptCaching: true
 
 app:

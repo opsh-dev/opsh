@@ -74,8 +74,11 @@ export interface LlmModelConfig {
   /** Anthropic prompt caching. Defaults to the global llm.promptCaching. */
   promptCaching?: boolean;
   requestTimeoutMs?: number;
+  streamIdleTimeoutMs?: number;
   maxRetries?: number;
   retryBaseDelayMs?: number;
+  retryMaxDelayMs?: number;
+  retryMaxElapsedMs?: number;
   inputCostPerMTok?: number;
   outputCostPerMTok?: number;
   cacheReadCostPerMTok?: number;
@@ -99,8 +102,11 @@ export interface LlmConfig {
   cacheWriteCostPerMTok?: number;
   temperature: number;
   requestTimeoutMs: number;
+  streamIdleTimeoutMs: number;
   maxRetries: number;
   retryBaseDelayMs: number;
+  retryMaxDelayMs: number;
+  retryMaxElapsedMs: number;
   promptCaching: boolean;
 }
 

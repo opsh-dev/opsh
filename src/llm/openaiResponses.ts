@@ -1,5 +1,6 @@
 import type { LlmModelConfig } from '../config/types.js';
-import { LLMError, debugLog, fetchWithRetry } from './http.js';
+import { LLMError, classifyFailure, numericStatus } from './errors.js';
+import { debugLog, fetchOnce, readWithIdleTimeout } from './http.js';
 import { credentialFor } from './credentials.js';
 import { resolveModel } from './presets.js';
 import type {
@@ -32,6 +33,13 @@ interface ResponsesOutputItem {
   summary?: Array<{ type?: string; text?: string }>;
 }
 
+interface ResponsesError {
+  message?: string;
+  code?: string | number;
+  type?: string;
+  status?: string | number;
+}
+
 interface ResponsesStreamEvent {
   type: string;
   delta?: string;
@@ -41,9 +49,9 @@ interface ResponsesStreamEvent {
     status?: string;
     incomplete_details?: { reason?: string };
     output?: ResponsesOutputItem[];
-    error?: { message?: string; code?: string };
+    error?: ResponsesError;
   };
-  error?: { message?: string; code?: string };
+  error?: ResponsesError;
 }
 
 function parseArguments(raw: unknown): Record<string, unknown> {
@@ -124,6 +132,10 @@ function timeoutOf(model: LlmModelConfig): number {
   return model.requestTimeoutMs ?? 120_000;
 }
 
+function idleTimeoutOf(model: LlmModelConfig): number {
+  return model.streamIdleTimeoutMs ?? 60_000;
+}
+
 export class OpenAIResponsesProvider implements LLMProvider {
   readonly name: string;
   readonly model: string;
@@ -191,7 +203,7 @@ export class OpenAIResponsesProvider implements LLMProvider {
       stream: true,
     });
 
-    const { response, signal: requestSignal, cleanup } = await fetchWithRetry(
+    const { response, signal: requestSignal, abort, cleanup } = await fetchOnce(
       this.endpoint,
       {
         method: 'POST',
@@ -201,8 +213,6 @@ export class OpenAIResponsesProvider implements LLMProvider {
       {
         provider: this.name,
         model: this.model,
-        maxRetries: this.config.maxRetries ?? 2,
-        baseDelayMs: this.config.retryBaseDelayMs ?? 500,
         timeoutMs: timeoutOf(this.config),
         ...(signal ? { signal } : {}),
       },
@@ -214,13 +224,21 @@ export class OpenAIResponsesProvider implements LLMProvider {
         if (contentType.includes('application/json') || !response.body) {
           return await this.readJson(response, request, onEvent);
         }
-        return await this.readStreaming(response, request, onEvent, requestSignal);
+        return await this.readStreaming(
+          response,
+          request,
+          onEvent,
+          requestSignal,
+          signal,
+          abort,
+        );
       } catch (error) {
         if (error instanceof LLMError) throw error;
         if (signal?.aborted) {
           throw new LLMError('opsh: LLM request cancelled', {
             provider: this.name,
             model: this.model,
+            kind: 'aborted',
             retryable: false,
             cause: error,
           });
@@ -229,19 +247,18 @@ export class OpenAIResponsesProvider implements LLMProvider {
           throw new LLMError(`opsh: ${this.name} request timed out (${timeoutOf(this.config)}ms)`, {
             provider: this.name,
             model: this.model,
+            kind: 'timeout',
             retryable: true,
             cause: error,
           });
         }
-        throw new LLMError(
-          `opsh: ${this.name} stream failed (${this.model}): ${(error as Error).message}`,
-          {
-            provider: this.name,
-            model: this.model,
-            retryable: true,
-            cause: error,
-          },
-        );
+        throw classifyFailure({
+          provider: this.name,
+          model: this.model,
+          phase: 'stream',
+          cause: error,
+          message: error instanceof Error ? error.message : String(error),
+        });
       }
     } finally {
       cleanup();
@@ -258,11 +275,32 @@ export class OpenAIResponsesProvider implements LLMProvider {
       usage?: ResponsesUsage;
       status?: string;
       incomplete_details?: { reason?: string };
+      error?: ResponsesError;
     };
+    if (json.error) throw this.failureForError(json.error, JSON.stringify(json));
+    if (json.status === 'failed') {
+      throw this.failureForError(
+        { message: 'OpenAI Responses request failed' },
+        JSON.stringify(json),
+      );
+    }
     const accumulator = this.newAccumulator(onEvent);
     accumulator.processOutput(json.output ?? []);
     if (json.usage) accumulator.setUsage(json.usage);
     return accumulator.finish(json.incomplete_details?.reason ?? json.status ?? null, request);
+  }
+
+  private failureForError(error: ResponsesError, raw: string): LLMError {
+    const status = numericStatus(error.code) ?? numericStatus(error.status);
+    return classifyFailure({
+      provider: this.name,
+      model: this.model,
+      phase: 'stream',
+      ...(status !== undefined ? { status } : {}),
+      data: error,
+      body: raw,
+      ...(error.message ? { message: error.message } : {}),
+    });
   }
 
   private async readStreaming(
@@ -270,6 +308,8 @@ export class OpenAIResponsesProvider implements LLMProvider {
     request: LLMRequest,
     onEvent: (event: LLMStreamEvent) => void,
     signal: AbortSignal,
+    callerSignal: AbortSignal | undefined,
+    abort: () => void,
   ): Promise<LLMResponse> {
     const reader = response.body!.getReader();
     const decoder = new TextDecoder();
@@ -318,11 +358,9 @@ export class OpenAIResponsesProvider implements LLMProvider {
         }
         case 'response.failed':
         case 'error':
-          throw new LLMError(
-            `opsh: OpenAI Responses request failed (${this.model}): ${
-              event.error?.message ?? event.response?.error?.message ?? event.type
-            }`,
-            { provider: this.name, model: this.model, retryable: false },
+          throw this.failureForError(
+            event.error ?? event.response?.error ?? { message: event.type },
+            data,
           );
         default:
           break;
@@ -333,7 +371,14 @@ export class OpenAIResponsesProvider implements LLMProvider {
     try {
       while (true) {
         if (signal.aborted) throw new Error('opsh: LLM request cancelled');
-        const { done, value } = await reader.read();
+        const { done, value } = await readWithIdleTimeout(() => reader.read(), {
+          provider: this.name,
+          model: this.model,
+          idleMs: idleTimeoutOf(this.config),
+          requestSignal: signal,
+          ...(callerSignal ? { callerSignal } : {}),
+          abort,
+        });
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         let newline = buffer.indexOf('\n');
@@ -352,6 +397,7 @@ export class OpenAIResponsesProvider implements LLMProvider {
       if (!completed && buffer.trim()) processLine(buffer);
       return accumulator.finish(stopReason, request);
     } finally {
+      await reader.cancel().catch(() => undefined);
       reader.releaseLock();
     }
   }

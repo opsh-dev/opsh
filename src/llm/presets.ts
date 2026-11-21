@@ -111,11 +111,20 @@ export function resolveModel(model: LlmModelConfig, llm?: LlmConfig): LlmModelCo
     ...(merged.requestTimeoutMs === undefined && llm?.requestTimeoutMs !== undefined
       ? { requestTimeoutMs: llm.requestTimeoutMs }
       : {}),
+    ...(merged.streamIdleTimeoutMs === undefined && llm?.streamIdleTimeoutMs !== undefined
+      ? { streamIdleTimeoutMs: llm.streamIdleTimeoutMs }
+      : {}),
     ...(merged.maxRetries === undefined && llm?.maxRetries !== undefined
       ? { maxRetries: llm.maxRetries }
       : {}),
     ...(merged.retryBaseDelayMs === undefined && llm?.retryBaseDelayMs !== undefined
       ? { retryBaseDelayMs: llm.retryBaseDelayMs }
+      : {}),
+    ...(merged.retryMaxDelayMs === undefined && llm?.retryMaxDelayMs !== undefined
+      ? { retryMaxDelayMs: llm.retryMaxDelayMs }
+      : {}),
+    ...(merged.retryMaxElapsedMs === undefined && llm?.retryMaxElapsedMs !== undefined
+      ? { retryMaxElapsedMs: llm.retryMaxElapsedMs }
       : {}),
     ...(merged.promptCaching === undefined && llm?.promptCaching !== undefined
       ? { promptCaching: llm.promptCaching }

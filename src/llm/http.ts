@@ -1,55 +1,27 @@
-export interface LLMErrorOptions {
-  provider: string;
-  model: string;
-  status?: number;
-  retryable?: boolean;
-  cause?: unknown;
-}
+import {
+  LLMError,
+  classifyFailure,
+  isRetryableStatus,
+  parseRetryAfter,
+  retryAfterFromHeaders,
+} from './errors.js';
 
-/** One normalized error shape so the TUI and retry logic agree on failures. */
-export class LLMError extends Error {
-  readonly provider: string;
-  readonly model: string;
-  readonly status?: number;
-  readonly retryable: boolean;
-  override readonly cause?: unknown;
+export { LLMError, isRetryableStatus, parseRetryAfter, retryAfterFromHeaders };
 
-  constructor(message: string, options: LLMErrorOptions) {
-    super(message);
-    this.name = 'LLMError';
-    this.provider = options.provider;
-    this.model = options.model;
-    if (options.status !== undefined) this.status = options.status;
-    this.retryable = options.retryable ?? false;
-    if (options.cause !== undefined) this.cause = options.cause;
-  }
-}
-
-export function isRetryableStatus(status: number): boolean {
-  return status === 408 || status === 409 || status === 425 || status === 429 || status >= 500;
-}
-
-export function parseRetryAfter(value: string | null): number | undefined {
-  if (!value) return undefined;
-  const seconds = Number(value);
-  if (Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds * 1000, 30_000);
-  const at = Date.parse(value);
-  if (Number.isFinite(at)) return Math.max(0, Math.min(at - Date.now(), 30_000));
-  return undefined;
-}
-
-export function backoffDelay(attempt: number, baseMs: number): number {
-  const exponential = Math.min(baseMs * 2 ** attempt, 10_000);
+/** Exponential delay with jitter, capped so a single wait cannot stall a task. */
+export function backoffDelay(attempt: number, baseMs: number, maxMs = 10_000): number {
+  const exponential = Math.min(baseMs * 2 ** attempt, maxMs);
   return exponential + Math.floor(Math.random() * Math.max(1, baseMs));
 }
 
 interface CombinedSignal {
   signal: AbortSignal;
+  abort: () => void;
   /** Remove the listener and timer. Call when the body is fully consumed. */
   cleanup: () => void;
 }
 
-/** Combine caller cancellation with a total request timeout. */
+/** Combine caller cancellation with a total request deadline. */
 function combineSignals(signal: AbortSignal | undefined, timeoutMs: number): CombinedSignal {
   const controller = new AbortController();
   const onAbort = (): void => controller.abort();
@@ -61,6 +33,7 @@ function combineSignals(signal: AbortSignal | undefined, timeoutMs: number): Com
   timer.unref?.();
   return {
     signal: controller.signal,
+    abort: () => controller.abort(),
     cleanup: () => {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
@@ -68,111 +41,177 @@ function combineSignals(signal: AbortSignal | undefined, timeoutMs: number): Com
   };
 }
 
-function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new LLMError('opsh: LLM request cancelled', { provider: 'llm', model: '', retryable: false }));
-      return;
-    }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, Math.max(0, ms));
-    timer.unref?.();
-    const onAbort = (): void => {
-      clearTimeout(timer);
-      reject(new LLMError('opsh: LLM request cancelled', { provider: 'llm', model: '', retryable: false }));
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
+function cancelled(provider: string, model: string, cause?: unknown): LLMError {
+  return new LLMError('opsh: LLM request cancelled', {
+    provider,
+    model,
+    kind: 'aborted',
+    phase: 'request',
+    retryable: false,
+    ...(cause !== undefined ? { cause } : {}),
   });
 }
 
-export interface FetchRetryOptions {
+function timedOut(provider: string, model: string, timeoutMs: number, phase: 'request' | 'stream', cause?: unknown): LLMError {
+  return new LLMError(`opsh: ${provider} request timed out (${timeoutMs}ms)`, {
+    provider,
+    model,
+    kind: 'timeout',
+    phase,
+    retryable: true,
+    ...(cause !== undefined ? { cause } : {}),
+  });
+}
+
+export interface FetchOnceOptions {
   provider: string;
   model: string;
-  maxRetries: number;
-  baseDelayMs: number;
   timeoutMs: number;
   signal?: AbortSignal;
 }
 
-export interface RetryResponse {
+export interface FetchResponse {
   response: Response;
   /** Combined caller + timeout signal for the response body. */
   signal: AbortSignal;
+  /** Abort the request when a stream-idle watchdog expires. */
+  abort: () => void;
   /** Clear the timeout/listener once the response body is consumed. */
   cleanup: () => void;
 }
 
 /**
- * Fetch with cancellation, a total request timeout, and retries for transient
- * statuses and network failures. Retries only cover the request itself; a
- * failure while reading a successful stream is surfaced to the caller.
+ * Fetch one attempt with cancellation and a total request deadline. Errors are
+ * classified here so every provider sees the same `LLMError` shape. Retrying
+ * is owned by `runModelCall`, not this transport helper.
  */
-export async function fetchWithRetry(
+export async function fetchOnce(
   url: string,
   init: RequestInit,
-  options: FetchRetryOptions,
-): Promise<RetryResponse> {
-  const maxRetries = Math.max(0, options.maxRetries);
-  for (let attempt = 0; ; attempt++) {
-    const combined = combineSignals(options.signal, options.timeoutMs);
-    let response: Response;
-    try {
-      response = await fetch(url, { ...init, signal: combined.signal });
-    } catch (error) {
-      combined.cleanup();
-      if (options.signal?.aborted) {
-        throw new LLMError('opsh: LLM request cancelled', {
-          provider: options.provider,
-          model: options.model,
-          retryable: false,
-          cause: error,
-        });
-      }
-      if (attempt >= maxRetries) {
-        throw new LLMError(
-          `opsh: cannot reach ${options.provider} endpoint: ${(error as Error).message}`,
-          {
-            provider: options.provider,
-            model: options.model,
-            retryable: true,
-            cause: error,
-          },
-        );
-      }
-      await sleep(backoffDelay(attempt, options.baseDelayMs), options.signal);
-      continue;
-    }
-
+  options: FetchOnceOptions,
+): Promise<FetchResponse> {
+  const combined = combineSignals(options.signal, options.timeoutMs);
+  try {
+    const response = await fetch(url, { ...init, signal: combined.signal });
     if (response.ok) {
       debugLog('response', {
         provider: options.provider,
         model: options.model,
         status: response.status,
-        attempt,
       });
-      return { response, signal: combined.signal, cleanup: combined.cleanup };
+      return {
+        response,
+        signal: combined.signal,
+        abort: combined.abort,
+        cleanup: combined.cleanup,
+      };
     }
 
     const status = response.status;
-    const detail = (await response.text().catch(() => '')).slice(0, 500);
-    const retryAfter = parseRetryAfter(response.headers.get('retry-after'));
+    const detail = (await response.text().catch(() => '')).slice(0, 2_000);
+    const headers = response.headers;
     combined.cleanup();
-    debugLog('error', { provider: options.provider, model: options.model, status, attempt });
-    if (!isRetryableStatus(status) || attempt >= maxRetries) {
-      throw new LLMError(
-        `opsh: ${options.provider} request failed (${options.model}) with HTTP ${status}: ${detail}`,
-        {
-          provider: options.provider,
-          model: options.model,
-          status,
-          retryable: isRetryableStatus(status),
-        },
-      );
+    debugLog('error', { provider: options.provider, model: options.model, status });
+    throw classifyFailure({
+      provider: options.provider,
+      model: options.model,
+      phase: 'request',
+      status,
+      headers,
+      body: detail,
+    });
+  } catch (error) {
+    combined.cleanup();
+    if (error instanceof LLMError) throw error;
+    if (options.signal?.aborted) throw cancelled(options.provider, options.model, error);
+    if (combined.signal.aborted) {
+      throw timedOut(options.provider, options.model, options.timeoutMs, 'request', error);
     }
-    await sleep(retryAfter ?? backoffDelay(attempt, options.baseDelayMs), options.signal);
+    throw classifyFailure({
+      provider: options.provider,
+      model: options.model,
+      phase: 'request',
+      cause: error,
+      message: error instanceof Error ? error.message : String(error),
+    });
   }
+}
+
+export interface IdleReadOptions {
+  provider: string;
+  model: string;
+  idleMs: number;
+  requestSignal: AbortSignal;
+  callerSignal?: AbortSignal | undefined;
+  abort: () => void;
+}
+
+/**
+ * Read one stream chunk with a per-chunk idle deadline. The timer resets on
+ * every call, so the caller invokes this around each `reader.read()`.
+ */
+export function readWithIdleTimeout<T>(
+  read: () => Promise<T>,
+  options: IdleReadOptions,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const cleanup = (): void => {
+      if (timer) clearTimeout(timer);
+      options.requestSignal.removeEventListener('abort', onAbort);
+    };
+    const finish = (fn: (value: T) => void, value: T): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      fn(value);
+    };
+    const finishError = (error: LLMError): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+    const onAbort = (): void => {
+      if (settled) return;
+      if (options.callerSignal?.aborted) {
+        finishError(cancelled(options.provider, options.model));
+      } else {
+        finishError(timedOut(options.provider, options.model, options.idleMs, 'stream'));
+      }
+    };
+
+    if (options.requestSignal.aborted) {
+      onAbort();
+      return;
+    }
+    options.requestSignal.addEventListener('abort', onAbort, { once: true });
+
+    if (options.idleMs > 0) {
+      timer = setTimeout(() => {
+        options.abort();
+        finishError(timedOut(options.provider, options.model, options.idleMs, 'stream'));
+      }, options.idleMs);
+      timer.unref?.();
+    }
+
+    read().then(
+      (value) => finish(resolve, value),
+      (error: unknown) => finishError(
+        error instanceof LLMError
+          ? error
+          : classifyFailure({
+              provider: options.provider,
+              model: options.model,
+              phase: 'stream',
+              cause: error,
+              message: error instanceof Error ? error.message : String(error),
+            }),
+      ),
+    );
+  });
 }
 
 /** Opt-in JSON logging that never includes prompts, keys, or response bodies. */

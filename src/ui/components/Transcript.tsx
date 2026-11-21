@@ -11,6 +11,7 @@ import {
   hostStderr,
   hostStdout,
   hostTailPreview,
+  retrySummaryLine,
   toolParts,
   toolStepLine,
   turnSummaryLine,
@@ -516,6 +517,19 @@ function CommandTurnView(props: {
   );
 }
 
+/** Transient retry status. It is intentionally not part of the collapsible trace. */
+function RetryLine(props: { retry: NonNullable<AgentTurnBlock['retry']> }): React.ReactNode {
+  const theme = useTheme();
+  useActiveTicker(true);
+  const spinner = TURN_SPINNER_FRAMES[Math.floor(Date.now() / 120) % TURN_SPINNER_FRAMES.length]!;
+  return (
+    <text wrapMode="word">
+      <span fg={theme.warning}>{spinner} </span>
+      <span fg={theme.warning}>{retrySummaryLine(props.retry)}</span>
+    </text>
+  );
+}
+
 /** The four-part agent turn: prompt, narrative, execution trace, answer. */
 function AgentTurnView(props: {
   turn: AgentTurnBlock;
@@ -529,6 +543,11 @@ function AgentTurnView(props: {
   return (
     <box flexDirection="column">
       {turn.user ? <UserPrompt item={turn.user} /> : null}
+      {turn.retry ? (
+        <box marginTop={1}>
+          <RetryLine retry={turn.retry} />
+        </box>
+      ) : null}
       {turn.steps.length > 0 ? (
         <box marginTop={1}>
           <TurnSummary

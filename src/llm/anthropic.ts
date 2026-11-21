@@ -1,7 +1,8 @@
 import { Anthropic } from '@anthropic-ai/sdk';
 import type { LlmModelConfig } from '../config/types.js';
 import { anthropicEffortParams } from './effort.js';
-import { LLMError, debugLog, isRetryableStatus } from './http.js';
+import { LLMError, classifyFailure } from './errors.js';
+import { debugLog } from './http.js';
 import { credentialFor } from './credentials.js';
 import { resolveModel } from './presets.js';
 import type {
@@ -88,6 +89,14 @@ export function anthropicUsageOf(usage: Anthropic.Usage): LLMUsage {
   return result;
 }
 
+function timeoutOf(config: LlmModelConfig): number {
+  return config.requestTimeoutMs ?? 120_000;
+}
+
+function idleTimeoutOf(config: LlmModelConfig): number {
+  return config.streamIdleTimeoutMs ?? 60_000;
+}
+
 export class AnthropicProvider implements LLMProvider {
   readonly name: string;
   readonly model: string;
@@ -112,7 +121,9 @@ export class AnthropicProvider implements LLMProvider {
     this.client = new Anthropic({
       apiKey,
       ...(this.config.baseURL ? { baseURL: this.config.baseURL } : {}),
-      maxRetries: this.config.maxRetries ?? 2,
+      // Retries are owned by runModelCall so they are bounded, visible, and
+      // consistent with every other provider.
+      maxRetries: 0,
       timeout: this.config.requestTimeoutMs ?? 120_000,
     });
   }
@@ -138,6 +149,39 @@ export class AnthropicProvider implements LLMProvider {
       stream: true,
     });
 
+    const controller = new AbortController();
+    const onCallerAbort = (): void => controller.abort();
+    if (signal?.aborted) controller.abort();
+    else signal?.addEventListener('abort', onCallerAbort, { once: true });
+
+    const totalMs = timeoutOf(this.config);
+    const idleMs = idleTimeoutOf(this.config);
+    let timedOut = false;
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    let totalTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const clearTimers = (): void => {
+      if (idleTimer) clearTimeout(idleTimer);
+      if (totalTimer) clearTimeout(totalTimer);
+      idleTimer = undefined;
+      totalTimer = undefined;
+    };
+    const armIdle = (): void => {
+      if (idleTimer) clearTimeout(idleTimer);
+      if (idleMs <= 0) return;
+      idleTimer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, idleMs);
+      idleTimer.unref?.();
+    };
+
+    totalTimer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, totalMs);
+    totalTimer.unref?.();
+
     try {
       const stream = this.client.messages.stream(
         {
@@ -149,10 +193,19 @@ export class AnthropicProvider implements LLMProvider {
           ...(temperature !== undefined ? { temperature } : {}),
           ...anthropicEffortParams(request.reasoningEffort),
         },
-        signal ? { signal } : undefined,
+        { signal: controller.signal },
       );
-      stream.on('text', (delta) => onEvent({ type: 'text-delta', text: delta }));
-      stream.on('thinking', (delta) => onEvent({ type: 'thinking-delta', text: delta }));
+      stream.on('connect', armIdle);
+      stream.on('streamEvent', armIdle);
+      stream.on('text', (delta) => {
+        armIdle();
+        onEvent({ type: 'text-delta', text: delta });
+      });
+      stream.on('thinking', (delta) => {
+        armIdle();
+        onEvent({ type: 'thinking-delta', text: delta });
+      });
+      armIdle();
       const message = await stream.finalMessage();
       const content: LLMContentBlock[] = [];
       for (const block of message.content) {
@@ -180,19 +233,41 @@ export class AnthropicProvider implements LLMProvider {
         throw new LLMError('opsh: LLM request cancelled', {
           provider: this.name,
           model: this.model,
+          kind: 'aborted',
           retryable: false,
           cause: error,
         });
       }
-      const status = (error as { status?: number }).status;
-      const message = error instanceof Error ? error.message : String(error);
-      throw new LLMError(`opsh: Anthropic request failed (${this.model}): ${message}`, {
+      if (timedOut) {
+        throw new LLMError(`opsh: ${this.name} stream timed out`, {
+          provider: this.name,
+          model: this.model,
+          kind: 'timeout',
+          phase: 'stream',
+          retryable: true,
+          cause: error,
+        });
+      }
+      const details = error as {
+        status?: number;
+        headers?: Headers | Record<string, string>;
+        error?: unknown;
+      };
+      throw classifyFailure({
         provider: this.name,
         model: this.model,
-        ...(status !== undefined ? { status } : {}),
-        retryable: status === undefined ? true : isRetryableStatus(status),
+        phase: details.status === undefined ? 'stream' : 'request',
+        ...(details.status !== undefined ? { status: details.status } : {}),
+        ...(details.headers !== undefined ? { headers: details.headers } : {}),
+        ...(details.error !== undefined
+          ? { data: details.error, body: JSON.stringify(details.error) }
+          : {}),
+        message: error instanceof Error ? error.message : String(error),
         cause: error,
       });
+    } finally {
+      clearTimers();
+      signal?.removeEventListener('abort', onCallerAbort);
     }
   }
 }

@@ -8,6 +8,7 @@ import {
   hostLineCount,
   hostStatusLabel,
   hostStdout,
+  retrySummaryLine,
   turnSummaryLine,
   type AgentTurnBlock,
   type ToolGroup,
@@ -220,6 +221,36 @@ describe('agent turn layout', () => {
     expect(formatTurnDuration(18_400)).toBe('18.4s');
     expect(turnSummaryLine(turn, { now: 5_000 })).toContain('4.0s');
     expect(turnSummaryLine(turn, { now: 5_000 })).toContain('ctrl+o to collapse');
+  });
+
+  it('shows a live retry countdown on the active turn', () => {
+    const items: TranscriptItem[] = [
+      { id: 'u3', kind: 'user', text: 'Check', at: 0, turnId: 'turn-3' },
+    ];
+    const blocks = buildTranscriptTurns(items, {
+      'turn-3': {
+        id: 'turn-3',
+        expanded: false,
+        startedAt: 1_000,
+        thoughts: 0,
+        commands: 0,
+        edits: 0,
+        reads: 0,
+        retry: {
+          attempt: 2,
+          maxAttempts: 3,
+          retryAt: 12_000,
+          message: 'gemini rate limited (HTTP 429)',
+        },
+      },
+    });
+    const turn = blocks[0] as AgentTurnBlock;
+    expect(turn.retry?.attempt).toBe(2);
+    expect(retrySummaryLine(turn.retry!, 5_000)).toBe(
+      'retrying in 7s (2/3) · gemini rate limited (HTTP 429)',
+    );
+    // Retry text is a standalone line, not part of the collapsible trace.
+    expect(turnSummaryLine(turn, { now: 5_000 })).not.toContain('retrying');
   });
 });
 

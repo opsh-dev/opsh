@@ -1,5 +1,5 @@
 import type { CommandOutputSection, CommandTone, TranscriptItem } from './types.js';
-import type { AgentTurnState } from './state.js';
+import type { AgentTurnRetryState, AgentTurnState } from './state.js';
 import { countLabel, formatDuration } from './format.js';
 
 export type ToolItem = Extract<TranscriptItem, { kind: 'tool' }>;
@@ -279,6 +279,7 @@ export interface AgentTurnBlock {
   finishedAt?: number;
   expanded: boolean;
   counts: TurnCounts;
+  retry?: AgentTurnRetryState;
 }
 
 /** Structured result sections plus grouped host output for a command. */
@@ -387,6 +388,13 @@ export function formatTurnDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return '0.0s';
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
   return formatDuration(ms);
+}
+
+/** Retry status shown above the active turn's execution trace. */
+export function retrySummaryLine(retry: AgentTurnRetryState, now = Date.now()): string {
+  const seconds = Math.max(0, Math.ceil((retry.retryAt - now) / 1000));
+  const wait = seconds > 0 ? `retrying in ${seconds}s` : 'retrying now';
+  return `${wait} (${retry.attempt}/${retry.maxAttempts}) · ${retry.message}`;
 }
 
 /** Full summary line for the collapsed execution block. */
@@ -605,6 +613,7 @@ export function buildTranscriptTurns(
       ...(finishedAt !== undefined ? { finishedAt } : {}),
       expanded: state?.expanded ?? false,
       counts,
+      ...(state?.retry ? { retry: state.retry } : {}),
     };
     output.push(agentTurn);
   };

@@ -9,6 +9,7 @@ import {
   modelPricing,
   pickInitialModel,
 } from '../llm/registry.js';
+import { retryConfigFor } from '../llm/retry.js';
 import type { LLMProvider } from '../llm/types.js';
 import type { ApprovalManager } from '../safety/approval.js';
 import {
@@ -393,6 +394,7 @@ export class AgentRuntime {
         : {}),
       maxTokensPerTask: config.llm.maxTokensPerTask,
       maxCostUsd: config.llm.maxCostUsd,
+      llmRetry: retryConfigFor(this.activeModel, config.llm),
       inputCostPerMTok: pricing.inputPerMTok,
       outputCostPerMTok: pricing.outputPerMTok,
       cacheReadCostPerMTok: pricing.cacheReadPerMTok,
@@ -486,6 +488,7 @@ export class AgentRuntime {
       pricing.cacheReadPerMTok,
       pricing.cacheWritePerMTok,
     );
+    this.agent?.setLlmRetry(retryConfigFor(model, config.llm));
     const effort = this.effortByModel[model.id] ?? 'default';
     this.agent?.setReasoningEffort(effort);
     this.deps.update({ modelId: model.id, modelLabel: modelDisplay(model), effort });

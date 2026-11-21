@@ -17,6 +17,7 @@ async function startServer(handler: http.RequestListener): Promise<string> {
 afterEach(async () => {
   delete process.env.OPSH_TEST_GEMINI_KEY;
   if (!server) return;
+  server.closeAllConnections();
   await new Promise<void>((resolve) => server!.close(() => resolve()));
   server = undefined;
 });
@@ -44,13 +45,14 @@ const request: LLMRequest = {
   reasoningEffort: 'high',
 };
 
-function model(baseURL: string): LlmModelConfig {
+function model(baseURL: string, patch: Partial<LlmModelConfig> = {}): LlmModelConfig {
   return {
     id: 'gemini',
     provider: 'gemini',
     model: 'gemini-2.5-pro',
     baseURL,
     apiKeyEnv: 'OPSH_TEST_GEMINI_KEY',
+    ...patch,
   };
 }
 
@@ -194,5 +196,64 @@ describe('Gemini provider', () => {
         },
       ],
     });
+  });
+
+  it('classifies a rate-limit error frame inside a 200 SSE stream', async () => {
+    process.env.OPSH_TEST_GEMINI_KEY = 'gemini-test-key';
+    const baseURL = await startServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(
+        `data: ${JSON.stringify({
+          error: {
+            code: 429,
+            message: 'Too Many Requests',
+            status: 'RESOURCE_EXHAUSTED',
+          },
+        })}\n\n`,
+      );
+    });
+    const provider = new GeminiProvider(model(baseURL));
+    const error = await provider
+      .stream(request, () => undefined)
+      .catch((caught: unknown) => caught as { kind?: string; status?: number; message: string });
+    expect(error.kind).toBe('rate_limit');
+    expect(error.status).toBe(429);
+    expect(error.message).toContain('Too Many Requests');
+  });
+
+  it('cancels a stream that stops sending data', async () => {
+    process.env.OPSH_TEST_GEMINI_KEY = 'gemini-test-key';
+    const baseURL = await startServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('data: {"candidates":[]}\n\n');
+      // Keep the connection open without sending further chunks.
+    });
+    const provider = new GeminiProvider(
+      model(baseURL, { streamIdleTimeoutMs: 100, requestTimeoutMs: 5_000 }),
+    );
+    const started = Date.now();
+    const error = await provider
+      .stream(request, () => undefined)
+      .catch((caught: unknown) => caught as { kind?: string; message: string });
+    expect(error.kind).toBe('timeout');
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it('bounds a keepalive-only stream with the total request timeout', async () => {
+    process.env.OPSH_TEST_GEMINI_KEY = 'gemini-test-key';
+    const baseURL = await startServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      const timer = setInterval(() => res.write('data: {"candidates":[]}\n\n'), 20);
+      res.on('close', () => clearInterval(timer));
+    });
+    const provider = new GeminiProvider(
+      model(baseURL, { streamIdleTimeoutMs: 1_000, requestTimeoutMs: 300 }),
+    );
+    const started = Date.now();
+    const error = await provider
+      .stream(request, () => undefined)
+      .catch((caught: unknown) => caught as { kind?: string; message: string });
+    expect(error.kind).toBe('timeout');
+    expect(Date.now() - started).toBeLessThan(2_000);
   });
 });

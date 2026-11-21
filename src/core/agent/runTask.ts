@@ -1,5 +1,7 @@
 import type { LLMContentBlock, LLMMessage, LLMToolUseBlock } from '../../llm/types.js';
+import { LLMError, describeFailure } from '../../llm/errors.js';
 import { debugLog } from '../../llm/http.js';
+import { policyFromConfig, runModelCall } from '../../llm/retry.js';
 import { toolsForMode } from '../../tools/definitions.js';
 import {
   DEFAULT_MAX_TOOL_RESULT_CHARS,
@@ -113,6 +115,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
     let finalSummary: string | undefined;
     let planApproved = false;
     let lastText = '';
+    const retryPolicy = policyFromConfig(options.llmRetry);
 
     while (task.iterations < options.maxToolIterations) {
       if (signal.aborted) {
@@ -137,8 +140,9 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
           messages: messages.length,
         });
       }
-      const response = await provider.stream(
-        {
+      const response = await runModelCall({
+        provider,
+        request: {
           system,
           messages,
           tools: toolsForMode(runtime.readOnly),
@@ -146,7 +150,9 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
           temperature: options.temperature,
           ...(runtime.reasoningEffort ? { reasoningEffort: runtime.reasoningEffort } : {}),
         },
-        (streamEvent) => {
+        signal,
+        policy: retryPolicy,
+        onEvent: (streamEvent) => {
           if (streamEvent.type === 'text-delta') {
             const safeText = options.redactor.redact(streamEvent.text);
             lastText += safeText;
@@ -158,8 +164,30 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
             });
           }
         },
-        signal,
-      );
+        onRetry: (info) => {
+          const message = options.redactor.redact(info.message);
+          const record = {
+            attempt: info.attempt,
+            delayMs: info.delayMs,
+            at: new Date(info.retryAt).toISOString(),
+            kind: info.error.kind,
+            message,
+          };
+          task.retries = [...(task.retries ?? []), record];
+          runtime.emit({
+            type: 'llm-retry',
+            provider: info.error.provider,
+            model: info.error.model,
+            attempt: info.attempt,
+            maxAttempts: info.maxAttempts,
+            delayMs: info.delayMs,
+            retryAt: info.retryAt,
+            kind: info.error.kind,
+            ...(info.error.status !== undefined ? { status: info.error.status } : {}),
+            message,
+          });
+        },
+      });
 
       const usage = response.usage;
       task.usage.inputTokens += usage.inputTokens;
@@ -309,7 +337,13 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
     task.endedAt = new Date().toISOString();
     task.summary = signal.aborted
       ? 'Task cancelled by the operator.'
-      : options.redactor.redact(error instanceof Error ? error.message : String(error));
+      : options.redactor.redact(
+          error instanceof LLMError
+            ? describeFailure(error)
+            : error instanceof Error
+              ? error.message
+              : String(error),
+        );
     // Cancellation is already rendered by the task-end summary. Emitting an
     // error here would show the same sentence twice.
     if (!signal.aborted) runtime.emit({ type: 'error', message: task.summary });

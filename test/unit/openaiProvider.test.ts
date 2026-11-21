@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { OpenAICompatibleProvider } from '../../src/llm/openai.js';
+import { policyFromConfig, runModelCall } from '../../src/llm/retry.js';
 import type { LLMRequest } from '../../src/llm/types.js';
 import type { LlmModelConfig } from '../../src/config/types.js';
 
@@ -16,6 +17,7 @@ async function startServer(handler: http.RequestListener): Promise<string> {
 
 afterEach(async () => {
   if (!server) return;
+  server.closeAllConnections();
   await new Promise<void>((resolve) => server!.close(() => resolve()));
   server = undefined;
 });
@@ -235,7 +237,17 @@ describe('OpenAI-compatible provider', () => {
     const provider = new OpenAICompatibleProvider(
       model(baseURL, { maxRetries: 2, retryBaseDelayMs: 0 }),
     );
-    const response = await provider.stream(request, () => undefined);
+    const response = await runModelCall({
+      provider,
+      request,
+      policy: policyFromConfig({
+        maxRetries: 2,
+        baseDelayMs: 0,
+        maxDelayMs: 1,
+        maxElapsedMs: 10_000,
+      }),
+      onEvent: () => undefined,
+    });
     expect(calls).toBe(3);
     expect(response.content).toEqual([{ type: 'text', text: 'ok' }]);
   });
@@ -294,6 +306,24 @@ describe('OpenAI-compatible provider', () => {
       reasoningTokens: 2,
       costUsd: 0.001,
     });
+  });
+
+  it('classifies error frames inside a 200 SSE stream', async () => {
+    const baseURL = await startServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(
+        `data: ${JSON.stringify({
+          error: { message: 'Too Many Requests', type: 'rate_limit_exceeded', code: 429 },
+        })}\n\n`,
+      );
+    });
+    const provider = new OpenAICompatibleProvider(model(baseURL));
+    const error = await provider
+      .stream(request, () => undefined)
+      .catch((caught: unknown) => caught as { kind?: string; status?: number; message: string });
+    expect(error.kind).toBe('rate_limit');
+    expect(error.status).toBe(429);
+    expect(error.message).toContain('Too Many Requests');
   });
 
   it('requires a baseURL for custom models', () => {

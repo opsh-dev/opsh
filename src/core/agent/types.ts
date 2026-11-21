@@ -1,6 +1,8 @@
 import type { HostConfig } from '../../config/types.js';
 import type { ConnectionStatus, TaskPlan, TaskRecord } from '../types.js';
 import type { LLMProvider } from '../../llm/types.js';
+import type { LLMFailureKind } from '../../llm/errors.js';
+import type { LlmRetryConfig } from '../../llm/retry.js';
 import type { ReasoningEffort } from '../../llm/effort.js';
 import type { ApprovalManager } from '../../safety/approval.js';
 import type { Redactor } from '../../safety/redaction.js';
@@ -21,6 +23,18 @@ export type AgentEvent =
       cacheWriteTokens?: number;
     }
   | { type: 'notice'; message: string }
+  | {
+      type: 'llm-retry';
+      provider: string;
+      model: string;
+      attempt: number;
+      maxAttempts: number;
+      delayMs: number;
+      retryAt: number;
+      kind: LLMFailureKind;
+      status?: number;
+      message: string;
+    }
   | { type: 'error'; message: string }
   | { type: 'task-end'; task: TaskRecord };
 
@@ -38,6 +52,7 @@ export interface AgentEngineOptions {
   maxContextChars?: number;
   maxTokens: number;
   temperature: number;
+  llmRetry?: LlmRetryConfig;
   reasoningEffort?: ReasoningEffort;
   maxTokensPerTask: number;
   maxCostUsd: number;

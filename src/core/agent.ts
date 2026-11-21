@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { LLMMessage, LLMProvider, LLMToolUseBlock } from '../llm/types.js';
+import type { LlmRetryConfig } from '../llm/retry.js';
 import { toReasoningEffort, type EffortSetting, type ReasoningEffort } from '../llm/effort.js';
 import type { ToolResult, ToolStreamEvent } from '../tools/executor.js';
 import type { TaskRecord } from './types.js';
@@ -80,6 +81,10 @@ export class AgentEngine implements AgentRuntime {
   setApprovalPolicy(confirmMultiHost: boolean, planFirst: boolean): void {
     this.options.confirmMultiHost = confirmMultiHost;
     this.options.planFirst = planFirst;
+  }
+
+  setLlmRetry(config: LlmRetryConfig): void {
+    this.options.llmRetry = config;
   }
 
   setReasoningEffort(effort: EffortSetting): void {
