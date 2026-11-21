@@ -6,6 +6,7 @@ import { authPath } from '../../src/config/paths.js';
 import {
   credentialFor,
   credentialSource,
+  deleteCredential,
   loadCredentials,
   parseCredentials,
   resetCredentialCacheForTests,
@@ -66,5 +67,23 @@ describe('credential store', () => {
   it('rejects empty keys and invalid names', async () => {
     await expect(storeCredential(KEY_ENV, '   ')).rejects.toThrow(/empty/);
     await expect(storeCredential('not-a-name', 'secret')).rejects.toThrow(/invalid credential name/);
+  });
+
+  it('removes a stored key without touching environment variables', async () => {
+    expect(await deleteCredential(KEY_ENV)).toBe(false);
+    await storeCredential(KEY_ENV, 'stored-secret');
+    expect(await deleteCredential(KEY_ENV)).toBe(true);
+    expect(credentialFor(KEY_ENV)).toBeUndefined();
+    expect(credentialSource(KEY_ENV)).toBeUndefined();
+
+    resetCredentialCacheForTests();
+    await loadCredentials();
+    expect(credentialFor(KEY_ENV)).toBeUndefined();
+
+    process.env[KEY_ENV] = 'environment-secret';
+    await storeCredential(KEY_ENV, 'stored-secret');
+    expect(await deleteCredential(KEY_ENV)).toBe(true);
+    expect(credentialFor(KEY_ENV)).toBe('environment-secret');
+    expect(credentialSource(KEY_ENV)).toBe('env');
   });
 });

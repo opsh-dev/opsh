@@ -6,22 +6,28 @@ Model ids live in configuration or the provider catalog, never in the agent loop
 
 ## Provider presets in the TUI
 
-`/models` groups your configured `llm.models` entries under **Custom**, then lists every model from providers that already have a key, grouped under the provider name. Groups are sorted by provider name; custom entries keep their `config.yaml` order. The active model stays listed even if its key is removed, so it can be replaced knowingly. The last row, **Connect a provider…**, opens the provider picker. All pickers have a search field that matches the visible name, and rows show names only. When nothing is configured and no provider has a key, `/models` opens the provider picker directly.
+`/models` groups your configured `llm.models` entries under **Custom**, then lists every model from providers that already have a key, grouped under the provider name. Groups are sorted by provider name; custom entries keep their `config.yaml` order. The active model stays listed even if its key is removed, so it can be replaced knowingly. The **Providers** section has **Connect a provider…** and, when a stored key exists, **Disconnect a provider…**. **Remove configured model…** appears under **Custom** when there are entries to remove. All pickers have a search field that matches the visible name, and rows show names only. When nothing is configured and no provider has a key, `/models` opens the provider picker directly.
 
 The catalog is fetched from [models.dev](https://models.dev), cached for five minutes, and refreshed in the background. The cache lives at `~/.local/share/opsh/models.json` (mode `0600`). If the network is unavailable, opsh uses the last cached catalog, then falls back to a small bundled list. When it has to use that bundled list, it shows a warning and points to `llm.models` for anything else. Providers whose API cannot be reached through one of opsh's adapters are skipped, as are deprecated and non-chat models.
 
 ```text
 /models
   → search models (grouped by Custom / provider)
+  → Remove configured model…
   → Connect a provider…
     → search provider
       → API key prompt, if the provider has no key yet
         → search model
+  → Disconnect a provider…
+    → search connected provider
+      → removes its stored key
 ```
 
 Choosing a provider whose key is missing opens a hidden input for the API key. The key is saved to `~/.local/share/opsh/auth.json` with mode `0600`, then every model from that provider is available. Environment variables named by `apiKeyEnv` take precedence over stored keys. Providers backed by an environment key do not offer the update row; edit that variable in the shell that starts `opsh` instead.
 
-The same menu has **Set/update API key…** for providers with a stored or missing key, so a rotated key can be replaced without editing files.
+The same menu has **Set/update API key…** for providers with a stored or missing key, so a rotated key can be replaced without editing files. A provider with a stored key also offers **Disconnect provider…**, which removes the key from `auth.json` and removes that provider's models from `/models`. The **Providers** section has **Disconnect a provider…** as a direct shortcut. Environment-backed keys cannot be disconnected from the TUI; unset the variable in the shell that starts `opsh`.
+
+Configured entries can be removed without leaving `/models`: choose **Remove configured model…** under **Custom**, then pick the entry. The TUI deletes it from `llm.models` in `config.yaml` while keeping the rest of the file and its comments. Project-local entries are reported instead, because `opsh.yaml` owns the array when it defines one.
 
 Preset selections are normal model ids. `opsh models use claude-sonnet-4-6` works, and the selection survives a restart because the model id is stored in `state.json`. Models that only exist in the fetched catalog use a provider-qualified id such as `anthropic/claude-fable-5-2`.
 
@@ -211,12 +217,13 @@ For a local server with no authentication, omit `apiKeyEnv`. For a remote endpoi
 ```bash
 opsh models list             # ids, providers, key status, active marker
 opsh models use ollama       # persist the selection
+opsh models remove ollama    # delete an llm.models entry
 opsh config validate
 ```
 
 In the TUI, run `/models` and choose a configured model or a provider preset. The selection is stored in `~/.local/share/opsh/state.json` (mode `0600`) and overrides `llm.active` at startup. The file also stores the last reasoning effort for each model plus UI preferences such as the color theme and sidebar layout. Restart the TUI after adding or editing model entries; selection itself can change at runtime.
 
-Stored API keys live separately in `~/.local/share/opsh/auth.json` (mode `0600`). Delete a key by editing that file while `opsh` is stopped, or use **Set/update API key…** in `/models` to replace it.
+Stored API keys live separately in `~/.local/share/opsh/auth.json` (mode `0600`). Use **Disconnect provider…** in `/models` to remove a stored key and stop listing that provider's models, or use **Set/update API key…** to replace it. Environment variables are managed by the shell.
 
 Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, `llm.baseURL`) are accepted when `llm.models` is empty and appear as a model with id `default`.
 

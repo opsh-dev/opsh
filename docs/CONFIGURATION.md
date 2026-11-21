@@ -236,6 +236,7 @@ If a key is missing, host management and `/run` still work; an LLM task fails wi
 opsh config validate
 opsh models list
 opsh models use <id>
+opsh models remove <id>
 ```
 
 Inside the TUI, `/models` opens a picker that switches the active model or connects a provider preset, and persists the selection to `~/.local/share/opsh/state.json` with mode `0600`. Provider and model lists are searchable and come from a models.dev catalog cached at `~/.local/share/opsh/models.json`. On a first run without network access, `/models` uses the bundled defaults and prints a warning; add models under `llm.models` for anything else. The state file stores the model id, the last reasoning effort for each model, the confirmed color theme, and the sidebar width/visibility. Approval policy remains session-only.

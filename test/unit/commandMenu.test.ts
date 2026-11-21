@@ -9,9 +9,11 @@ import {
   buildProviderMenu,
   buildProviderModelMenu,
   buildTargetMenu,
+  DISCONNECT_PROVIDER_MENU_ITEM,
   filterMenuItems,
   NO_MATCH_MENU_ITEM,
   PROVIDERS_MENU_ITEM,
+  REMOVE_CONFIGURED_MENU_ITEM,
   SET_KEY_MENU_ITEM,
   type ModelChoice,
   type ProviderChoice,
@@ -164,7 +166,11 @@ describe('command menu builders', () => {
 });
 
 function makeController(
-  options: { models?: ModelChoice[]; providers?: ProviderChoice[] } = {},
+  options: {
+    models?: ModelChoice[];
+    removableModels?: ModelChoice[];
+    providers?: ProviderChoice[];
+  } = {},
 ) {
   const store = new UIStore();
   store.update({
@@ -188,18 +194,23 @@ function makeController(
   const ensureProviderKey = vi.fn(async () => true);
   const selectCatalogModel = vi.fn(async () => true);
   const updateProviderKey = vi.fn(async () => true);
+  const disconnectProvider = vi.fn(async () => true);
+  const removeConfiguredModel = vi.fn(async () => true);
   const controller = new CommandMenuController({
     getState: () => store.getSnapshot(),
     update: (patch) => store.update(patch),
     notice: vi.fn(),
     error,
     models: () => options.models ?? [],
+    removableModels: () => options.removableModels ?? [],
     providers: () => options.providers ?? [],
     applyTarget,
     selectModel,
     ensureProviderKey,
     selectCatalogModel,
     updateProviderKey,
+    disconnectProvider,
+    removeConfiguredModel,
     setEffort: vi.fn(),
     requestApprovalMode: vi.fn(),
     connectCommand,
@@ -231,6 +242,8 @@ function makeController(
     ensureProviderKey,
     selectCatalogModel,
     updateProviderKey,
+    disconnectProvider,
+    removeConfiguredModel,
   };
 }
 
@@ -534,6 +547,78 @@ describe('command menu interaction', () => {
     controller.choose();
     await vi.waitFor(() => expect(updateProviderKey).toHaveBeenCalledWith('anthropic'));
     await vi.waitFor(() => expect(store.getSnapshot().commandMenu?.kind).toBe('provider-model'));
+  });
+
+  it('offers disconnect for a stored key and closes after removal', async () => {
+    const providers: ProviderChoice[] = [
+      {
+        id: 'anthropic',
+        name: 'Anthropic',
+        canSetKey: true,
+        canDisconnect: true,
+        models: [{ id: 'claude-x', label: 'Claude X' }],
+      },
+    ];
+    const { store, controller, disconnectProvider } = makeController({ providers });
+    controller.open('model'); // provider picker
+    controller.choose(); // provider
+    await vi.waitFor(() => expect(store.getSnapshot().commandMenu?.kind).toBe('provider-model'));
+    controller.move(2); // Set/update API key…, then Disconnect provider…
+    controller.choose();
+    await vi.waitFor(() => expect(disconnectProvider).toHaveBeenCalledWith('anthropic'));
+    await vi.waitFor(() => expect(store.getSnapshot().commandMenu).toBeUndefined());
+  });
+
+  it('removes a configured model and reopens /models', async () => {
+    const { store, controller, removeConfiguredModel } = makeController({
+      models: [
+        { id: 'local', label: 'Local', section: 'Custom' },
+        { id: 'cloud', label: 'Cloud', section: 'Gemini' },
+      ],
+      removableModels: [{ id: 'local', label: 'Local' }],
+    });
+    controller.open('model');
+    const index =
+      store.getSnapshot().commandMenu?.items.findIndex(
+        (item) => item.id === REMOVE_CONFIGURED_MENU_ITEM,
+      ) ?? -1;
+    expect(index).toBeGreaterThanOrEqual(0);
+    controller.setIndex(index);
+    controller.choose();
+    expect(store.getSnapshot().commandMenu?.kind).toBe('remove-model');
+    controller.choose();
+    await vi.waitFor(() => expect(removeConfiguredModel).toHaveBeenCalledWith('local'));
+    await vi.waitFor(() => expect(store.getSnapshot().commandMenu?.kind).toBe('model'));
+  });
+
+  it('disconnects a provider from the root /models menu', async () => {
+    const providers: ProviderChoice[] = [
+      {
+        id: 'anthropic',
+        name: 'Anthropic',
+        canSetKey: true,
+        canDisconnect: true,
+        models: [{ id: 'claude-x', label: 'Claude X' }],
+      },
+    ];
+    const { store, controller, disconnectProvider } = makeController({
+      models: [
+        { id: 'claude-x', label: 'Claude X', provider: 'anthropic', section: 'Anthropic' },
+      ],
+      providers,
+    });
+    controller.open('model');
+    const index =
+      store.getSnapshot().commandMenu?.items.findIndex(
+        (item) => item.id === DISCONNECT_PROVIDER_MENU_ITEM,
+      ) ?? -1;
+    expect(index).toBeGreaterThanOrEqual(0);
+    controller.setIndex(index);
+    controller.choose();
+    expect(store.getSnapshot().commandMenu?.kind).toBe('provider-disconnect');
+    controller.choose();
+    await vi.waitFor(() => expect(disconnectProvider).toHaveBeenCalledWith('anthropic'));
+    await vi.waitFor(() => expect(store.getSnapshot().commandMenu).toBeUndefined());
   });
 
   it('keeps the provider picker open when the key prompt is cancelled', async () => {

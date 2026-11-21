@@ -1,10 +1,9 @@
 import type { LlmModelConfig } from '../config/types.js';
 import type { CatalogProvider } from '../llm/catalog.js';
 import { credentialSource } from '../llm/credentials.js';
-import type { ModelChoice } from './commandMenu.js';
+import { CUSTOM_MODEL_SECTION, type ModelChoice } from './commandMenu.js';
 
-/** Section heading for models declared under `llm.models`. */
-export const CUSTOM_MODEL_SECTION = 'Custom';
+export { CUSTOM_MODEL_SECTION };
 
 /** A provider is connected once its key is in the environment or auth store. */
 export function providerHasUsableKey(provider: CatalogProvider): boolean {

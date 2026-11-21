@@ -86,6 +86,23 @@ export async function storeCredential(env: string, key: string): Promise<void> {
   await writeQueue;
 }
 
+/**
+ * Remove a stored key. Returns false when the key was not stored (environment
+ * variables are owned by the shell and are never touched). The auth file keeps
+ * mode 0600 after every write.
+ */
+export async function deleteCredential(env: string): Promise<boolean> {
+  if (!ENV_NAME.test(env)) throw new Error(`opsh: invalid credential name "${env}"`);
+  if (!Object.hasOwn(keys, env)) return false;
+  const next = { ...keys };
+  delete next[env];
+  keys = next;
+  const write = (): Promise<void> => writeCredentials();
+  writeQueue = writeQueue.then(write, write);
+  await writeQueue;
+  return true;
+}
+
 /** Test-only reset so suites do not share credential state. */
 export function resetCredentialCacheForTests(): void {
   keys = {};

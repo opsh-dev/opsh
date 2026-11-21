@@ -2,6 +2,7 @@ import { UNGROUPED } from '../core/group.js';
 import type { Tone } from './format.js';
 import {
   buildConnectionMenu,
+  buildDisconnectProviderMenu,
   buildEffortMenu,
   buildGroupPickMenu,
   buildGroupTargetMenu,
@@ -11,12 +12,16 @@ import {
   buildPolicyMenu,
   buildProviderMenu,
   buildProviderModelMenu,
+  buildRemoveConfiguredModelMenu,
   buildRunMenu,
   buildTargetMenu,
+  DISCONNECT_MENU_ITEM,
+  DISCONNECT_PROVIDER_MENU_ITEM,
   filterMenuItems,
   isHostsWorkspaceKind,
   NO_MATCH_MENU_ITEM,
   PROVIDERS_MENU_ITEM,
+  REMOVE_CONFIGURED_MENU_ITEM,
   SET_KEY_MENU_ITEM,
   type ModelChoice,
   type ProviderChoice,
@@ -35,12 +40,15 @@ export interface CommandMenuDeps {
   notice: (text: string, tone?: Tone) => void;
   error: (text: string) => void;
   models: () => ModelChoice[];
+  removableModels: () => ModelChoice[];
   providers: () => ProviderChoice[];
   applyTarget: (expression: string) => void;
   selectModel: (id: string) => Promise<void>;
   ensureProviderKey: (providerId: string) => Promise<boolean>;
   selectCatalogModel: (providerId: string, modelId: string) => Promise<boolean>;
   updateProviderKey: (providerId: string) => Promise<boolean>;
+  disconnectProvider: (providerId: string) => Promise<boolean>;
+  removeConfiguredModel: (id: string) => Promise<boolean>;
   setEffort: (value: string) => void;
   requestApprovalMode: (mode: string) => void;
   connectCommand: (arg: string) => Promise<void>;
@@ -72,6 +80,7 @@ export class CommandMenuController {
     switch (kind) {
       case 'model': {
         const models = this.deps.models();
+        const removable = this.deps.removableModels();
         const providers = this.deps.providers();
         if (models.length === 0) {
           if (providers.length === 0) {
@@ -84,7 +93,22 @@ export class CommandMenuController {
           menu = buildProviderMenu(providers);
           break;
         }
-        menu = buildModelMenu(models, state.modelId || undefined, providers.length > 0);
+        menu = buildModelMenu(
+          models,
+          state.modelId || undefined,
+          providers.length > 0,
+          removable.length > 0,
+          providers.some((provider) => provider.canDisconnect),
+        );
+        break;
+      }
+      case 'remove-model': {
+        const models = this.deps.removableModels();
+        if (models.length === 0) {
+          this.deps.notice('No configured models are available to remove.', 'warn');
+          return;
+        }
+        menu = buildRemoveConfiguredModelMenu(models, state.modelId || undefined);
         break;
       }
       case 'provider': {
@@ -94,6 +118,15 @@ export class CommandMenuController {
           return;
         }
         menu = buildProviderMenu(providers);
+        break;
+      }
+      case 'provider-disconnect': {
+        const providers = this.deps.providers().filter((provider) => provider.canDisconnect);
+        if (providers.length === 0) {
+          this.deps.notice('No providers with stored API keys are connected.', 'warn');
+          return;
+        }
+        menu = buildDisconnectProviderMenu(providers);
         break;
       }
       case 'provider-model':
@@ -181,6 +214,14 @@ export class CommandMenuController {
     if (!menu) return;
     if (menu.kind === 'hosts') {
       this.close();
+      return;
+    }
+    if (menu.kind === 'remove-model') {
+      this.open('model');
+      return;
+    }
+    if (menu.kind === 'provider-disconnect') {
+      this.open('model');
       return;
     }
     if (menu.kind === 'provider-model') {
@@ -318,6 +359,14 @@ export class CommandMenuController {
           this.open('provider');
           return;
         }
+        if (item.id === REMOVE_CONFIGURED_MENU_ITEM) {
+          this.open('remove-model');
+          return;
+        }
+        if (item.id === DISCONNECT_PROVIDER_MENU_ITEM) {
+          this.open('provider-disconnect');
+          return;
+        }
         if (item.providerId) {
           void this.deps.selectCatalogModel(item.providerId, item.id).then((selected) => {
             if (selected) this.close();
@@ -327,9 +376,22 @@ export class CommandMenuController {
         this.close();
         void this.deps.selectModel(item.id);
         return;
+      case 'remove-model':
+        void this.deps.removeConfiguredModel(item.id).then((removed) => {
+          if (removed) {
+            this.close();
+            this.open('model');
+          }
+        });
+        return;
       case 'provider':
         void this.deps.ensureProviderKey(item.id).then((ready) => {
           if (ready) this.openProviderModels(item.id);
+        });
+        return;
+      case 'provider-disconnect':
+        void this.deps.disconnectProvider(item.id).then((removed) => {
+          if (removed) this.close();
         });
         return;
       case 'provider-model': {
@@ -338,6 +400,12 @@ export class CommandMenuController {
         if (item.id === SET_KEY_MENU_ITEM) {
           void this.deps.updateProviderKey(providerId).then((saved) => {
             if (saved) this.openProviderModels(providerId);
+          });
+          return;
+        }
+        if (item.id === DISCONNECT_MENU_ITEM) {
+          void this.deps.disconnectProvider(providerId).then((removed) => {
+            if (removed) this.close();
           });
           return;
         }

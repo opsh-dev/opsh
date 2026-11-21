@@ -8,6 +8,7 @@ import { loadState, saveState } from './config/state.js';
 import { availableModels, findAnyModel, modelApiKeyEnv, modelDisplay, modelKeySource, pickInitialModel } from './llm/registry.js';
 import { loadCredentials } from './llm/credentials.js';
 import { loadModelCatalog } from './llm/catalogSource.js';
+import { removeModelFromConfig } from './config/modelConfig.js';
 import { resolveModel } from './llm/presets.js';
 import { tailAuditFile } from './safety/audit.js';
 import { installResizeFastPath } from './ui/resize.js';
@@ -23,6 +24,7 @@ Usage:
   opsh hosts remove <name>     remove a host
   opsh models list             list configured AI models and active selection
   opsh models use <id>         persist the selected model id (configured or preset)
+  opsh models remove <id>      remove a model from llm.models in config.yaml
   opsh audit tail [--follow] [--json]   show the append-only audit log
   opsh config init             create config, hosts, and default rule files
   opsh config validate         validate config and print paths
@@ -154,6 +156,21 @@ async function cmdHostsList(): Promise<void> {
 }
 
 async function cmdModels(args: string[]): Promise<void> {
+  if (args[0] === 'remove') {
+    const id = args[1];
+    if (!id) fail('opsh: usage: opsh models remove <id>');
+    const result = await removeModelFromConfig(id);
+    if (!result.removed) {
+      if (result.reason === 'project') {
+        fail(`opsh: model "${id}" is defined in ${result.file}. Edit that file to remove it.`);
+      }
+      fail(
+        `opsh: model "${id}" is not defined under llm.models. Catalog models are removed by disconnecting the provider in /models.`,
+      );
+    }
+    process.stdout.write(`opsh: removed model "${id}" from ${result.file}\n`);
+    return;
+  }
   await ensureInitialConfigFiles();
   await loadCredentials();
   const catalogStatus = await loadModelCatalog();
@@ -182,7 +199,7 @@ async function cmdModels(args: string[]): Promise<void> {
     return;
   }
   if (args[0] !== undefined && args[0] !== 'list') {
-    fail('opsh: usage: opsh models [list|use <id>]');
+    fail('opsh: usage: opsh models [list|use <id>|remove <id>]');
   }
   if (models.length === 0) {
     process.stdout.write(

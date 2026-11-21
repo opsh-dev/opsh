@@ -44,6 +44,7 @@ Models can also be defined under `llm.models`:
 ```bash
 opsh models list
 opsh models use <id>
+opsh models remove <id>
 opsh config validate
 ```
 

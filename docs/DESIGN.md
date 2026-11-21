@@ -22,7 +22,7 @@ Non-goals: a shell sandbox, full shell-language semantic analysis, or protection
 
 ```text
 CLI (src/cli.ts)
-  ├─ subcommands: hosts import/list/add/remove, models list/use,
+  ├─ subcommands: hosts import/list/add/remove, models list/use/remove,
   │               audit tail, config validate
   └─ TUI (src/ui/App.tsx → AppController.ts)
         │

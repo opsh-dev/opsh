@@ -67,6 +67,7 @@ llm:
 ```bash
 opsh models list
 opsh models use local
+opsh models remove local
 opsh config validate
 ```
 

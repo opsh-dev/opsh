@@ -9,7 +9,8 @@ import { ToolExecutor } from '../tools/executor.js';
 import { availableModels, modelApiKeyEnv, modelDisplay, modelKeySource } from '../llm/registry.js';
 import { findCatalogProvider, getModelCatalog, type CatalogProvider } from '../llm/catalog.js';
 import { refreshModelCatalogIfStale, type CatalogLoadResult } from '../llm/catalogSource.js';
-import { storeCredential } from '../llm/credentials.js';
+import { removeModelFromConfig } from '../config/modelConfig.js';
+import { storeCredential, deleteCredential, credentialSource } from '../llm/credentials.js';
 import { resolveTarget, targetCountLabel } from '../core/target.js';
 import type { PaletteView } from './help.js';
 import { countLabel, type Tone } from './format.js';
@@ -136,12 +137,15 @@ export class AppController implements Approver, SshSecretPrompts {
     notice: (text, tone) => this.notice(text, tone),
     error: (text) => this.error(text),
     models: () => this.commandModels(),
+    removableModels: () => this.removableModels(),
     providers: () => this.providerChoices(),
     applyTarget: (expression) => this.applyTarget(expression),
     selectModel: (id) => this.selectModel(id),
     ensureProviderKey: (providerId) => this.ensureProviderKey(providerId),
     selectCatalogModel: (providerId, modelId) => this.selectCatalogModel(providerId, modelId),
     updateProviderKey: (providerId) => this.updateProviderKey(providerId),
+    disconnectProvider: (providerId) => this.disconnectProvider(providerId),
+    removeConfiguredModel: (id) => this.removeConfiguredModel(id),
     setEffort: (value) => this.setEffort(value),
     requestApprovalMode: (mode) => this.requestApprovalMode(mode),
     connectCommand: (arg) => this.connectCommand(arg),
@@ -187,6 +191,14 @@ export class AppController implements Approver, SshSecretPrompts {
     );
   }
 
+  private removableModels(): ModelChoice[] {
+    if (!this.config) return [];
+    return this.config.llm.models.map((model) => ({
+      id: model.id,
+      label: model.label ?? model.id,
+    }));
+  }
+
   private providerChoices(): ProviderChoice[] {
     return getModelCatalog().map((provider) => {
       const hasEnvKey = provider.models.some((model) => modelKeySource(model) === 'env');
@@ -194,12 +206,25 @@ export class AppController implements Approver, SshSecretPrompts {
         id: provider.id,
         name: provider.name,
         canSetKey: Boolean(provider.apiKeyEnv) && !hasEnvKey,
+        canDisconnect: Boolean(this.storedKeyEnv(provider)),
         models: provider.models.map((model) => ({
           id: model.id,
           label: model.label ?? model.id,
         })),
       };
     });
+  }
+
+  /** The stored env name for a provider's key, if the key is not from the shell. */
+  private storedKeyEnv(provider: CatalogProvider): string | undefined {
+    const env = provider.apiKeyEnv;
+    if (!env) return undefined;
+    if (credentialSource(env) === 'stored') return env;
+    // Gemini accepts either variable.
+    if (env === 'GEMINI_API_KEY' && credentialSource('GOOGLE_API_KEY') === 'stored') {
+      return 'GOOGLE_API_KEY';
+    }
+    return undefined;
   }
 
   private async promptAndStoreKey(provider: CatalogProvider): Promise<boolean> {
@@ -572,6 +597,69 @@ export class AppController implements Approver, SshSecretPrompts {
       return false;
     }
     return this.promptAndStoreKey(provider);
+  }
+
+  async disconnectProvider(providerId: string): Promise<boolean> {
+    const provider = findCatalogProvider(providerId);
+    if (!provider?.apiKeyEnv) {
+      this.error(`Provider preset "${providerId}" does not use an API key.`);
+      return false;
+    }
+    const env = this.storedKeyEnv(provider);
+    if (!env) {
+      this.notice(
+        `${provider.name} has no stored API key to remove. Environment keys are managed by your shell.`,
+        'warn',
+      );
+      return false;
+    }
+    try {
+      await deleteCredential(env);
+    } catch (error) {
+      this.error(`Could not remove the ${provider.name} API key: ${(error as Error).message}`);
+      return false;
+    }
+    this.notice(`Removed the stored ${provider.name} API key from ${authPath()}.`, 'success');
+    const active = this.runtime.model;
+    if (active && provider.models.some((model) => model.id === active.id)) {
+      // Rebuild the provider so a removed key cannot keep being used silently.
+      await this.runtime.selectModel(active.id);
+    }
+    return true;
+  }
+
+  async removeConfiguredModel(id: string): Promise<boolean> {
+    if (this.state.taskRunning) {
+      this.error('Cannot remove a model while a task is running.');
+      return false;
+    }
+    if (!this.config.llm.models.some((model) => model.id === id)) {
+      this.error(`"${id}" is not a configured model.`);
+      return false;
+    }
+    if (this.runtime.model?.id === id) {
+      this.notice(`Switch to another model before removing "${id}".`, 'warn');
+      return false;
+    }
+    const result = await removeModelFromConfig(id).catch((error: unknown) => {
+      this.error(`Could not remove model "${id}": ${(error as Error).message}`);
+      return undefined;
+    });
+    if (!result) return false;
+    if (!result.removed) {
+      if (result.reason === 'project') {
+        this.notice(
+          `"${id}" is defined in ${result.file}. Edit that file to remove it.`,
+          'warn',
+        );
+      } else {
+        this.notice(`Could not find "${id}" under llm.models in ${configPath()}.`, 'warn');
+      }
+      return false;
+    }
+    this.config.llm.models = this.config.llm.models.filter((model) => model.id !== id);
+    this.notice(`Removed model "${id}" from ${result.file}.`, 'success');
+    return true;
   }
 
   async connectCommand(arg: string): Promise<void> {

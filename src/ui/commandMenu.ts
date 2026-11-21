@@ -21,13 +21,23 @@ export interface ProviderChoice {
   name: string;
   /** Offer a separate "set/update API key" row in the model picker. */
   canSetKey: boolean;
+  /** Offer "disconnect provider" when a stored key can be removed. */
+  canDisconnect: boolean;
   models: ModelChoice[];
 }
 
+/** Section heading for models declared under `llm.models`. */
+export const CUSTOM_MODEL_SECTION = 'Custom';
 /** Root-menu row that opens the provider preset picker. */
 export const PROVIDERS_MENU_ITEM = '__providers';
 /** Provider-model row that replaces a stored API key. */
 export const SET_KEY_MENU_ITEM = '__set-key';
+/** Provider-model row that removes a stored API key. */
+export const DISCONNECT_MENU_ITEM = '__disconnect';
+/** Model-menu row that opens the configured-model removal picker. */
+export const REMOVE_CONFIGURED_MENU_ITEM = '__remove-configured';
+/** Model-menu row that opens the provider disconnect picker. */
+export const DISCONNECT_PROVIDER_MENU_ITEM = '__disconnect-provider';
 /** Synthetic row shown when a search has no matches. */
 export const NO_MATCH_MENU_ITEM = '__no-match';
 
@@ -88,6 +98,8 @@ export function buildModelMenu(
   models: readonly ModelChoice[],
   currentId: string | undefined,
   hasProviders = false,
+  hasConfigured = false,
+  hasDisconnectable = false,
 ): CommandMenuState {
   const items: CommandMenuItem[] = models.map((model) => ({
     id: model.id,
@@ -96,6 +108,17 @@ export function buildModelMenu(
     ...(model.section ? { section: model.section } : {}),
     selected: model.id === currentId,
   }));
+  const customEnd = items.reduce(
+    (last, item, index) => (item.section === CUSTOM_MODEL_SECTION ? index : last),
+    -1,
+  );
+  if (hasConfigured) {
+    items.splice(customEnd + 1, 0, {
+      id: REMOVE_CONFIGURED_MENU_ITEM,
+      label: 'Remove configured model…',
+      section: CUSTOM_MODEL_SECTION,
+    });
+  }
   if (hasProviders) {
     items.push({
       id: PROVIDERS_MENU_ITEM,
@@ -103,10 +126,41 @@ export function buildModelMenu(
       section: 'Providers',
     });
   }
+  if (hasDisconnectable) {
+    items.push({
+      id: DISCONNECT_PROVIDER_MENU_ITEM,
+      label: 'Disconnect a provider…',
+      section: 'Providers',
+    });
+  }
   return {
     kind: 'model',
     title: 'Models',
     hint: 'Type to search · Enter switches the active model · Esc cancels',
+    items,
+    index: Math.max(0, items.findIndex((item) => item.selected)),
+    multiple: false,
+    selected: [],
+    input: { label: 'search', value: '', placeholder: 'model name' },
+    inputFocused: true,
+    search: true,
+    allItems: items,
+  };
+}
+
+export function buildRemoveConfiguredModelMenu(
+  models: readonly ModelChoice[],
+  currentId: string | undefined,
+): CommandMenuState {
+  const items: CommandMenuItem[] = models.map((model) => ({
+    id: model.id,
+    label: model.label,
+    selected: model.id === currentId,
+  }));
+  return {
+    kind: 'remove-model',
+    title: 'Remove configured model',
+    hint: 'Type to search · Enter removes from config · Esc back',
     items,
     index: Math.max(0, items.findIndex((item) => item.selected)),
     multiple: false,
@@ -138,6 +192,28 @@ export function buildProviderMenu(providers: readonly ProviderChoice[]): Command
   };
 }
 
+export function buildDisconnectProviderMenu(
+  providers: readonly ProviderChoice[],
+): CommandMenuState {
+  const items = providers.map((provider) => ({
+    id: provider.id,
+    label: provider.name,
+  }));
+  return {
+    kind: 'provider-disconnect',
+    title: 'Disconnect a provider',
+    hint: 'Type to search · Enter removes its stored key · Esc back',
+    items,
+    index: 0,
+    multiple: false,
+    selected: [],
+    input: { label: 'search', value: '', placeholder: 'provider name' },
+    inputFocused: true,
+    search: true,
+    allItems: items,
+  };
+}
+
 export function buildProviderModelMenu(
   provider: ProviderChoice,
   currentId: string | undefined,
@@ -151,6 +227,12 @@ export function buildProviderModelMenu(
     items.push({
       id: SET_KEY_MENU_ITEM,
       label: 'Set/update API key…',
+    });
+  }
+  if (provider.canDisconnect) {
+    items.push({
+      id: DISCONNECT_MENU_ITEM,
+      label: 'Disconnect provider…',
     });
   }
   return {

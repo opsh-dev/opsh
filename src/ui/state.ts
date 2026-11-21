@@ -21,7 +21,9 @@ export interface AgentTurnState {
 
 export type CommandMenuKind =
   | 'model'
+  | 'remove-model'
   | 'provider'
+  | 'provider-disconnect'
   | 'provider-model'
   | 'effort'
   | 'policy'
