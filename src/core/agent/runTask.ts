@@ -310,7 +310,9 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
     task.summary = signal.aborted
       ? 'Task cancelled by the operator.'
       : options.redactor.redact(error instanceof Error ? error.message : String(error));
-    runtime.emit({ type: 'error', message: task.summary });
+    // Cancellation is already rendered by the task-end summary. Emitting an
+    // error here would show the same sentence twice.
+    if (!signal.aborted) runtime.emit({ type: 'error', message: task.summary });
   }
 
   return runtime.finish(task, signal, run.signal, onAbort);

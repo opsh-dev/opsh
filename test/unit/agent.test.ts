@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { AgentEngine, type AgentEvent } from '../../src/core/agent.js';
 import { MockLLMProvider, textResponse, toolResponse } from '../../src/llm/mock.js';
-import type { LLMResponse } from '../../src/llm/types.js';
+import type { LLMProvider, LLMResponse } from '../../src/llm/types.js';
 import { DEFAULT_RISK_RULES } from '../../src/config/defaults.js';
 import { RiskClassifier } from '../../src/safety/risk.js';
 import { Redactor } from '../../src/safety/redaction.js';
@@ -372,6 +372,51 @@ describe('agent loop', () => {
     expect(approver.requests.some((request) => request.kind === 'plan')).toBe(true);
     expect(JSON.stringify(setupResult.provider.requests[1])).toContain('plan is required');
     expect(setupResult.sessions.calls).toHaveLength(2);
+  });
+
+  it('does not duplicate the cancellation message when the provider aborts', async () => {
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [],
+    });
+    let started!: () => void;
+    const providerStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const provider: LLMProvider = {
+      name: 'hanging',
+      model: 'hanging',
+      stream: (_request, _onEvent, signal) =>
+        new Promise<LLMResponse>((_resolve, reject) => {
+          started();
+          signal?.addEventListener('abort', () => reject(new Error('cancelled')), {
+            once: true,
+          });
+        }),
+    };
+    setupResult.agent.setProvider(provider);
+    const events: AgentEvent[] = [];
+    const controller = new AbortController();
+    const running = setupResult.agent.runTask({
+      prompt: 'wait',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+      signal: controller.signal,
+      onEvent: (event) => events.push(event),
+    });
+    await providerStarted;
+    controller.abort();
+    const task = await running;
+
+    expect(task.status).toBe('cancelled');
+    expect(task.summary).toBe('Task cancelled by the operator.');
+    expect(events.filter((event) => event.type === 'error')).toHaveLength(0);
+    const ended = events.find((event) => event.type === 'task-end');
+    expect(ended?.type === 'task-end' ? ended.task.summary : undefined).toBe(
+      'Task cancelled by the operator.',
+    );
   });
 
   it('cancels before calling the model when a multi-host target is denied', async () => {
