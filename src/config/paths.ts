@@ -51,6 +51,16 @@ export function statePath(): string {
   return path.join(dataDir(), 'state.json');
 }
 
+/** Stored model API keys. Kept separate from state.json so it is easy to audit. */
+export function authPath(): string {
+  return path.join(dataDir(), 'auth.json');
+}
+
+/** Cached models.dev catalog. Refreshed in the background. */
+export function modelCatalogPath(): string {
+  return path.join(dataDir(), 'models.json');
+}
+
 export function projectConfigPath(cwd = process.cwd()): string {
   return path.join(cwd, 'opsh.yaml');
 }

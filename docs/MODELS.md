@@ -1,8 +1,29 @@
 # Models
 
-`opsh` uses a configuration-driven model registry. Add entries under `llm.models`, then choose one with `llm.active`, `/models`, or `opsh models use <id>`.
+`opsh` uses a configuration-driven model registry plus a built-in provider catalog. Add entries under `llm.models`, or run `/models` in the TUI to choose a provider preset and store its API key. Choose the active model with `llm.active`, `/models`, or `opsh models use <id>`.
 
-Model names are never hard-coded. API keys are read only from environment variables; `opsh` never writes a key to configuration, state, task history, or logs.
+Model ids live in configuration or the provider catalog, never in the agent loop. Keys come from environment variables or the local credential store; they are never written to `config.yaml`, task history, audit entries, or logs.
+
+## Provider presets in the TUI
+
+`/models` lists configured models first. When no models are configured, it opens the provider catalog directly. Otherwise the last row, **Connect a provider…**, opens the same catalog. Both the provider and model pickers have a search field.
+
+The catalog is fetched from [models.dev](https://models.dev), cached for five minutes, and refreshed in the background. The cache lives at `~/.local/share/opsh/models.json` (mode `0600`). If the network is unavailable, opsh uses the last cached catalog, then falls back to a small bundled list. When it has to use that bundled list, it shows a warning and points to `llm.models` for anything else. Providers whose API cannot be reached through one of opsh's adapters are skipped, as are deprecated and non-chat models.
+
+```text
+/models
+  → Connect a provider…
+    → search provider (Anthropic, OpenAI, OpenRouter, …)
+      → search model
+```
+
+Choosing a preset model whose key is missing opens a hidden input for the API key. The key is saved to `~/.local/share/opsh/auth.json` with mode `0600`, then the model becomes active. Environment variables named by `apiKeyEnv` take precedence over stored keys. Providers backed by an environment key do not offer the update row; edit that variable in the shell that starts `opsh` instead.
+
+The same menu has **Set/update API key…** for providers with a stored or missing key, so a rotated key can be replaced without editing files.
+
+Preset selections are normal model ids. `opsh models use claude-sonnet-4-6` works, and the selection survives a restart because the model id is stored in `state.json`. Models that only exist in the fetched catalog use a provider-qualified id such as `anthropic/claude-fable-5-2`.
+
+The bundled fallback is curated and may lag a provider's newest releases. A fetched or cached models.dev catalog normally lists them automatically; anything missing can still be added manually under `llm.models`.
 
 ## Model entry
 
@@ -47,7 +68,7 @@ llm:
 
 Global request and task limits such as `maxTokens`, `maxTokensPerTask`, and `maxCostUsd` are covered in [Configuration](CONFIGURATION.md).
 
-## Presets
+## Configuration presets
 
 Presets fill `baseURL`, `apiKeyEnv`, token-field, and capability defaults so common providers need less configuration. Explicit model fields always win.
 
@@ -191,9 +212,9 @@ opsh models use ollama       # persist the selection
 opsh config validate
 ```
 
-In the TUI, run `/models` and choose the model from the picker.
+In the TUI, run `/models` and choose a configured model or a provider preset. The selection is stored in `~/.local/share/opsh/state.json` (mode `0600`) and overrides `llm.active` at startup. The file also stores the last reasoning effort for each model plus UI preferences such as the color theme and sidebar layout. Restart the TUI after adding or editing model entries; selection itself can change at runtime.
 
-The selection is stored in `~/.local/share/opsh/state.json` (mode `0600`) and overrides `llm.active` at startup. The file also stores the last reasoning effort for each model plus UI preferences such as the color theme and sidebar layout. Restart the TUI after adding or editing model entries; selection itself can change at runtime.
+Stored API keys live separately in `~/.local/share/opsh/auth.json` (mode `0600`). Delete a key by editing that file while `opsh` is stopped, or use **Set/update API key…** in `/models` to replace it.
 
 Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, `llm.baseURL`) are accepted when `llm.models` is empty and appear as a model with id `default`.
 
@@ -251,7 +272,7 @@ Set `OPSH_LLM_DEBUG=1` to write one JSON line per provider request/response to s
 
 | Symptom | Fix |
 | --- | --- |
-| `needs an API key in environment variable ...` | Export that variable in the shell that starts `opsh`. |
+| `needs an API key ...` | Export that variable in the shell that starts `opsh`, or run `/models` and enter the key for the provider preset. |
 | `has no baseURL` | Add `baseURL` to the `openai-compatible` entry. |
 | `cannot reach ... endpoint` | Check the URL, port, and that the inference server is running. |
 | HTTP 404 | Usually the base URL has an extra path or is missing `/v1`. |

@@ -287,7 +287,9 @@ llm:
   # and persists the selection under ~/.local/share/opsh/state.json.
   active: ""
   # Add known-provider and custom/local models here. API keys are NEVER stored
-  # in this file; apiKeyEnv names an environment variable instead.
+  # in this file; apiKeyEnv names an environment variable instead. The TUI can
+  # also store a key for a provider preset under ~/.local/share/opsh/auth.json
+  # (mode 0600) via /models.
   models: []
   #  - id: claude
   #    provider: anthropic

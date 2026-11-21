@@ -299,7 +299,9 @@ export function Modal(props: {
           <span>{'•'.repeat(Math.min(48, interaction.value.length))}</span>
           <Caret key={`secret-${interaction.value.length}`} />
         </text>
-        <text fg={theme.faint}>Input is hidden and kept in memory only. Enter submit · Esc cancel.</text>
+        <text fg={theme.faint}>
+          {interaction.footer ?? 'Input is hidden and kept in memory only. Enter submit · Esc cancel.'}
+        </text>
       </Dialog>
     );
   }

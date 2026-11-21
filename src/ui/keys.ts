@@ -131,6 +131,39 @@ export function useKeyBindings(
         return;
       }
       if (menu.inputFocused && menu.input) {
+        if (menu.search) {
+          if (key.upArrow) {
+            consume();
+            controller.commandMenuMove(-1);
+            return;
+          }
+          if (key.downArrow) {
+            consume();
+            controller.commandMenuMove(1);
+            return;
+          }
+          if (key.pageUp) {
+            consume();
+            controller.commandMenuMove(-5);
+            return;
+          }
+          if (key.pageDown) {
+            consume();
+            controller.commandMenuMove(5);
+            return;
+          }
+          if (isEnter(key, input)) {
+            consume();
+            controller.chooseCommandMenuItem();
+            return;
+          }
+          if (key.tab) {
+            consume();
+            return;
+          }
+          // The search field owns printable input and cursor movement.
+          return;
+        }
         if (key.tab && menu.items.length > 0) {
           consume();
           controller.focusCommandMenuInput(false);

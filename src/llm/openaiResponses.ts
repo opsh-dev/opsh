@@ -1,5 +1,6 @@
 import type { LlmModelConfig } from '../config/types.js';
 import { LLMError, debugLog, fetchWithRetry } from './http.js';
+import { credentialFor } from './credentials.js';
 import { resolveModel } from './presets.js';
 import type {
   LLMContentBlock,
@@ -136,10 +137,10 @@ export class OpenAIResponsesProvider implements LLMProvider {
     this.model = this.config.model;
     this.endpoint = endpointFor(this.config);
     const env = this.config.apiKeyEnv ?? 'OPENAI_API_KEY';
-    const key = process.env[env];
+    const key = credentialFor(env);
     if (!key) {
       throw new Error(
-        `opsh: model "${this.config.id}" needs an OpenAI API key in environment variable ${env}. opsh never writes keys to disk.`,
+        `opsh: model "${this.config.id}" needs an OpenAI API key. Set ${env} in the environment, or choose the provider in /models to store a key.`,
       );
     }
     this.headers = {

@@ -47,7 +47,7 @@ export interface AppConfig {
   redactionPatterns: string[];
 }
 
-type LlmProviderKind = 'anthropic' | 'openai' | 'openai-compatible' | 'openai-responses' | 'gemini';
+export type LlmProviderKind = 'anthropic' | 'openai' | 'openai-compatible' | 'openai-responses' | 'gemini';
 
 export interface LlmModelConfig {
   id: string;

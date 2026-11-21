@@ -91,7 +91,7 @@ export function CommandMenu(props: {
         <box flexDirection="column">
           {view.items.map((item, offset) => {
             const index = view.start + offset;
-            const cursor = !menu.inputFocused && index === menu.index;
+            const cursor = (menu.search || !menu.inputFocused) && index === menu.index;
             const checked = menu.multiple
               ? menu.selected.includes(item.id)
               : Boolean(item.selected);
@@ -103,14 +103,14 @@ export function CommandMenu(props: {
                 paddingX={1}
                 backgroundColor={cursor ? theme.border : undefined}
                 onMouseMove={() => {
-                  props.onFocusInput(false);
+                  if (!menu.search) props.onFocusInput(false);
                   props.onHover(index);
                 }}
                 onMouseDown={(event) => {
                   event.stopPropagation();
                   if (event.button !== 0) return;
                   event.preventDefault();
-                  props.onFocusInput(false);
+                  if (!menu.search) props.onFocusInput(false);
                   props.onHover(index);
                   if (menu.multiple) props.onToggle();
                   else props.onChoose();

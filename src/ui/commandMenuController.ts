@@ -9,10 +9,17 @@ import {
   buildHostsMenu,
   buildModelMenu,
   buildPolicyMenu,
+  buildProviderMenu,
+  buildProviderModelMenu,
   buildRunMenu,
   buildTargetMenu,
+  filterMenuItems,
   isHostsWorkspaceKind,
+  NO_MATCH_MENU_ITEM,
+  PROVIDERS_MENU_ITEM,
+  SET_KEY_MENU_ITEM,
   type ModelChoice,
+  type ProviderChoice,
 } from './commandMenu.js';
 import type {
   CommandMenuKind,
@@ -28,8 +35,11 @@ export interface CommandMenuDeps {
   notice: (text: string, tone?: Tone) => void;
   error: (text: string) => void;
   models: () => ModelChoice[];
+  providers: () => ProviderChoice[];
   applyTarget: (expression: string) => void;
   selectModel: (id: string) => Promise<void>;
+  selectCatalogModel: (providerId: string, modelId: string) => Promise<boolean>;
+  updateProviderKey: (providerId: string) => Promise<boolean>;
   setEffort: (value: string) => void;
   requestApprovalMode: (mode: string) => void;
   connectCommand: (arg: string) => Promise<void>;
@@ -61,16 +71,33 @@ export class CommandMenuController {
     switch (kind) {
       case 'model': {
         const models = this.deps.models();
+        const providers = this.deps.providers();
         if (models.length === 0) {
-          this.deps.notice(
-            'No models configured. Add entries under llm.models in ~/.config/opsh/config.yaml.',
-            'warn',
-          );
-          return;
+          if (providers.length === 0) {
+            this.deps.notice(
+              'No models are available. Add entries under llm.models in ~/.config/opsh/config.yaml.',
+              'warn',
+            );
+            return;
+          }
+          menu = buildProviderMenu(providers);
+          break;
         }
-        menu = buildModelMenu(models, state.modelId || undefined);
+        menu = buildModelMenu(models, state.modelId || undefined, providers.length > 0);
         break;
       }
+      case 'provider': {
+        const providers = this.deps.providers();
+        if (providers.length === 0) {
+          this.deps.notice('No provider presets are available.', 'warn');
+          return;
+        }
+        menu = buildProviderMenu(providers);
+        break;
+      }
+      case 'provider-model':
+        // Opened by `openProviderModels` from the provider picker.
+        return;
       case 'effort':
         menu = buildEffortMenu(state.effort);
         break;
@@ -102,6 +129,17 @@ export class CommandMenuController {
         return;
     }
     this.deps.update({ commandMenu: menu });
+  }
+
+  private openProviderModels(providerId: string): void {
+    const provider = this.deps.providers().find((item) => item.id === providerId);
+    if (!provider) {
+      this.deps.error(`Provider "${providerId}" is no longer available.`);
+      return;
+    }
+    this.deps.update({
+      commandMenu: buildProviderModelMenu(provider, this.deps.getState().modelId || undefined),
+    });
   }
 
   private openHostPick(action: 'edit-host' | 'delete-host' | 'move-host'): void {
@@ -144,6 +182,15 @@ export class CommandMenuController {
       this.close();
       return;
     }
+    if (menu.kind === 'provider-model') {
+      this.open('provider');
+      return;
+    }
+    if (menu.kind === 'provider') {
+      if (this.deps.models().length > 0) this.open('model');
+      else this.close();
+      return;
+    }
     if (isHostsWorkspaceKind(menu.kind)) {
       this.showHostsRoot();
       return;
@@ -157,7 +204,8 @@ export class CommandMenuController {
 
   move(delta: number): void {
     const menu = this.deps.getState().commandMenu;
-    if (!menu || menu.inputFocused || menu.items.length === 0) return;
+    if (!menu || menu.items.length === 0) return;
+    if (menu.inputFocused && !menu.search) return;
     const length = menu.items.length;
     const index = (menu.index + delta + length) % length;
     this.deps.update({ commandMenu: { ...menu, index } });
@@ -192,6 +240,17 @@ export class CommandMenuController {
   setInput(value: string): void {
     const menu = this.deps.getState().commandMenu;
     if (!menu?.input) return;
+    if (menu.search) {
+      this.deps.update({
+        commandMenu: {
+          ...menu,
+          input: { ...menu.input, value },
+          items: filterMenuItems(menu.allItems ?? menu.items, value),
+          index: 0,
+        },
+      });
+      return;
+    }
     this.deps.update({
       commandMenu: { ...menu, input: { ...menu.input, value } },
     });
@@ -199,8 +258,10 @@ export class CommandMenuController {
 
   focusInput(focused: boolean): void {
     const menu = this.deps.getState().commandMenu;
-    if (!menu?.input || menu.inputFocused === focused) return;
-    this.deps.update({ commandMenu: { ...menu, inputFocused: focused } });
+    if (!menu?.input) return;
+    const next = menu.search ? true : focused;
+    if (menu.inputFocused === next) return;
+    this.deps.update({ commandMenu: { ...menu, inputFocused: next } });
   }
 
   choose(): void {
@@ -222,6 +283,11 @@ export class CommandMenuController {
     const menu = this.deps.getState().commandMenu;
     if (!menu?.input) return;
     const value = menu.input.value.trim();
+    if (menu.search) {
+      const item = menu.items[menu.index];
+      if (item && item.id !== NO_MATCH_MENU_ITEM) this.applyItem(menu, item);
+      return;
+    }
     if (menu.kind === 'run') {
       if (!value) {
         this.deps.error('Enter a command to run.');
@@ -244,11 +310,33 @@ export class CommandMenuController {
   }
 
   private applyItem(menu: CommandMenuState, item: CommandMenuItem): void {
+    if (item.id === NO_MATCH_MENU_ITEM) return;
     switch (menu.kind) {
       case 'model':
+        if (item.id === PROVIDERS_MENU_ITEM) {
+          this.open('provider');
+          return;
+        }
         this.close();
         void this.deps.selectModel(item.id);
         return;
+      case 'provider':
+        this.openProviderModels(item.id);
+        return;
+      case 'provider-model': {
+        const providerId = menu.provider;
+        if (!providerId) return;
+        if (item.id === SET_KEY_MENU_ITEM) {
+          void this.deps.updateProviderKey(providerId).then((saved) => {
+            if (saved) this.openProviderModels(providerId);
+          });
+          return;
+        }
+        void this.deps.selectCatalogModel(providerId, item.id).then((selected) => {
+          if (selected) this.close();
+        });
+        return;
+      }
       case 'effort':
         this.close();
         this.deps.setEffort(item.id);

@@ -89,7 +89,11 @@ SSH passwords, key passphrases, and sudo passwords live only in memory and are c
 
 `llm.models` is a list of model entries. Each entry carries an id, provider, served model name, optional key environment variable, base URL, stream settings, and per-model pricing. The registry falls back to legacy single-model fields when the list is empty.
 
-`llm.active` is the configuration default. `/models` and `opsh models use <id>` persist an override in `state.json`. Reasoning effort is stored per model in the same file; switching a model restores that model's effort. `/themes` previews palettes live and persists the confirmed theme there as well. `UiPreferences` owns those writes together with the persisted sidebar layout, so concurrent UI and model changes cannot overwrite each other. Switching a model swaps the provider object; agent context and target state are unchanged. Keys are resolved per model at provider construction and are never written to disk.
+A curated bundled provider catalog (`src/llm/catalog.ts`) is the offline fallback. On startup `src/llm/catalogSource.ts` loads `~/.local/share/opsh/models.json`, replaces the active catalog from the models.dev public feed, and refreshes it in the background every five minutes. Providers whose API opsh cannot speak are filtered out at normalization time. Configured `llm.models` entries always win when ids collide. `/models` resolves both configured and catalog ids, so a preset selection persists exactly like a hand-written model id.
+
+API keys are resolved per model at provider construction from the environment first, then from `~/.local/share/opsh/auth.json` (mode `0600`). `/models` writes the file only after a hidden prompt; the key is never included in config, state, transcripts, audit entries, or task history.
+
+`llm.active` is the configuration default. `/models` and `opsh models use <id>` persist an override in `state.json`. Reasoning effort is stored per model in the same file; switching a model restores that model's effort. `/themes` previews palettes live and persists the confirmed theme there as well. `UiPreferences` owns those writes together with the persisted sidebar layout, so concurrent UI and model changes cannot overwrite each other. Switching a model swaps the provider object; agent context and target state are unchanged.
 
 ### Tasks
 

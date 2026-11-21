@@ -235,10 +235,23 @@ export class InteractionController {
     }
   }
 
-  async requestSecret(title: string, label: string, host: string, signal?: AbortSignal): Promise<string> {
+  async requestSecret(
+    title: string,
+    label: string,
+    host: string,
+    signal?: AbortSignal,
+    footer?: string,
+  ): Promise<string> {
     if (signal?.aborted) throw new Error('opsh: prompt cancelled');
     return new Promise<string>((resolve, reject) => {
-      const publicInteraction: Interaction = { type: 'secret', title, label, host, value: '' };
+      const publicInteraction: Interaction = {
+        type: 'secret',
+        title,
+        label,
+        host,
+        value: '',
+        ...(footer ? { footer } : {}),
+      };
       const onAbort = (): void => {
         signal?.removeEventListener('abort', onAbort);
         if (this.activeInteraction?.public === publicInteraction) this.finishInteraction({ secret: '' });

@@ -2,6 +2,7 @@ import { Anthropic } from '@anthropic-ai/sdk';
 import type { LlmModelConfig } from '../config/types.js';
 import { anthropicEffortParams } from './effort.js';
 import { LLMError, debugLog, isRetryableStatus } from './http.js';
+import { credentialFor } from './credentials.js';
 import { resolveModel } from './presets.js';
 import type {
   LLMContentBlock,
@@ -100,10 +101,12 @@ export class AnthropicProvider implements LLMProvider {
     this.model = this.config.model;
     this.promptCaching = this.config.promptCaching ?? true;
     const env = this.config.apiKeyEnv ?? 'ANTHROPIC_API_KEY';
-    const apiKey = process.env[env] ?? (env !== 'ANTHROPIC_API_KEY' ? process.env.ANTHROPIC_API_KEY : undefined);
+    const apiKey =
+      credentialFor(env) ??
+      (env !== 'ANTHROPIC_API_KEY' ? credentialFor('ANTHROPIC_API_KEY') : undefined);
     if (!apiKey) {
       throw new Error(
-        `opsh: model "${this.config.id}" needs an Anthropic API key in environment variable ${env} (or ANTHROPIC_API_KEY). opsh never writes API keys to disk.`,
+        `opsh: model "${this.config.id}" needs an Anthropic API key. Set ${env} (or ANTHROPIC_API_KEY), or choose the provider in /models to store a key.`,
       );
     }
     this.client = new Anthropic({

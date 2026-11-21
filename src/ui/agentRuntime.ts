@@ -4,7 +4,7 @@ import { AgentEngine, type AgentEvent } from '../core/agent.js';
 import { isEffortSetting, toReasoningEffort, type EffortSetting } from '../llm/effort.js';
 import {
   createProvider,
-  findModel,
+  findAnyModel,
   modelDisplay,
   modelPricing,
   pickInitialModel,
@@ -457,9 +457,9 @@ export class AgentRuntime {
       this.deps.error('Cannot switch models while a task is running.');
       return;
     }
-    const model = findModel(config.llm, id);
+    const model = findAnyModel(config.llm, id);
     if (!model) {
-      this.deps.error(`Unknown model "${id}". Use /models to choose a configured model.`);
+      this.deps.error(`Unknown model "${id}". Use /models to choose a configured or preset model.`);
       return;
     }
     let provider: LLMProvider | undefined;

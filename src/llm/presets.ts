@@ -39,6 +39,14 @@ export const PROVIDER_PRESETS: Record<string, ProviderPreset> = {
     baseURL: 'https://api.together.xyz/v1',
     apiKeyEnv: 'TOGETHER_API_KEY',
   },
+  deepinfra: {
+    baseURL: 'https://api.deepinfra.com/v1/openai',
+    apiKeyEnv: 'DEEPINFRA_API_KEY',
+  },
+  perplexity: {
+    baseURL: 'https://api.perplexity.ai',
+    apiKeyEnv: 'PERPLEXITY_API_KEY',
+  },
   fireworks: {
     baseURL: 'https://api.fireworks.ai/inference/v1',
     apiKeyEnv: 'FIREWORKS_API_KEY',

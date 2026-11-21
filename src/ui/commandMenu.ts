@@ -11,6 +11,46 @@ export interface ModelChoice {
   description: string;
 }
 
+/** A catalog provider shown by the preset picker. */
+export interface ProviderChoice {
+  id: string;
+  name: string;
+  description: string;
+  /** Model names and ids used by provider search. */
+  keywords?: string;
+  /** Offer a separate "set/update API key" row in the model picker. */
+  canSetKey: boolean;
+  models: ModelChoice[];
+}
+
+/** Root-menu row that opens the provider preset picker. */
+export const PROVIDERS_MENU_ITEM = '__providers';
+/** Provider-model row that replaces a stored API key. */
+export const SET_KEY_MENU_ITEM = '__set-key';
+/** Synthetic row shown when a search has no matches. */
+export const NO_MATCH_MENU_ITEM = '__no-match';
+
+/** Filter searchable menu rows by label and description. */
+export function filterMenuItems(
+  items: readonly CommandMenuItem[],
+  query: string,
+): CommandMenuItem[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [...items];
+  const matches = items.filter((item) =>
+    `${item.label} ${item.description ?? ''} ${item.keywords ?? ''}`.toLowerCase().includes(needle),
+  );
+  return matches.length > 0
+    ? matches
+    : [
+        {
+          id: NO_MATCH_MENU_ITEM,
+          label: 'No matches',
+          description: 'backspace to change the search',
+        },
+      ];
+}
+
 /** Menu steps that belong to the persistent /hosts workspace. */
 export function isHostsWorkspaceKind(kind: CommandMenuState['kind']): boolean {
   return (
@@ -49,13 +89,21 @@ function unique(values: Iterable<string>): string[] {
 export function buildModelMenu(
   models: readonly ModelChoice[],
   currentId: string | undefined,
+  hasProviders = false,
 ): CommandMenuState {
-  const items = models.map((model) => ({
+  const items: CommandMenuItem[] = models.map((model) => ({
     id: model.id,
     label: model.label,
     description: model.description,
     selected: model.id === currentId,
   }));
+  if (hasProviders) {
+    items.push({
+      id: PROVIDERS_MENU_ITEM,
+      label: 'Connect a provider…',
+      description: 'choose a preset and store an API key',
+    });
+  }
   return {
     kind: 'model',
     title: 'Models',
@@ -64,6 +112,61 @@ export function buildModelMenu(
     index: Math.max(0, items.findIndex((item) => item.selected)),
     multiple: false,
     selected: [],
+  };
+}
+
+export function buildProviderMenu(providers: readonly ProviderChoice[]): CommandMenuState {
+  const items = providers.map((provider) => ({
+    id: provider.id,
+    label: provider.name,
+    description: provider.description,
+    keywords: provider.keywords,
+  }));
+  return {
+    kind: 'provider',
+    title: 'Connect a provider',
+    hint: 'Type to search · Enter chooses · Esc back',
+    items,
+    index: 0,
+    multiple: false,
+    selected: [],
+    input: { label: 'search', value: '', placeholder: 'provider name' },
+    inputFocused: true,
+    search: true,
+    allItems: items,
+  };
+}
+
+export function buildProviderModelMenu(
+  provider: ProviderChoice,
+  currentId: string | undefined,
+): CommandMenuState {
+  const items: CommandMenuItem[] = provider.models.map((model) => ({
+    id: model.id,
+    label: model.label,
+    description: model.description,
+    selected: model.id === currentId,
+  }));
+  if (provider.canSetKey) {
+    items.push({
+      id: SET_KEY_MENU_ITEM,
+      label: 'Set/update API key…',
+      description: 'stored locally with mode 0600',
+    });
+  }
+  return {
+    kind: 'provider-model',
+    title: provider.name,
+    hint: 'Type to search · Enter selects · Esc back',
+    items,
+    index: Math.max(0, items.findIndex((item) => item.selected)),
+    multiple: false,
+    selected: [],
+    provider: provider.id,
+    input: { label: 'search', value: '', placeholder: 'model name' },
+    inputFocused: true,
+    search: true,
+    allItems: items,
   };
 }
 

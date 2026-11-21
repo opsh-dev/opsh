@@ -5,7 +5,9 @@ import { ensureInitialConfigFiles, loadConfig, loadHostsFile, loadProjectHosts, 
 import { importSshConfig } from './config/sshConfig.js';
 import { configDir, hostsPath, rulesDir, auditPath, statePath } from './config/paths.js';
 import { loadState, saveState } from './config/state.js';
-import { availableModels, findModel, modelApiKeyEnv, modelDisplay, pickInitialModel } from './llm/registry.js';
+import { availableModels, findAnyModel, modelApiKeyEnv, modelDisplay, modelKeySource, pickInitialModel } from './llm/registry.js';
+import { loadCredentials } from './llm/credentials.js';
+import { loadModelCatalog } from './llm/catalogSource.js';
 import { resolveModel } from './llm/presets.js';
 import { tailAuditFile } from './safety/audit.js';
 import { installResizeFastPath } from './ui/resize.js';
@@ -20,7 +22,7 @@ Usage:
   opsh hosts add [options]     add or replace a host in hosts.yaml
   opsh hosts remove <name>     remove a host
   opsh models list             list configured AI models and active selection
-  opsh models use <id>         persist the selected model id
+  opsh models use <id>         persist the selected model id (configured or preset)
   opsh audit tail [--follow] [--json]   show the append-only audit log
   opsh config init             create config, hosts, and default rule files
   opsh config validate         validate config and print paths
@@ -153,15 +155,27 @@ async function cmdHostsList(): Promise<void> {
 
 async function cmdModels(args: string[]): Promise<void> {
   await ensureInitialConfigFiles();
+  await loadCredentials();
+  const catalogStatus = await loadModelCatalog();
   const loaded = await loadConfig({ initialize: false });
   const state = await loadState();
   const models = availableModels(loaded.config.llm);
   const active = pickInitialModel(loaded.config.llm, state.activeModel);
+  if (catalogStatus.source === 'fallback' || catalogStatus.source === 'empty') {
+    const detail = catalogStatus.error ? ` ${catalogStatus.error}` : '';
+    const fallback =
+      catalogStatus.source === 'empty'
+        ? 'No bundled defaults are available.'
+        : 'Showing bundled model defaults.';
+    process.stderr.write(
+      `opsh: could not load the models.dev catalog.${detail} ${fallback} Add other models under llm.models in ${configDir()}/config.yaml.\n`,
+    );
+  }
   if (args[0] === 'use') {
     const id = args[1];
     if (!id) fail('opsh: usage: opsh models use <id>');
-    if (!findModel(loaded.config.llm, id)) {
-      fail(`opsh: no configured model with id "${id}". Run "opsh models list".`);
+    if (!findAnyModel(loaded.config.llm, id)) {
+      fail(`opsh: no configured or preset model with id "${id}". Run "opsh models list".`);
     }
     await saveState({ ...state, activeModel: id });
     process.stdout.write(`opsh: active model set to "${id}" (${statePath()})\n`);
@@ -172,14 +186,23 @@ async function cmdModels(args: string[]): Promise<void> {
   }
   if (models.length === 0) {
     process.stdout.write(
-      `opsh: no models configured. Add llm.models entries to ${configDir()}/config.yaml (see README.md).\n`,
+      `opsh: no models configured. Use /models in the TUI to pick a provider preset, or add llm.models entries to ${configDir()}/config.yaml (see README.md).\n`,
     );
+    if (active) process.stdout.write(`opsh: active preset model: ${modelDisplay(active)}\n`);
     return;
   }
   for (const raw of models) {
     const model = resolveModel(raw, loaded.config.llm);
     const keyEnv = modelApiKeyEnv(model);
-    const keyState = keyEnv ? (process.env[keyEnv] ? 'key=set' : `key=MISSING(${keyEnv})`) : 'key=none';
+    const status = modelKeySource(model);
+    const keyState =
+      status === 'env'
+        ? 'key=set'
+        : status === 'stored'
+          ? 'key=stored'
+          : status === 'missing'
+            ? `key=MISSING(${keyEnv})`
+            : 'key=none';
     process.stdout.write(
       `${model.id === active?.id ? '*' : ' '} ${model.id.padEnd(18)} ${model.provider.padEnd(18)} ${model.model.padEnd(28)} ${keyState}${model.baseURL ? `  ${model.baseURL}` : ''}\n`,
     );
@@ -220,6 +243,8 @@ async function cmdConfig(args: string[]): Promise<void> {
     return;
   }
   if (args[0] === 'validate') {
+    await loadCredentials();
+    await loadModelCatalog();
     const loaded = await loadConfig();
     await loadHostsFile();
     await loadProjectHosts();

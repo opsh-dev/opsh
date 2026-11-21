@@ -5,6 +5,8 @@ import { GeminiProvider } from './gemini.js';
 import { OpenAICompatibleProvider } from './openai.js';
 import { OpenAIResponsesProvider } from './openaiResponses.js';
 import { resolveModel } from './presets.js';
+import { findCatalogModel } from './catalog.js';
+import { credentialSource, type CredentialSource } from './credentials.js';
 
 /**
  * Return configured models. If llm.models is empty, the legacy single-model
@@ -31,11 +33,16 @@ export function findModel(llm: LlmConfig, id: string | undefined): LlmModelConfi
   return availableModels(llm).find((model) => model.id === id);
 }
 
+/** Configured models take precedence over catalog preset models. */
+export function findAnyModel(llm: LlmConfig, id: string | undefined): LlmModelConfig | undefined {
+  return findModel(llm, id) ?? (id ? findCatalogModel(id) : undefined);
+}
+
 export function pickInitialModel(llm: LlmConfig, persistedId?: string): LlmModelConfig | undefined {
   const models = availableModels(llm);
   return (
-    findModel(llm, persistedId) ??
-    findModel(llm, llm.active) ??
+    findAnyModel(llm, persistedId) ??
+    findAnyModel(llm, llm.active) ??
     models[0]
   );
 }
@@ -53,6 +60,15 @@ export function modelApiKeyEnv(model: LlmModelConfig | undefined): string | unde
   if (resolved.provider === 'openai' || resolved.provider === 'openai-responses') return 'OPENAI_API_KEY';
   if (resolved.provider === 'gemini') return 'GEMINI_API_KEY';
   return undefined;
+}
+
+export type ModelKeySource = CredentialSource | 'missing' | 'none';
+
+/** Where a model's key comes from, for the /models picker and startup checks. */
+export function modelKeySource(model: LlmModelConfig | undefined): ModelKeySource {
+  const env = modelApiKeyEnv(model);
+  if (!env) return 'none';
+  return credentialSource(env) ?? 'missing';
 }
 
 export interface ModelPricing {

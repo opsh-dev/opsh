@@ -6,7 +6,15 @@ import {
   buildHostsMenu,
   buildModelMenu,
   buildPolicyMenu,
+  buildProviderMenu,
+  buildProviderModelMenu,
   buildTargetMenu,
+  filterMenuItems,
+  NO_MATCH_MENU_ITEM,
+  PROVIDERS_MENU_ITEM,
+  SET_KEY_MENU_ITEM,
+  type ModelChoice,
+  type ProviderChoice,
 } from '../../src/ui/commandMenu.js';
 import { CommandMenuController } from '../../src/ui/commandMenuController.js';
 import { UIStore } from '../../src/ui/store.js';
@@ -91,6 +99,51 @@ describe('command menu builders', () => {
     expect(menu.items.find((item) => item.selected)?.id).toBe('cloud');
   });
 
+  it('adds the provider preset entry to the model menu', () => {
+    const menu = buildModelMenu(
+      [{ id: 'local', label: 'local', description: 'local model' }],
+      'local',
+      true,
+    );
+    expect(menu.items.at(-1)?.id).toBe(PROVIDERS_MENU_ITEM);
+  });
+
+  it('builds provider and provider-model menus', () => {
+    const providers: ProviderChoice[] = [
+      {
+        id: 'anthropic',
+        name: 'Anthropic',
+        description: '3 models · key missing',
+        canSetKey: true,
+        models: [
+          { id: 'claude-x', label: 'Claude X', description: 'claude-x · key required' },
+        ],
+      },
+    ];
+    const list = buildProviderMenu(providers);
+    expect(list.kind).toBe('provider');
+    expect(list.inputFocused).toBe(true);
+    expect(list.search).toBe(true);
+    expect(list.items[0]).toMatchObject({ id: 'anthropic', label: 'Anthropic' });
+    const models = buildProviderModelMenu(providers[0]!, 'claude-x');
+    expect(models.kind).toBe('provider-model');
+    expect(models.provider).toBe('anthropic');
+    expect(models.inputFocused).toBe(true);
+    expect(models.items.find((item) => item.selected)?.id).toBe('claude-x');
+    expect(models.items.at(-1)?.id).toBe(SET_KEY_MENU_ITEM);
+  });
+
+  it('filters searchable rows by label and description', () => {
+    const items = [
+      { id: 'a', label: 'Anthropic', description: 'Claude models' },
+      { id: 'o', label: 'OpenAI', description: 'GPT models' },
+    ];
+    expect(filterMenuItems(items, 'gpt').map((item) => item.id)).toEqual(['o']);
+    expect(filterMenuItems(items, 'claude').map((item) => item.id)).toEqual(['a']);
+    expect(filterMenuItems(items, 'missing')[0]?.id).toBe(NO_MATCH_MENU_ITEM);
+    expect(filterMenuItems(items, '').map((item) => item.id)).toEqual(['a', 'o']);
+  });
+
   it('groups the /hosts actions and drops the separate list item', () => {
     const menu = buildHostsMenu();
     expect(menu.items.some((item) => item.id === 'list')).toBe(false);
@@ -111,7 +164,9 @@ describe('command menu builders', () => {
   });
 });
 
-function makeController() {
+function makeController(
+  options: { models?: ModelChoice[]; providers?: ProviderChoice[] } = {},
+) {
   const store = new UIStore();
   store.update({
     hosts: views,
@@ -130,14 +185,20 @@ function makeController() {
   const requestDeleteGroup = vi.fn();
   const moveHostToGroup = vi.fn();
   const shiftGroup = vi.fn();
+  const selectModel = vi.fn(async () => {});
+  const selectCatalogModel = vi.fn(async () => true);
+  const updateProviderKey = vi.fn(async () => true);
   const controller = new CommandMenuController({
     getState: () => store.getSnapshot(),
     update: (patch) => store.update(patch),
     notice: vi.fn(),
     error,
-    models: () => [],
+    models: () => options.models ?? [],
+    providers: () => options.providers ?? [],
     applyTarget,
-    selectModel: vi.fn(async () => {}),
+    selectModel,
+    selectCatalogModel,
+    updateProviderKey,
     setEffort: vi.fn(),
     requestApprovalMode: vi.fn(),
     connectCommand,
@@ -165,6 +226,9 @@ function makeController() {
     requestDeleteGroup,
     moveHostToGroup,
     shiftGroup,
+    selectModel,
+    selectCatalogModel,
+    updateProviderKey,
   };
 }
 
@@ -312,11 +376,139 @@ describe('command menu interaction', () => {
     expect(openGroupPrompt).toHaveBeenCalledWith('rename', 'eu-west', true);
   });
 
+  it('filters provider rows and selects the highlighted result', async () => {
+    const providers: ProviderChoice[] = [
+      {
+        id: 'anthropic',
+        name: 'Anthropic',
+        description: '1 model · key missing',
+        canSetKey: true,
+        models: [{ id: 'claude-x', label: 'Claude X', description: 'claude-x · key required' }],
+      },
+      {
+        id: 'openai',
+        name: 'OpenAI',
+        description: '1 model · key missing',
+        canSetKey: true,
+        models: [{ id: 'gpt-x', label: 'GPT X', description: 'gpt-x · key required' }],
+      },
+    ];
+    const { store, controller, selectCatalogModel } = makeController({ providers });
+    controller.open('model');
+    controller.setInput('open');
+    expect(store.getSnapshot().commandMenu?.items.map((item) => item.id)).toEqual(['openai']);
+    controller.choose(); // open the filtered provider
+    expect(store.getSnapshot().commandMenu?.kind).toBe('provider-model');
+    expect(store.getSnapshot().commandMenu?.provider).toBe('openai');
+    controller.setInput('gpt');
+    expect(store.getSnapshot().commandMenu?.items.map((item) => item.id)).toEqual(['gpt-x']);
+    controller.choose();
+    await vi.waitFor(() => expect(selectCatalogModel).toHaveBeenCalledWith('openai', 'gpt-x'));
+  });
+
+  it('shows a no-match row instead of selecting nothing', () => {
+    const providers: ProviderChoice[] = [
+      {
+        id: 'anthropic',
+        name: 'Anthropic',
+        description: '1 model · key missing',
+        canSetKey: true,
+        models: [{ id: 'claude-x', label: 'Claude X', description: 'claude-x · key required' }],
+      },
+    ];
+    const { store, controller, selectCatalogModel } = makeController({ providers });
+    controller.open('model');
+    controller.setInput('nope');
+    expect(store.getSnapshot().commandMenu?.items[0]?.id).toBe(NO_MATCH_MENU_ITEM);
+    controller.choose();
+    expect(selectCatalogModel).not.toHaveBeenCalled();
+    expect(store.getSnapshot().commandMenu?.kind).toBe('provider');
+  });
+
   it('creates a group from /hosts', () => {
     const { controller, openGroupPrompt } = makeController();
     controller.open('hosts');
     controller.move(6); // Create group
     controller.choose();
     expect(openGroupPrompt).toHaveBeenCalledWith('create', undefined, true);
+  });
+
+  it('opens the provider picker when no models are configured', () => {
+    const providers: ProviderChoice[] = [
+      {
+        id: 'anthropic',
+        name: 'Anthropic',
+        description: '3 models · key missing',
+        canSetKey: true,
+        models: [{ id: 'claude-x', label: 'Claude X', description: 'claude-x · key required' }],
+      },
+    ];
+    const { store, controller } = makeController({ providers });
+    controller.open('model');
+    expect(store.getSnapshot().commandMenu?.kind).toBe('provider');
+    expect(store.getSnapshot().commandMenu?.items[0]?.id).toBe('anthropic');
+  });
+
+  it('navigates from the model menu to a preset provider and model', async () => {
+    const providers: ProviderChoice[] = [
+      {
+        id: 'anthropic',
+        name: 'Anthropic',
+        description: '1 model · key missing',
+        canSetKey: true,
+        models: [{ id: 'claude-x', label: 'Claude X', description: 'claude-x · key required' }],
+      },
+    ];
+    const { store, controller, selectCatalogModel } = makeController({
+      models: [{ id: 'local', label: 'local', description: 'local model' }],
+      providers,
+    });
+    controller.open('model');
+    controller.move(1); // Connect a provider…
+    controller.choose();
+    expect(store.getSnapshot().commandMenu?.kind).toBe('provider');
+    controller.choose(); // provider
+    expect(store.getSnapshot().commandMenu?.kind).toBe('provider-model');
+    controller.choose(); // model
+    await vi.waitFor(() => expect(selectCatalogModel).toHaveBeenCalledWith('anthropic', 'claude-x'));
+    await vi.waitFor(() => expect(store.getSnapshot().commandMenu).toBeUndefined());
+  });
+
+  it('keeps the provider menu open when preset selection is cancelled', async () => {
+    const providers: ProviderChoice[] = [
+      {
+        id: 'anthropic',
+        name: 'Anthropic',
+        description: '1 model · key missing',
+        canSetKey: true,
+        models: [{ id: 'claude-x', label: 'Claude X', description: 'claude-x · key required' }],
+      },
+    ];
+    const { store, controller, selectCatalogModel } = makeController({ providers });
+    selectCatalogModel.mockResolvedValueOnce(false);
+    controller.open('model');
+    controller.choose(); // provider
+    controller.choose(); // model
+    await vi.waitFor(() => expect(selectCatalogModel).toHaveBeenCalled());
+    expect(store.getSnapshot().commandMenu?.kind).toBe('provider-model');
+  });
+
+  it('offers the set-key row and reopens the provider menu after saving', async () => {
+    const providers: ProviderChoice[] = [
+      {
+        id: 'anthropic',
+        name: 'Anthropic',
+        description: '1 model · key missing',
+        canSetKey: true,
+        models: [{ id: 'claude-x', label: 'Claude X', description: 'claude-x · key required' }],
+      },
+    ];
+    const { store, controller, updateProviderKey } = makeController({ providers });
+    controller.open('model');
+    controller.choose(); // provider
+    controller.move(1); // Set/update API key…
+    controller.choose();
+    await vi.waitFor(() => expect(updateProviderKey).toHaveBeenCalledWith('anthropic'));
+    await vi.waitFor(() => expect(store.getSnapshot().commandMenu?.kind).toBe('provider-model'));
   });
 });

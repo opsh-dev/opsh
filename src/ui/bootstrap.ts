@@ -12,6 +12,8 @@ import {
 import { importSshConfig } from '../config/sshConfig.js';
 import { configDir } from '../config/paths.js';
 import { loadState, type OpshState } from '../config/state.js';
+import { loadCredentials } from '../llm/credentials.js';
+import { loadModelCatalog, type CatalogLoadResult } from '../llm/catalogSource.js';
 import type { Approver } from '../core/types.js';
 import { Redactor } from '../safety/redaction.js';
 import { ApprovalManager, type ApprovalManagerOptions } from '../safety/approval.js';
@@ -47,6 +49,7 @@ export interface Services {
   sudo: InMemorySudo;
   executor: ToolExecutor;
   savedState: OpshState;
+  catalogStatus: CatalogLoadResult;
 }
 
 async function autoImportHosts(
@@ -75,6 +78,8 @@ async function autoImportHosts(
 
 /** Load configuration, hosts, credentials, and construct the SSH/tool stack. */
 export async function createServices(options: ServiceOptions): Promise<Services> {
+  await loadCredentials();
+  const catalogStatus = await loadModelCatalog();
   const loaded = await loadConfig();
   const config = loaded.config;
   const userHostsFile = await loadHostsFile();
@@ -135,5 +140,6 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     sudo,
     executor,
     savedState,
+    catalogStatus,
   };
 }

@@ -6,7 +6,7 @@
 - OpenSSH and `ssh-agent` (or key files) for host authentication.
 - A terminal at least 80 columns wide.
 
-`opsh` never stores SSH passwords, key passphrases, sudo passwords, or API keys on disk. Authentication secrets are used from memory; API keys come from environment variables.
+`opsh` never stores SSH passwords, key passphrases, or sudo passwords on disk. Model API keys come from environment variables or `~/.local/share/opsh/auth.json`, which `/models` writes with mode `0600`.
 
 ## Install
 
@@ -33,6 +33,8 @@ For development, run `npm run dev` instead of building and linking.
 | `~/.local/share/opsh/audit.jsonl` | Append-only command audit log |
 | `~/.local/share/opsh/tasks/<task_id>.json` | Redacted task history and full command output |
 | `~/.local/share/opsh/state.json` | Persisted UI state, including the selected model id, per-model reasoning effort, color theme, and sidebar layout |
+| `~/.local/share/opsh/auth.json` | Stored model API keys written by `/models`; mode `0600` |
+| `~/.local/share/opsh/models.json` | Cached models.dev catalog used by `/models`; refreshed in the background |
 
 `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` are respected. On first launch, concrete entries from `~/.ssh/config` are imported into `hosts.yaml`. Wildcard `Host` blocks, `Match` blocks, and `Include` directives are skipped rather than guessed.
 
@@ -46,7 +48,9 @@ opsh hosts list
 
 ## Add a model
 
-Models live under `llm.models`. Add at least one entry to `~/.config/opsh/config.yaml`, then select it:
+The fastest path is to start `opsh` and run `/models`. If nothing is configured, the provider catalog opens directly: choose a provider, choose a model, and paste the API key when prompted. The key is stored in `~/.local/share/opsh/auth.json` (mode `0600`) and the model is selected immediately.
+
+To keep models in configuration instead, add entries under `llm.models` in `~/.config/opsh/config.yaml`, then select one:
 
 ```yaml
 llm:

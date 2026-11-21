@@ -9,7 +9,7 @@
 | Built-in defaults | Code in `src/config/defaults.ts` |
 | User configuration | `~/.config/opsh/config.yaml` |
 | Project override | `./opsh.yaml` in the current directory |
-| API keys | Environment variables named by `apiKeyEnv` |
+| API keys | Environment variables named by `apiKeyEnv`, then `~/.local/share/opsh/auth.json` |
 
 `$XDG_CONFIG_HOME` replaces `~/.config`, and `$XDG_DATA_HOME` replaces `~/.local/share`.
 
@@ -204,7 +204,12 @@ Secrets are redacted before the line is written. The file is append-only by conv
 
 ## API keys
 
-API keys are read only from environment variables named by `apiKeyEnv`:
+API keys are resolved in this order:
+
+1. the environment variable named by `apiKeyEnv`;
+2. the local credential store at `~/.local/share/opsh/auth.json` (mode `0600`).
+
+Environment variables are useful for CI and shared shells. In the TUI, `/models` → **Connect a provider…** prompts for a key and stores it in `auth.json`, so no shell export is needed:
 
 ```bash
 export OPSH_ANTHROPIC_API_KEY=...
@@ -212,7 +217,18 @@ export OPSH_OPENAI_API_KEY=...
 export OPSH_VLLM_API_KEY=...     # example for a local/gateway endpoint
 ```
 
-Keys are never written to `config.yaml`, `state.json`, task history, audit entries, or logs. If a key is missing, host management and `/run` still work; an LLM task fails with a clear error.
+Keys are never written to `config.yaml`, `state.json`, task history, audit entries, or logs. The credential store is plain text protected by file mode `0600` and contains only environment names and keys. If you prefer not to persist a key, use the environment variable instead. For example:
+
+```json
+{
+  "version": 1,
+  "keys": {
+    "ANTHROPIC_API_KEY": "..."
+  }
+}
+```
+
+If a key is missing, host management and `/run` still work; an LLM task fails with a clear error, and `/models` offers the key prompt.
 
 ## Validation and selection
 
@@ -222,4 +238,4 @@ opsh models list
 opsh models use <id>
 ```
 
-Inside the TUI, `/models` opens a picker that switches the active model and persists the selection to `~/.local/share/opsh/state.json` with mode `0600`. The file stores the model id, the last reasoning effort for each model, the confirmed color theme, and the sidebar width/visibility. Approval policy remains session-only.
+Inside the TUI, `/models` opens a picker that switches the active model or connects a provider preset, and persists the selection to `~/.local/share/opsh/state.json` with mode `0600`. Provider and model lists are searchable and come from a models.dev catalog cached at `~/.local/share/opsh/models.json`. On a first run without network access, `/models` uses the bundled defaults and prints a warning; add models under `llm.models` for anything else. The state file stores the model id, the last reasoning effort for each model, the confirmed color theme, and the sidebar width/visibility. Approval policy remains session-only.

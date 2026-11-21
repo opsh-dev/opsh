@@ -191,7 +191,7 @@ export type Interaction =
       /** Rendered inside the persistent /hosts workspace. */
       hosts?: boolean;
     }
-  | { type: 'secret'; title: string; label: string; host: string; value: string }
+  | { type: 'secret'; title: string; label: string; host: string; value: string; footer?: string }
   | {
       type: 'group-form';
       mode: 'create' | 'rename';

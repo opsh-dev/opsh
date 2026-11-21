@@ -1,6 +1,7 @@
 import type { LlmModelConfig } from '../config/types.js';
 import { openAIEffortBody } from './effort.js';
 import { LLMError, debugLog, fetchWithRetry } from './http.js';
+import { credentialFor } from './credentials.js';
 import { resolveModel } from './presets.js';
 import type {
   LLMContentBlock,
@@ -148,10 +149,10 @@ function usageOf(usage: OpenAIUsage | null | undefined, request: LLMRequest, tex
 function apiKeyFor(model: LlmModelConfig): string | undefined {
   const env = model.apiKeyEnv ?? (model.provider === 'openai' ? 'OPENAI_API_KEY' : undefined);
   if (!env) return undefined;
-  const key = process.env[env];
+  const key = credentialFor(env);
   if (!key) {
     throw new Error(
-      `opsh: model "${model.id}" needs an API key in environment variable ${env}. opsh never writes keys to disk.`,
+      `opsh: model "${model.id}" needs an API key. Set ${env} in the environment, or choose the provider in /models to store a key.`,
     );
   }
   return key;

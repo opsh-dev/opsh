@@ -43,7 +43,8 @@ The operator can switch between `plan` and `build` at runtime with `/policy`; th
 - SSH passwords and key passphrases are prompted hidden, used for the connection attempt, and cached only in process memory.
 - Sudo passwords are prompted hidden, stored only in `InMemorySudo`, and sent over the encrypted SSH channel via stdin. They are not placed in command text, transcripts, audit lines, task files, or model requests.
 - SSH and sudo credentials always prompt because they cannot be auto-approved; use non-interactive auth and passwordless sudo if you want no credential prompts.
-- `opsh` never writes API keys. Each model entry names an environment variable via `apiKeyEnv`; known providers fall back to `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. The persisted selected-model file contains only the model id.
+- Model API keys come from the environment variable named by `apiKeyEnv`, or from `~/.local/share/opsh/auth.json` written by `/models`. The file is created with mode `0600` and contains only environment-variable names and keys. Environment variables take precedence. Keys are never written to `config.yaml`, `state.json`, transcripts, audit lines, task files, or model requests.
+- The persisted selected-model file contains only the model id.
 - The hosts schema has no password or passphrase fields.
 - Custom and local OpenAI-compatible endpoints may be unauthenticated or use plain HTTP on localhost. The operator is responsible for the endpoint's trustworthiness and network path.
 

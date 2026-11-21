@@ -16,6 +16,7 @@ import {
 import type { HostConfig, HostsFile, LoadedConfig, OpshConfig, RiskRule } from './types.js';
 import { deepMerge, UserError } from '../util/misc.js';
 import { PROVIDER_PRESETS } from '../llm/presets.js';
+import { findCatalogModel } from '../llm/catalog.js';
 
 const authSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('agent') }).strict(),
@@ -315,10 +316,15 @@ export async function loadConfig(options: { cwd?: string; initialize?: boolean }
   const modelCount = config.llm.models.length || (config.llm.model ? 1 : 0);
   if (modelCount === 0) {
     warnings.push(
-      `opsh: no AI models are configured in ${userFile}${projectRaw !== undefined ? ` or ${projectFile}` : ''}. Host management and /run work, but LLM tasks need an entry under llm.models.`,
+      `opsh: no AI models are configured in ${userFile}${projectRaw !== undefined ? ` or ${projectFile}` : ''}. Host management and /run work, but LLM tasks need a model. Use /models in the TUI to pick a provider preset.`,
     );
-  } else if (config.llm.active && !modelIds.has(config.llm.active) && config.llm.models.length > 0) {
-    warnings.push(`opsh: llm.active "${config.llm.active}" does not match any configured model id.`);
+  } else if (
+    config.llm.active &&
+    !modelIds.has(config.llm.active) &&
+    !findCatalogModel(config.llm.active) &&
+    config.llm.models.length > 0
+  ) {
+    warnings.push(`opsh: llm.active "${config.llm.active}" does not match any configured or preset model id.`);
   }
   return { config, configFile: userFile, projectFile: projectRaw !== undefined ? projectFile : undefined, warnings };
 }

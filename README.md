@@ -37,7 +37,9 @@ opsh
 
 For development, use `npm run dev` instead.
 
-The first run creates `~/.config/opsh/config.yaml`, imports concrete hosts from `~/.ssh/config`, and creates the rules and data directories. Add a model under `llm.models`, then select it:
+The first run creates `~/.config/opsh/config.yaml`, imports concrete hosts from `~/.ssh/config`, and creates the rules and data directories. Start `opsh` and run `/models` to choose a provider preset; paste the API key when prompted. The key is stored in `~/.local/share/opsh/auth.json` with mode `0600`.
+
+Models can also be defined under `llm.models`:
 
 ```bash
 opsh models list
@@ -68,7 +70,7 @@ Inside the TUI, use `/models`, `/target`, `/run`, `/themes`, and `/help`. Comman
 - Classifies command risk and asks for approval before modifying or destructive actions.
 - Redacts secrets before transcripts, task history, audit entries, and LLM requests.
 - Records every executed command in an append-only JSONL audit log.
-- Works with Anthropic, OpenAI (Chat Completions and Responses), Gemini, and OpenAI-compatible endpoints such as OpenRouter, DeepSeek, Groq, Ollama, LM Studio, llama.cpp, and vLLM. Provider presets fill in base URLs and key variables.
+- Works with Anthropic, OpenAI (Chat Completions and Responses), Gemini, and OpenAI-compatible endpoints such as OpenRouter, DeepSeek, Groq, Ollama, LM Studio, llama.cpp, and vLLM. `/models` uses a live, searchable models.dev catalog with cached offline fallback; provider presets fill in base URLs and key variables.
 - Provides a full-screen TUI on OpenTUI's native cell renderer, with mouse selection, line-based transcript scrolling, optional model-reasoning display, and direct `/run` commands when no model is needed.
 
 ## Documentation
