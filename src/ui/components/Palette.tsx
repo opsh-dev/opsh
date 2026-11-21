@@ -36,6 +36,7 @@ export function Palette(props: {
       backgroundColor={theme.panel}
       paddingX={1}
       flexShrink={0}
+      onMouseDown={(event) => event.stopPropagation()}
     >
       <box flexDirection="row" justifyContent="space-between">
         <text attributes={textAttributes({ bold: true })} fg={theme.text}>

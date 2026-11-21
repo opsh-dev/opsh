@@ -9,12 +9,14 @@ export function FloatingPanel(props: {
   height: number;
   children: React.ReactNode;
   zIndex?: number;
+  top?: number;
+  left?: number;
 }): React.ReactNode {
   return (
     <box
       position="absolute"
-      top={0}
-      left={0}
+      top={props.top ?? 0}
+      left={props.left ?? 0}
       width={props.width}
       height={props.height}
       zIndex={props.zIndex ?? 10}

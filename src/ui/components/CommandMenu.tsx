@@ -1,6 +1,7 @@
 import React from 'react';
 import { stableSuggestionWindow } from '../slash.js';
 import type { CommandMenuState } from '../state.js';
+import { wheelRows } from '../mouse.js';
 import { textAttributes } from './style.js';
 import { useTheme } from './ThemeProvider.js';
 
@@ -32,14 +33,41 @@ export function CommandMenu(props: {
   const maxItemRows = Math.max(1, maxRows - sectionCount);
   const overflow = menu.items.length > maxItemRows;
   const visibleRows = Math.max(1, maxItemRows - (overflow ? 2 : 0));
-  const scrollStart = React.useRef(0);
-  const view = stableSuggestionWindow(
-    menu.items,
-    menu.index,
-    visibleRows,
-    scrollStart.current,
+  const windowSize = Math.max(1, Math.min(visibleRows, menu.items.length));
+  const maxStart = Math.max(0, menu.items.length - windowSize);
+  const [scrollStart, setScrollStart] = React.useState(() =>
+    stableSuggestionWindow(menu.items, menu.index, visibleRows, 0).start,
   );
-  scrollStart.current = view.start;
+  const lastIndex = React.useRef(menu.index);
+  const lastItems = React.useRef(menu.items);
+  const lastInput = React.useRef(menu.input?.value ?? '');
+  // The wheel scrolls the viewport without moving the selection. Re-anchor
+  // the window only when the selection or the filtered list actually changes.
+  React.useLayoutEffect(() => {
+    setScrollStart((current) => {
+      let next = Math.min(current, maxStart);
+      if (menu.items !== lastItems.current) {
+        lastItems.current = menu.items;
+        next = 0;
+      }
+      const input = menu.input?.value ?? '';
+      if (input !== lastInput.current) {
+        lastInput.current = input;
+        next = 0;
+      }
+      if (menu.index !== lastIndex.current) {
+        lastIndex.current = menu.index;
+        next = stableSuggestionWindow(menu.items, menu.index, visibleRows, next).start;
+      }
+      return next;
+    });
+  }, [menu.index, menu.items, menu.input?.value, visibleRows, maxStart]);
+  // The wheel scrolls the list under a stationary pointer. Ignore the hover
+  // events that layout emits for the new row at the same coordinates, so the
+  // highlight does not snap back until the pointer actually moves.
+  const lastPointer = React.useRef<{ x: number; y: number } | null>(null);
+  const start = Math.min(scrollStart, maxStart);
+  const viewItems = menu.items.slice(start, start + windowSize);
   const labelWidth = Math.min(
     24,
     Math.max(10, ...menu.items.map((item) => item.label.length)),
@@ -57,6 +85,21 @@ export function CommandMenu(props: {
       backgroundColor={theme.panel}
       paddingX={1}
       flexShrink={0}
+      onMouseDown={(event) => {
+        lastPointer.current = { x: event.x, y: event.y };
+        event.stopPropagation();
+      }}
+      onMouseScroll={(event) => {
+        const delta = wheelRows(event);
+        if (delta === 0) return;
+        lastPointer.current = { x: event.x, y: event.y };
+        event.stopPropagation();
+        event.preventDefault();
+        setScrollStart((current) => {
+          const base = Math.min(current, maxStart);
+          return Math.max(0, Math.min(maxStart, base + delta));
+        });
+      }}
     >
       <box flexDirection="row" justifyContent="space-between">
         <text attributes={textAttributes({ bold: true })} fg={theme.text}>
@@ -93,13 +136,13 @@ export function CommandMenu(props: {
       ) : null}
       {menu.items.length > 0 ? (
         <box flexDirection="column">
-          {view.items.map((item, offset) => {
-            const index = view.start + offset;
+          {viewItems.map((item, offset) => {
+            const index = start + offset;
             const cursor = (menu.search || !menu.inputFocused) && index === menu.index;
             const checked = menu.multiple
               ? menu.selected.includes(item.id)
               : Boolean(item.selected);
-            const previousSection = offset > 0 ? view.items[offset - 1]?.section : undefined;
+            const previousSection = offset > 0 ? viewItems[offset - 1]?.section : undefined;
             return (
               <React.Fragment key={item.id}>
                 {item.section && item.section !== previousSection ? (
@@ -117,7 +160,10 @@ export function CommandMenu(props: {
                   flexShrink={0}
                   paddingX={1}
                   backgroundColor={cursor ? theme.border : undefined}
-                  onMouseMove={() => {
+                  onMouseMove={(event) => {
+                    const last = lastPointer.current;
+                    if (last && last.x === event.x && last.y === event.y) return;
+                    lastPointer.current = { x: event.x, y: event.y };
                     if (!menu.search) props.onFocusInput(false);
                     props.onHover(index);
                   }}
@@ -125,6 +171,7 @@ export function CommandMenu(props: {
                     event.stopPropagation();
                     if (event.button !== 0) return;
                     event.preventDefault();
+                    lastPointer.current = { x: event.x, y: event.y };
                     if (!menu.search) props.onFocusInput(false);
                     props.onHover(index);
                     if (menu.multiple) props.onToggle();
@@ -155,12 +202,12 @@ export function CommandMenu(props: {
               </React.Fragment>
             );
           })}
-          {view.start > 0 ? (
-            <text fg={theme.faint}>↑ {view.start} more</text>
+          {start > 0 ? (
+            <text fg={theme.faint}>↑ {start} more</text>
           ) : null}
-          {view.start + view.items.length < menu.items.length ? (
+          {start + viewItems.length < menu.items.length ? (
             <text fg={theme.faint}>
-              ↓ {menu.items.length - view.start - view.items.length} more
+              ↓ {menu.items.length - start - viewItems.length} more
             </text>
           ) : null}
         </box>

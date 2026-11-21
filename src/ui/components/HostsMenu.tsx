@@ -1,6 +1,7 @@
 import React from 'react';
 import type { HostView } from '../../core/types.js';
 import { hostStatusStyle } from '../hostStatus.js';
+import { wheelRows } from '../mouse.js';
 import { buildSidebarEntries, windowSidebar } from '../sidebarModel.js';
 import { stableSuggestionWindow } from '../slash.js';
 import type { CommandMenuState } from '../state.js';
@@ -23,26 +24,60 @@ export function HostsActionList(props: {
   const maxItemRows = Math.max(1, props.maxRows - sectionCount);
   const overflow = menu.items.length > maxItemRows;
   const visibleItemRows = Math.max(1, maxItemRows - (overflow ? 2 : 0));
-  const scrollStart = React.useRef(0);
-  const view = stableSuggestionWindow(
-    menu.items,
-    menu.index,
-    visibleItemRows,
-    scrollStart.current,
+  const windowSize = Math.max(1, Math.min(visibleItemRows, menu.items.length));
+  const maxStart = Math.max(0, menu.items.length - windowSize);
+  const [scrollStart, setScrollStart] = React.useState(() =>
+    stableSuggestionWindow(menu.items, menu.index, visibleItemRows, 0).start,
   );
-  scrollStart.current = view.start;
+  const lastIndex = React.useRef(menu.index);
+  const lastItems = React.useRef(menu.items);
+  React.useLayoutEffect(() => {
+    setScrollStart((current) => {
+      let next = Math.min(current, maxStart);
+      if (menu.items !== lastItems.current) {
+        lastItems.current = menu.items;
+        next = 0;
+      }
+      if (menu.index !== lastIndex.current) {
+        lastIndex.current = menu.index;
+        next = stableSuggestionWindow(menu.items, menu.index, visibleItemRows, next).start;
+      }
+      return next;
+    });
+  }, [menu.index, menu.items, visibleItemRows, maxStart]);
+  const lastPointer = React.useRef<{ x: number; y: number } | null>(null);
+  const start = Math.min(scrollStart, maxStart);
+  const viewItems = menu.items.slice(start, start + windowSize);
   const labelWidth = Math.min(
     24,
     Math.max(10, ...menu.items.map((item) => item.label.length)),
   );
 
   return (
-    <box flexDirection="column" flexGrow={1}>
-      {view.items.map((item, offset) => {
-        const index = view.start + offset;
+    <box
+      flexDirection="column"
+      flexGrow={1}
+      onMouseDown={(event) => {
+        lastPointer.current = { x: event.x, y: event.y };
+        event.stopPropagation();
+      }}
+      onMouseScroll={(event) => {
+        const delta = wheelRows(event);
+        if (delta === 0) return;
+        lastPointer.current = { x: event.x, y: event.y };
+        event.stopPropagation();
+        event.preventDefault();
+        setScrollStart((current) => {
+          const base = Math.min(current, maxStart);
+          return Math.max(0, Math.min(maxStart, base + delta));
+        });
+      }}
+    >
+      {viewItems.map((item, offset) => {
+        const index = start + offset;
         const cursor = index === menu.index;
         const checked = menu.multiple ? menu.selected.includes(item.id) : false;
-        const previousSection = offset > 0 ? view.items[offset - 1]?.section : undefined;
+        const previousSection = offset > 0 ? viewItems[offset - 1]?.section : undefined;
         return (
           <React.Fragment key={item.id}>
             {item.section && item.section !== previousSection ? (
@@ -60,13 +95,17 @@ export function HostsActionList(props: {
               flexShrink={0}
               paddingX={1}
               backgroundColor={cursor ? theme.border : undefined}
-              onMouseMove={() => {
+              onMouseMove={(event) => {
+                const last = lastPointer.current;
+                if (last && last.x === event.x && last.y === event.y) return;
+                lastPointer.current = { x: event.x, y: event.y };
                 props.onHover(index);
               }}
               onMouseDown={(event) => {
                 event.stopPropagation();
                 if (event.button !== 0) return;
                 event.preventDefault();
+                lastPointer.current = { x: event.x, y: event.y };
                 props.onHover(index);
                 if (menu.multiple) props.onToggle();
                 else props.onChoose();
@@ -93,12 +132,12 @@ export function HostsActionList(props: {
           </React.Fragment>
         );
       })}
-      {view.start > 0 ? (
-        <text fg={theme.faint}>↑ {view.start} more</text>
+      {start > 0 ? (
+        <text fg={theme.faint}>↑ {start} more</text>
       ) : null}
-      {view.start + view.items.length < menu.items.length ? (
+      {start + viewItems.length < menu.items.length ? (
         <text fg={theme.faint}>
-          ↓ {menu.items.length - view.start - view.items.length} more
+          ↓ {menu.items.length - start - viewItems.length} more
         </text>
       ) : null}
     </box>
@@ -229,6 +268,7 @@ export function HostsWorkspace(props: {
       backgroundColor={theme.panel}
       paddingX={1}
       flexShrink={0}
+      onMouseDown={(event) => event.stopPropagation()}
     >
       <box flexDirection="row" justifyContent="space-between">
         <text attributes={textAttributes({ bold: true })} fg={theme.text}>

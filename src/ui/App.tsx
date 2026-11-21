@@ -181,10 +181,12 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     paneGap,
     transcriptWidth,
     promptWidth,
+    headerHeight,
     contentHeight,
     bodyHeight,
     maxInputLines,
   } = computeLayout(columns, rows, state.sidebarHidden, state.sidebarWidth);
+  const overlayLeft = sidebarWidth + paneGap;
   const totalInputLines = Math.max(1, wrappedLineCount(state.input, promptWidth));
   const inputRows = Math.max(1, Math.min(maxInputLines, totalInputLines));
   // The open menu adds a row of separation below itself, so it needs one more
@@ -370,8 +372,12 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     if (event.button !== 0 || overlayOpen) return;
     controller.setFocus('sidebar');
   };
-  const handleAppMouseDown = (): void => {
+  const handleAppMouseDown = (event: OpenTuiMouseEvent): void => {
     if (sidebarMenu) setSidebarMenu(null);
+    if (event.button !== 0 || state.interaction) return;
+    if (state.commandMenu) controller.closeCommandMenu();
+    if (state.themeMenu) controller.closeThemes();
+    if (state.palette) controller.closePalette();
   };
   const handleSelectHost = (index: number): void => {
     if (overlayOpen) return;
@@ -651,98 +657,6 @@ export function App(props: { controller: AppController; onExit: () => void }): R
               </scrollbox>
             )}
           </box>
-          {hostsWorkspace ? (
-            <FloatingPanel width={transcriptWidth} height={visibleBodyHeight}>
-              <HostsWorkspace
-                hosts={state.hosts}
-                groups={state.groups}
-                targetHosts={state.targetHosts}
-                width={Math.min(96, Math.max(12, transcriptWidth - 4))}
-                maxHeight={Math.max(10, visibleBodyHeight - 2)}
-                menu={hostsInteraction ? undefined : hostMenu}
-                hint={
-                  hostsInteraction
-                    ? 'Esc returns to the hosts menu'
-                    : hostMenu?.kind === 'hosts'
-                      ? 'Enter selects · Esc closes'
-                      : hostMenu?.hint ?? 'Enter selects · Esc back'
-                }
-                right={({ width, height }) =>
-                  hostsInteraction && state.interaction ? (
-                    <Modal
-                      frameless
-                      interaction={state.interaction}
-                      width={width}
-                      height={height}
-                      onDetailScroll={(offset) => controller.setApprovalDetailScroll(offset)}
-                      onDraftChange={(text) => controller.setApprovalDraft(text)}
-                      onAnswerIndexChange={(index) => controller.setAnswerIndex(index)}
-                      onChooseAnswer={(index) => {
-                        controller.setAnswerIndex(index);
-                        controller.chooseAnswer();
-                      }}
-                      onAnswerChange={(value) => controller.setApprovalAnswer(value)}
-                      onSubmitAnswer={() => controller.submitApprovalAnswer()}
-                      onHostValueChange={(value) => controller.hostFormSetValue(value)}
-                      onGroupValueChange={(value) => controller.setGroupValue(value)}
-                      onSubmitGroup={() => controller.submitGroupPrompt()}
-                    />
-                  ) : hostMenu ? (
-                    <HostsActionList
-                      menu={hostMenu}
-                      maxRows={height}
-                      onHover={(index) => controller.setCommandMenuIndex(index)}
-                      onToggle={() => controller.toggleCommandMenuItem()}
-                      onChoose={() => controller.chooseCommandMenuItem()}
-                    />
-                  ) : null
-                }
-              />
-            </FloatingPanel>
-          ) : !state.interaction && state.commandMenu ? (
-            <FloatingPanel width={transcriptWidth} height={visibleBodyHeight}>
-              <CommandMenu
-                menu={state.commandMenu}
-                width={Math.min(92, Math.max(12, transcriptWidth - 4))}
-                maxHeight={Math.max(6, visibleBodyHeight - 2)}
-                onHover={(index) => controller.setCommandMenuIndex(index)}
-                onToggle={() => controller.toggleCommandMenuItem()}
-                onChoose={() => controller.chooseCommandMenuItem()}
-                onInputChange={(value) => controller.setCommandMenuInput(value)}
-                onFocusInput={(focused) => controller.focusCommandMenuInput(focused)}
-                onSubmitInput={() => controller.submitCommandMenuInput()}
-              />
-            </FloatingPanel>
-          ) : null}
-          {!state.interaction && !state.commandMenu && state.themeMenu ? (
-            <FloatingPanel width={transcriptWidth} height={visibleBodyHeight}>
-              <ThemeMenu
-                index={state.themeMenu.index}
-                confirmed={state.themeId}
-                width={Math.min(72, Math.max(12, transcriptWidth - 4))}
-                onPreview={(index) => controller.previewTheme(index)}
-                onSelect={(index) => {
-                  controller.previewTheme(index);
-                  controller.chooseTheme();
-                }}
-              />
-            </FloatingPanel>
-          ) : null}
-          {!state.interaction && !state.commandMenu && !state.themeMenu && state.palette ? (
-            <FloatingPanel width={transcriptWidth} height={visibleBodyHeight}>
-              <Palette
-                view={state.paletteView}
-                index={state.paletteIndex}
-                width={Math.min(92, Math.max(12, transcriptWidth - 4))}
-                maxHeight={Math.max(8, visibleBodyHeight - 2)}
-                onChange={(index) => controller.setPaletteIndex(index)}
-                onSelect={(index) => {
-                  controller.setPaletteIndex(index);
-                  controller.choosePalette();
-                }}
-              />
-            </FloatingPanel>
-          ) : null}
           {promptHidden ? null : (
             <box
               position="absolute"
@@ -817,6 +731,112 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           opacity={dimOpacity}
         />
       </box>
+      {overlayOpen && !state.interaction ? (
+        <box
+          position="absolute"
+          top={0}
+          left={0}
+          width={appWidth}
+          height={rows}
+          zIndex={5}
+          onMouseDown={(event) => {
+            event.stopPropagation();
+            handleAppMouseDown(event);
+          }}
+        />
+      ) : null}
+      {hostsWorkspace ? (
+        <FloatingPanel width={transcriptWidth} height={visibleBodyHeight} top={headerHeight} left={overlayLeft}>
+          <HostsWorkspace
+            hosts={state.hosts}
+            groups={state.groups}
+            targetHosts={state.targetHosts}
+            width={Math.min(96, Math.max(12, transcriptWidth - 4))}
+            maxHeight={Math.max(10, visibleBodyHeight - 2)}
+            menu={hostsInteraction ? undefined : hostMenu}
+            hint={
+              hostsInteraction
+                ? 'Esc returns to the hosts menu'
+                : hostMenu?.kind === 'hosts'
+                  ? 'Enter selects · Esc closes'
+                  : hostMenu?.hint ?? 'Enter selects · Esc back'
+            }
+            right={({ width, height }) =>
+              hostsInteraction && state.interaction ? (
+                <Modal
+                  frameless
+                  interaction={state.interaction}
+                  width={width}
+                  height={height}
+                  onDetailScroll={(offset) => controller.setApprovalDetailScroll(offset)}
+                  onDraftChange={(text) => controller.setApprovalDraft(text)}
+                  onAnswerIndexChange={(index) => controller.setAnswerIndex(index)}
+                  onChooseAnswer={(index) => {
+                    controller.setAnswerIndex(index);
+                    controller.chooseAnswer();
+                  }}
+                  onAnswerChange={(value) => controller.setApprovalAnswer(value)}
+                  onSubmitAnswer={() => controller.submitApprovalAnswer()}
+                  onHostValueChange={(value) => controller.hostFormSetValue(value)}
+                  onGroupValueChange={(value) => controller.setGroupValue(value)}
+                  onSubmitGroup={() => controller.submitGroupPrompt()}
+                />
+              ) : hostMenu ? (
+                <HostsActionList
+                  menu={hostMenu}
+                  maxRows={height}
+                  onHover={(index) => controller.setCommandMenuIndex(index)}
+                  onToggle={() => controller.toggleCommandMenuItem()}
+                  onChoose={() => controller.chooseCommandMenuItem()}
+                />
+              ) : null
+            }
+          />
+        </FloatingPanel>
+      ) : !state.interaction && state.commandMenu ? (
+        <FloatingPanel width={transcriptWidth} height={visibleBodyHeight} top={headerHeight} left={overlayLeft}>
+          <CommandMenu
+            menu={state.commandMenu}
+            width={Math.min(92, Math.max(12, transcriptWidth - 4))}
+            maxHeight={Math.max(6, visibleBodyHeight - 2)}
+            onHover={(index) => controller.setCommandMenuIndex(index)}
+            onToggle={() => controller.toggleCommandMenuItem()}
+            onChoose={() => controller.chooseCommandMenuItem()}
+            onInputChange={(value) => controller.setCommandMenuInput(value)}
+            onFocusInput={(focused) => controller.focusCommandMenuInput(focused)}
+            onSubmitInput={() => controller.submitCommandMenuInput()}
+          />
+        </FloatingPanel>
+      ) : null}
+      {!state.interaction && !state.commandMenu && state.themeMenu ? (
+        <FloatingPanel width={transcriptWidth} height={visibleBodyHeight} top={headerHeight} left={overlayLeft}>
+          <ThemeMenu
+            index={state.themeMenu.index}
+            confirmed={state.themeId}
+            width={Math.min(72, Math.max(12, transcriptWidth - 4))}
+            onPreview={(index) => controller.previewTheme(index)}
+            onSelect={(index) => {
+              controller.previewTheme(index);
+              controller.chooseTheme();
+            }}
+          />
+        </FloatingPanel>
+      ) : null}
+      {!state.interaction && !state.commandMenu && !state.themeMenu && state.palette ? (
+        <FloatingPanel width={transcriptWidth} height={visibleBodyHeight} top={headerHeight} left={overlayLeft}>
+          <Palette
+            view={state.paletteView}
+            index={state.paletteIndex}
+            width={Math.min(92, Math.max(12, transcriptWidth - 4))}
+            maxHeight={Math.max(8, visibleBodyHeight - 2)}
+            onChange={(index) => controller.setPaletteIndex(index)}
+            onSelect={(index) => {
+              controller.setPaletteIndex(index);
+              controller.choosePalette();
+            }}
+          />
+        </FloatingPanel>
+      ) : null}
       {state.toast ? (
         <Toast
           toast={state.toast}

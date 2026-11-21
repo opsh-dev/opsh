@@ -495,6 +495,10 @@ export class AppController implements Approver, SshSecretPrompts {
     this.commandMenu.back();
   }
 
+  closeCommandMenu(): void {
+    this.commandMenu.close();
+  }
+
   commandMenuMove(delta: number): void {
     this.commandMenu.move(delta);
   }
