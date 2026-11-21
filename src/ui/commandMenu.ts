@@ -9,6 +9,10 @@ export interface ModelChoice {
   id: string;
   label: string;
   description?: string;
+  /** Catalog provider that owns the model, for provider-aware selection. */
+  provider?: string;
+  /** Heading used to group the row in /models. */
+  section?: string;
 }
 
 /** A catalog provider shown by the preset picker. */
@@ -88,23 +92,29 @@ export function buildModelMenu(
   const items: CommandMenuItem[] = models.map((model) => ({
     id: model.id,
     label: model.label,
+    ...(model.provider ? { providerId: model.provider } : {}),
+    ...(model.section ? { section: model.section } : {}),
     selected: model.id === currentId,
   }));
   if (hasProviders) {
     items.push({
       id: PROVIDERS_MENU_ITEM,
       label: 'Connect a provider…',
-      description: 'choose a preset and store an API key',
+      section: 'Providers',
     });
   }
   return {
     kind: 'model',
     title: 'Models',
-    hint: 'Enter switches the active model · Esc cancels',
+    hint: 'Type to search · Enter switches the active model · Esc cancels',
     items,
     index: Math.max(0, items.findIndex((item) => item.selected)),
     multiple: false,
     selected: [],
+    input: { label: 'search', value: '', placeholder: 'model name' },
+    inputFocused: true,
+    search: true,
+    allItems: items,
   };
 }
 

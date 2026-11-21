@@ -24,6 +24,7 @@ import { AgentRuntime } from './agentRuntime.js';
 import { NavigationController } from './navigationController.js';
 import { CommandMenuController } from './commandMenuController.js';
 import type { ModelChoice, ProviderChoice } from './commandMenu.js';
+import { buildModelChoices, providerHasUsableKey } from './modelChoices.js';
 import { UiPreferences } from './preferences.js';
 import { createServices } from './bootstrap.js';
 import type { HostFormValues, TranscriptItem } from './types.js';
@@ -178,10 +179,12 @@ export class AppController implements Approver, SshSecretPrompts {
 
   private commandModels(): ModelChoice[] {
     if (!this.config) return [];
-    return availableModels(this.config.llm).map((model) => ({
-      id: model.id,
-      label: model.label ?? model.id,
-    }));
+    return buildModelChoices(
+      availableModels(this.config.llm),
+      getModelCatalog(),
+      this.state.modelId || this.config.llm.active,
+      providerHasUsableKey,
+    );
   }
 
   private providerChoices(): ProviderChoice[] {

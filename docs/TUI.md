@@ -132,7 +132,7 @@ Report commands use the same shape: a `You` prompt box followed by a neutral res
 | --- | --- |
 | `/target` | Choose the target hosts, tags, groups, or a custom expression |
 | `/run` | Enter a command to run directly without the LLM |
-| `/models` | Choose the active model, or connect a provider preset and store its API key; provider and model lists are searchable |
+| `/models` | Choose the active model from your configured entries or connected providers, or connect a provider preset and store its API key; model and provider lists are searchable |
 | `/themes` | Preview and apply a color theme |
 | `/effort` | Choose reasoning effort: `default`, `low`, `medium`, `high` (saved per model) |
 | `/policy` | Switch between `plan` and `build` for the next prompt |

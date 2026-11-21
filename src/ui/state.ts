@@ -53,9 +53,11 @@ export interface CommandMenuItem {
   id: string;
   label: string;
   description?: string;
+  /** Catalog provider that owns a model row in /models. */
+  providerId?: string;
   /** Current value for single-select menus. */
   selected?: boolean;
-  /** Optional heading used by grouped menus such as /hosts. */
+  /** Optional heading used by grouped menus such as /hosts and /models. */
   section?: string;
 }
 

@@ -26,8 +26,12 @@ export function CommandMenu(props: {
   // Title, hint, and the two border rows; the input adds one more.
   const chromeRows = 4 + (menu.input ? 1 : 0);
   const maxRows = Math.max(1, props.maxHeight - chromeRows);
-  const overflow = menu.items.length > maxRows;
-  const visibleRows = Math.max(1, maxRows - (overflow ? 2 : 0));
+  const sectionCount = new Set(
+    menu.items.flatMap((item) => (item.section ? [item.section] : [])),
+  ).size;
+  const maxItemRows = Math.max(1, maxRows - sectionCount);
+  const overflow = menu.items.length > maxItemRows;
+  const visibleRows = Math.max(1, maxItemRows - (overflow ? 2 : 0));
   const scrollStart = React.useRef(0);
   const view = stableSuggestionWindow(
     menu.items,
@@ -95,48 +99,60 @@ export function CommandMenu(props: {
             const checked = menu.multiple
               ? menu.selected.includes(item.id)
               : Boolean(item.selected);
+            const previousSection = offset > 0 ? view.items[offset - 1]?.section : undefined;
             return (
-              <box
-                key={item.id}
-                height={1}
-                flexShrink={0}
-                paddingX={1}
-                backgroundColor={cursor ? theme.border : undefined}
-                onMouseMove={() => {
-                  if (!menu.search) props.onFocusInput(false);
-                  props.onHover(index);
-                }}
-                onMouseDown={(event) => {
-                  event.stopPropagation();
-                  if (event.button !== 0) return;
-                  event.preventDefault();
-                  if (!menu.search) props.onFocusInput(false);
-                  props.onHover(index);
-                  if (menu.multiple) props.onToggle();
-                  else props.onChoose();
-                }}
-              >
-                <text wrapMode="none" truncate>
-                  <span fg={cursor ? theme.accent : theme.faint}>{cursor ? '› ' : '  '}</span>
-                  {menu.multiple ? (
-                    <span fg={checked ? theme.success : theme.faint}>
-                      {checked ? '[x] ' : '[ ] '}
-                    </span>
-                  ) : null}
-                  <span
-                    attributes={textAttributes({ bold: cursor })}
-                    fg={cursor ? theme.text : theme.muted}
+              <React.Fragment key={item.id}>
+                {item.section && item.section !== previousSection ? (
+                  <text
+                    fg={theme.faint}
+                    wrapMode="none"
+                    truncate
+                    attributes={textAttributes({ bold: true })}
                   >
-                    {item.label.padEnd(labelWidth)}
-                  </span>
-                  {item.description ? (
-                    <span fg={theme.faint}> {item.description}</span>
-                  ) : null}
-                  {!menu.multiple && checked ? (
-                    <span fg={theme.success}> · active</span>
-                  ) : null}
-                </text>
-              </box>
+                    {item.section}
+                  </text>
+                ) : null}
+                <box
+                  height={1}
+                  flexShrink={0}
+                  paddingX={1}
+                  backgroundColor={cursor ? theme.border : undefined}
+                  onMouseMove={() => {
+                    if (!menu.search) props.onFocusInput(false);
+                    props.onHover(index);
+                  }}
+                  onMouseDown={(event) => {
+                    event.stopPropagation();
+                    if (event.button !== 0) return;
+                    event.preventDefault();
+                    if (!menu.search) props.onFocusInput(false);
+                    props.onHover(index);
+                    if (menu.multiple) props.onToggle();
+                    else props.onChoose();
+                  }}
+                >
+                  <text wrapMode="none" truncate>
+                    <span fg={cursor ? theme.accent : theme.faint}>{cursor ? '› ' : '  '}</span>
+                    {menu.multiple ? (
+                      <span fg={checked ? theme.success : theme.faint}>
+                        {checked ? '[x] ' : '[ ] '}
+                      </span>
+                    ) : null}
+                    <span
+                      attributes={textAttributes({ bold: cursor })}
+                      fg={cursor ? theme.text : theme.muted}
+                    >
+                      {item.label.padEnd(labelWidth)}
+                    </span>
+                    {item.description ? (
+                      <span fg={theme.faint}> {item.description}</span>
+                    ) : null}
+                    {!menu.multiple && checked ? (
+                      <span fg={theme.success}> · active</span>
+                    ) : null}
+                  </text>
+                </box>
+              </React.Fragment>
             );
           })}
           {view.start > 0 ? (

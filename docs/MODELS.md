@@ -6,12 +6,13 @@ Model ids live in configuration or the provider catalog, never in the agent loop
 
 ## Provider presets in the TUI
 
-`/models` lists configured models first. When no models are configured, it opens the provider catalog directly. Otherwise the last row, **Connect a provider…**, opens the same catalog. Both the provider and model pickers have a search field that matches the visible name. Provider and model rows show names only.
+`/models` groups your configured `llm.models` entries under **Custom**, then lists every model from providers that already have a key, grouped under the provider name. Groups are sorted by provider name; custom entries keep their `config.yaml` order. The active model stays listed even if its key is removed, so it can be replaced knowingly. The last row, **Connect a provider…**, opens the provider picker. All pickers have a search field that matches the visible name, and rows show names only. When nothing is configured and no provider has a key, `/models` opens the provider picker directly.
 
 The catalog is fetched from [models.dev](https://models.dev), cached for five minutes, and refreshed in the background. The cache lives at `~/.local/share/opsh/models.json` (mode `0600`). If the network is unavailable, opsh uses the last cached catalog, then falls back to a small bundled list. When it has to use that bundled list, it shows a warning and points to `llm.models` for anything else. Providers whose API cannot be reached through one of opsh's adapters are skipped, as are deprecated and non-chat models.
 
 ```text
 /models
+  → search models (grouped by Custom / provider)
   → Connect a provider…
     → search provider
       → API key prompt, if the provider has no key yet
@@ -57,8 +58,8 @@ llm:
 | `headers` | no | Extra request headers, for gateways. Keep secrets in `apiKeyEnv`. |
 | `temperature` | no | Per-model temperature; `null` omits the field for models that reject it. |
 | `maxOutputTokens` | no | Per-model output cap; `maxTokens` is clamped to this. |
-| `contextWindow` | no | Context size shown in `/models`. |
-| `supportsThinking` / `supportsVision` | no | Capability hints shown in `/models`. |
+| `contextWindow` | no | Context size used for prompt budgeting. |
+| `supportsThinking` / `supportsVision` | no | Capability hints passed to the provider. |
 | `promptCaching` | no | Anthropic prompt caching; defaults to `llm.promptCaching`. |
 | `requestTimeoutMs` / `maxRetries` | no | Per-model overrides for the global transport settings. |
 | `streamUsage` | no | Set `false` if the server rejects `stream_options`. |

@@ -490,6 +490,33 @@ describe('command menu interaction', () => {
     expect(store.getSnapshot().commandMenu?.kind).toBe('provider-model');
   });
 
+  it('selects a grouped provider model from the model menu', async () => {
+    const { store, controller, selectCatalogModel } = makeController({
+      models: [
+        { id: 'claude-x', label: 'Claude X', provider: 'anthropic', section: 'Anthropic' },
+      ],
+    });
+    controller.open('model');
+    expect(store.getSnapshot().commandMenu?.items[0]?.section).toBe('Anthropic');
+    controller.choose();
+    await vi.waitFor(() =>
+      expect(selectCatalogModel).toHaveBeenCalledWith('anthropic', 'claude-x'),
+    );
+    await vi.waitFor(() => expect(store.getSnapshot().commandMenu).toBeUndefined());
+  });
+
+  it('filters grouped models by their visible name', () => {
+    const { store, controller } = makeController({
+      models: [
+        { id: 'claude-x', label: 'Claude X', provider: 'anthropic', section: 'Anthropic' },
+        { id: 'gpt-x', label: 'GPT X', provider: 'openai', section: 'OpenAI' },
+      ],
+    });
+    controller.open('model');
+    controller.setInput('gpt');
+    expect(store.getSnapshot().commandMenu?.items.map((item) => item.id)).toEqual(['gpt-x']);
+  });
+
   it('offers the set-key row and reopens the provider menu after saving', async () => {
     const providers: ProviderChoice[] = [
       {

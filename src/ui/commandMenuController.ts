@@ -318,6 +318,12 @@ export class CommandMenuController {
           this.open('provider');
           return;
         }
+        if (item.providerId) {
+          void this.deps.selectCatalogModel(item.providerId, item.id).then((selected) => {
+            if (selected) this.close();
+          });
+          return;
+        }
         this.close();
         void this.deps.selectModel(item.id);
         return;
