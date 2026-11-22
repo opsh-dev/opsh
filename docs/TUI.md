@@ -110,7 +110,7 @@ Long options wrap instead of being truncated. The chooser is windowed by rendere
 
 ## Slash commands
 
-Typing `/` at the start of the prompt shows matching commands. The menu renders on a slightly lighter panel background, separated from the input row by a blank line, and the selected row uses a brighter background. The prompt displays a window of up to eight matches; use `↑`/`↓` to move through the full list, and the `N/M` counter shows your position. The menu overlays the bottom rows of the transcript: opening or resizing it does not scroll or reflow the transcript. `Tab` completes the selected command into the prompt. `Enter` runs the highlighted command immediately, even when the prompt still holds a partial command name.
+Typing `/` at the start of the prompt shows matching commands. The menu renders on a slightly lighter panel background, separated from the input row by a blank line, and the selected row uses a brighter background. The prompt displays a window of up to eight matches; use `↑`/`↓` to move through the full list, and the `N/M` counter shows your position. The menu overlays the bottom rows of the transcript: opening or resizing it does not scroll or reflow the transcript. `Tab` completes the selected command into the prompt. `Enter` runs the highlighted command immediately, even when the prompt still holds a partial command name. The suggestion list is mouse-aware: hovering moves the highlight, the wheel scrolls the viewport without moving the highlight, and clicking a row runs that command.
 
 Commands never take inline arguments. A command either performs an immediate action, prints a report, or opens a picker:
 

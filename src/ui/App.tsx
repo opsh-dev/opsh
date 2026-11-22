@@ -134,10 +134,13 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   // replace it or hide the prompt. Non-host approval dialogs still take over
   // the pane. Host forms and confirmations render inside the /hosts workspace.
   const promptHidden = normalInteraction;
-  const suggestions =
-    state.focus === 'input' && !overlayOpen
-      ? slashSuggestions(PALETTE_COMMANDS, state.input)
-      : [];
+  const suggestions = React.useMemo(
+    () =>
+      state.focus === 'input' && !overlayOpen
+        ? slashSuggestions(PALETTE_COMMANDS, state.input)
+        : [],
+    [state.focus, overlayOpen, state.input],
+  );
   const selectedSuggestion = suggestions[Math.min(slashIndex, suggestions.length - 1)];
 
   // Header is a one-line bar with a rule underneath. InputBar has top and
@@ -691,6 +694,14 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 suggestions={suggestions}
                 suggestionIndex={Math.min(slashIndex, Math.max(0, suggestions.length - 1))}
                 maxSuggestionRows={maxSuggestionRows}
+                onSuggestionHover={(index) => setSlashIndex(index)}
+                onSuggestionChoose={(index) => {
+                  const entry = suggestions[index];
+                  if (!entry) return;
+                  setSlashIndex(index);
+                  controller.setInput(entry.insert);
+                  controller.submitInput();
+                }}
               />
             </box>
           )}

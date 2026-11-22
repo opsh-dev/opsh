@@ -2,7 +2,8 @@ import React from 'react';
 import { OPSH_VERSION } from '../../config/defaults.js';
 import type { ApprovalMode } from '../../config/types.js';
 import { BREAKPOINTS, GLYPHS, KEY_LABELS, SPACING } from '../design.js';
-import { suggestionWindow, type Suggestion } from '../slash.js';
+import { stableSuggestionWindow, type Suggestion } from '../slash.js';
+import { wheelRows } from '../mouse.js';
 import { formatStatus } from '../format.js';
 import { policyColor } from '../theme.js';
 import { textAttributes } from './style.js';
@@ -75,20 +76,55 @@ export function InputBar(props: {
   suggestions: Suggestion[];
   suggestionIndex: number;
   maxSuggestionRows?: number;
+  onSuggestionHover?: (index: number) => void;
+  onSuggestionChoose?: (index: number) => void;
 }): React.ReactNode {
   const theme = useTheme();
   // The input area is where the operator acts, so it carries the mode color.
   // Peach stays the brand/focus accent for the rest of the chrome.
   const modeColor = policyColor(theme, props.approvalMode);
-  const suggestionView = suggestionWindow(
+  const maxSuggestionRows = props.maxSuggestionRows ?? 8;
+  const suggestionSize = Math.max(1, Math.min(maxSuggestionRows, props.suggestions.length));
+  const maxSuggestionStart = Math.max(0, props.suggestions.length - suggestionSize);
+  const [suggestionScroll, setSuggestionScroll] = React.useState(0);
+  const lastSuggestionIndex = React.useRef(props.suggestionIndex);
+  const lastSuggestions = React.useRef(props.suggestions);
+  const lastSuggestionRows = React.useRef(maxSuggestionRows);
+  const lastPointer = React.useRef<{ x: number; y: number } | null>(null);
+  const suggestionView = stableSuggestionWindow(
     props.suggestions,
     props.suggestionIndex,
-    props.maxSuggestionRows ?? 8,
+    maxSuggestionRows,
+    props.suggestions === lastSuggestions.current ? suggestionScroll : 0,
   );
+
+  React.useLayoutEffect(() => {
+    setSuggestionScroll((current) => {
+      let next = current;
+      if (
+        props.suggestions !== lastSuggestions.current ||
+        maxSuggestionRows !== lastSuggestionRows.current
+      ) {
+        lastSuggestions.current = props.suggestions;
+        lastSuggestionRows.current = maxSuggestionRows;
+        next = 0;
+      }
+      if (props.suggestionIndex !== lastSuggestionIndex.current) {
+        lastSuggestionIndex.current = props.suggestionIndex;
+        next = stableSuggestionWindow(
+          props.suggestions,
+          props.suggestionIndex,
+          maxSuggestionRows,
+          next,
+        ).start;
+      }
+      return next;
+    });
+  }, [props.suggestions, props.suggestionIndex, maxSuggestionRows]);
   const selectedSuggestion = Math.min(props.suggestionIndex, Math.max(0, props.suggestions.length - 1));
   const labelWidth = Math.min(
     18,
-    Math.max(0, ...suggestionView.items.map((entry) => entry.label.length)),
+    Math.max(0, ...props.suggestions.map((entry) => entry.label.length)),
   );
   let status = '';
   let compactStatus = '';
@@ -125,6 +161,23 @@ export function InputBar(props: {
           backgroundColor={theme.bg.elevated}
           marginBottom={SPACING.xs}
           flexShrink={0}
+          onMouseDown={(event) => {
+            lastPointer.current = { x: event.x, y: event.y };
+            event.stopPropagation();
+          }}
+          onMouseScroll={(event) => {
+            const delta = wheelRows(event);
+            if (delta === 0) return;
+            lastPointer.current = { x: event.x, y: event.y };
+            event.stopPropagation();
+            event.preventDefault();
+            setSuggestionScroll((current) =>
+              Math.max(
+                0,
+                Math.min(maxSuggestionStart, Math.min(current, maxSuggestionStart) + delta),
+              ),
+            );
+          }}
         >
           {suggestionView.items.map((entry, offset) => {
             const index = suggestionView.start + offset;
@@ -135,6 +188,20 @@ export function InputBar(props: {
                 paddingX={SPACING.xs}
                 backgroundColor={selected ? theme.bg.selected : undefined}
                 flexShrink={0}
+                onMouseMove={(event) => {
+                  const last = lastPointer.current;
+                  if (last && last.x === event.x && last.y === event.y) return;
+                  lastPointer.current = { x: event.x, y: event.y };
+                  props.onSuggestionHover?.(index);
+                }}
+                onMouseDown={(event) => {
+                  event.stopPropagation();
+                  if (event.button !== 0) return;
+                  event.preventDefault();
+                  lastPointer.current = { x: event.x, y: event.y };
+                  props.onSuggestionHover?.(index);
+                  props.onSuggestionChoose?.(index);
+                }}
               >
                 <text
                   fg={selected ? theme.accent.primary : undefined}
