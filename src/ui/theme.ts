@@ -11,7 +11,9 @@ export interface ThemeTokens {
     base: string;
     elevated: string;
     selected: string;
+    /** Reserved for filled input surfaces and native controls. */
     input: string;
+    /** Reserved for code/diff content surfaces where the renderable supports it. */
     code: string;
   };
   text: {
@@ -28,10 +30,13 @@ export interface ThemeTokens {
   };
   accent: {
     primary: string;
+    /** Reserved for nested emphasis that should not compete with primary actions. */
     secondary: string;
   };
   state: {
+    /** Reserved for explicit focus rings; borders use `border.focused`. */
     focus: string;
+    /** Reserved for hover-only surfaces where the cursor is not the highlight. */
     hover: string;
     disabled: string;
   };

@@ -133,12 +133,14 @@ export function HostsWorkspace(props: {
   maxHeight: number;
   menu?: CommandMenuState;
   hint: string;
+  /** Embedded forms render their own footer hints. */
+  showHints?: boolean;
   right: (size: { width: number; height: number }) => React.ReactNode;
 }): React.ReactNode {
   const theme = useTheme();
   const width = Math.min(OVERLAY.workspaceWidth, Math.max(OVERLAY.minWidth, props.width));
-  // Title, hint, key hints, and the two border rows.
-  const chromeRows = 5;
+  // Title, hint, optional key hints, and the two border rows.
+  const chromeRows = (props.showHints === false ? 4 : 5);
   const bodyRows = Math.max(1, props.maxHeight - chromeRows);
   const wide = width >= 64;
   const previewWidth = Math.max(18, Math.min(30, Math.floor(width * 0.32)));
@@ -153,7 +155,7 @@ export function HostsWorkspace(props: {
       subtitle={props.hint}
       headerRight={counter ? <text fg={theme.text.muted}> {counter}</text> : undefined}
       width={width}
-      hints={[HINTS.select, HINTS.back]}
+      hints={props.showHints === false ? [] : [HINTS.select, HINTS.back]}
       onMouseDown={(event) => event.stopPropagation()}
     >
       <box flexDirection="row">

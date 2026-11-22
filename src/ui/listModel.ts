@@ -48,6 +48,21 @@ export function listMetrics(
   };
 }
 
+/**
+ * Move a viewport start by a wheel delta without changing the selected row.
+ * Shared by overlay lists and the in-prompt slash-suggestion list.
+ */
+export function wheelScrollStart(
+  current: number,
+  delta: number,
+  count: number,
+  visibleRows: number,
+): number {
+  const size = Math.max(1, Math.min(Math.max(1, visibleRows), count));
+  const maxStart = Math.max(0, count - size);
+  return Math.max(0, Math.min(maxStart, Math.min(current, maxStart) + delta));
+}
+
 export interface MatchRange {
   start: number;
   end: number;

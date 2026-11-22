@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { listMetrics, matchRanges } from '../../src/ui/listModel.js';
+import { listMetrics, matchRanges, wheelScrollStart } from '../../src/ui/listModel.js';
 
 describe('shared list model', () => {
   const items = [
@@ -32,6 +32,13 @@ describe('shared list model', () => {
     const one = listMetrics([{ id: 'a', label: 'A' }], 0, 5);
     expect(one.start).toBe(0);
     expect(one.hiddenBelow).toBe(0);
+  });
+
+  it('scrolls a viewport without touching the selected row', () => {
+    expect(wheelScrollStart(0, 3, 10, 4)).toBe(3);
+    expect(wheelScrollStart(6, 3, 10, 4)).toBe(6);
+    expect(wheelScrollStart(3, -5, 10, 4)).toBe(0);
+    expect(wheelScrollStart(0, 1, 0, 4)).toBe(0);
   });
 
   it('finds case-insensitive match ranges', () => {

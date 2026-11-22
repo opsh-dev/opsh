@@ -3,6 +3,7 @@ import { OPSH_VERSION } from '../../config/defaults.js';
 import type { ApprovalMode } from '../../config/types.js';
 import { BREAKPOINTS, GLYPHS, KEY_LABELS, SPACING } from '../design.js';
 import { stableSuggestionWindow, type Suggestion } from '../slash.js';
+import { wheelScrollStart } from '../listModel.js';
 import { wheelRows } from '../mouse.js';
 import { formatStatus } from '../format.js';
 import { policyColor } from '../theme.js';
@@ -85,7 +86,6 @@ export function InputBar(props: {
   const modeColor = policyColor(theme, props.approvalMode);
   const maxSuggestionRows = props.maxSuggestionRows ?? 8;
   const suggestionSize = Math.max(1, Math.min(maxSuggestionRows, props.suggestions.length));
-  const maxSuggestionStart = Math.max(0, props.suggestions.length - suggestionSize);
   const [suggestionScroll, setSuggestionScroll] = React.useState(0);
   const lastSuggestionIndex = React.useRef(props.suggestionIndex);
   const lastSuggestions = React.useRef(props.suggestions);
@@ -172,9 +172,11 @@ export function InputBar(props: {
             event.stopPropagation();
             event.preventDefault();
             setSuggestionScroll((current) =>
-              Math.max(
-                0,
-                Math.min(maxSuggestionStart, Math.min(current, maxSuggestionStart) + delta),
+              wheelScrollStart(
+                current,
+                delta,
+                props.suggestions.length,
+                suggestionSize,
               ),
             );
           }}

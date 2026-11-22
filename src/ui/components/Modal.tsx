@@ -167,7 +167,7 @@ export function Modal(props: {
     const subtitle = multiHost
       ? 'This task targets more than the configured confirmation threshold.'
       : editing
-        ? `Editing plan. Enter adds a line. ${KEY_LABELS.upDown} lines · ${KEY_LABELS.leftRight} cursor · Home/End line.`
+        ? `Editing plan. ${KEY_LABELS.enter} adds a line. ${KEY_LABELS.upDown} lines · ${KEY_LABELS.leftRight} cursor · ${KEY_LABELS.homeEnd} line.`
         : undefined;
     const hints: KeyHint[] = editing
       ? [{ keys: KEY_LABELS.ctrlS, label: 'approve' }, { keys: HINTS.back.keys, label: 'back' }]
@@ -192,12 +192,21 @@ export function Modal(props: {
           request.hosts.length > 0 || request.risk ? (
             <box flexDirection="row">
               {request.hosts.length > 0 ? (
-                <text fg={theme.text.muted}>
-                  {request.hosts.length} {request.hosts.length === 1 ? 'host' : 'hosts'}
-                  {request.risk ? ' · ' : ''}
-                </text>
+                <>
+                  <text fg={theme.text.muted}>targets </text>
+                  <text fg={theme.text.primary}>
+                    {request.hosts.length} {request.hosts.length === 1 ? 'host' : 'hosts'}
+                  </text>
+                </>
               ) : null}
-              <RiskBadge risk={request.risk} />
+              {request.risk ? (
+                <>
+                  <text fg={theme.text.muted}>
+                    {request.hosts.length > 0 ? ' · risk ' : 'risk '}
+                  </text>
+                  <RiskBadge risk={request.risk} />
+                </>
+              ) : null}
             </box>
           ) : undefined
         }
@@ -410,7 +419,7 @@ export function Modal(props: {
                   {field.label.padEnd(FORM_LABEL_WIDTH)}:{' '}
                 </span>
                 <span attributes={textAttributes({ bold: active })} fg={theme.text.primary}>
-                  {active ? `‹ ${value} ›` : value}
+                  {active ? `${GLYPHS.chevronLeft} ${value} ${GLYPHS.chevronRight}` : value}
                 </span>
               </text>
               {active ? (

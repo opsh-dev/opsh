@@ -48,6 +48,8 @@ export const GLYPHS = {
   collapse: '▸',
   plus: '+',
   minus: '−',
+  chevronLeft: '‹',
+  chevronRight: '›',
   gutter: '│',
   read: '→',
   write: '←',
@@ -89,6 +91,7 @@ export const KEY_LABELS = {
   ctrlJ: 'Ctrl+J',
   ctrlS: 'Ctrl+S',
   ctrlEnd: 'Ctrl+End',
+  homeEnd: 'Home/End',
 } as const;
 
 export const HINTS = {

@@ -394,7 +394,7 @@ function TurnSummary(props: {
   useActiveTicker(active);
   const spinner = active
     ? TURN_SPINNER_FRAMES[Math.floor(Date.now() / 120) % TURN_SPINNER_FRAMES.length]!
-    : '∴';
+    : GLYPHS.ready;
   const line = turnSummaryLine(props.turn, { spinner, showHint: props.showHint });
   return (
     <box

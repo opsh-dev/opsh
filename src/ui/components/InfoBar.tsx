@@ -5,8 +5,8 @@ import { useTheme } from './ThemeProvider.js';
 
 /**
  * Permanent transparent status bar below the prompt. The left side shows live
- * task activity or `∴ Ready`; the right side carries compact usage and the
- * command-palette hint. While a modal prompt owns the pane the bar is blank.
+ * task activity or the ready state; the right side carries compact usage and
+ * the command-palette hint. While a modal prompt owns the pane the bar is blank.
  */
 export function InfoBar(props: {
   running: boolean;

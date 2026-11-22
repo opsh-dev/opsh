@@ -1,6 +1,11 @@
 import React from 'react';
 import { GLYPHS, SPACING } from '../design.js';
-import { listMetrics, matchRanges, type ListModelItem } from '../listModel.js';
+import {
+  listMetrics,
+  matchRanges,
+  wheelScrollStart,
+  type ListModelItem,
+} from '../listModel.js';
 import { wheelRows } from '../mouse.js';
 import { textAttributes } from './style.js';
 import { useTheme } from './ThemeProvider.js';
@@ -129,7 +134,12 @@ export function SearchableList(props: {
         event.stopPropagation();
         event.preventDefault();
         setScrollStart((current) =>
-          Math.max(0, Math.min(metrics.maxStart, Math.min(current, metrics.maxStart) + delta)),
+          wheelScrollStart(
+            current,
+            delta,
+            props.items.length,
+            metrics.visibleRows,
+          ),
         );
       }}
     >

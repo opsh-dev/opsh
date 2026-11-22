@@ -752,12 +752,13 @@ export function App(props: { controller: AppController; onExit: () => void }): R
             width={overlayWidth(transcriptWidth, OVERLAY.workspaceWidth)}
             maxHeight={Math.max(10, contentHeight)}
             menu={hostsInteraction ? undefined : hostMenu}
+            showHints={!hostsInteraction}
             hint={
               hostsInteraction
-                ? 'Esc returns to the hosts menu'
+                ? 'Editing hosts and groups'
                 : hostMenu?.kind === 'hosts'
-                  ? 'Enter selects · Esc closes'
-                  : hostMenu?.hint ?? 'Enter selects · Esc back'
+                  ? 'Manage hosts, connections, and groups'
+                  : 'Choose an action'
             }
             right={({ width, height }) =>
               hostsInteraction && state.interaction ? (
