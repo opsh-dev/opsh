@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { listMetrics, matchRanges, wheelScrollStart } from '../../src/ui/listModel.js';
+import {
+  listMetrics,
+  matchRanges,
+  selectionWindowStart,
+  wheelScrollStart,
+} from '../../src/ui/listModel.js';
 
 describe('shared list model', () => {
   const items = [
@@ -10,28 +15,33 @@ describe('shared list model', () => {
   ];
 
   it('reserves section headings and overflow indicators', () => {
-    const metrics = listMetrics(items, 0, 4);
+    const metrics = listMetrics(items, 4);
     // Two section rows plus two more-indicator rows leave no item rows.
     expect(metrics.visibleRows).toBe(1);
     expect(metrics.hiddenBelow).toBe(3);
   });
 
   it('keeps the selected row inside a stable window', () => {
-    const first = listMetrics(items, 0, 6, 0);
-    expect(first.start).toBe(0);
-    const last = listMetrics(items, 3, 6, first.start);
-    expect(last.start).toBeGreaterThanOrEqual(0);
-    expect(last.start + last.visibleRows).toBeGreaterThanOrEqual(4);
+    const metrics = listMetrics(items, 6, 0);
+    const start = selectionWindowStart(items, 3, metrics.visibleRows, 0);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(start + metrics.visibleRows).toBeGreaterThan(3);
   });
 
   it('handles empty and single-item lists', () => {
-    const empty = listMetrics([], 0, 5);
+    const empty = listMetrics([], 5);
     expect(empty.visibleRows).toBe(1);
     expect(empty.hiddenAbove).toBe(0);
     expect(empty.hiddenBelow).toBe(0);
-    const one = listMetrics([{ id: 'a', label: 'A' }], 0, 5);
+    const one = listMetrics([{ id: 'a', label: 'A' }], 5);
     expect(one.start).toBe(0);
     expect(one.hiddenBelow).toBe(0);
+  });
+
+  it('does not pull the viewport back to the selected row', () => {
+    const metrics = listMetrics(items, 4, 3);
+    expect(metrics.start).toBe(3);
+    expect(metrics.hiddenAbove).toBe(3);
   });
 
   it('scrolls a viewport without touching the selected row', () => {

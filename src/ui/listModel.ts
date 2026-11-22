@@ -18,12 +18,12 @@ export interface ListMetrics {
 }
 
 /**
- * Reserve rows for section headings and the `↑/↓ more` indicators, then keep
- * the selected row inside a stable window.
+ * Reserve rows for section headings and the `↑/↓ more` indicators, then clamp
+ * a requested viewport start. This does not move the viewport to follow the
+ * selection; wheel scrolling and selection-following are separate operations.
  */
 export function listMetrics(
   items: readonly ListModelItem[],
-  index: number,
   maxRows: number,
   previousStart = 0,
 ): ListMetrics {
@@ -37,8 +37,7 @@ export function listMetrics(
   const overflow = items.length > maxItemRows;
   const visibleRows = Math.max(1, maxItemRows - (overflow ? 2 : 0));
   const maxStart = Math.max(0, items.length - visibleRows);
-  const window = stableSuggestionWindow(items, index, visibleRows, previousStart);
-  const start = Math.min(window.start, maxStart);
+  const start = Math.min(Math.max(0, previousStart), maxStart);
   return {
     visibleRows,
     maxStart,
@@ -46,6 +45,21 @@ export function listMetrics(
     hiddenAbove: start,
     hiddenBelow: Math.max(0, items.length - start - visibleRows),
   };
+}
+
+/**
+ * Move a viewport only as far as needed to keep `index` visible. Call this when
+ * the selection changes (keyboard or hover), not when the wheel moves the
+ * viewport under a stationary pointer.
+ */
+export function selectionWindowStart(
+  items: readonly ListModelItem[],
+  index: number,
+  visibleRows: number,
+  previousStart = 0,
+): number {
+  if (items.length === 0) return 0;
+  return stableSuggestionWindow(items, index, visibleRows, previousStart).start;
 }
 
 /**

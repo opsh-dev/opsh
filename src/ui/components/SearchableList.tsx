@@ -3,6 +3,7 @@ import { GLYPHS, SPACING } from '../design.js';
 import {
   listMetrics,
   matchRanges,
+  selectionWindowStart,
   wheelScrollStart,
   type ListModelItem,
 } from '../listModel.js';
@@ -79,30 +80,38 @@ export function SearchableList(props: {
   renderMeta?: (item: SearchListItem, state: SearchableListState) => React.ReactNode;
 }): React.ReactNode {
   const theme = useTheme();
-  const [scrollStart, setScrollStart] = React.useState(() =>
-    listMetrics(props.items, props.index, props.maxRows, 0).start,
-  );
+  const [scrollStart, setScrollStart] = React.useState(() => {
+    const initial = listMetrics(props.items, props.maxRows, 0);
+    return selectionWindowStart(props.items, props.index, initial.visibleRows, 0);
+  });
   const lastIndex = React.useRef(props.index);
   const lastItems = React.useRef(props.items);
   const lastRows = React.useRef(props.maxRows);
   const lastPointer = React.useRef<{ x: number; y: number } | null>(null);
-  const metrics = listMetrics(props.items, props.index, props.maxRows, scrollStart);
+  const metrics = listMetrics(props.items, props.maxRows, scrollStart);
 
   React.useLayoutEffect(() => {
     setScrollStart((current) => {
       let next = Math.min(current, metrics.maxStart);
-      if (props.items !== lastItems.current || props.maxRows !== lastRows.current) {
+      const itemsChanged =
+        props.items !== lastItems.current || props.maxRows !== lastRows.current;
+      if (itemsChanged) {
         lastItems.current = props.items;
         lastRows.current = props.maxRows;
         next = 0;
       }
-      if (props.index !== lastIndex.current) {
+      if (itemsChanged || props.index !== lastIndex.current) {
         lastIndex.current = props.index;
-        next = listMetrics(props.items, props.index, props.maxRows, next).start;
+        next = selectionWindowStart(
+          props.items,
+          props.index,
+          metrics.visibleRows,
+          next,
+        );
       }
       return next;
     });
-  }, [props.items, props.index, props.maxRows, metrics.maxStart]);
+  }, [props.items, props.index, props.maxRows, metrics.visibleRows, metrics.maxStart]);
 
   const viewItems = props.items.slice(
     metrics.start,

@@ -91,25 +91,27 @@ export function InputBar(props: {
   const lastSuggestions = React.useRef(props.suggestions);
   const lastSuggestionRows = React.useRef(maxSuggestionRows);
   const lastPointer = React.useRef<{ x: number; y: number } | null>(null);
-  const suggestionView = stableSuggestionWindow(
-    props.suggestions,
-    props.suggestionIndex,
-    maxSuggestionRows,
-    props.suggestions === lastSuggestions.current ? suggestionScroll : 0,
+  const suggestionStart = Math.min(
+    Math.max(0, suggestionScroll),
+    Math.max(0, props.suggestions.length - suggestionSize),
   );
+  const suggestionView = {
+    items: props.suggestions.slice(suggestionStart, suggestionStart + suggestionSize),
+    start: suggestionStart,
+  };
 
   React.useLayoutEffect(() => {
     setSuggestionScroll((current) => {
       let next = current;
-      if (
+      const suggestionsChanged =
         props.suggestions !== lastSuggestions.current ||
-        maxSuggestionRows !== lastSuggestionRows.current
-      ) {
+        maxSuggestionRows !== lastSuggestionRows.current;
+      if (suggestionsChanged) {
         lastSuggestions.current = props.suggestions;
         lastSuggestionRows.current = maxSuggestionRows;
         next = 0;
       }
-      if (props.suggestionIndex !== lastSuggestionIndex.current) {
+      if (suggestionsChanged || props.suggestionIndex !== lastSuggestionIndex.current) {
         lastSuggestionIndex.current = props.suggestionIndex;
         next = stableSuggestionWindow(
           props.suggestions,
