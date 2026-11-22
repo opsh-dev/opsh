@@ -47,6 +47,26 @@ describe('session context controls', () => {
   });
 });
 
+describe('welcome panel', () => {
+  it('stays visible while using commands', async () => {
+    const controller = new AppController();
+    expect(controller.getSnapshot().showWelcome).toBe(true);
+    await controller.runPrompt('/help');
+    expect(controller.getSnapshot().showWelcome).toBe(true);
+  });
+
+  it('stays hidden after /clear and /reset', async () => {
+    const controller = new AppController();
+    expect(controller.getSnapshot().showWelcome).toBe(true);
+    await controller.handleSlash('/clear');
+    expect(controller.getSnapshot().showWelcome).toBe(false);
+
+    const resetController = new AppController();
+    await resetController.handleSlash('/reset');
+    expect(resetController.getSnapshot().showWelcome).toBe(false);
+  });
+});
+
 describe('streaming text', () => {
   it('keeps the first chunk of assistant and thinking messages', () => {
     const store = new UIStore();

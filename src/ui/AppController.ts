@@ -470,6 +470,7 @@ export class AppController implements Approver, SshSecretPrompts {
       turns: {},
       activeTurnId: undefined,
       scrollBack: 0,
+      showWelcome: false,
     });
     return true;
   }

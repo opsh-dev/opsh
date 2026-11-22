@@ -66,7 +66,7 @@ export async function dispatchSlash(raw: string, host: CommandsHost): Promise<vo
         host.cancelTask();
         return;
       case '/clear':
-        host.update({ transcript: [], turns: {}, activeTurnId: undefined });
+        host.update({ transcript: [], turns: {}, activeTurnId: undefined, showWelcome: false });
         return;
       case '/reset':
         host.resetSession();

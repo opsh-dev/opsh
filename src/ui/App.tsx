@@ -641,6 +641,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
               >
                 <Transcript
                   blocks={blocks}
+                  welcome={state.showWelcome}
                   syntaxStyle={syntaxStyle}
                   finalSyntaxStyle={finalSyntaxStyle}
                   onToggleTurn={toggleTurn}

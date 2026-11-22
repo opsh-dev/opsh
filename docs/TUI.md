@@ -20,7 +20,7 @@
 
 ## Transcript
 
-- An empty transcript shows a compact `Start here` panel with `/target`, `/hosts`, `/run`, `/models`, `/help`, and the `Ctrl+P` palette shortcut. It is ordinary transcript content, so the native scrollbox and mouse selection behave the same way.
+- On launch the transcript opens with a compact `Welcome to opsh` panel listing `/target`, `/hosts`, `/run`, `/models`, `/help`, and the `Ctrl+P` palette shortcut. It stays at the top of the transcript until `/clear` or `/reset`, so changing modes or running commands does not dismiss it. It is ordinary transcript content, so the native scrollbox and mouse selection behave the same way.
 - Prompts and replies are stacked as separate blocks with an indented body, so wrapped text stays visually attached to its label. Tool calls and their host results form one block. Top-level blocks are separated by one blank line; consecutive notices stay compact as a log run.
 - Assistant replies, plans, summaries, and reports use OpenTUI's native Markdown renderable: headings, lists, blockquotes, rules, inline code, emphasis, links, fenced code blocks, and GFM tables are parsed and wrapped by OpenTUI. Raw prompts are shown verbatim.
 - Tool calls render as a block header with a friendly label (`shell`, `read`, `write`), a colored risk badge (`read-only`, `modifying`, `destructive`), the command or path once, and a host count. Each host result is a nested section inside the same block.

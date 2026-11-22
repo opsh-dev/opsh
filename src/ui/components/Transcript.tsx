@@ -97,7 +97,7 @@ const WELCOME_COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ['/help', 'Browse commands and keys'],
 ];
 
-/** First-run and post-clear state: orient the operator without a banner box. */
+/** Launch guidance: orient the operator without a banner box. */
 function Welcome(): React.ReactNode {
   const theme = useTheme();
   return (
@@ -108,10 +108,10 @@ function Welcome(): React.ReactNode {
         wrapMode="none"
         truncate
       >
-        Start here
+        Welcome to opsh
       </text>
       <text fg={theme.text.secondary} wrapMode="none" truncate>
-        Ask for a task, or run a command directly.
+        Ask the agent to operate your servers, or run a command directly.
       </text>
       <text> </text>
       {WELCOME_COMMANDS.map(([command, description]) => (
@@ -727,6 +727,7 @@ export const Transcript = React.memo(function Transcript(props: {
   blocks: TurnBlock[];
   syntaxStyle: SyntaxStyle;
   finalSyntaxStyle?: SyntaxStyle;
+  welcome?: boolean;
   onToggleTurn?: (id: string) => void;
 }): React.ReactNode {
   // Ctrl+O targets the newest agent turn. Only that summary advertises the
@@ -739,16 +740,11 @@ export const Transcript = React.memo(function Transcript(props: {
     return undefined;
   }, [props.blocks]);
 
-  if (props.blocks.length === 0) {
-    return (
-      <box flexDirection="column" minHeight={0} paddingX={1} paddingBottom={1}>
-        <Welcome />
-      </box>
-    );
-  }
+  const showWelcome = props.welcome === true;
 
   return (
     <box flexDirection="column" minHeight={0} paddingX={1} paddingBottom={1}>
+      {showWelcome ? <Welcome /> : null}
       {props.blocks.map((block, index) => (
         <box
           key={block.id}
