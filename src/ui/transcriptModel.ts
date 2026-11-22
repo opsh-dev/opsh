@@ -1,5 +1,6 @@
 import type { CommandOutputSection, CommandTone, TranscriptItem } from './types.js';
 import type { AgentTurnRetryState, AgentTurnState } from './state.js';
+import { GLYPHS, SPINNER_FRAMES } from './design.js';
 import { countLabel, formatDuration } from './format.js';
 
 export type ToolItem = Extract<TranscriptItem, { kind: 'tool' }>;
@@ -58,9 +59,9 @@ const TOOL_LABELS: Record<string, string> = {
 };
 
 const TOOL_ICONS: Record<string, string> = {
-  run_command: '▸',
-  read_file: '→',
-  write_file: '←',
+  run_command: GLYPHS.collapse,
+  read_file: GLYPHS.read,
+  write_file: GLYPHS.write,
 };
 
 /** Human-facing labels and the summary parsed out of a tool-start event. */
@@ -84,7 +85,7 @@ export function toolParts(tool: ToolItem): {
   return {
     name,
     label: TOOL_LABELS[name] ?? name,
-    icon: TOOL_ICONS[name] ?? '▸',
+    icon: TOOL_ICONS[name] ?? GLYPHS.collapse,
     ...(risk ? { risk } : {}),
     summary,
     isCommand: name === 'run_command',
@@ -231,7 +232,7 @@ export function hostStdout(item: HostOutputItem): string {
     cache.stdoutDisplay = clipFirstLines(
       text,
       120,
-      (remaining) => `… ${countLabel(remaining, 'more line')} (full output is saved with the task)`,
+      (remaining) => `${GLYPHS.ellipsis} ${countLabel(remaining, 'more line')} (full output is saved with the task)`,
     );
   }
   return cache.stdoutDisplay;
@@ -245,7 +246,7 @@ export function hostStderr(item: HostOutputItem): string {
     cache.stderrDisplay = clipFirstLines(
       text,
       60,
-      (remaining) => `… ${countLabel(remaining, 'more line')} (full output is saved with the task)`,
+      (remaining) => `${GLYPHS.ellipsis} ${countLabel(remaining, 'more line')} (full output is saved with the task)`,
     );
   }
   return cache.stderrDisplay;
@@ -373,7 +374,7 @@ export function turnStatsLine(counts: TurnCounts): string {
   return parts.length > 0 ? parts.join(', ') : 'no steps';
 }
 
-export const TURN_SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'] as const;
+export const TURN_SPINNER_FRAMES = SPINNER_FRAMES;
 
 export function turnDurationMs(
   turn: Pick<AgentTurnBlock, 'startedAt' | 'finishedAt'>,
@@ -409,7 +410,7 @@ export function turnSummaryLine(
       ? TURN_SPINNER_FRAMES[
           Math.floor((options.now ?? Date.now()) / 120) % TURN_SPINNER_FRAMES.length
         ]!
-      : '∴');
+      : GLYPHS.ready);
   const duration = formatTurnDuration(turnDurationMs(turn, options.now));
   // Only the turn Ctrl+O actually targets advertises the shortcut; older
   // summaries remain clickable but would otherwise show a dead hint.
@@ -423,11 +424,11 @@ export function turnSummaryLine(
 /** Status glyph for a grouped tool result. */
 export function groupIcon(outputs: readonly HostOutputItem[]): string {
   if (outputs.some((item) => item.status === 'failed' || item.status === 'timeout' || item.status === 'blocked')) {
-    return '✗';
+    return GLYPHS.failed;
   }
-  if (outputs.some((item) => item.status === 'running')) return '⠋';
+  if (outputs.some((item) => item.status === 'running')) return SPINNER_FRAMES[0];
   if (outputs.length === 0) return '·';
-  if (outputs.every((item) => item.status === 'skipped')) return '○';
+  if (outputs.every((item) => item.status === 'skipped')) return GLYPHS.idle;
   return '✓';
 }
 
@@ -438,8 +439,8 @@ export function toolStepLine(group: ToolGroup): string {
   const totalHosts = Math.max(group.tool.hosts?.length ?? 0, group.outputs.length);
   const hosts = totalHosts > 0 ? ` · ${countLabel(totalHosts, 'host')}` : '';
   if (parts.isCommand) return `${icon} shell · $ ${parts.summary}${hosts}`;
-  if (parts.name === 'write_file') return `← Edit ${parts.summary}`;
-  if (parts.name === 'read_file') return `→ Read ${parts.summary}`;
+  if (parts.name === 'write_file') return `${GLYPHS.write} Edit ${parts.summary}`;
+  if (parts.name === 'read_file') return `${GLYPHS.read} Read ${parts.summary}`;
   return `${icon} ${parts.label}${parts.summary ? ` · ${parts.summary}` : ''}${hosts}`;
 }
 

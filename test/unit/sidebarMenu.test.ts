@@ -17,7 +17,7 @@ describe('sidebar context menu', () => {
       'delete',
       'target',
     ]);
-    expect(items.map((item) => item.hint)).toEqual(['c', 'x', 'r', 'e', 'd', 'space']);
+    expect(items.map((item) => item.hint)).toEqual(['c', 'x', 'r', 'e', 'd', 'Space']);
   });
 
   it('labels the target action from the current target set', () => {

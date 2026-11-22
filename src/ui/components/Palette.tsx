@@ -1,7 +1,10 @@
 import React from 'react';
+import { HINTS, OVERLAY, overlayWidth } from '../design.js';
 import { PALETTE_COMMANDS } from '../palette.js';
 import { KEY_BINDINGS } from '../help.js';
 import { textAttributes } from './style.js';
+import { OverlayFrame } from './OverlayFrame.js';
+import { SearchableList } from './SearchableList.js';
 import { useTheme } from './ThemeProvider.js';
 
 export function Palette(props: {
@@ -16,77 +19,56 @@ export function Palette(props: {
   const options =
     props.view === 'commands'
       ? PALETTE_COMMANDS.map((entry) => ({
-          name: entry.command,
+          id: entry.command,
+          label: entry.command,
           description: entry.description,
         }))
       : KEY_BINDINGS.map((entry) => ({
-          name: entry.keys,
+          id: entry.keys,
+          label: entry.keys,
           description: entry.description,
         }));
-  const total = options.length;
-  const counter = total > 1 ? ` · ${props.index + 1}/${total}` : '';
-  const selectHeight = Math.max(1, Math.min(total, props.maxHeight - 8));
+  const width = overlayWidth(props.width, OVERLAY.listWidth);
+  const maxRows = Math.max(1, props.maxHeight - 6);
+
+  const tab = (view: 'commands' | 'keys', label: string): React.ReactNode => {
+    const active = props.view === view;
+    return (
+      <text
+        attributes={textAttributes({ bold: true, underline: active })}
+        fg={active ? theme.accent.primary : theme.text.secondary}
+      >
+        {label}
+      </text>
+    );
+  };
 
   return (
-    <box
-      width={props.width}
-      flexDirection="column"
-      borderStyle="single"
-      borderColor={theme.border}
-      backgroundColor={theme.panel}
-      paddingX={1}
-      flexShrink={0}
+    <OverlayFrame
+      title="Command palette"
+      width={width}
+      hints={
+        props.view === 'commands'
+          ? [HINTS.move, HINTS.select, HINTS.switch, HINTS.close]
+          : [HINTS.move, HINTS.switch, HINTS.close]
+      }
+      footer={
+        <box flexDirection="row">
+          {tab('commands', 'Commands')}
+          <text fg={theme.text.muted}> · </text>
+          {tab('keys', 'Keys')}
+        </box>
+      }
       onMouseDown={(event) => event.stopPropagation()}
     >
-      <box flexDirection="row" justifyContent="space-between">
-        <text attributes={textAttributes({ bold: true })} fg={theme.text}>
-          Command palette
-        </text>
-        <text fg={theme.faint}>esc close</text>
-      </box>
-      <box flexDirection="row">
-        <text
-          attributes={textAttributes({
-            bold: true,
-            underline: props.view === 'commands',
-          })}
-          fg={props.view === 'commands' ? theme.accent : theme.muted}
-        >
-          Commands
-        </text>
-        <text fg={theme.faint}> · </text>
-        <text
-          attributes={textAttributes({
-            bold: true,
-            underline: props.view === 'keys',
-          })}
-          fg={props.view === 'keys' ? theme.accent : theme.muted}
-        >
-          Keys
-        </text>
-      </box>
-      <select
-        options={options}
-        selectedIndex={props.index}
-        focused
-        height={selectHeight}
-        showDescription
-        showScrollIndicator={total > selectHeight}
-        backgroundColor="transparent"
-        textColor={theme.text}
-        focusedTextColor={theme.text}
-        selectedBackgroundColor={theme.accent}
-        selectedTextColor={theme.background}
-        descriptionColor={theme.muted}
-        selectedDescriptionColor={theme.background}
-        onChange={props.onChange}
-        onSelect={props.onSelect}
+      <SearchableList
+        items={options}
+        index={props.index}
+        maxRows={maxRows}
+        emptyMessage="No entries"
+        onHover={props.onChange}
+        onChoose={props.onSelect}
       />
-      <text fg={theme.faint}>
-        {props.view === 'commands'
-          ? `↑/↓ select · Enter run · Tab keys${counter}`
-          : `↑/↓ scroll · Tab commands${counter}`}
-      </text>
-    </box>
+    </OverlayFrame>
   );
 }

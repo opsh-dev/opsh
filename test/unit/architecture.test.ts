@@ -141,6 +141,26 @@ describe('architecture boundaries', () => {
     expect(found, 'panels must read colors from ui/theme.ts').toEqual([]);
   });
 
+  it('keeps literal color props and border styles out of panels', async () => {
+    const files = await listSources(path.join(SRC, 'ui'));
+    const colorProps =
+      /(?:fg|bg|backgroundColor|borderColor|cursorColor|selectionBg|selectionFg|textColor|focusedTextColor|selectedBackgroundColor|selectedTextColor)=["'][^"']+["']/;
+    const found: string[] = [];
+    for (const file of files) {
+      if (file.endsWith('/theme.ts') || file.endsWith('/design.ts')) continue;
+      const source = await fs.readFile(file, 'utf8');
+      if (colorProps.test(source)) found.push(moduleId(file));
+      if (
+        !file.endsWith('/components/OverlayFrame.tsx') &&
+        !file.endsWith('/components/Modal.tsx') &&
+        /borderStyle=["']/.test(source)
+      ) {
+        found.push(`${moduleId(file)} (borderStyle literal)`);
+      }
+    }
+    expect(found, 'use theme tokens and BORDER_STYLE instead of literal style props').toEqual([]);
+  });
+
   it('keeps the controller layer free of React and OpenTUI', async () => {
     const sources = await scanSources();
     const frameworkFiles = new Set(['ui/App', 'ui/clipboard', 'ui/keys']);

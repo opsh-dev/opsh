@@ -41,6 +41,38 @@ export const DISCONNECT_PROVIDER_MENU_ITEM = '__disconnect-provider';
 /** Synthetic row shown when a search has no matches. */
 export const NO_MATCH_MENU_ITEM = '__no-match';
 
+/** Short breadcrumb shown above a nested picker. */
+export function menuBreadcrumb(menu: Pick<CommandMenuState, 'kind'>): string | undefined {
+  switch (menu.kind) {
+    case 'model':
+    case 'remove-model':
+    case 'provider':
+    case 'provider-disconnect':
+      return 'Models';
+    case 'provider-model':
+      return 'Models / Provider';
+    case 'effort':
+      return 'Reasoning';
+    case 'policy':
+      return 'Policy';
+    case 'target':
+      return 'Target';
+    case 'run':
+      return 'Run';
+    case 'hosts':
+    case 'host-pick':
+    case 'group-pick':
+    case 'group-target':
+      return 'Hosts';
+    case 'connect':
+    case 'disconnect':
+    case 'reconnect':
+      return 'Connection';
+    default:
+      return undefined;
+  }
+}
+
 /** Filter searchable menu rows by their visible label. */
 export function filterMenuItems(
   items: readonly CommandMenuItem[],

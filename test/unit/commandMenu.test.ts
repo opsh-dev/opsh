@@ -11,6 +11,7 @@ import {
   buildTargetMenu,
   DISCONNECT_PROVIDER_MENU_ITEM,
   filterMenuItems,
+  menuBreadcrumb,
   NO_MATCH_MENU_ITEM,
   PROVIDERS_MENU_ITEM,
   REMOVE_CONFIGURED_MENU_ITEM,
@@ -27,6 +28,17 @@ const views: HostView[] = hosts.map((host) => ({
   status: host.name === 'bastion' ? 'connected' : 'disconnected',
   attempt: 0,
 }));
+
+describe('command menu breadcrumbs', () => {
+  it('labels nested model and host flows', () => {
+    expect(menuBreadcrumb({ kind: 'model' })).toBe('Models');
+    expect(menuBreadcrumb({ kind: 'provider' })).toBe('Models');
+    expect(menuBreadcrumb({ kind: 'provider-model' })).toBe('Models / Provider');
+    expect(menuBreadcrumb({ kind: 'hosts' })).toBe('Hosts');
+    expect(menuBreadcrumb({ kind: 'group-pick' })).toBe('Hosts');
+    expect(menuBreadcrumb({ kind: 'connect' })).toBe('Connection');
+  });
+});
 
 describe('command menu builders', () => {
   it('lists hosts, tags, groups, and all for targets', () => {

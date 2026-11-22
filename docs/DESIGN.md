@@ -63,7 +63,7 @@ src/ui/
   layout.ts                pure frame geometry
 ```
 
-The render layer (`transcriptModel`, components) depends only on `types.ts` and `state.ts`, never on `AppController`. Keep that direction: types and pure logic at the bottom, the controller facade above them, React at the top. `components/ThemeProvider.tsx` supplies the active palette through React context; panels call `useTheme()` instead of reading a mutable global.
+The render layer (`transcriptModel`, components) depends only on `types.ts` and `state.ts`, never on `AppController`. Keep that direction: types and pure logic at the bottom, the controller facade above them, React at the top. `components/ThemeProvider.tsx` supplies the active semantic token set through React context; panels call `useTheme()` instead of reading a mutable global. `ui/theme.ts` is the only module with color literals, and `ui/design.ts` owns border style, spacing, overlay widths, glyphs, and key-hint wording. Shared `OverlayFrame`, `SearchableList`, `KeyHints`, and badge primitives keep menus, modals, and pickers on one layout and interaction model.
 
 Transcript blocks are rendered with OpenTUI's native `<markdown>`, `<diff>`, and text renderables inside a native `<scrollbox>`. Do not reintroduce a custom Markdown parser or pre-wrapped row model; OpenTUI owns parsing, wrapping, syntax highlighting, tables, and scrolling.
 

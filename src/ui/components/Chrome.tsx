@@ -1,6 +1,7 @@
 import React from 'react';
 import { OPSH_VERSION } from '../../config/defaults.js';
 import type { ApprovalMode } from '../../config/types.js';
+import { BREAKPOINTS, GLYPHS, KEY_LABELS, SPACING } from '../design.js';
 import { suggestionWindow, type Suggestion } from '../slash.js';
 import { formatStatus } from '../format.js';
 import { policyColor } from '../theme.js';
@@ -18,39 +19,41 @@ export const Header = React.memo(function Header(props: {
   opacity?: number;
 }): React.ReactNode {
   const theme = useTheme();
-  const compact = props.width < 72;
-  const minimal = props.width < 50;
+  const compact = props.width < BREAKPOINTS.compact;
+  const minimal = props.width < BREAKPOINTS.minimal;
   return (
     <box
       flexDirection="row"
       height={2}
       flexShrink={0}
       border={['bottom']}
-      borderColor={theme.border}
+      borderColor={theme.border.default}
       justifyContent="space-between"
-      paddingX={1}
+      paddingX={SPACING.xs}
       overflow="hidden"
       opacity={props.opacity}
     >
-      <box flexShrink={1} minWidth={0} marginRight={2}>
+      <box flexShrink={1} minWidth={0} marginRight={SPACING.sm}>
         <text selectable={false} wrapMode="none" truncate>
-          <span attributes={textAttributes({ bold: true })} fg={theme.accent}>
-            ❯
+          <span attributes={textAttributes({ bold: true })} fg={theme.accent.primary}>
+            {GLYPHS.brand}
           </span>
-          <span attributes={textAttributes({ bold: true })} fg={theme.text}>
+          <span attributes={textAttributes({ bold: true })} fg={theme.text.primary}>
             {' '}
             opsh
           </span>
-          {minimal ? null : <span fg={theme.faint}> v{OPSH_VERSION}</span>}
-          {compact ? null : <span fg={theme.muted}> · operator shell</span>}
+          {minimal ? null : <span fg={theme.text.muted}> v{OPSH_VERSION}</span>}
+          {compact ? null : <span fg={theme.text.secondary}> · operator shell</span>}
         </text>
       </box>
       <box flexShrink={0}>
         <text selectable={false} wrapMode="none" truncate>
-          <span fg={props.connected > 0 ? theme.success : theme.faint}>●</span>
-          <span fg={theme.text}> {props.connected}</span>
-          <span fg={theme.muted}>/{props.total}</span>
-          {minimal ? null : <span fg={theme.muted}> hosts</span>}
+          <span fg={props.connected > 0 ? theme.status.success : theme.text.muted}>
+            {GLYPHS.connected}
+          </span>
+          <span fg={theme.text.primary}> {props.connected}</span>
+          <span fg={theme.text.secondary}>/{props.total}</span>
+          {minimal ? null : <span fg={theme.text.secondary}> hosts</span>}
         </text>
       </box>
     </box>
@@ -94,17 +97,17 @@ export function InputBar(props: {
       props.suggestions.length > suggestionView.items.length
         ? ` · ${selectedSuggestion + 1}/${props.suggestions.length}`
         : '';
-    status = `Tab/Enter complete · ↑/↓ move${counter}`;
-    compactStatus = `Tab/Enter · ↑/↓${counter}`;
+    status = `${KEY_LABELS.tab}/${KEY_LABELS.enter} complete · ${KEY_LABELS.upDown} move${counter}`;
+    compactStatus = `${KEY_LABELS.tab}/${KEY_LABELS.enter} · ${KEY_LABELS.upDown}${counter}`;
   } else if (props.scrollBack > 0) {
-    status = `scrolled ↑ ${props.scrollBack} line(s) · Ctrl+End to follow`;
-    compactStatus = `↑ ${props.scrollBack} lines · Ctrl+End`;
+    status = `scrolled ↑ ${props.scrollBack} line(s) · ${KEY_LABELS.ctrlEnd} to follow`;
+    compactStatus = `↑ ${props.scrollBack} lines · ${KEY_LABELS.ctrlEnd}`;
   } else if (props.totalInputLines > props.inputRows) {
-    status = `input · ${props.inputRows}/${props.totalInputLines} lines · ↑/↓ move`;
+    status = `input · ${props.inputRows}/${props.totalInputLines} lines · ${KEY_LABELS.upDown} move`;
     compactStatus = `input ${props.inputRows}/${props.totalInputLines}`;
   } else if (props.focused && props.totalInputLines > 1) {
-    status = '↑/↓ lines · Ctrl+J newline';
-    compactStatus = '↑/↓ lines · Ctrl+J';
+    status = `${KEY_LABELS.upDown} lines · ${KEY_LABELS.ctrlJ} newline`;
+    compactStatus = `${KEY_LABELS.upDown} lines · ${KEY_LABELS.ctrlJ}`;
   }
   const statusWidth = Math.max(14, Math.floor((props.width - 2) * 0.42));
   const shownStatus = status.length <= statusWidth ? status : compactStatus;
@@ -113,14 +116,14 @@ export function InputBar(props: {
     <box
       flexDirection="column"
       border={['top', 'bottom']}
-      borderColor={props.focused ? modeColor : theme.border}
+      borderColor={props.focused ? modeColor : theme.border.default}
       flexShrink={0}
     >
       {props.suggestions.length > 0 ? (
         <box
           flexDirection="column"
-          backgroundColor={theme.panel}
-          marginBottom={1}
+          backgroundColor={theme.bg.elevated}
+          marginBottom={SPACING.xs}
           flexShrink={0}
         >
           {suggestionView.items.map((entry, offset) => {
@@ -129,36 +132,42 @@ export function InputBar(props: {
             return (
               <box
                 key={`${entry.kind}-${entry.label}`}
-                paddingX={1}
-                backgroundColor={selected ? theme.border : undefined}
+                paddingX={SPACING.xs}
+                backgroundColor={selected ? theme.bg.selected : undefined}
                 flexShrink={0}
               >
                 <text
-                  fg={selected ? theme.accent : undefined}
+                  fg={selected ? theme.accent.primary : undefined}
                   wrapMode="none"
                   truncate
                 >
-                  {selected ? '› ' : '  '}
-                  <span attributes={textAttributes({ bold: selected })} fg={theme.text}>
+                  {selected ? `${GLYPHS.cursor} ` : '  '}
+                  <span attributes={textAttributes({ bold: selected })} fg={theme.text.primary}>
                     {entry.label.padEnd(labelWidth)}
                   </span>
-                  <span fg={theme.muted}> {entry.description}</span>
+                  <span fg={theme.text.secondary}> {entry.description}</span>
                 </text>
               </box>
             );
           })}
         </box>
       ) : null}
-      <box flexDirection="column" paddingX={1} flexShrink={0}>
+      <box flexDirection="column" paddingX={SPACING.xs} flexShrink={0}>
         <box flexDirection="row" height={props.inputRows} flexShrink={0} minWidth={0}>
-          <box flexDirection="column" width={2} flexShrink={0}>
+          <box flexDirection="column" width={SPACING.sm} flexShrink={0}>
             {Array.from({ length: props.inputRows }, (_, index) => (
               <text
                 key={index}
                 selectable={false}
-                fg={index === 0 ? (props.focused ? modeColor : theme.faint) : theme.faint}
+                fg={
+                  index === 0
+                    ? props.focused
+                      ? modeColor
+                      : theme.text.muted
+                    : theme.text.muted
+                }
               >
-                {index === 0 ? '❯ ' : '│ '}
+                {index === 0 ? `${GLYPHS.brand} ` : `${GLYPHS.gutter} `}
               </text>
             ))}
           </box>
@@ -169,28 +178,28 @@ export function InputBar(props: {
         {/* Keep the status row from crowding the cursor line. */}
         <box height={1} flexShrink={0} />
         <box flexDirection="row" justifyContent="space-between">
-          <box flexGrow={1} flexShrink={1} minWidth={0} marginRight={1} paddingLeft={2}>
+          <box flexGrow={1} flexShrink={1} minWidth={0} marginRight={1} paddingLeft={SPACING.sm}>
             <text selectable={false} wrapMode="none" truncate>
               <span fg={policyColor(theme, props.approvalMode)}>
                 {formatStatus(props.approvalMode)}
                 {props.approvalLocked ? ' (locked)' : ''}
               </span>
-              <span fg={theme.faint}> · </span>
-              <span fg={theme.text}>{props.targetLabel}</span>
-              <span fg={theme.faint}> · </span>
-              <span fg={theme.muted}>{props.modelLabel}</span>
-              {props.effort !== 'default' && props.width >= 64 ? (
+              <span fg={theme.text.muted}> · </span>
+              <span fg={theme.text.primary}>{props.targetLabel}</span>
+              <span fg={theme.text.muted}> · </span>
+              <span fg={theme.text.secondary}>{props.modelLabel}</span>
+              {props.effort !== 'default' && props.width >= BREAKPOINTS.transcriptTarget ? (
                 <>
-                  <span fg={theme.faint}> (</span>
-                  <span fg={theme.yellow}>{props.effort}</span>
-                  <span fg={theme.faint}>)</span>
+                  <span fg={theme.text.muted}> (</span>
+                  <span fg={theme.status.warning}>{props.effort}</span>
+                  <span fg={theme.text.muted}>)</span>
                 </>
               ) : null}
             </text>
           </box>
           {shownStatus ? (
             <box flexShrink={0} width={Math.min(shownStatus.length, statusWidth)}>
-              <text selectable={false} fg={theme.faint} wrapMode="none" truncate>
+              <text selectable={false} fg={theme.text.muted} wrapMode="none" truncate>
                 {shownStatus}
               </text>
             </box>

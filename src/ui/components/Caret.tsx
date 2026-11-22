@@ -19,10 +19,10 @@ export function Caret(props: {
   }, []);
   const char = props.char ?? ' ';
   return visible ? (
-    <span bg={theme.accent} fg={theme.background}>
+    <span bg={theme.accent.primary} fg={theme.text.inverse}>
       {char}
     </span>
   ) : (
-    <span fg={theme.text}>{char}</span>
+    <span fg={theme.text.primary}>{char}</span>
   );
 }

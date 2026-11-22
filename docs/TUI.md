@@ -16,6 +16,7 @@
 - OpenTUI debounces `SIGWINCH` for 100 ms (`debounceDelay` in the renderer config), so horizontal drags keep the current frame and reflow once the terminal has been quiet. opsh flushes height changes immediately: shrinking discards bottom rows and growing leaves a blank strip, so waiting for the debounce would look like flicker. Width-only changes stay debounced.
 - On narrow terminals the header drops the operator-shell label below 72 columns and the version/host labels below 50. The hosts sidebar shrinks with the window and hides when fewer than 40 columns would remain for the transcript (around 60 columns total), so the prompt stays usable.
 - Drag the sidebar's right divider to resize it, or press `Ctrl+←`/`Ctrl+→` while the sidebar has focus. The width is saved in `state.json`, minimum 18 columns, and capped at 64 columns or half the frame, whichever is smaller.
+- The main window and every picker, submenu, and dialog are designed to fit `80x24`: overlays clamp to the transcript pane, the sidebar can collapse, and long menus scroll instead of clipping their borders. Wider terminals grow content up to the shared overlay maxima.
 
 ## Transcript
 
@@ -28,16 +29,16 @@
 
 ## Message tones
 
-Colors describe severity, not the command category:
+Colors describe severity, not the command category. Every color is a semantic theme token:
 
-| Color | Meaning | Examples |
+| Token | Meaning | Examples |
 | --- | --- | --- |
-| Pink | Neutral information, a listing, or current state | `/status`, `/context` |
-| Green | A successful command result | `/audit`, an approved plan |
-| Yellow | Partial or degraded result, or a condition that needs attention | Some target terms did not match; a canceled task |
-| Red | Failure or invalid input | Unknown command, failed connection, invalid argument |
+| `status.info` / accent | Neutral information, a listing, or current state | `/status`, `/context` |
+| `status.success` | A successful command result | `/audit`, an approved plan |
+| `status.warning` | Partial or degraded result, or a condition that needs attention | Some target terms did not match; a canceled task |
+| `status.error` | Failure or invalid input | Unknown command, failed connection, invalid argument |
 
-When one command emits several messages, the strongest tone wins, so a failure never looks like a success.
+When one command emits several messages, the strongest tone wins, so a failure never looks like a success. Risk uses a separate axis: `risk.safe` for read-only, `risk.modify` for modifying, and `risk.destructive` for destructive actions.
 
 ## Scrolling and selection
 
@@ -99,7 +100,7 @@ Use `Ctrl+J` to insert a newline. `Shift+Enter` only works when the terminal rep
 
 A multiline prompt shows at most eight visual lines (fewer on short terminals). Long lines wrap at word boundaries. It scrolls to keep the cursor line visible and shows a `lines X-Y/Z` counter when lines are hidden. Use `↑`/`↓` to move between visual lines; when the prompt fits on one visual line, they navigate prompt history instead.
 
-Approval prompts show the exact command and host list. `write_file` always shows a diff and requires approval. For very large or very different files, the inline diff is replaced with a bounded current/new preview and an explicit warning, so the approval cannot freeze the TUI.
+Approval prompts show the exact target host list, the command or file detail, and a high-visibility risk badge (`read-only`, `modifying`, or `destructive`). `write_file` always shows a diff and requires approval. For very large or very different files, the inline diff is replaced with a bounded current/new preview and an explicit warning, so the approval cannot freeze the TUI.
 
 Approval dialogs, command pickers, and the command palette are centered panels inside the transcript pane. They grow with their content up to the available width and height, then scroll, so short prompts stay compact and long plans remain readable. Command pickers, the command palette, and the theme picker float over the transcript, which stays visible behind them, and the prompt stays visible too. Approval dialogs take over the pane and hide the prompt. Long lines wrap, and long details or plans scroll with `↑`/`↓`, `PgUp`/`PgDn`, or `Home`/`End`; the footer shows the visible line range. In plan edit mode, the text wraps and the view follows the cursor.
 
@@ -117,15 +118,15 @@ Commands never take inline arguments. A command either performs an immediate act
 - **Reports**: `/status`, `/audit`, and `/context`.
 - **Immediate actions**: `/sidebar`, `/stop`, `/clear`, `/reset`, `/help`, `/quit`, and `/exit`.
 
-Pickers are content-sized floating panels centered over the transcript. While a picker, the palette, or the theme picker is open, the header, sidebar, transcript, and prompt dim so the floating panel owns focus. Use `↑`/`↓` to move the selection, or scroll long lists with the mouse wheel without moving it. `Enter` applies the selection and `Esc` cancels. Clicking outside a floating picker closes it and returns to the transcript. In a multi-select picker, `Space` toggles the item under the cursor; `all` is exclusive. Mouse hover moves the cursor and a click selects the row. The active value is marked `· active`, and the hint line shows the available keys. `Tab` moves between a picker's list and its text field when it has one.
+Pickers are content-sized floating panels centered over the transcript. They all use the same list primitive: section headings, a highlighted active row, search-match highlighting, empty and loading states, and `↑ N more` / `↓ N more` scroll indicators. Nested pickers show a short breadcrumb such as `Models / Provider` above their hint, and `Esc` steps back to the parent picker. While a picker, the palette, or the theme picker is open, the header, sidebar, transcript, and prompt dim so the floating panel owns focus. Use `↑`/`↓` to move the selection, or scroll long lists with the mouse wheel without moving it. `Enter` applies the selection and `Esc` cancels or goes back. Clicking outside a floating picker closes it and returns to the transcript. In a multi-select picker, `Space` toggles the item under the cursor; `all` is exclusive. Mouse hover moves the cursor and a click selects the row. The active value is marked `· active`, and the footer shows the available keys using the same `Key label` format everywhere. `Tab` moves between a picker's list and its text field when it has one.
 
 The `/target` picker lists `all`, hosts, tags, and groups. Select any combination and press `Enter`, or press `Tab` (or `e`) to type a full target expression such as `tag:web AND NOT tag:staging`. Submitting a non-empty expression overrides the checkboxes.
 
 The `/run` picker has a single command field. Enter the command exactly as you would type it in a shell. The `--sudo` and `--timeout <seconds>` options are supported at the start of the field. `/run` still goes through target containment, risk classification, approvals, sudo prompting, timeouts, redaction, and auditing.
 
-The `/hosts` picker is a persistent workspace. On wide terminals, its left side is a compact preview of the main sidebar with group headings, status glyphs, and target markers; the right side changes between the grouped actions, host/group pickers, the host form, group prompt, and delete confirmations. The preview stays visible through every step, and the form or confirmation returns to the grouped actions when it closes. `Esc` steps back to the `/hosts` actions; from the actions view it closes the workspace.
+The `/hosts` picker is a persistent workspace. On wide terminals, its left side is a compact preview of the main sidebar with group headings, status glyphs, and target markers; the right side changes between the grouped actions, host/group pickers, the host form, group prompt, and delete confirmations. The preview stays visible through every step, and the form or confirmation returns to the grouped actions when it closes. On short terminals the workspace uses the full body height, covering the prompt, so the form and preview remain usable at `80x24`. `Esc` steps back to the `/hosts` actions; from the actions view it closes the workspace.
 
-`/themes` opens a floating theme picker. Use `↑`/`↓` or hover with the mouse to preview a palette live across the whole TUI; the preview is temporary. Press `Enter` or click a row to apply the theme, or `Esc` to cancel and restore the previous one. The applied theme is saved in `state.json` and restored on the next start. Every panel, dialog, transcript block, native control, and Markdown style follows the active palette.
+`/themes` opens a floating theme picker. Use `↑`/`↓` or hover with the mouse to preview a palette live across the whole TUI; the preview is temporary. Press `Enter` or click a row to apply the theme, or `Esc` to cancel and restore the previous one. The applied theme is saved in `state.json` and restored on the next start. Built-in themes are `opsh` (warm dark default), `midnight`, `nord`, `gruvbox`, `light`, and `minimal` (an ANSI-friendly low-color option). Every panel, dialog, transcript block, native control, and Markdown style reads the same semantic token set, so switching themes updates mounted views without a restart.
 
 Report commands use the same shape: a `You` prompt box followed by a neutral result rail. `/status` groups the active policy, model, effort, target, host count, and token usage; `/audit` shows time, host, risk, approval source, exit status, duration, and command. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines. The `/hosts` dialog shows host status directly, so it needs no separate list action. Immediate actions leave no transcript block; their effect appears in the status line, sidebar, or screen.
 
@@ -168,9 +169,9 @@ Within a task, the agent sends the message/tool loop to the model on each iterat
 | `plan` | auto | block | block | No | No |
 | `build` (default) | auto | ask | ask | Yes | Yes |
 
-opsh uses a restrained dark palette with a warm peach accent (`#fab283`) for interactive chrome, muted gray for secondary text, and semantic colors for state: green success, amber warning, red error, and blue information. Mode is a separate categorical axis: Plan is purple and Build is blue, and every theme defines dedicated `plan`/`build` tokens so neither reuses the accent or the warning color. The prompt's top and bottom rules and its `❯` symbol use the mode color while the prompt has focus, so the input area itself shows which mode will run the next prompt; the sidebar divider keeps the peach accent while focused, and both fall back to the subtle border color otherwise. The status line and each transcript prompt use the mode color too. The target label is neutral context, not a state color, so it does not compete with the mode.
+opsh uses a restrained default dark palette with a warm accent for interactive chrome and semantic tokens for state: `status.success`, `status.warning`, `status.error`, and `status.info`. Surfaces, text hierarchy, borders, focus/hover/disabled states, risk, host markers, reasoning, diff, and syntax each have dedicated tokens; components never contain raw colors. Mode is a separate categorical axis: `mode.plan` and `mode.build` are defined by every theme so neither reuses the accent or the warning color. The prompt's top and bottom rules and its `❯` symbol use the mode color while the prompt has focus, so the input area itself shows which mode will run the next prompt; the sidebar divider uses `border.focused` while focused, and both fall back to `border.default` otherwise. The status line and each transcript prompt use the mode color too. The target label is neutral context, not a state color, so it does not compete with the mode.
 
-The header is flat with a single rule underneath, and the hosts sidebar is unframed apart from its vertical divider. The prompt uses matching top and bottom rules instead of a full box. Approval dialogs, command pickers, the command palette, and the host form are centered, content-sized panels with single borders; the pickers and palette float over the transcript; nested data panels such as summaries, audit output, and approval details also use single borders. Long approval details scroll once the dialog reaches the available height.
+The header is flat with a single rule underneath, and the hosts sidebar is unframed apart from its vertical divider. The prompt uses matching top and bottom rules instead of a full box. Every overlay uses the same `OverlayFrame`: one single-line border, a title row, an optional context/breadcrumb line, a scrollable body, and a standardized key-hint footer. Approval dialogs, command pickers, the command palette, and the host form are centered, content-sized panels; the pickers and palette float over the transcript; nested data panels such as summaries, audit output, and approval details use `border.subtle`. Long approval details scroll once the dialog reaches the available height.
 
 `plan` is a hard ceiling: the agent is told not to modify anything, `write_file` and `propose_plan` are not offered, and the engine rejects writes and every modifying or destructive command even if the model asks. Read-only diagnostics still run. Plan mode never asks you to approve a plan: since nothing can execute, the plan is written as the assistant's normal reply for review only. Use build to execute it; the plan is kept in agent context, so after switching to `build` with `/policy` you can say “execute the plan.” Each transcript prompt records the mode it was sent in: the label and its rail use the mode color, and the label reads `Plan` or `Build`. Prompts without a recorded mode, such as older transcripts and slash-command output, keep the `You` label. Mode changes are session-only and reset on restart. The prompt status line shows the mode the next prompt will use. `build` still asks for `write_file`, sudo passwords, SSH secrets, multi-host targets, and plan approval.
 

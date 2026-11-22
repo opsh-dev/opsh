@@ -1,5 +1,7 @@
 import React from 'react';
 import type { ScrollBoxRenderable, TextareaRenderable } from '@opentui/core';
+import { BORDER_STYLE, GLYPHS, HINTS, KEY_LABELS, SPACING, type KeyHint } from '../design.js';
+import { TRANSPARENT } from '../theme.js';
 import { textAttributes } from './style.js';
 import {
   HOST_AUTH_OPTIONS,
@@ -18,26 +20,37 @@ import {
 import { suggestionWindow } from '../slash.js';
 import { countLabel } from '../format.js';
 import { Caret } from './Caret.js';
+import { RiskBadge } from './Badge.js';
+import { OverlayFrame } from './OverlayFrame.js';
+import { SearchableList } from './SearchableList.js';
 import { useTheme } from './ThemeProvider.js';
 
 function Dialog(props: {
   width: number;
   height: number;
-  color: string;
+  color?: string;
   frameless?: boolean;
+  title: React.ReactNode;
+  subtitle?: React.ReactNode;
+  headerRight?: React.ReactNode;
+  hints?: readonly KeyHint[];
+  hintPrefix?: string;
   children: React.ReactNode;
 }): React.ReactNode {
+  const theme = useTheme();
   const panel = (
-    <box
-      flexDirection="column"
+    <OverlayFrame
+      title={props.title}
+      subtitle={props.subtitle}
+      headerRight={props.headerRight}
+      hints={props.hints}
+      hintPrefix={props.hintPrefix}
       width={approvalDialogWidth(props.width)}
-      borderStyle="single"
-      borderColor={props.color}
-      paddingX={1}
-      flexShrink={0}
+      borderColor={props.color ?? theme.border.default}
+      onMouseDown={(event) => event.stopPropagation()}
     >
       {props.children}
-    </box>
+    </OverlayFrame>
   );
   if (props.frameless) return panel;
   return (
@@ -56,7 +69,7 @@ function Dialog(props: {
 function clip(text: string, maxLines: number): string {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   if (lines.length <= maxLines) return lines.join('\n');
-  return `${lines.slice(0, maxLines).join('\n')}\n… ${countLabel(lines.length - maxLines, 'more line')}`;
+  return `${lines.slice(0, maxLines).join('\n')}\n${GLYPHS.ellipsis} ${countLabel(lines.length - maxLines, 'more line')}`;
 }
 
 const FORM_FIELDS: Array<{ key: keyof HostFormValues; label: string }> = [
@@ -80,7 +93,7 @@ const FIELD_HELP: Record<keyof HostFormValues, string> = {
   port: 'SSH port · default 22 · 1-65535',
   user: 'required · SSH login user · defaults to your local username',
   auth: 'required · SSH authentication method',
-  keyPath: 'required for key auth · ↑/↓ pick a discovered key or type a path',
+  keyPath: `required for key auth · ${KEY_LABELS.upDown} pick a discovered key or type a path`,
   tags: 'optional · comma-separated tags shown in the /target picker',
   group: 'optional · sidebar group heading',
   proxyJump: 'optional · jump host: host, user@host, or user@host:port',
@@ -121,14 +134,17 @@ export function Modal(props: {
     if (interaction.type !== 'approval' || interaction.mode === 'edit-plan') return;
     detailScroll.current?.scrollTo(interaction.detailScroll);
   }, [interaction]);
+
   if (interaction.type === 'approval') {
     const request = interaction.request;
     const titleColor =
       request.kind === 'plan'
-        ? theme.accent
+        ? theme.accent.primary
         : request.risk === 'destructive'
-          ? theme.error
-          : theme.warning;
+          ? theme.risk.destructive
+          : request.risk === 'modifying'
+            ? theme.risk.modify
+            : theme.risk.safe;
     const editing = interaction.mode === 'edit-plan';
     const multiHost = request.kind === 'multi-host';
     const answer = interaction.mode === 'answer';
@@ -146,26 +162,53 @@ export function Modal(props: {
     const viewport = layout.viewport;
     const scrollable = layout.maxScroll > 0;
     const position = scrollable
-      ? ` · line ${Math.min(layout.totalLines, interaction.detailScroll + 1)}/${layout.totalLines}`
+      ? `line ${Math.min(layout.totalLines, interaction.detailScroll + 1)}/${layout.totalLines}`
       : '';
+    const subtitle = multiHost
+      ? 'This task targets more than the configured confirmation threshold.'
+      : editing
+        ? `Editing plan. Enter adds a line. ${KEY_LABELS.upDown} lines · ${KEY_LABELS.leftRight} cursor · Home/End line.`
+        : undefined;
+    const hints: KeyHint[] = editing
+      ? [{ keys: KEY_LABELS.ctrlS, label: 'approve' }, { keys: HINTS.back.keys, label: 'back' }]
+      : answerSelecting
+        ? [HINTS.move, HINTS.choose, { keys: HINTS.cancel.keys, label: 'deny' }, ...(scrollable ? [HINTS.scroll] : [])]
+        : answer
+          ? [{ keys: KEY_LABELS.enter, label: 'submit' }, { keys: HINTS.back.keys, label: options.length > 0 ? 'back' : 'deny' }, ...(scrollable ? [HINTS.move] : [])]
+          : request.kind === 'plan'
+            ? [{ keys: 'y', label: 'approve' }, { keys: 'e', label: 'edit' }, { keys: 'n', label: 'deny' }, { keys: HINTS.back.keys, label: 'deny' }, ...(scrollable ? [HINTS.move] : [])]
+            : request.kind === 'question'
+              ? [{ keys: KEY_LABELS.enter, label: 'submit' }, { keys: HINTS.cancel.keys, label: 'deny' }, ...(scrollable ? [HINTS.move] : [])]
+              : [{ keys: 'y', label: 'approve' }, { keys: 'n', label: 'deny' }, { keys: HINTS.back.keys, label: 'deny' }, ...(scrollable ? [HINTS.move] : [])];
     return (
-      <Dialog frameless={props.frameless} width={props.width} height={props.height} color={titleColor}>
-        <text wrapMode="word" attributes={textAttributes({ bold: true })} fg={titleColor}>
-          {request.title}
-        </text>
-        {multiHost ? (
-          <text fg={theme.warning}>This task targets more than the configured confirmation threshold.</text>
-        ) : null}
-        {editing ? (
-          <text fg={theme.faint}>
-            Editing plan. Enter adds a line. ↑/↓ lines · ←/→ cursor · Home/End line.
-          </text>
-        ) : null}
+      <Dialog
+        frameless={props.frameless}
+        width={props.width}
+        height={props.height}
+        color={titleColor}
+        title={request.title}
+        subtitle={subtitle}
+        headerRight={
+          request.hosts.length > 0 || request.risk ? (
+            <box flexDirection="row">
+              {request.hosts.length > 0 ? (
+                <text fg={theme.text.muted}>
+                  {request.hosts.length} {request.hosts.length === 1 ? 'host' : 'hosts'}
+                  {request.risk ? ' · ' : ''}
+                </text>
+              ) : null}
+              <RiskBadge risk={request.risk} />
+            </box>
+          ) : undefined
+        }
+        hints={hints}
+        hintPrefix={position}
+      >
         <box
           flexDirection="column"
-          borderStyle="single"
-          borderColor={theme.border}
-          paddingX={1}
+          borderStyle={BORDER_STYLE}
+          borderColor={theme.border.subtle}
+          paddingX={SPACING.xs}
           height={viewport.rows + 2}
           overflow="hidden"
         >
@@ -178,11 +221,11 @@ export function Modal(props: {
               initialValue={interaction.draft}
               focused
               wrapMode="word"
-              textColor={theme.text}
-              focusedTextColor={theme.text}
-              cursorColor={theme.accent}
-              selectionBg={theme.accent}
-              selectionFg={theme.background}
+              textColor={theme.text.primary}
+              focusedTextColor={theme.text.primary}
+              cursorColor={theme.accent.primary}
+              selectionBg={theme.accent.primary}
+              selectionFg={theme.text.inverse}
               onContentChange={() => {
                 const editor = planEditor.current;
                 if (editor) props.onDraftChange?.(editor.plainText);
@@ -204,137 +247,132 @@ export function Modal(props: {
                   diff={request.diff}
                   wrapMode="word"
                   width="100%"
-                  fg={theme.text}
-                  addedBg={theme.panel}
-                  removedBg={theme.panel}
-                  contextBg={theme.background}
-                  addedContentBg={theme.panel}
-                  removedContentBg={theme.panel}
-                  contextContentBg={theme.background}
-                  addedSignColor={theme.success}
-                  removedSignColor={theme.error}
-                  lineNumberFg={theme.faint}
-                  lineNumberBg={theme.background}
+                  fg={theme.text.primary}
+                  addedBg={theme.diff.addedBg}
+                  removedBg={theme.diff.removedBg}
+                  contextBg={theme.diff.contextBg}
+                  addedContentBg={theme.diff.addedBg}
+                  removedContentBg={theme.diff.removedBg}
+                  contextContentBg={theme.diff.contextBg}
+                  addedSignColor={theme.diff.addedSign}
+                  removedSignColor={theme.diff.removedSign}
+                  lineNumberFg={theme.text.muted}
+                  lineNumberBg={theme.diff.lineNumberBg}
                 />
               ) : (
-                <text wrapMode="word" width="100%" fg={theme.text}>{detailText}</text>
+                <text wrapMode="word" width="100%" fg={theme.text.primary}>{detailText}</text>
               )}
             </scrollbox>
           )}
         </box>
         {answerSelecting ? (
           <box flexDirection="column" height={answerRows}>
-            <select
-              options={[...options, CUSTOM_ANSWER_LABEL].map((label) => ({
-                name: label,
-                description: '',
+            <SearchableList
+              items={[...options, CUSTOM_ANSWER_LABEL].map((label, index) => ({
+                id: `answer-${index}`,
+                label,
               }))}
-              selectedIndex={interaction.answerIndex}
-              focused
-              height={answerRows}
-              showDescription={false}
-              backgroundColor="transparent"
-              textColor={theme.text}
-              focusedTextColor={theme.text}
-              selectedBackgroundColor={theme.accent}
-              selectedTextColor={theme.background}
-              onChange={(index) => props.onAnswerIndexChange?.(index)}
-              onSelect={(index) => props.onChooseAnswer?.(index)}
+              index={interaction.answerIndex}
+              maxRows={answerRows}
+              emptyMessage="No options"
+              onHover={props.onAnswerIndexChange}
+              onChoose={props.onChooseAnswer}
             />
           </box>
         ) : answer ? (
           <box flexDirection="row">
-            <text fg={theme.accent}>answer › </text>
+            <text fg={theme.accent.primary}>answer {GLYPHS.cursor} </text>
             <input
               flexGrow={1}
               value={interaction.answer}
               focused
-              backgroundColor="transparent"
-              textColor={theme.text}
-              focusedTextColor={theme.text}
-              cursorColor={theme.accent}
-              selectionBg={theme.accent}
-              selectionFg={theme.background}
+              backgroundColor={TRANSPARENT}
+              textColor={theme.text.primary}
+              focusedTextColor={theme.text.primary}
+              cursorColor={theme.accent.primary}
+              selectionBg={theme.accent.primary}
+              selectionFg={theme.text.inverse}
               onInput={(value) => props.onAnswerChange?.(value)}
               onSubmit={() => props.onSubmitAnswer?.()}
             />
           </box>
         ) : null}
-        <text fg={theme.faint}>
-          {editing
-            ? `Ctrl+S approve · Esc back${position}`
-            : answerSelecting
-              ? `↑/↓ select · Enter choose · Esc deny${scrollable ? ` · PgUp/PgDn scroll${position}` : ''}`
-              : answer
-                ? `Enter submit · Esc ${options.length > 0 ? 'back' : 'deny'}${scrollable ? ` · ↑/↓ scroll${position}` : ''}`
-                : request.kind === 'plan'
-                  ? `y approve · e edit · n deny · Esc deny${scrollable ? ` · ↑/↓ scroll${position}` : ''}`
-                  : request.kind === 'question'
-                    ? `Enter submit · Esc deny${scrollable ? ` · ↑/↓ scroll${position}` : ''}`
-                    : `y approve · n deny · Esc deny${scrollable ? ` · ↑/↓ scroll${position}` : ''}`}
-        </text>
       </Dialog>
     );
   }
+
   if (interaction.type === 'confirm') {
     return (
-      <Dialog frameless={props.frameless} width={props.width} height={props.height} color={theme.error}>
-        <text attributes={textAttributes({ bold: true })} fg={theme.error}>
-          {interaction.title}
-        </text>
-        <text fg={theme.text}>{clip(interaction.detail, 12)}</text>
-        <text fg={theme.faint}>y confirm · n/Esc cancel</text>
+      <Dialog
+        frameless={props.frameless}
+        width={props.width}
+        height={props.height}
+        color={theme.risk.destructive}
+        title={interaction.title}
+        hints={[{ keys: 'y', label: 'confirm' }, { keys: 'n', label: 'cancel' }, HINTS.cancel]}
+      >
+        <text fg={theme.text.primary}>{clip(interaction.detail, 12)}</text>
       </Dialog>
     );
   }
+
   if (interaction.type === 'secret') {
     return (
-      <Dialog frameless={props.frameless} width={props.width} height={props.height} color={theme.warning}>
-        <text attributes={textAttributes({ bold: true })} fg={theme.warning}>
-          {interaction.title}
-        </text>
-        <text fg={theme.text}>{interaction.label}</text>
-        <text fg={theme.text}>
-          <span fg={theme.accent}>secret › </span>
+      <Dialog
+        frameless={props.frameless}
+        width={props.width}
+        height={props.height}
+        color={theme.status.warning}
+        title={interaction.title}
+        hints={[{ keys: KEY_LABELS.enter, label: 'submit' }, HINTS.cancel]}
+      >
+        <text fg={theme.text.primary}>{interaction.label}</text>
+        <text fg={theme.text.primary}>
+          <span fg={theme.accent.primary}>secret {GLYPHS.cursor} </span>
           <span>{'•'.repeat(Math.min(48, interaction.value.length))}</span>
           <Caret key={`secret-${interaction.value.length}`} />
         </text>
-        <text fg={theme.faint}>
-          {interaction.footer ?? 'Input is hidden and kept in memory only. Enter submit · Esc cancel.'}
+        <text fg={theme.text.muted}>
+          {interaction.footer ?? 'Input is hidden and kept in memory only. Enter submits · Esc cancels.'}
         </text>
       </Dialog>
     );
   }
+
   if (interaction.type === 'group-form') {
     const inputWidth = Math.max(
       8,
       approvalDialogWidth(props.width) - interaction.label.length - 8,
     );
     return (
-      <Dialog frameless={props.frameless} width={props.width} height={props.height} color={theme.accent}>
-        <text attributes={textAttributes({ bold: true })} fg={theme.accent}>
-          {interaction.title}
-        </text>
+      <Dialog
+        frameless={props.frameless}
+        width={props.width}
+        height={props.height}
+        color={theme.accent.primary}
+        title={interaction.title}
+        hints={[{ keys: KEY_LABELS.enter, label: 'save' }, HINTS.cancel]}
+      >
         <box flexDirection="row">
-          <text fg={theme.muted}>{interaction.label}: </text>
+          <text fg={theme.text.secondary}>{interaction.label}: </text>
           <input
             width={inputWidth}
             value={interaction.value}
             focused
-            backgroundColor="transparent"
-            textColor={theme.text}
-            focusedTextColor={theme.text}
-            cursorColor={theme.accent}
-            selectionBg={theme.accent}
-            selectionFg={theme.background}
+            backgroundColor={TRANSPARENT}
+            textColor={theme.text.primary}
+            focusedTextColor={theme.text.primary}
+            cursorColor={theme.accent.primary}
+            selectionBg={theme.accent.primary}
+            selectionFg={theme.text.inverse}
             onInput={(value) => props.onGroupValueChange?.(value)}
             onSubmit={() => props.onSubmitGroup?.()}
           />
         </box>
-        <text fg={theme.faint}>Enter save · Esc cancel</text>
       </Dialog>
     );
   }
+
   const visibleFields = new Set(hostFormFields(interaction.values.auth));
   const fields = FORM_FIELDS.filter((field) => visibleFields.has(field.key));
   const activeField = fields[interaction.fieldIndex]?.key;
@@ -352,10 +390,14 @@ export function Modal(props: {
           ? FIELD_HELP[activeField]
           : '';
   return (
-    <Dialog frameless={props.frameless} width={props.width} height={props.height} color={theme.accent}>
-      <text attributes={textAttributes({ bold: true })} fg={theme.accent}>
-        {interaction.mode === 'add' ? 'Add host' : `Edit host ${interaction.originalName ?? ''}`}
-      </text>
+    <Dialog
+      frameless={props.frameless}
+      width={props.width}
+      height={props.height}
+      color={theme.accent.primary}
+      title={interaction.mode === 'add' ? 'Add host' : `Edit host ${interaction.originalName ?? ''}`}
+      hints={[{ keys: KEY_LABELS.tab, label: 'next field' }, { keys: KEY_LABELS.enter, label: 'save' }, HINTS.cancel]}
+    >
       {fields.map((field, index) => {
         const value = interaction.values[field.key];
         const active = index === interaction.fieldIndex;
@@ -363,11 +405,11 @@ export function Modal(props: {
           return (
             <box key={field.key} flexDirection="column">
               <text>
-                <span fg={active ? theme.accent : theme.muted}>
-                  {active ? '› ' : '  '}
+                <span fg={active ? theme.accent.primary : theme.text.secondary}>
+                  {active ? `${GLYPHS.cursor} ` : '  '}
                   {field.label.padEnd(FORM_LABEL_WIDTH)}:{' '}
                 </span>
-                <span attributes={textAttributes({ bold: active })} fg={theme.text}>
+                <span attributes={textAttributes({ bold: active })} fg={theme.text.primary}>
                   {active ? `‹ ${value} ›` : value}
                 </span>
               </text>
@@ -376,13 +418,13 @@ export function Modal(props: {
                   {'  '}
                   {HOST_AUTH_OPTIONS.map((option, optionIndex) => (
                     <React.Fragment key={option}>
-                      {optionIndex > 0 ? <span fg={theme.faint}> · </span> : null}
+                      {optionIndex > 0 ? <span fg={theme.text.muted}> · </span> : null}
                       {option === value ? (
-                        <span attributes={textAttributes({ bold: true })} fg={theme.accent}>
+                        <span attributes={textAttributes({ bold: true })} fg={theme.accent.primary}>
                           [{option}]
                         </span>
                       ) : (
-                        <span fg={theme.muted}>{option}</span>
+                        <span fg={theme.text.secondary}>{option}</span>
                       )}
                     </React.Fragment>
                   ))}
@@ -403,54 +445,52 @@ export function Modal(props: {
         return (
           <box key={field.key} flexDirection="column">
             <box flexDirection="row">
-              <text fg={active ? theme.accent : theme.muted}>
-                {active ? '› ' : '  '}
+              <text fg={active ? theme.accent.primary : theme.text.secondary}>
+                {active ? `${GLYPHS.cursor} ` : '  '}
                 {field.label.padEnd(FORM_LABEL_WIDTH)}:{' '}
               </text>
               <input
                 width={inputWidth}
                 value={value}
                 focused={active}
-                backgroundColor="transparent"
-                textColor={active ? theme.text : theme.muted}
-                focusedTextColor={theme.text}
-                cursorColor={theme.accent}
-                selectionBg={theme.accent}
-                selectionFg={theme.background}
+                backgroundColor={TRANSPARENT}
+                textColor={active ? theme.text.primary : theme.text.secondary}
+                focusedTextColor={theme.text.primary}
+                cursorColor={theme.accent.primary}
+                selectionBg={theme.accent.primary}
+                selectionFg={theme.text.inverse}
                 onInput={(next) => props.onHostValueChange?.(next)}
               />
             </box>
             {field.key === 'keyPath' && active && keyOptions.length > 0 ? (
               <text>
                 {'  '}
-                {keyView.start > 0 ? <span fg={theme.faint}>… · </span> : null}
+                {keyView.start > 0 ? <span fg={theme.text.muted}>{GLYPHS.ellipsis} · </span> : null}
                 {keyView.items.map((keyPath, offset) => {
                   const selected = keyPath === value;
                   return (
                     <React.Fragment key={keyPath}>
-                      {offset > 0 ? <span fg={theme.faint}> · </span> : null}
+                      {offset > 0 ? <span fg={theme.text.muted}> · </span> : null}
                       {selected ? (
-                        <span attributes={textAttributes({ bold: true })} fg={theme.accent}>
+                        <span attributes={textAttributes({ bold: true })} fg={theme.accent.primary}>
                           [{keyPath}]
                         </span>
                       ) : (
-                        <span fg={theme.muted}>{keyPath}</span>
+                        <span fg={theme.text.secondary}>{keyPath}</span>
                       )}
                     </React.Fragment>
                   );
                 })}
                 {keyOptions.length > keyView.start + keyView.items.length ? (
-                  <span fg={theme.faint}> · …</span>
+                  <span fg={theme.text.muted}> · {GLYPHS.ellipsis}</span>
                 ) : null}
               </text>
             ) : null}
           </box>
         );
       })}
-      <text> </text>
-      <text fg={theme.muted}>{activeField ? `${activeLabel}: ${fieldHelp}` : ''}</text>
-      <text fg={theme.faint}>Enter save · Esc cancel</text>
-      <text fg={theme.faint}>Passwords are never stored here.</text>
+      <text fg={theme.text.secondary}>{activeField ? `${activeLabel}: ${fieldHelp}` : ''}</text>
+      <text fg={theme.text.muted}>Passwords are never stored here.</text>
     </Dialog>
   );
 }

@@ -1,8 +1,9 @@
+import { GLYPHS } from './design.js';
 /** Maximum characters of one host stream kept in a transcript item. */
 export const MAX_TRANSCRIPT_OUTPUT_CHARS = 256 * 1024;
 
 function truncationNote(omitted: number): string {
-  return `\n… [${omitted} characters omitted from the transcript; full output is in the task history] …\n`;
+  return `\n${GLYPHS.ellipsis} [${omitted} characters omitted from the transcript; full output is in the task history] ${GLYPHS.ellipsis}\n`;
 }
 
 /**

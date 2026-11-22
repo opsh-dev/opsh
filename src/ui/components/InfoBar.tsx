@@ -1,8 +1,7 @@
 import React from 'react';
+import { BREAKPOINTS, GLYPHS, KEY_LABELS, SPACING, SPINNER_FRAMES } from '../design.js';
 import { formatTokens } from '../format.js';
 import { useTheme } from './ThemeProvider.js';
-
-const SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
 /**
  * Permanent transparent status bar below the prompt. The left side shows live
@@ -34,23 +33,27 @@ export function InfoBar(props: {
   }
 
   const tokens = props.usage.inputTokens + props.usage.outputTokens;
-  const usageText = props.width >= 40 ? `${formatTokens(tokens)} tok` : '';
+  const usageText = props.width >= BREAKPOINTS.usage ? `${formatTokens(tokens)} tok` : '';
   const paletteHint =
-    props.width >= 48 ? 'Ctrl+P commands' : props.width >= 32 ? 'Ctrl+P' : '';
+    props.width >= BREAKPOINTS.compact
+      ? `${KEY_LABELS.ctrlP} commands`
+      : props.width >= BREAKPOINTS.paletteHint
+        ? KEY_LABELS.ctrlP
+        : '';
   const rightWidth =
     usageText.length + paletteHint.length + (usageText && paletteHint ? 3 : 0);
   const leftWidth = Math.max(1, props.width - 2 - rightWidth);
 
-  let left = '∴ Ready';
-  let leftColor = theme.faint;
+  let left = `${GLYPHS.ready} Ready`;
+  let leftColor = theme.text.muted;
   if (props.running) {
-    const frame = SPINNER_FRAMES[tick % SPINNER_FRAMES.length] ?? '⠋';
+    const frame = SPINNER_FRAMES[tick % SPINNER_FRAMES.length] ?? SPINNER_FRAMES[0];
     const full = props.armed
-      ? `${frame} Esc again to cancel`
-      : `${frame} Esc to cancel`;
-    const compact = props.armed ? `${frame} Esc again` : `${frame} Esc`;
+      ? `${frame} ${KEY_LABELS.escape} again to cancel`
+      : `${frame} ${KEY_LABELS.escape} to cancel`;
+    const compact = props.armed ? `${frame} ${KEY_LABELS.escape} again` : `${frame} ${KEY_LABELS.escape}`;
     left = full.length <= leftWidth ? full : compact;
-    leftColor = props.armed ? theme.warning : theme.faint;
+    leftColor = props.armed ? theme.status.warning : theme.text.muted;
   }
 
   return (
@@ -58,7 +61,7 @@ export function InfoBar(props: {
       width={props.width}
       height={1}
       flexShrink={0}
-      paddingX={1}
+      paddingX={SPACING.xs}
       opacity={props.opacity}
     >
       <box flexDirection="row" width="100%" justifyContent="space-between">
@@ -70,13 +73,13 @@ export function InfoBar(props: {
         {usageText || paletteHint ? (
           <box flexShrink={0}>
             <text selectable={false} wrapMode="none">
-              {usageText ? <span fg={theme.muted}>{usageText}</span> : null}
-              {usageText && paletteHint ? <span fg={theme.faint}> · </span> : null}
+              {usageText ? <span fg={theme.text.secondary}>{usageText}</span> : null}
+              {usageText && paletteHint ? <span fg={theme.text.muted}> · </span> : null}
               {paletteHint ? (
                 <>
-                  <span fg={theme.text}>Ctrl+P</span>
-                  {paletteHint.length > 'Ctrl+P'.length ? (
-                    <span fg={theme.faint}> commands</span>
+                  <span fg={theme.text.primary}>{KEY_LABELS.ctrlP}</span>
+                  {paletteHint.length > KEY_LABELS.ctrlP.length ? (
+                    <span fg={theme.text.muted}> commands</span>
                   ) : null}
                 </>
               ) : null}

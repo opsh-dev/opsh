@@ -36,8 +36,11 @@ export interface KeyBindingContext {
   setSlashIndex: Dispatch<SetStateAction<number>>;
   /** Clear an OpenTUI native selection; returns whether one existed. */
   clearNativeSelection?: () => boolean;
-  /** A sidebar context menu is open; its native <select> owns navigation keys. */
+  /** A sidebar context menu is open. The shared list owns navigation keys. */
   sidebarMenuOpen?: boolean;
+  sidebarMenuIndex?: number;
+  moveSidebarMenu?: (delta: number) => void;
+  chooseSidebarMenu?: () => void;
   closeSidebarMenu?: () => void;
   /** Sidebar keyboard actions for groups. */
   openGroupPicker?: () => void;
@@ -89,8 +92,22 @@ export function useKeyBindings(
       if (key.escape) {
         consume();
         context.closeSidebarMenu?.();
+      } else if (key.upArrow) {
+        consume();
+        context.moveSidebarMenu?.(-1);
+      } else if (key.downArrow) {
+        consume();
+        context.moveSidebarMenu?.(1);
+      } else if (key.pageUp) {
+        consume();
+        context.moveSidebarMenu?.(-5);
+      } else if (key.pageDown) {
+        consume();
+        context.moveSidebarMenu?.(5);
+      } else if (isEnter(key, input)) {
+        consume();
+        context.chooseSidebarMenu?.();
       }
-      // Up/down and Enter belong to the focused native <select>.
       return;
     }
     if (state.themeMenu) {
@@ -118,8 +135,22 @@ export function useKeyBindings(
       } else if (key.tab || key.leftArrow || key.rightArrow) {
         consume();
         controller.togglePaletteView();
+      } else if (key.upArrow) {
+        consume();
+        controller.paletteMove(-1);
+      } else if (key.downArrow) {
+        consume();
+        controller.paletteMove(1);
+      } else if (key.pageUp) {
+        consume();
+        controller.paletteMove(-5);
+      } else if (key.pageDown) {
+        consume();
+        controller.paletteMove(5);
+      } else if (isEnter(key, input)) {
+        consume();
+        controller.choosePalette();
       }
-      // Up/down and Enter belong to the focused native <select>.
       return;
     }
 
@@ -280,14 +311,22 @@ export function useKeyBindings(
             if (key.escape) {
               consume();
               controller.respondApproval(false);
+            } else if (key.upArrow) {
+              consume();
+              controller.answerMove(-1);
+            } else if (key.downArrow) {
+              consume();
+              controller.answerMove(1);
             } else if (key.pageUp || key.pageDown) {
               consume();
               controller.scrollApprovalDetail(
                 key.pageUp ? -layout.viewport.rows : layout.viewport.rows,
                 layout.maxScroll,
               );
+            } else if (isEnter(key, input)) {
+              consume();
+              controller.chooseAnswer();
             }
-            // Up/down and Enter belong to the native <select>.
             return;
           }
           if (key.escape) {

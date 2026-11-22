@@ -1,6 +1,7 @@
 import React from 'react';
-import { textAttributes } from './style.js';
-import { useTheme } from './ThemeProvider.js';
+import { GLYPHS, HINTS, KEY_LABELS } from '../design.js';
+import { OverlayFrame } from './OverlayFrame.js';
+import { SearchableList } from './SearchableList.js';
 
 type SidebarMenuAction =
   | 'connect'
@@ -38,7 +39,7 @@ export function hostMenuItems(targeted: boolean): SidebarMenuItem[] {
     { id: 'reconnect', label: 'Reconnect', hint: 'r' },
     { id: 'edit', label: 'Edit host', hint: 'e' },
     { id: 'delete', label: 'Delete host', hint: 'd' },
-    { id: 'target', label: targeted ? 'Untarget host' : 'Target host', hint: 'space' },
+    { id: 'target', label: targeted ? 'Untarget host' : 'Target host', hint: KEY_LABELS.space },
   ];
 }
 
@@ -47,8 +48,8 @@ export function groupMenuItems(): SidebarMenuItem[] {
   return [
     { id: 'add', label: 'Add host here', hint: 'a' },
     { id: 'rename-group', label: 'Rename group', hint: '' },
-    { id: 'move-group-up', label: 'Move group up', hint: '↑' },
-    { id: 'move-group-down', label: 'Move group down', hint: '↓' },
+    { id: 'move-group-up', label: 'Move group up', hint: GLYPHS.moreUp },
+    { id: 'move-group-down', label: 'Move group down', hint: GLYPHS.moreDown },
     { id: 'delete-group', label: 'Delete group', hint: 'd' },
   ];
 }
@@ -62,79 +63,43 @@ export function collectionMenuItems(): SidebarMenuItem[] {
 }
 
 const MENU_WIDTH = 31;
-const LABEL_WIDTH = 17;
 
 /** Sidebar context menu anchored at the right-click position. */
 export function SidebarMenu(props: {
   menu: SidebarMenuState;
   items: SidebarMenuItem[];
+  index: number;
   appWidth: number;
   rows: number;
+  onHover: (index: number) => void;
   onSelect: (index: number) => void;
 }): React.ReactNode {
-  const theme = useTheme();
-  const [selected, setSelected] = React.useState(0);
   const width = Math.min(MENU_WIDTH, Math.max(12, props.appWidth));
-  const selectHeight = Math.max(1, Math.min(props.items.length, props.rows - 6));
-  const height = selectHeight + 4;
+  const maxRows = Math.max(1, props.rows - 8);
+  const height = Math.min(maxRows, props.items.length) + 5;
   const left = Math.max(0, Math.min(props.menu.x, props.appWidth - width));
   const top = Math.max(0, Math.min(props.menu.y, props.rows - height));
-  const optionAt = (y: number): number => y - top - 2;
   return (
-    <box
-      position="absolute"
-      left={left}
-      top={top}
-      width={width}
-      zIndex={20}
-      flexDirection="column"
-      borderStyle="single"
-      borderColor={theme.border}
-      backgroundColor={theme.panel}
-      paddingX={1}
-      onMouseMove={(event) => {
-        const index = optionAt(event.y);
-        if (index >= 0 && index < props.items.length) setSelected(index);
-      }}
-      onMouseDown={(event) => {
-        event.stopPropagation();
-        if (event.button !== 0) return;
-        const index = optionAt(event.y);
-        if (index >= 0 && index < props.items.length) {
-          event.preventDefault();
-          props.onSelect(index);
-        }
-      }}
-    >
-      <text
-        attributes={textAttributes({ bold: true })}
-        fg={theme.text}
-        wrapMode="none"
-        truncate
+    <box position="absolute" left={left} top={top} width={width} zIndex={20} flexDirection="column">
+      <OverlayFrame
+        title={props.menu.title}
+        width={width}
+        hints={[HINTS.move, HINTS.select, HINTS.close]}
+        onMouseDown={(event) => event.stopPropagation()}
       >
-        {props.menu.title}
-      </text>
-      <select
-        options={props.items.map((item) => ({
-          name: `${item.label.padEnd(LABEL_WIDTH)}${item.hint}`,
-          description: '',
-        }))}
-        selectedIndex={selected}
-        focused
-        height={selectHeight}
-        showDescription={false}
-        showScrollIndicator={props.items.length > selectHeight}
-        backgroundColor="transparent"
-        textColor={theme.text}
-        focusedTextColor={theme.text}
-        selectedBackgroundColor={theme.accent}
-        selectedTextColor={theme.background}
-        onChange={setSelected}
-        onSelect={props.onSelect}
-      />
-      <text fg={theme.faint} wrapMode="none" truncate>
-        ↑/↓ · Enter · esc
-      </text>
+        <SearchableList
+          items={props.items.map((item) => ({
+            id: item.id,
+            label: item.label,
+            description: item.hint,
+          }))}
+          index={props.index}
+          maxRows={maxRows}
+          emptyMessage="No actions"
+          onHover={props.onHover}
+          onChoose={props.onSelect}
+        />
+      </OverlayFrame>
     </box>
   );
 }

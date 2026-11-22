@@ -48,7 +48,8 @@ import { computeLayout } from './layout.js';
 import { useKeyBindings } from './keys.js';
 import { opshTerminalTitle } from './terminalTitle.js';
 import { textAttributes } from './components/style.js';
-import { themeFor } from './theme.js';
+import { BREAKPOINTS, DIM_OPACITY, GLYPHS, OVERLAY, overlayWidth } from './design.js';
+import { syntaxStyles, themeFor, TRANSPARENT } from './theme.js';
 
 const PROMPT_KEY_BINDINGS: KeyBinding[] = [
   { name: 'return', action: 'submit' },
@@ -84,45 +85,14 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   const activeThemeId = state.themePreview ?? state.themeId;
   const palette = themeFor(activeThemeId);
   const syntaxStyle = React.useMemo(
-    () =>
-      SyntaxStyle.fromStyles(
-        {
-          default: { fg: palette.text },
-          keyword: { fg: palette.purple, bold: true },
-          string: { fg: palette.success },
-          number: { fg: palette.warning },
-          comment: { fg: palette.faint, italic: true },
-          'markup.heading': { fg: palette.accent, bold: true },
-          'markup.bold': { bold: true },
-          'markup.italic': { italic: true },
-          'markup.link': { fg: palette.info, underline: true },
-          'markup.raw': { fg: palette.yellow },
-        },
-        renderer.nativeScene,
-      ),
+    () => SyntaxStyle.fromStyles(syntaxStyles(palette, 'transcript'), renderer.nativeScene),
     [renderer, activeThemeId],
   );
   // Final answers get a wider semantic palette so headings, inline code,
   // emphasis, and links are distinguishable instead of all reading as
   // white-plus-orange.
   const finalSyntaxStyle = React.useMemo(
-    () =>
-      SyntaxStyle.fromStyles(
-        {
-          default: { fg: palette.text },
-          keyword: { fg: palette.purple, bold: true },
-          string: { fg: palette.success },
-          number: { fg: palette.warning },
-          comment: { fg: palette.faint, italic: true },
-          'markup.heading': { fg: palette.info, bold: true },
-          'markup.bold': { fg: palette.accent, bold: true },
-          'markup.italic': { fg: palette.muted, italic: true },
-          'markup.link': { fg: palette.info, underline: true },
-          'markup.raw': { fg: palette.success },
-          'markup.quote': { fg: palette.muted, italic: true },
-        },
-        renderer.nativeScene,
-      ),
+    () => SyntaxStyle.fromStyles(syntaxStyles(palette, 'final'), renderer.nativeScene),
     [renderer, activeThemeId],
   );
   React.useEffect(
@@ -135,6 +105,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   const { width: columns, height: rows } = useTerminalDimensions();
   const [slashIndex, setSlashIndex] = useState(0);
   const [sidebarMenu, setSidebarMenu] = useState<OpenSidebarMenu | null>(null);
+  const [sidebarMenuIndex, setSidebarMenuIndex] = useState(0);
   const [transcriptScrollAcceleration] = React.useState(
     () => new TranscriptScrollAcceleration(),
   );
@@ -153,7 +124,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     Boolean(state.themeMenu) ||
     Boolean(state.palette) ||
     hostsInteraction;
-  const dimOpacity = dimBackground ? 0.4 : 1;
+  const dimOpacity = dimBackground ? DIM_OPACITY : 1;
   const overlayOpen =
     Boolean(state.palette) ||
     Boolean(state.interaction) ||
@@ -317,6 +288,15 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       return true;
     },
     sidebarMenuOpen: sidebarMenu !== null,
+    sidebarMenuIndex,
+    moveSidebarMenu: (delta) => {
+      const length = menuItems.length;
+      if (length === 0) return;
+      setSidebarMenuIndex((index) => (index + delta + length) % length);
+    },
+    chooseSidebarMenu: () => {
+      if (sidebarMenu) handleMenuSelect(sidebarMenuIndex);
+    },
     closeSidebarMenu: () => setSidebarMenu(null),
     openGroupPicker: () => {
       if (overlayOpen) return;
@@ -326,6 +306,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       ).filter((group) => group !== UNGROUPED);
       if (groups.length === 0) return;
       controller.setFocus('sidebar');
+      setSidebarMenuIndex(0);
       setSidebarMenu({ kind: 'groups', x: 2, y: 5 });
     },
     openMoveHostMenu: () => {
@@ -333,6 +314,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       const host = state.hosts[state.sidebarIndex]?.host;
       if (!host) return;
       controller.setFocus('sidebar');
+      setSidebarMenuIndex(0);
       setSidebarMenu({ kind: 'move-host', host: host.name, x: 2, y: 5 });
     },
     createGroupPrompt: () => {
@@ -354,12 +336,12 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   if (state.startupError) {
     return (
       <ThemeProvider theme={activeThemeId}>
-        <box flexDirection="column" padding={1} backgroundColor={palette.background}>
-          <text attributes={textAttributes({ bold: true })} fg={palette.error}>
+        <box flexDirection="column" padding={1} backgroundColor={palette.bg.base}>
+          <text attributes={textAttributes({ bold: true })} fg={palette.status.error}>
             opsh could not start
           </text>
-          <text fg={palette.text}>{state.startupError}</text>
-          <text fg={palette.faint}>Run "opsh --help" for usage. Config: ~/.config/opsh/config.yaml</text>
+          <text fg={palette.text.primary}>{state.startupError}</text>
+          <text fg={palette.text.muted}>Run "opsh --help" for usage. Config: ~/.config/opsh/config.yaml</text>
         </box>
       </ThemeProvider>
     );
@@ -389,16 +371,19 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     const host = state.hosts[index];
     if (!host) return;
     controller.selectSidebarHost(index);
+    setSidebarMenuIndex(0);
     setSidebarMenu({ kind: 'host', host: host.host.name, index, x, y });
   };
   const handleGroupMenu = (group: string, x: number, y: number): void => {
     if (overlayOpen) return;
     controller.setFocus('sidebar');
+    setSidebarMenuIndex(0);
     setSidebarMenu({ kind: 'group', group, x, y });
   };
   const handleCollectionMenu = (x: number, y: number): void => {
     if (overlayOpen) return;
     controller.setFocus('sidebar');
+    setSidebarMenuIndex(0);
     setSidebarMenu({ kind: 'collection', x, y });
   };
   const handleMoveHost = (host: string, group: string | null): void => {
@@ -467,6 +452,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       ).filter((group) => group !== UNGROUPED);
       const group = groups[index];
       if (group) {
+        setSidebarMenuIndex(0);
         setSidebarMenu({ kind: 'group', group, x: menu.x, y: menu.y });
       }
       return;
@@ -547,9 +533,9 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   const connected = state.hosts.filter((host) => host.status === 'connected').length;
   const targetExpression =
     state.targetExpression.length > 24
-      ? `${state.targetExpression.slice(0, 23)}…`
+      ? `${state.targetExpression.slice(0, 23)}${GLYPHS.ellipsis}`
       : state.targetExpression;
-  const showTargetExpression = transcriptWidth >= 64;
+  const showTargetExpression = transcriptWidth >= BREAKPOINTS.transcriptTarget;
   const targetStatus = allHostsTargeted
     ? `all hosts ${state.targetHosts.length}/${state.hosts.length}`
     : `target ${state.targetHosts.length}/${state.hosts.length}${
@@ -566,7 +552,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
         height={rows}
         marginLeft={1}
         overflow="hidden"
-        backgroundColor={palette.background}
+        backgroundColor={palette.bg.base}
         onMouseDown={handleAppMouseDown}
       >
       <Header
@@ -681,15 +667,16 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                     keyBindings={PROMPT_KEY_BINDINGS}
                     placeholder={
                       state.input.length === 0 && state.focus === 'input' && !overlayOpen
-                        ? 'Ask anything…'
+                        ? `Ask anything${GLYPHS.ellipsis}`
                         : undefined
                     }
-                    placeholderColor={palette.faint}
-                    textColor={palette.text}
-                    focusedTextColor={palette.text}
-                    cursorColor={palette.accent}
-                    selectionBg={palette.accent}
-                    selectionFg={palette.background}
+                    backgroundColor={TRANSPARENT}
+                    placeholderColor={palette.text.muted}
+                    textColor={palette.text.primary}
+                    focusedTextColor={palette.text.primary}
+                    cursorColor={palette.accent.primary}
+                    selectionBg={palette.accent.primary}
+                    selectionFg={palette.text.inverse}
                     onContentChange={handleInputChange}
                     onSubmit={() => controller.submitInput()}
                   />
@@ -716,7 +703,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
               width={sidebarWidth}
               flexShrink={0}
               border={['right']}
-              borderColor={state.focus === 'sidebar' ? palette.accent : palette.border}
+              borderColor={state.focus === 'sidebar' ? palette.border.focused : palette.border.default}
               opacity={dimOpacity}
             />
             {paneGap > 0 ? <box width={paneGap} flexShrink={0} /> : null}
@@ -746,13 +733,13 @@ export function App(props: { controller: AppController; onExit: () => void }): R
         />
       ) : null}
       {hostsWorkspace ? (
-        <FloatingPanel width={transcriptWidth} height={visibleBodyHeight} top={headerHeight} left={overlayLeft}>
+        <FloatingPanel width={transcriptWidth} height={contentHeight} top={headerHeight} left={overlayLeft}>
           <HostsWorkspace
             hosts={state.hosts}
             groups={state.groups}
             targetHosts={state.targetHosts}
-            width={Math.min(96, Math.max(12, transcriptWidth - 4))}
-            maxHeight={Math.max(10, visibleBodyHeight - 2)}
+            width={overlayWidth(transcriptWidth, OVERLAY.workspaceWidth)}
+            maxHeight={Math.max(10, contentHeight)}
             menu={hostsInteraction ? undefined : hostMenu}
             hint={
               hostsInteraction
@@ -797,7 +784,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
         <FloatingPanel width={transcriptWidth} height={visibleBodyHeight} top={headerHeight} left={overlayLeft}>
           <CommandMenu
             menu={state.commandMenu}
-            width={Math.min(92, Math.max(12, transcriptWidth - 4))}
+            width={overlayWidth(transcriptWidth, OVERLAY.menuWidth)}
             maxHeight={Math.max(6, visibleBodyHeight - 2)}
             onHover={(index) => controller.setCommandMenuIndex(index)}
             onToggle={() => controller.toggleCommandMenuItem()}
@@ -813,7 +800,8 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           <ThemeMenu
             index={state.themeMenu.index}
             confirmed={state.themeId}
-            width={Math.min(72, Math.max(12, transcriptWidth - 4))}
+            width={overlayWidth(transcriptWidth, OVERLAY.menuWidth)}
+            maxHeight={Math.max(8, visibleBodyHeight - 2)}
             onPreview={(index) => controller.previewTheme(index)}
             onSelect={(index) => {
               controller.previewTheme(index);
@@ -827,7 +815,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           <Palette
             view={state.paletteView}
             index={state.paletteIndex}
-            width={Math.min(92, Math.max(12, transcriptWidth - 4))}
+            width={overlayWidth(transcriptWidth, OVERLAY.listWidth)}
             maxHeight={Math.max(8, visibleBodyHeight - 2)}
             onChange={(index) => controller.setPaletteIndex(index)}
             onSelect={(index) => {
@@ -848,8 +836,10 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           key={`${sidebarMenu.kind}:${menuView.title}`}
           menu={menuView}
           items={menuItems}
+          index={sidebarMenuIndex}
           appWidth={appWidth}
           rows={rows}
+          onHover={setSidebarMenuIndex}
           onSelect={handleMenuSelect}
         />
       ) : null}
