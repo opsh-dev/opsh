@@ -1,11 +1,53 @@
 import React from 'react';
-import { HINTS, KEY_LABELS, OVERLAY, overlayWidth, type KeyHint } from '../design.js';
-import { menuBreadcrumb } from '../commandMenu.js';
+import {
+  GLYPHS,
+  HINTS,
+  KEY_LABELS,
+  OVERLAY,
+  SPACING,
+  fitHints,
+  overlayBodyRows,
+  overlayWidth,
+  type KeyHint,
+} from '../design.js';
+import { menuBreadcrumb, menuEmptyMessage } from '../commandMenu.js';
 import type { CommandMenuState } from '../state.js';
 import { TRANSPARENT } from '../theme.js';
+import { HostStatusGlyph } from './Badge.js';
 import { OverlayFrame } from './OverlayFrame.js';
 import { SearchableList } from './SearchableList.js';
 import { useTheme } from './ThemeProvider.js';
+
+function menuHints(menu: CommandMenuState, nested: boolean): KeyHint[] {
+  const back = nested ? HINTS.back : HINTS.close;
+  if (menu.kind === 'run') {
+    return [{ keys: KEY_LABELS.enter, label: 'run' }, HINTS.cancel];
+  }
+  if (menu.search) return [HINTS.move, HINTS.select, back];
+  const enter =
+    menu.kind === 'effort' || menu.kind === 'policy' ? HINTS.apply : HINTS.select;
+  if (menu.input && menu.inputFocused) {
+    return [enter, { keys: KEY_LABELS.tab, label: 'list' }, HINTS.cancel];
+  }
+  if (menu.multiple) {
+    return [
+      HINTS.move,
+      HINTS.toggle,
+      HINTS.apply,
+      ...(menu.input ? [{ keys: KEY_LABELS.tab, label: 'edit' }] : []),
+      back,
+    ];
+  }
+  if (menu.input) {
+    return [
+      HINTS.move,
+      enter,
+      { keys: KEY_LABELS.tab, label: 'edit' },
+      back,
+    ];
+  }
+  return [HINTS.move, enter, back];
+}
 
 /**
  * Modal picker opened by a slash command. Single-select menus apply on Enter or
@@ -26,32 +68,41 @@ export function CommandMenu(props: {
   const theme = useTheme();
   const { menu } = props;
   const width = overlayWidth(props.width, OVERLAY.menuWidth);
-  // Title, subtitle, key hints, and the two border rows; the input adds one.
-  const chromeRows = 5 + (menu.input ? 1 : 0);
-  const maxRows = Math.max(1, props.maxHeight - chromeRows);
   const inputLabelWidth = menu.input ? menu.input.label.length : 0;
   const inputWidth = Math.max(8, width - inputLabelWidth - 8);
   const counter =
     menu.items.length > 1 ? `${menu.index + 1}/${menu.items.length}` : '';
   const breadcrumb = menuBreadcrumb(menu);
-  const hints: KeyHint[] = [
-    HINTS.move,
-    menu.multiple ? HINTS.toggle : HINTS.select,
-    ...(menu.input ? [{ keys: KEY_LABELS.tab, label: 'search' }] : []),
-    HINTS.back,
-  ];
+  const nested = Boolean(breadcrumb);
+  const subtitle = breadcrumb && menu.hint
+    ? `${breadcrumb}${GLYPHS.separator}${menu.hint}`
+    : breadcrumb ?? menu.hint;
+  const hints = fitHints(menuHints(menu, nested), width - 4);
+  const maxRows = overlayBodyRows(props.maxHeight, {
+    subtitle: Boolean(subtitle),
+    hints: true,
+    extra: menu.input ? 1 : 0,
+  });
 
   return (
     <OverlayFrame
       title={menu.title}
-      subtitle={breadcrumb ? `${breadcrumb} · ${menu.hint}` : menu.hint}
-      headerRight={counter ? <text fg={theme.text.muted}> {counter}</text> : undefined}
+      subtitle={subtitle}
+      headerRight={counter ? <text fg={theme.text.muted}>{counter}</text> : undefined}
       width={width}
       hints={hints}
       onMouseDown={(event) => event.stopPropagation()}
     >
       {menu.input ? (
-        <box flexDirection="row" onMouseDown={() => props.onFocusInput(true)}>
+        <box
+          flexDirection="row"
+          backgroundColor={theme.bg.input}
+          paddingX={SPACING.xs}
+          onMouseDown={(event) => {
+            event.stopPropagation();
+            props.onFocusInput(true);
+          }}
+        >
           <text fg={menu.inputFocused ? theme.accent.primary : theme.text.secondary}>
             {menu.input.label}:{' '}
           </text>
@@ -71,18 +122,21 @@ export function CommandMenu(props: {
           />
         </box>
       ) : null}
-      <SearchableList
-        items={menu.items}
-        index={menu.index}
-        maxRows={maxRows}
-        multiple={menu.multiple}
-        selected={menu.selected}
-        query={menu.input?.value ?? ''}
-        emptyMessage="No matches"
-        onHover={props.onHover}
-        onChoose={() => props.onChoose()}
-        onToggle={() => props.onToggle()}
-      />
+      {menu.listHidden ? null : (
+        <SearchableList
+          items={menu.items}
+          index={menu.index}
+          maxRows={maxRows}
+          multiple={menu.multiple}
+          selected={menu.selected}
+          query={menu.input?.value ?? ''}
+          emptyMessage={menuEmptyMessage(menu)}
+          onHover={props.onHover}
+          onChoose={() => props.onChoose()}
+          onToggle={() => props.onToggle()}
+          renderMeta={(item) => <HostStatusGlyph status={item.status} />}
+        />
+      )}
     </OverlayFrame>
   );
 }

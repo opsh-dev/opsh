@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import type { BoxRenderable, MouseEvent as OpenTuiMouseEvent } from '@opentui/core';
 import type { HostView } from '../../core/types.js';
 import { hostGroup, UNGROUPED } from '../../core/group.js';
-import { GLYPHS, SPACING } from '../design.js';
+import { GLYPHS, KEY_LABELS, SPACING } from '../design.js';
 import { hostStatusStyle } from '../hostStatus.js';
 import { buildSidebarEntries, windowSidebar } from '../sidebarModel.js';
 import { textAttributes } from './style.js';
@@ -43,7 +43,7 @@ export const Sidebar = React.memo(function Sidebar(props: {
   const footer: Array<[string, string]> = [
     ['c/x/r', 'connect'],
     ['a/e/d', 'host'],
-    ['space', 'target'],
+    [KEY_LABELS.space, 'target'],
     ['g/m/n', 'group'],
   ];
 
@@ -180,7 +180,7 @@ export const Sidebar = React.memo(function Sidebar(props: {
   }
   const dropLine = (key: string): React.ReactNode => (
     <text key={key} fg={theme.accent.primary} wrapMode="none" truncate>
-      {'─'.repeat(ruleWidth)}
+      {GLYPHS.rule.repeat(ruleWidth)}
     </text>
   );
   // Every host is targeted by default; per-row markers and brighter names only
@@ -241,8 +241,12 @@ export const Sidebar = React.memo(function Sidebar(props: {
       </box>
       {entries.length === 0 ? (
         <>
-          <text fg={theme.text.secondary}>No hosts yet.</text>
-          <text fg={theme.text.muted}>Press a to add one.</text>
+          <text fg={theme.text.secondary} wrapMode="none" truncate>
+            No hosts yet.
+          </text>
+          <text fg={theme.text.muted} wrapMode="none" truncate>
+            Tab, then a to add.
+          </text>
         </>
       ) : (
         visible.map((entry, entryIndex) => {
@@ -333,7 +337,7 @@ export const Sidebar = React.memo(function Sidebar(props: {
           const cursor = props.focused && entry.index === props.index;
           const reconnect =
             view.status === 'reconnecting' && view.attempt > 0
-              ? ` ↻${view.attempt}`
+              ? ` ${GLYPHS.reconnect}${view.attempt}`
               : '';
           const nameWidth = Math.max(4, props.width - 9 - reconnect.length);
           const name =
@@ -390,15 +394,15 @@ export const Sidebar = React.memo(function Sidebar(props: {
       )}
       {showCounter && more.length > 0 ? (
         <text fg={theme.text.muted} wrapMode="none" truncate>
-          {GLYPHS.ellipsis} {more.join(' · ')}
+          {GLYPHS.ellipsis} {more.join(GLYPHS.separator)}
         </text>
       ) : null}
       {lineBefore === visible.length ? dropLine('drop-end') : null}
       <box flexGrow={1} />
       <text fg={theme.border.default} wrapMode="none" truncate>
-        <span fg={theme.border.default}>{'─'.repeat(leftRule)}</span>
+        <span fg={theme.border.default}>{GLYPHS.rule.repeat(leftRule)}</span>
         {ruleHint ? <span fg={theme.text.muted}> {ruleHint} </span> : null}
-        <span fg={theme.border.default}>{'─'.repeat(rightRule)}</span>
+        <span fg={theme.border.default}>{GLYPHS.rule.repeat(rightRule)}</span>
       </text>
       {footer.map(([keys, action]) => (
         <text key={keys} wrapMode="none" truncate>

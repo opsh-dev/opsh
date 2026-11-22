@@ -53,7 +53,7 @@ export function InfoBar(props: {
       : `${frame} ${KEY_LABELS.escape} to cancel`;
     const compact = props.armed ? `${frame} ${KEY_LABELS.escape} again` : `${frame} ${KEY_LABELS.escape}`;
     left = full.length <= leftWidth ? full : compact;
-    leftColor = props.armed ? theme.status.warning : theme.text.muted;
+    leftColor = props.armed ? theme.status.warning : theme.status.running;
   }
 
   return (

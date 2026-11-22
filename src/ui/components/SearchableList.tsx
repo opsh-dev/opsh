@@ -1,10 +1,10 @@
 import React from 'react';
 import { GLYPHS, SPACING } from '../design.js';
 import {
+  clampWheelScroll,
   listMetrics,
   matchRanges,
   selectionWindowStart,
-  wheelScrollStart,
   type ListModelItem,
 } from '../listModel.js';
 import { wheelRows } from '../mouse.js';
@@ -64,8 +64,8 @@ function labelSpans(
  * states. The caller owns the selected index and whether the list is multi
  * select.
  */
-export function SearchableList(props: {
-  items: readonly SearchListItem[];
+export function SearchableList<T extends SearchListItem>(props: {
+  items: readonly T[];
   index: number;
   maxRows: number;
   multiple?: boolean;
@@ -77,27 +77,27 @@ export function SearchableList(props: {
   onChoose?: (index: number) => void;
   onToggle?: (index: number) => void;
   /** Optional swatch or badge rendered after the label. */
-  renderMeta?: (item: SearchListItem, state: SearchableListState) => React.ReactNode;
+  renderMeta?: (item: T, state: SearchableListState) => React.ReactNode;
 }): React.ReactNode {
   const theme = useTheme();
-  const [scrollStart, setScrollStart] = React.useState(() => {
-    const initial = listMetrics(props.items, props.maxRows, 0);
-    return selectionWindowStart(props.items, props.index, initial.visibleRows, 0);
-  });
+  const [scrollStart, setScrollStart] = React.useState(() =>
+    selectionWindowStart(props.items, props.index, props.maxRows, 0),
+  );
+  // Callers often rebuild their item arrays each render (theme swatches,
+  // palette entries, context menus). Track row identity so those renders do not
+  // reset a wheel-scrolled viewport.
+  const itemsKey = props.items.map((item) => item.id).join('\u0000');
   const lastIndex = React.useRef(props.index);
-  const lastItems = React.useRef(props.items);
-  const lastRows = React.useRef(props.maxRows);
+  const lastItemsKey = React.useRef(itemsKey);
   const lastPointer = React.useRef<{ x: number; y: number } | null>(null);
   const metrics = listMetrics(props.items, props.maxRows, scrollStart);
 
   React.useLayoutEffect(() => {
     setScrollStart((current) => {
       let next = Math.min(current, metrics.maxStart);
-      const itemsChanged =
-        props.items !== lastItems.current || props.maxRows !== lastRows.current;
+      const itemsChanged = itemsKey !== lastItemsKey.current;
       if (itemsChanged) {
-        lastItems.current = props.items;
-        lastRows.current = props.maxRows;
+        lastItemsKey.current = itemsKey;
         next = 0;
       }
       if (itemsChanged || props.index !== lastIndex.current) {
@@ -105,13 +105,13 @@ export function SearchableList(props: {
         next = selectionWindowStart(
           props.items,
           props.index,
-          metrics.visibleRows,
+          props.maxRows,
           next,
         );
       }
       return next;
     });
-  }, [props.items, props.index, props.maxRows, metrics.visibleRows, metrics.maxStart]);
+  }, [itemsKey, props.index, props.maxRows, metrics.visibleRows, metrics.maxStart]);
 
   const viewItems = props.items.slice(
     metrics.start,
@@ -121,6 +121,21 @@ export function SearchableList(props: {
     28,
     Math.max(10, ...props.items.map((item) => item.label.length)),
   );
+  // When a wheel-scrolled window starts mid-section, carry the section name in
+  // the overflow row so grouped menus never lose their context.
+  const sectionAbove =
+    metrics.start > 0 ? props.items[metrics.start - 1]?.section : undefined;
+  const firstSection = viewItems[0]?.section;
+  const aboveLabel =
+    metrics.hiddenAbove > 0
+      ? `${GLYPHS.moreUp} ${metrics.hiddenAbove} more${
+          // A new section already gets its own heading at the top of the
+          // window; only a mid-section start needs the extra context.
+          firstSection && firstSection === sectionAbove
+            ? `${GLYPHS.separator}${firstSection}`
+            : ''
+        }`
+      : '';
 
   if (props.loading) {
     return <text fg={theme.text.muted}>Loading{GLYPHS.ellipsis}</text>;
@@ -132,6 +147,8 @@ export function SearchableList(props: {
   return (
     <box
       flexDirection="column"
+      flexShrink={0}
+      overflow="hidden"
       onMouseDown={(event) => {
         lastPointer.current = { x: event.x, y: event.y };
         event.stopPropagation();
@@ -143,23 +160,24 @@ export function SearchableList(props: {
         event.stopPropagation();
         event.preventDefault();
         setScrollStart((current) =>
-          wheelScrollStart(
-            current,
-            delta,
-            props.items.length,
-            metrics.visibleRows,
-          ),
+          clampWheelScroll(current, delta, metrics.maxStart),
         );
       }}
     >
+      {aboveLabel ? (
+        <text fg={theme.text.muted} wrapMode="none" truncate>
+          {aboveLabel}
+        </text>
+      ) : null}
       {viewItems.map((item, offset) => {
         const index = metrics.start + offset;
         const cursor = index === props.index;
         const checked = props.multiple
           ? (props.selected ?? []).includes(item.id)
           : Boolean(item.selected);
-        const previousSection = offset > 0 ? viewItems[offset - 1]?.section : undefined;
+        const previousSection = props.items[index - 1]?.section;
         const disabled = item.disabled === true;
+        const meta = props.renderMeta?.(item, { cursor, checked });
         return (
           <React.Fragment key={`${item.id}:${index}`}>
             {item.section && item.section !== previousSection ? (
@@ -214,25 +232,25 @@ export function SearchableList(props: {
                     theme.accent.primary,
                   )}
                 </span>
-                {props.renderMeta?.(item, { cursor, checked })}
-                {item.description ? (
-                  <span fg={theme.text.muted}> {item.description}</span>
+                {meta ? (
+                  <>
+                    {' '}
+                    {meta}
+                  </>
                 ) : null}
                 {!props.multiple && checked ? (
                   <span fg={theme.status.success}>{GLYPHS.active}</span>
+                ) : null}
+                {item.description ? (
+                  <span fg={theme.text.muted}> {item.description}</span>
                 ) : null}
               </text>
             </box>
           </React.Fragment>
         );
       })}
-      {metrics.hiddenAbove > 0 ? (
-        <text fg={theme.text.muted}>
-          {GLYPHS.moreUp} {metrics.hiddenAbove} more
-        </text>
-      ) : null}
       {metrics.hiddenBelow > 0 ? (
-        <text fg={theme.text.muted}>
+        <text fg={theme.text.muted} wrapMode="none" truncate>
           {GLYPHS.moreDown} {metrics.hiddenBelow} more
         </text>
       ) : null}

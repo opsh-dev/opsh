@@ -20,6 +20,38 @@ export const OVERLAY = {
   maxHeightInset: 2,
 } as const;
 
+/**
+ * Rows consumed by the shared overlay chrome. Every overlay subtracts these
+ * from its height budget so crowded pickers scroll instead of clipping their
+ * border or footer.
+ */
+export const OVERLAY_ROWS = {
+  border: 2,
+  title: 1,
+  subtitle: 1,
+  hints: 1,
+  footer: 1,
+} as const;
+
+export function overlayBodyRows(
+  maxHeight: number,
+  options: {
+    subtitle?: boolean;
+    hints?: boolean;
+    footer?: boolean;
+    extra?: number;
+  } = {},
+): number {
+  const chrome =
+    OVERLAY_ROWS.border +
+    OVERLAY_ROWS.title +
+    (options.subtitle ? OVERLAY_ROWS.subtitle : 0) +
+    (options.hints ? OVERLAY_ROWS.hints : 0) +
+    (options.footer ? OVERLAY_ROWS.footer : 0) +
+    (options.extra ?? 0);
+  return Math.max(1, maxHeight - chrome);
+}
+
 export const BREAKPOINTS = {
   sidebarLabel: 24,
   paletteHint: 32,
@@ -50,7 +82,12 @@ export const GLYPHS = {
   minus: '−',
   chevronLeft: '‹',
   chevronRight: '›',
+  mask: '•',
+  swatch: '■',
+  dash: '—',
+  reconnect: '↻',
   gutter: '│',
+  rule: '─',
   read: '→',
   write: '←',
   plan: '◇',
@@ -82,7 +119,8 @@ export const KEY_LABELS = {
   shiftTab: 'Shift+Tab',
   upDown: '↑/↓',
   leftRight: '←/→',
-  page: 'PgUp/PgDn',
+  /** Compact page label for footers that share a row with several hints. */
+  pageCompact: 'PgUp/Dn',
   space: 'Space',
   ctrlP: 'Ctrl+P',
   ctrlO: 'Ctrl+O',
@@ -91,7 +129,6 @@ export const KEY_LABELS = {
   ctrlJ: 'Ctrl+J',
   ctrlS: 'Ctrl+S',
   ctrlEnd: 'Ctrl+End',
-  homeEnd: 'Home/End',
 } as const;
 
 export const HINTS = {
@@ -100,11 +137,26 @@ export const HINTS = {
   back: { keys: KEY_LABELS.escape, label: 'back' },
   move: { keys: KEY_LABELS.upDown, label: 'move' },
   select: { keys: KEY_LABELS.enter, label: 'select' },
-  choose: { keys: KEY_LABELS.enter, label: 'choose' },
+  apply: { keys: KEY_LABELS.enter, label: 'apply' },
+  submit: { keys: KEY_LABELS.enter, label: 'submit' },
   toggle: { keys: KEY_LABELS.space, label: 'toggle' },
   switch: { keys: KEY_LABELS.tab, label: 'switch' },
-  scroll: { keys: KEY_LABELS.page, label: 'scroll' },
+  page: { keys: KEY_LABELS.pageCompact, label: 'page' },
 } as const;
+
+/**
+ * Keep a footer on one line. Arrow navigation is the first hint to go because
+ * it is the most conventional; the primary action and Esc stay visible.
+ */
+export function fitHints(hints: readonly KeyHint[], contentWidth: number): KeyHint[] {
+  if (hintText(hints).length <= contentWidth) return [...hints];
+  const withoutMove = hints.filter(
+    (hint) => hint.keys !== HINTS.move.keys || hint.label !== HINTS.move.label,
+  );
+  return hintText(withoutMove).length <= contentWidth
+    ? withoutMove
+    : withoutMove.slice(0, 3);
+}
 
 /** Format a key hint consistently: `Esc close`, `↑/↓ move`. */
 export function keyHint(keys: string, label: string): string {

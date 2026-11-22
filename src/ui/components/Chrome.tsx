@@ -51,11 +51,11 @@ export const Header = React.memo(function Header(props: {
       <box flexShrink={0}>
         <text selectable={false} wrapMode="none" truncate>
           <span fg={props.connected > 0 ? theme.status.success : theme.text.muted}>
-            {GLYPHS.connected}
+            {props.connected > 0 ? GLYPHS.connected : GLYPHS.idle}
           </span>
           <span fg={theme.text.primary}> {props.connected}</span>
           <span fg={theme.text.secondary}>/{props.total}</span>
-          {minimal ? null : <span fg={theme.text.secondary}> hosts</span>}
+          {minimal ? null : <span fg={theme.text.secondary}> connected</span>}
         </text>
       </box>
     </box>
@@ -135,8 +135,8 @@ export function InputBar(props: {
       props.suggestions.length > suggestionView.items.length
         ? ` · ${selectedSuggestion + 1}/${props.suggestions.length}`
         : '';
-    status = `${KEY_LABELS.tab}/${KEY_LABELS.enter} complete · ${KEY_LABELS.upDown} move${counter}`;
-    compactStatus = `${KEY_LABELS.tab}/${KEY_LABELS.enter} · ${KEY_LABELS.upDown}${counter}`;
+    status = `${KEY_LABELS.tab} complete · ${KEY_LABELS.enter} run · ${KEY_LABELS.upDown} move${counter}`;
+    compactStatus = `${KEY_LABELS.tab} · ${KEY_LABELS.enter} run · ${KEY_LABELS.upDown}${counter}`;
   } else if (props.scrollBack > 0) {
     status = `scrolled ↑ ${props.scrollBack} line(s) · ${KEY_LABELS.ctrlEnd} to follow`;
     compactStatus = `↑ ${props.scrollBack} lines · ${KEY_LABELS.ctrlEnd}`;
@@ -147,7 +147,7 @@ export function InputBar(props: {
     status = `${KEY_LABELS.upDown} lines · ${KEY_LABELS.ctrlJ} newline`;
     compactStatus = `${KEY_LABELS.upDown} lines · ${KEY_LABELS.ctrlJ}`;
   }
-  const statusWidth = Math.max(14, Math.floor((props.width - 2) * 0.42));
+  const statusWidth = Math.max(14, Math.floor((props.width - 2) * 0.52));
   const shownStatus = status.length <= statusWidth ? status : compactStatus;
 
   return (
@@ -213,10 +213,13 @@ export function InputBar(props: {
                   truncate
                 >
                   {selected ? `${GLYPHS.cursor} ` : '  '}
-                  <span attributes={textAttributes({ bold: selected })} fg={theme.text.primary}>
+                  <span
+                    attributes={textAttributes({ bold: selected })}
+                    fg={selected ? theme.text.primary : theme.text.secondary}
+                  >
                     {entry.label.padEnd(labelWidth)}
                   </span>
-                  <span fg={theme.text.secondary}> {entry.description}</span>
+                  <span fg={theme.text.muted}> {entry.description}</span>
                 </text>
               </box>
             );

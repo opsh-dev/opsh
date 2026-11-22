@@ -1,5 +1,12 @@
 import React from 'react';
-import { GLYPHS, HINTS, KEY_LABELS, OVERLAY, overlayWidth } from '../design.js';
+import {
+  GLYPHS,
+  HINTS,
+  OVERLAY,
+  fitHints,
+  overlayBodyRows,
+  overlayWidth,
+} from '../design.js';
 import { THEMES, type ThemeId } from '../theme.js';
 import { OverlayFrame } from './OverlayFrame.js';
 import { SearchableList } from './SearchableList.js';
@@ -25,14 +32,18 @@ export function ThemeMenu(props: {
     description: entry.description,
     selected: entry.id === props.confirmed,
   }));
-  const maxRows = Math.max(1, (props.maxHeight ?? 20) - 5);
+  const subtitle = 'Preview applies live';
+  const maxRows = overlayBodyRows(props.maxHeight ?? 20, {
+    subtitle: true,
+    hints: true,
+  });
 
   return (
     <OverlayFrame
-      title="Theme"
-      subtitle={`Hover or ${KEY_LABELS.upDown} to preview · ${KEY_LABELS.enter} or click to apply`}
+      title="Themes"
+      subtitle={subtitle}
       width={width}
-      hints={[HINTS.move, HINTS.choose, HINTS.cancel]}
+      hints={fitHints([HINTS.move, HINTS.apply, HINTS.cancel], width - 4)}
       onMouseDown={(event) => event.stopPropagation()}
     >
       <SearchableList
@@ -56,7 +67,7 @@ export function ThemeMenu(props: {
             <>
               {swatches.map((color, index) => (
                 <span key={`${item.id}-${index}`} fg={color}>
-                  {GLYPHS.current}
+                  {GLYPHS.swatch}
                 </span>
               ))}
             </>

@@ -8,10 +8,12 @@ import {
   buildPolicyMenu,
   buildProviderMenu,
   buildProviderModelMenu,
+  buildRunMenu,
   buildTargetMenu,
   DISCONNECT_PROVIDER_MENU_ITEM,
   filterMenuItems,
   menuBreadcrumb,
+  menuEmptyMessage,
   NO_MATCH_MENU_ITEM,
   PROVIDERS_MENU_ITEM,
   REMOVE_CONFIGURED_MENU_ITEM,
@@ -30,13 +32,14 @@ const views: HostView[] = hosts.map((host) => ({
 }));
 
 describe('command menu breadcrumbs', () => {
-  it('labels nested model and host flows', () => {
-    expect(menuBreadcrumb({ kind: 'model' })).toBe('Models');
+  it('labels only nested model and host flows', () => {
+    // Root titles already name their section, so their breadcrumb is omitted.
+    expect(menuBreadcrumb({ kind: 'model' })).toBeUndefined();
+    expect(menuBreadcrumb({ kind: 'hosts' })).toBeUndefined();
     expect(menuBreadcrumb({ kind: 'provider' })).toBe('Models');
-    expect(menuBreadcrumb({ kind: 'provider-model' })).toBe('Models / Provider');
-    expect(menuBreadcrumb({ kind: 'hosts' })).toBe('Hosts');
+    expect(menuBreadcrumb({ kind: 'provider-model' })).toBe('Models');
     expect(menuBreadcrumb({ kind: 'group-pick' })).toBe('Hosts');
-    expect(menuBreadcrumb({ kind: 'connect' })).toBe('Connection');
+    expect(menuBreadcrumb({ kind: 'connect' })).toBe('Hosts');
   });
 });
 
@@ -76,6 +79,19 @@ describe('command menu builders', () => {
     expect(menu.inputFocused).toBe(false);
   });
 
+  it('uses picker-specific empty-state wording', () => {
+    expect(menuEmptyMessage({ kind: 'host-pick' })).toBe('No hosts available');
+    expect(menuEmptyMessage({ kind: 'group-pick' })).toBe('No groups available');
+    expect(menuEmptyMessage({ kind: 'provider' })).toBe('No providers available');
+  });
+
+  it('renders /run as an input-only menu', () => {
+    const menu = buildRunMenu();
+    expect(menu.listHidden).toBe(true);
+    expect(menu.items).toHaveLength(0);
+    expect(menu.inputFocused).toBe(true);
+  });
+
   it('offers all and hosts for connect and disconnect', () => {
     const menu = buildConnectionMenu('connect', views);
     expect(menu.multiple).toBe(true);
@@ -96,7 +112,7 @@ describe('command menu builders', () => {
     const policy = buildPolicyMenu('build', false);
     expect(policy.items.map((item) => item.id)).toEqual(['plan', 'build']);
     expect(policy.items.map((item) => item.label)).toEqual(['Plan', 'Build']);
-    expect(policy.title).toBe('Mode · Build');
+    expect(policy.title).toBe('Approval mode · Build');
     expect(policy.items.find((item) => item.selected)?.id).toBe('build');
     const effort = buildEffortMenu('high');
     expect(effort.items.find((item) => item.selected)?.id).toBe('high');

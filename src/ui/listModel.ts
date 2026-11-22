@@ -1,5 +1,3 @@
-import { stableSuggestionWindow } from './slash.js';
-
 export interface ListModelItem {
   id: string;
   label: string;
@@ -17,10 +15,44 @@ export interface ListMetrics {
   hiddenBelow: number;
 }
 
+function sectionHeadingRows(items: readonly ListModelItem[], index: number): number {
+  const section = items[index]?.section;
+  if (!section) return 0;
+  return index === 0 || items[index - 1]?.section !== section ? 1 : 0;
+}
+
+function fitItemWindow(
+  items: readonly ListModelItem[],
+  start: number,
+  budget: number,
+): { count: number; rows: number } {
+  let rows = 0;
+  let count = 0;
+  for (let index = start; index < items.length; index += 1) {
+    const cost = 1 + sectionHeadingRows(items, index);
+    if (rows + cost > budget) break;
+    rows += cost;
+    count += 1;
+  }
+  return { count, rows };
+}
+
+/** Lowest start that still shows the final item with the fullest window. */
+function bottomStart(items: readonly ListModelItem[], maxRows: number): number {
+  for (let candidate = 0; candidate < items.length; candidate += 1) {
+    const budget = Math.max(1, maxRows - (candidate > 0 ? 1 : 0));
+    if (fitItemWindow(items, candidate, budget).count === items.length - candidate) {
+      return candidate;
+    }
+  }
+  return Math.max(0, items.length - 1);
+}
+
 /**
- * Reserve rows for section headings and the `↑/↓ more` indicators, then clamp
- * a requested viewport start. This does not move the viewport to follow the
- * selection; wheel scrolling and selection-following are separate operations.
+ * Count section headings and overflow rows only when they occur in the current
+ * window, then clamp a requested viewport start. This does not move the
+ * viewport to follow the selection; wheel scrolling and selection-following are
+ * separate operations.
  */
 export function listMetrics(
   items: readonly ListModelItem[],
@@ -30,20 +62,24 @@ export function listMetrics(
   if (items.length === 0) {
     return { visibleRows: 1, maxStart: 0, start: 0, hiddenAbove: 0, hiddenBelow: 0 };
   }
-  const sectionCount = new Set(
-    items.flatMap((item) => (item.section ? [item.section] : [])),
-  ).size;
-  const maxItemRows = Math.max(1, maxRows - sectionCount);
-  const overflow = items.length > maxItemRows;
-  const visibleRows = Math.max(1, maxItemRows - (overflow ? 2 : 0));
-  const maxStart = Math.max(0, items.length - visibleRows);
+  const maxStart = bottomStart(items, maxRows);
   const start = Math.min(Math.max(0, previousStart), maxStart);
+  const aboveRows = start > 0 ? 1 : 0;
+  let budget = Math.max(1, maxRows - aboveRows);
+  let fit = fitItemWindow(items, start, budget);
+  let hiddenBelow = Math.max(0, items.length - start - fit.count);
+  if (hiddenBelow > 0) {
+    // The lower indicator is only needed when rows remain below the window.
+    budget = Math.max(1, budget - 1);
+    fit = fitItemWindow(items, start, budget);
+    hiddenBelow = Math.max(0, items.length - start - fit.count);
+  }
   return {
-    visibleRows,
+    visibleRows: Math.max(1, fit.count),
     maxStart,
     start,
     hiddenAbove: start,
-    hiddenBelow: Math.max(0, items.length - start - visibleRows),
+    hiddenBelow,
   };
 }
 
@@ -55,11 +91,36 @@ export function listMetrics(
 export function selectionWindowStart(
   items: readonly ListModelItem[],
   index: number,
-  visibleRows: number,
+  maxRows: number,
   previousStart = 0,
 ): number {
   if (items.length === 0) return 0;
-  return stableSuggestionWindow(items, index, visibleRows, previousStart).start;
+  const target = Math.max(0, Math.min(index, items.length - 1));
+  const maxStart = bottomStart(items, maxRows);
+  let start = Math.min(Math.max(0, previousStart), maxStart);
+  if (target < start) start = target;
+  // Jump close to the target, then advance until the row is actually visible.
+  start = Math.max(start, target - Math.max(1, maxRows));
+  let metrics = listMetrics(items, maxRows, start);
+  while (
+    target >= start + metrics.visibleRows &&
+    start < target &&
+    start < maxStart
+  ) {
+    start += 1;
+    metrics = listMetrics(items, maxRows, start);
+  }
+  return Math.min(start, maxStart);
+}
+
+/** Clamp a wheel move to an already-computed first visible item. */
+export function clampWheelScroll(
+  current: number,
+  delta: number,
+  maxStart: number,
+): number {
+  const limit = Math.max(0, maxStart);
+  return Math.max(0, Math.min(limit, Math.min(current, limit) + delta));
 }
 
 /**
@@ -73,8 +134,7 @@ export function wheelScrollStart(
   visibleRows: number,
 ): number {
   const size = Math.max(1, Math.min(Math.max(1, visibleRows), count));
-  const maxStart = Math.max(0, count - size);
-  return Math.max(0, Math.min(maxStart, Math.min(current, maxStart) + delta));
+  return clampWheelScroll(current, delta, Math.max(0, count - size));
 }
 
 export interface MatchRange {

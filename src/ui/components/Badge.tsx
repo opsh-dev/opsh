@@ -1,5 +1,7 @@
 import React from 'react';
+import type { HostView } from '../../core/types.js';
 import { GLYPHS } from '../design.js';
+import { hostStatusStyle } from '../hostStatus.js';
 import { riskColor, toneColor } from '../theme.js';
 import { textAttributes } from './style.js';
 import { useTheme } from './ThemeProvider.js';
@@ -30,6 +32,16 @@ export function ToneBadge(props: {
       {props.label}
     </text>
   );
+}
+
+/** Colored host-state glyph used beside host names in pickers. */
+export function HostStatusGlyph(props: {
+  status?: HostView['status'];
+}): React.ReactNode {
+  const theme = useTheme();
+  if (!props.status) return null;
+  const style = hostStatusStyle(theme, props.status);
+  return <span fg={style.color}>{style.icon}</span>;
 }
 
 /** Colored status glyph with a stable single-cell shape. */

@@ -6,7 +6,7 @@ import {
 } from '../../src/ui/components/SidebarMenu.js';
 
 describe('sidebar context menu', () => {
-  it('mirrors the host shortcuts in the same order', () => {
+  it('lists the host actions in keyboard order', () => {
     const items = hostMenuItems(false);
 
     expect(items.map((item) => item.id)).toEqual([
@@ -17,7 +17,6 @@ describe('sidebar context menu', () => {
       'delete',
       'target',
     ]);
-    expect(items.map((item) => item.hint)).toEqual(['c', 'x', 'r', 'e', 'd', 'Space']);
   });
 
   it('labels the target action from the current target set', () => {
@@ -44,6 +43,5 @@ describe('sidebar context menu', () => {
       'new-group',
       'add',
     ]);
-    expect(collectionMenuItems().map((item) => item.hint)).toEqual(['n', 'a']);
   });
 });

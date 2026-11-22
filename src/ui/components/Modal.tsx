@@ -1,6 +1,14 @@
 import React from 'react';
 import type { ScrollBoxRenderable, TextareaRenderable } from '@opentui/core';
-import { BORDER_STYLE, GLYPHS, HINTS, KEY_LABELS, SPACING, type KeyHint } from '../design.js';
+import {
+  BORDER_STYLE,
+  GLYPHS,
+  HINTS,
+  KEY_LABELS,
+  SPACING,
+  fitHints,
+  type KeyHint,
+} from '../design.js';
 import { TRANSPARENT } from '../theme.js';
 import { textAttributes } from './style.js';
 import {
@@ -73,15 +81,15 @@ function clip(text: string, maxLines: number): string {
 }
 
 const FORM_FIELDS: Array<{ key: keyof HostFormValues; label: string }> = [
-  { key: 'name', label: 'name' },
-  { key: 'address', label: 'address' },
-  { key: 'port', label: 'port' },
-  { key: 'user', label: 'user' },
-  { key: 'auth', label: 'auth' },
-  { key: 'keyPath', label: 'key path' },
-  { key: 'tags', label: 'tags' },
-  { key: 'group', label: 'group' },
-  { key: 'proxyJump', label: 'proxy jump' },
+  { key: 'name', label: 'Name' },
+  { key: 'address', label: 'Address' },
+  { key: 'port', label: 'Port' },
+  { key: 'user', label: 'User' },
+  { key: 'auth', label: 'Auth' },
+  { key: 'keyPath', label: 'Key path' },
+  { key: 'tags', label: 'Tags' },
+  { key: 'group', label: 'Group' },
+  { key: 'proxyJump', label: 'Proxy jump' },
 ];
 
 const FORM_LABEL_WIDTH = Math.max(...FORM_FIELDS.map((field) => field.label.length));
@@ -137,12 +145,16 @@ export function Modal(props: {
 
   if (interaction.type === 'approval') {
     const request = interaction.request;
+    // Writes are modifying even though the engine's approval request omits a
+    // risk field for them; never paint a write as a safe action.
+    const risk =
+      request.risk ?? (request.kind === 'write-file' ? 'modifying' : undefined);
     const titleColor =
       request.kind === 'plan'
         ? theme.accent.primary
-        : request.risk === 'destructive'
+        : risk === 'destructive'
           ? theme.risk.destructive
-          : request.risk === 'modifying'
+          : risk === 'modifying'
             ? theme.risk.modify
             : theme.risk.safe;
     const editing = interaction.mode === 'edit-plan';
@@ -161,25 +173,45 @@ export function Modal(props: {
     });
     const viewport = layout.viewport;
     const scrollable = layout.maxScroll > 0;
-    const position = scrollable
-      ? `line ${Math.min(layout.totalLines, interaction.detailScroll + 1)}/${layout.totalLines}`
-      : '';
+    const position =
+      scrollable && !editing
+        ? `Ln ${Math.min(layout.totalLines, interaction.detailScroll + 1)}/${layout.totalLines}`
+        : '';
     const subtitle = multiHost
-      ? 'This task targets more than the configured confirmation threshold.'
+      ? 'Applies to the whole target set'
       : editing
-        ? `Editing plan. ${KEY_LABELS.enter} adds a line. ${KEY_LABELS.upDown} lines · ${KEY_LABELS.leftRight} cursor · ${KEY_LABELS.homeEnd} line.`
+        ? 'Edit the plan inline'
         : undefined;
+    const pageHint = scrollable ? HINTS.page : undefined;
+    const deny = { keys: 'n/Esc', label: 'deny' };
     const hints: KeyHint[] = editing
-      ? [{ keys: KEY_LABELS.ctrlS, label: 'approve' }, { keys: HINTS.back.keys, label: 'back' }]
+      ? [{ keys: KEY_LABELS.ctrlS, label: 'approve' }, HINTS.back]
       : answerSelecting
-        ? [HINTS.move, HINTS.choose, { keys: HINTS.cancel.keys, label: 'deny' }, ...(scrollable ? [HINTS.scroll] : [])]
+        ? [HINTS.move, HINTS.select, deny, ...(pageHint ? [pageHint] : [])]
         : answer
-          ? [{ keys: KEY_LABELS.enter, label: 'submit' }, { keys: HINTS.back.keys, label: options.length > 0 ? 'back' : 'deny' }, ...(scrollable ? [HINTS.move] : [])]
+          ? [
+              HINTS.submit,
+              { keys: HINTS.back.keys, label: options.length > 0 ? 'back' : 'deny' },
+            ]
           : request.kind === 'plan'
-            ? [{ keys: 'y', label: 'approve' }, { keys: 'e', label: 'edit' }, { keys: 'n', label: 'deny' }, { keys: HINTS.back.keys, label: 'deny' }, ...(scrollable ? [HINTS.move] : [])]
+            ? [
+                { keys: 'y', label: 'approve' },
+                { keys: 'e', label: 'edit' },
+                deny,
+                ...(pageHint ? [pageHint] : []),
+              ]
             : request.kind === 'question'
-              ? [{ keys: KEY_LABELS.enter, label: 'submit' }, { keys: HINTS.cancel.keys, label: 'deny' }, ...(scrollable ? [HINTS.move] : [])]
-              : [{ keys: 'y', label: 'approve' }, { keys: 'n', label: 'deny' }, { keys: HINTS.back.keys, label: 'deny' }, ...(scrollable ? [HINTS.move] : [])];
+              ? [HINTS.submit, deny, ...(pageHint ? [pageHint] : [])]
+              : [
+                  { keys: 'y', label: 'approve' },
+                  deny,
+                  ...(pageHint ? [pageHint] : []),
+                ];
+    const contentWidth = approvalDialogWidth(props.width) - 4;
+    const fittedHints = fitHints(
+      hints,
+      contentWidth - (position ? position.length + GLYPHS.separator.length : 0),
+    );
     return (
       <Dialog
         frameless={props.frameless}
@@ -189,28 +221,15 @@ export function Modal(props: {
         title={request.title}
         subtitle={subtitle}
         headerRight={
-          request.hosts.length > 0 || request.risk ? (
-            <box flexDirection="row">
-              {request.hosts.length > 0 ? (
-                <>
-                  <text fg={theme.text.muted}>targets </text>
-                  <text fg={theme.text.primary}>
-                    {request.hosts.length} {request.hosts.length === 1 ? 'host' : 'hosts'}
-                  </text>
-                </>
-              ) : null}
-              {request.risk ? (
-                <>
-                  <text fg={theme.text.muted}>
-                    {request.hosts.length > 0 ? ' · risk ' : 'risk '}
-                  </text>
-                  <RiskBadge risk={request.risk} />
-                </>
-              ) : null}
-            </box>
+          risk ? (
+            <RiskBadge risk={risk} />
+          ) : request.kind === 'question' && request.hosts.length > 0 ? (
+            <text fg={theme.text.muted}>
+              {request.hosts.length} {request.hosts.length === 1 ? 'host' : 'hosts'}
+            </text>
           ) : undefined
         }
-        hints={hints}
+        hints={fittedHints}
         hintPrefix={position}
       >
         <box
@@ -318,7 +337,11 @@ export function Modal(props: {
         height={props.height}
         color={theme.risk.destructive}
         title={interaction.title}
-        hints={[{ keys: 'y', label: 'confirm' }, { keys: 'n', label: 'cancel' }, HINTS.cancel]}
+        hints={[
+          { keys: 'y', label: 'confirm' },
+          { keys: 'n', label: 'cancel' },
+          HINTS.close,
+        ]}
       >
         <text fg={theme.text.primary}>{clip(interaction.detail, 12)}</text>
       </Dialog>
@@ -333,16 +356,16 @@ export function Modal(props: {
         height={props.height}
         color={theme.status.warning}
         title={interaction.title}
-        hints={[{ keys: KEY_LABELS.enter, label: 'submit' }, HINTS.cancel]}
+        hints={[HINTS.submit, HINTS.cancel]}
       >
         <text fg={theme.text.primary}>{interaction.label}</text>
         <text fg={theme.text.primary}>
           <span fg={theme.accent.primary}>secret {GLYPHS.cursor} </span>
-          <span>{'•'.repeat(Math.min(48, interaction.value.length))}</span>
+          <span>{GLYPHS.mask.repeat(Math.min(48, interaction.value.length))}</span>
           <Caret key={`secret-${interaction.value.length}`} />
         </text>
         <text fg={theme.text.muted}>
-          {interaction.footer ?? 'Input is hidden and kept in memory only. Enter submits · Esc cancels.'}
+          {interaction.footer ?? 'Input is hidden and kept in memory only.'}
         </text>
       </Dialog>
     );
@@ -392,12 +415,17 @@ export function Modal(props: {
   const authHelp = AUTH_HELP[interaction.values.auth as HostAuthOption];
   const fieldHelp =
     activeField === 'auth'
-      ? `${interaction.values.auth} · ${authHelp} · ←/→ to change`
+      ? `${interaction.values.auth} · ${authHelp} · ${KEY_LABELS.leftRight} to change`
       : activeField === 'keyPath' && keyOptions.length === 0
         ? 'required for key auth · type a private key path; no keys found in ~/.ssh'
         : activeField
           ? FIELD_HELP[activeField]
           : '';
+  const authView = suggestionWindow(
+    HOST_AUTH_OPTIONS,
+    Math.max(0, HOST_AUTH_OPTIONS.indexOf(interaction.values.auth as HostAuthOption)),
+    3,
+  );
   return (
     <Dialog
       frameless={props.frameless}
@@ -425,11 +453,21 @@ export function Modal(props: {
               {active ? (
                 <text>
                   {'  '}
-                  {HOST_AUTH_OPTIONS.map((option, optionIndex) => (
+                  {authView.start > 0 ? (
+                    <span fg={theme.text.muted}>
+                      {GLYPHS.ellipsis} ·{' '}
+                    </span>
+                  ) : null}
+                  {authView.items.map((option, optionIndex) => (
                     <React.Fragment key={option}>
-                      {optionIndex > 0 ? <span fg={theme.text.muted}> · </span> : null}
+                      {optionIndex > 0 ? (
+                        <span fg={theme.text.muted}> · </span>
+                      ) : null}
                       {option === value ? (
-                        <span attributes={textAttributes({ bold: true })} fg={theme.accent.primary}>
+                        <span
+                          attributes={textAttributes({ bold: true })}
+                          fg={theme.accent.primary}
+                        >
                           [{option}]
                         </span>
                       ) : (
@@ -437,6 +475,9 @@ export function Modal(props: {
                       )}
                     </React.Fragment>
                   ))}
+                  {HOST_AUTH_OPTIONS.length > authView.start + authView.items.length ? (
+                    <span fg={theme.text.muted}> · {GLYPHS.ellipsis}</span>
+                  ) : null}
                 </text>
               ) : null}
             </box>

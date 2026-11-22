@@ -24,12 +24,14 @@ export const Toast = React.memo(function Toast(props: {
       position="absolute"
       top={2}
       right={1}
+      zIndex={30}
       maxWidth={Math.max(12, props.maxWidth)}
       borderStyle={BORDER_STYLE}
       borderColor={color}
       backgroundColor={theme.bg.elevated}
       paddingX={SPACING.xs}
       flexShrink={0}
+      onMouseDown={(event) => event.stopPropagation()}
     >
       <text wrapMode="none" truncate>
         <span attributes={textAttributes({ bold: true })} fg={color}>

@@ -4,6 +4,7 @@ import type { AuditEntry } from '../core/types.js';
 import { modelDisplay } from '../llm/registry.js';
 import type { LLMMessage } from '../llm/types.js';
 import { tailAuditFile } from '../safety/audit.js';
+import { GLYPHS } from './design.js';
 import { countLabel, formatDuration, formatStatus, type Tone } from './format.js';
 import type { UIState } from './state.js';
 import type { TranscriptItem } from './types.js';
@@ -189,7 +190,7 @@ export class Reporter {
       entry.timedOut
         ? 'timeout'
         : entry.exitCode === null || entry.exitCode === undefined
-          ? '—'
+          ? GLYPHS.dash
           : String(entry.exitCode);
     const header = `${'TIME'.padEnd(8)}  ${'HOST'.padEnd(hostWidth)}  ${'RISK'.padEnd(riskWidth)}  ${'BY'.padEnd(byWidth)}  ${'EXIT'.padEnd(7)}  DURATION  COMMAND`;
     const rows = entries.map((entry) => {

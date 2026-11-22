@@ -63,6 +63,8 @@ export interface CommandMenuItem {
   id: string;
   label: string;
   description?: string;
+  /** Host status shown as a colored glyph in host pickers. */
+  status?: HostView['status'];
   /** Catalog provider that owns a model row in /models. */
   providerId?: string;
   /** Current value for single-select menus. */
@@ -92,6 +94,8 @@ export interface CommandMenuState {
   inputFocused?: boolean;
   /** True when `input` filters rows instead of applying a command parameter. */
   search?: boolean;
+  /** Input-only menus render the field without a list or empty-state row. */
+  listHidden?: boolean;
   /** Unfiltered rows for search menus, so typing can rebuild `items`. */
   allItems?: CommandMenuItem[];
   /** Follow-up host/group action chosen from /hosts. */

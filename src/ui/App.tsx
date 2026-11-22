@@ -503,12 +503,14 @@ export function App(props: { controller: AppController; onExit: () => void }): R
         : sidebarMenu.kind === 'groups'
           ? menuGroups
               .filter((group) => group !== UNGROUPED)
-              .map((group) => ({ id: 'pick-group' as const, label: group, hint: '' }))
+              .map((group) => ({ id: 'pick-group' as const, label: group }))
           : sidebarMenu.kind === 'move-host'
             ? menuGroups.map((group) => ({
                 id: 'move-host' as const,
                 label: group,
-                hint: currentMenuHost && hostGroup(currentMenuHost) === group ? 'current' : '',
+                ...(currentMenuHost && hostGroup(currentMenuHost) === group
+                  ? { description: 'current' }
+                  : {}),
               }))
             : collectionMenuItems()
     : [];
@@ -523,7 +525,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 ? 'Groups'
                 : sidebarMenu.kind === 'move-host'
                   ? `Move ${sidebarMenu.host}`
-                  : 'HOSTS',
+                  : 'Hosts',
         x: sidebarMenu.x,
         y: sidebarMenu.y,
       }
@@ -753,12 +755,15 @@ export function App(props: { controller: AppController; onExit: () => void }): R
             maxHeight={Math.max(10, contentHeight)}
             menu={hostsInteraction ? undefined : hostMenu}
             showHints={!hostsInteraction}
+            title={
+              !hostsInteraction && hostMenu && hostMenu.kind !== 'hosts'
+                ? hostMenu.title
+                : 'Hosts'
+            }
             hint={
               hostsInteraction
-                ? 'Editing hosts and groups'
-                : hostMenu?.kind === 'hosts'
-                  ? 'Manage hosts, connections, and groups'
-                  : 'Choose an action'
+                ? 'Manage hosts and groups'
+                : hostMenu?.hint ?? 'Manage hosts, connections, and groups'
             }
             right={({ width, height }) =>
               hostsInteraction && state.interaction ? (
@@ -833,6 +838,9 @@ export function App(props: { controller: AppController; onExit: () => void }): R
             onSelect={(index) => {
               controller.setPaletteIndex(index);
               controller.choosePalette();
+            }}
+            onViewChange={(view) => {
+              if (state.paletteView !== view) controller.togglePaletteView();
             }}
           />
         </FloatingPanel>

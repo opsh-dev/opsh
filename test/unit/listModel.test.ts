@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  clampWheelScroll,
   listMetrics,
   matchRanges,
   selectionWindowStart,
@@ -14,17 +15,30 @@ describe('shared list model', () => {
     { id: 'd', label: 'Delta', section: 'Two' },
   ];
 
-  it('reserves section headings and overflow indicators', () => {
+  it('counts only the section headings inside the window', () => {
     const metrics = listMetrics(items, 4);
-    // Two section rows plus two more-indicator rows leave no item rows.
-    expect(metrics.visibleRows).toBe(1);
-    expect(metrics.hiddenBelow).toBe(3);
+    // Heading One + two rows + the lower indicator fill the viewport.
+    expect(metrics.visibleRows).toBe(2);
+    expect(metrics.hiddenBelow).toBe(2);
+  });
+
+  it('does not reserve every section in a large grouped list', () => {
+    const providers = Array.from({ length: 30 }, (_, index) => ({
+      id: `m${index}`,
+      label: `Model ${index}`,
+      section: `Provider ${Math.floor(index / 5)}`,
+    }));
+    const metrics = listMetrics(providers, 10);
+    // The old global section count left only two rows; window-local headings
+    // keep a useful number of models visible.
+    expect(metrics.visibleRows).toBeGreaterThan(2);
+    expect(metrics.hiddenBelow).toBeGreaterThan(0);
   });
 
   it('keeps the selected row inside a stable window', () => {
-    const metrics = listMetrics(items, 6, 0);
-    const start = selectionWindowStart(items, 3, metrics.visibleRows, 0);
-    expect(start).toBeGreaterThanOrEqual(0);
+    const start = selectionWindowStart(items, 3, 6, 0);
+    expect(start).toBe(0);
+    const metrics = listMetrics(items, 6, start);
     expect(start + metrics.visibleRows).toBeGreaterThan(3);
   });
 
@@ -39,9 +53,25 @@ describe('shared list model', () => {
   });
 
   it('does not pull the viewport back to the selected row', () => {
-    const metrics = listMetrics(items, 4, 3);
+    const plain = Array.from({ length: 6 }, (_, index) => ({
+      id: String(index),
+      label: `Item ${index}`,
+    }));
+    const metrics = listMetrics(plain, 4, 3);
     expect(metrics.start).toBe(3);
     expect(metrics.hiddenAbove).toBe(3);
+  });
+
+  it('scrolls a far selection into view at the end of the list', () => {
+    const plain = Array.from({ length: 20 }, (_, index) => ({
+      id: String(index),
+      label: `Item ${index}`,
+    }));
+    const start = selectionWindowStart(plain, 19, 5, 0);
+    const metrics = listMetrics(plain, 5, start);
+    expect(start).toBeGreaterThan(14);
+    expect(start + metrics.visibleRows).toBeGreaterThan(19);
+    expect(metrics.hiddenBelow).toBe(0);
   });
 
   it('scrolls a viewport without touching the selected row', () => {
@@ -49,6 +79,8 @@ describe('shared list model', () => {
     expect(wheelScrollStart(6, 3, 10, 4)).toBe(6);
     expect(wheelScrollStart(3, -5, 10, 4)).toBe(0);
     expect(wheelScrollStart(0, 1, 0, 4)).toBe(0);
+    expect(clampWheelScroll(6, 3, 6)).toBe(6);
+    expect(clampWheelScroll(0, -1, 6)).toBe(0);
   });
 
   it('finds case-insensitive match ranges', () => {

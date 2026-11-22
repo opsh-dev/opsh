@@ -89,6 +89,46 @@ function useActiveTicker(active: boolean): void {
   }, [active]);
 }
 
+const WELCOME_COMMANDS: ReadonlyArray<readonly [string, string]> = [
+  ['/target', 'Choose target hosts'],
+  ['/hosts', 'Manage hosts and groups'],
+  ['/run', 'Run a command directly'],
+  ['/models', 'Choose a model'],
+  ['/help', 'Browse commands and keys'],
+];
+
+/** First-run and post-clear state: orient the operator without a banner box. */
+function Welcome(): React.ReactNode {
+  const theme = useTheme();
+  return (
+    <box flexDirection="column" paddingY={SPACING.xs}>
+      <text
+        attributes={textAttributes({ bold: true })}
+        fg={theme.text.primary}
+        wrapMode="none"
+        truncate
+      >
+        Start here
+      </text>
+      <text fg={theme.text.secondary} wrapMode="none" truncate>
+        Ask for a task, or run a command directly.
+      </text>
+      <text> </text>
+      {WELCOME_COMMANDS.map(([command, description]) => (
+        <text key={command} wrapMode="none" truncate>
+          <span fg={theme.accent.primary}>{command.padEnd(10)}</span>
+          <span fg={theme.text.secondary}>{description}</span>
+        </text>
+      ))}
+      <text> </text>
+      <text fg={theme.text.muted} wrapMode="none" truncate>
+        <span fg={theme.text.secondary}>{KEY_LABELS.ctrlP}</span> command palette
+        {GLYPHS.separator}type / for commands
+      </text>
+    </box>
+  );
+}
+
 /** Left accent bar and subtle fill framing the operator's prompt. */
 function UserPrompt(props: { item: Extract<TranscriptItem, { kind: 'user' }> }): React.ReactNode {
   const theme = useTheme();
@@ -293,9 +333,9 @@ function ReasoningRow(props: { item: ThinkingItem }): React.ReactNode {
   const [expanded, setExpanded] = React.useState(false);
   const duration =
     item.durationMs && item.durationMs > 0
-      ? ` · ${formatDuration(item.durationMs)}`
+      ? `${GLYPHS.separator}${formatDuration(item.durationMs)}`
       : item.streaming
-        ? ' · …'
+        ? `${GLYPHS.separator}${GLYPHS.ellipsis}`
         : '';
   return (
     <box flexDirection="column" onMouseDown={() => setExpanded((value) => !value)}>
@@ -318,7 +358,13 @@ function ToolStep(props: { group: ToolGroup }): React.ReactNode {
   // per-host output without hiding the whole turn.
   const [expanded, setExpanded] = React.useState(true);
   return (
-    <Rail color={theme.reasoning.border}>
+    <Rail
+      color={
+        props.group.outputs.length > 0
+          ? railColor(theme, props.group)
+          : theme.reasoning.border
+      }
+    >
       <box
         flexDirection="column"
         onMouseDown={(event) => {
@@ -692,6 +738,14 @@ export const Transcript = React.memo(function Transcript(props: {
     }
     return undefined;
   }, [props.blocks]);
+
+  if (props.blocks.length === 0) {
+    return (
+      <box flexDirection="column" minHeight={0} paddingX={1} paddingBottom={1}>
+        <Welcome />
+      </box>
+    );
+  }
 
   return (
     <box flexDirection="column" minHeight={0} paddingX={1} paddingBottom={1}>

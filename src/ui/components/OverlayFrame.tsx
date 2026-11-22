@@ -42,16 +42,25 @@ export function OverlayFrame(props: {
       flexShrink={0}
       onMouseDown={props.onMouseDown}
     >
-      <box flexDirection="row" justifyContent="space-between">
-        <text
-          attributes={textAttributes({ bold: true })}
-          fg={props.titleColor ?? theme.text.primary}
-          wrapMode="none"
-          truncate
+      <box flexDirection="row" justifyContent="space-between" minWidth={0}>
+        <box
+          flexGrow={1}
+          flexShrink={1}
+          minWidth={0}
+          marginRight={props.headerRight ? SPACING.xs : 0}
         >
-          {props.title}
-        </text>
-        {props.headerRight ?? null}
+          <text
+            attributes={textAttributes({ bold: true })}
+            fg={props.titleColor ?? theme.text.primary}
+            wrapMode="none"
+            truncate
+          >
+            {props.title}
+          </text>
+        </box>
+        {props.headerRight ? (
+          <box flexShrink={0}>{props.headerRight}</box>
+        ) : null}
       </box>
       {props.subtitle ? (
         <text fg={theme.text.muted} wrapMode="none" truncate>

@@ -2,6 +2,7 @@ import { groupOrder, hostGroup, UNGROUPED } from '../core/group.js';
 import type { HostView } from '../core/types.js';
 import { EFFORT_SETTINGS, type EffortSetting } from '../llm/effort.js';
 import { APPROVAL_MODES, APPROVAL_MODE_ORDER, type ApprovalMode } from '../safety/modes.js';
+import { GLYPHS } from './design.js';
 import { formatStatus } from './format.js';
 import type { CommandMenuItem, CommandMenuState } from './state.js';
 
@@ -44,36 +45,55 @@ export const NO_MATCH_MENU_ITEM = '__no-match';
 /** Short breadcrumb shown above a nested picker. */
 export function menuBreadcrumb(menu: Pick<CommandMenuState, 'kind'>): string | undefined {
   switch (menu.kind) {
-    case 'model':
+    // The root menu title already names the top-level section. Only nested
+    // steps carry a breadcrumb, and it names the parent, not the current title.
     case 'remove-model':
     case 'provider':
     case 'provider-disconnect':
-      return 'Models';
     case 'provider-model':
-      return 'Models / Provider';
-    case 'effort':
-      return 'Reasoning';
-    case 'policy':
-      return 'Policy';
-    case 'target':
-      return 'Target';
-    case 'run':
-      return 'Run';
-    case 'hosts':
+      return 'Models';
     case 'host-pick':
     case 'group-pick':
     case 'group-target':
-      return 'Hosts';
     case 'connect':
     case 'disconnect':
     case 'reconnect':
-      return 'Connection';
+      return 'Hosts';
     default:
       return undefined;
   }
 }
 
 /** Filter searchable menu rows by their visible label. */
+/** Empty-state wording shared by floating menus and the /hosts workspace. */
+export function menuEmptyMessage(menu: Pick<CommandMenuState, 'kind'>): string {
+  switch (menu.kind) {
+    case 'model':
+    case 'remove-model':
+    case 'provider-model':
+      return 'No models available';
+    case 'provider':
+    case 'provider-disconnect':
+      return 'No providers available';
+    case 'host-pick':
+    case 'connect':
+    case 'disconnect':
+    case 'reconnect':
+      return 'No hosts available';
+    case 'group-pick':
+    case 'group-target':
+      return 'No groups available';
+    case 'target':
+      return 'No targets available';
+    case 'effort':
+      return 'No effort levels available';
+    case 'policy':
+      return 'No modes available';
+    default:
+      return 'No actions available';
+  }
+}
+
 export function filterMenuItems(
   items: readonly CommandMenuItem[],
   query: string,
@@ -126,6 +146,17 @@ function unique(values: Iterable<string>): string[] {
   return [...new Set(values)];
 }
 
+/** Host row shared by target, connection, and host-pick menus. */
+function hostItem(view: HostView): CommandMenuItem {
+  const group = hostGroup(view.host);
+  return {
+    id: view.host.name,
+    label: view.host.name,
+    status: view.status,
+    ...(group !== UNGROUPED ? { description: group } : {}),
+  };
+}
+
 export function buildModelMenu(
   models: readonly ModelChoice[],
   currentId: string | undefined,
@@ -147,28 +178,28 @@ export function buildModelMenu(
   if (hasConfigured) {
     items.splice(customEnd + 1, 0, {
       id: REMOVE_CONFIGURED_MENU_ITEM,
-      label: 'Remove configured model…',
+      label: `Remove configured model${GLYPHS.ellipsis}`,
       section: CUSTOM_MODEL_SECTION,
     });
   }
   if (hasProviders) {
     items.push({
       id: PROVIDERS_MENU_ITEM,
-      label: 'Connect a provider…',
+      label: `Connect a provider${GLYPHS.ellipsis}`,
       section: 'Providers',
     });
   }
   if (hasDisconnectable) {
     items.push({
       id: DISCONNECT_PROVIDER_MENU_ITEM,
-      label: 'Disconnect a provider…',
+      label: `Disconnect a provider${GLYPHS.ellipsis}`,
       section: 'Providers',
     });
   }
   return {
     kind: 'model',
     title: 'Models',
-    hint: 'Type to search · Enter switches the active model · Esc cancels',
+    hint: 'Search and choose the active model',
     items,
     index: Math.max(0, items.findIndex((item) => item.selected)),
     multiple: false,
@@ -192,7 +223,7 @@ export function buildRemoveConfiguredModelMenu(
   return {
     kind: 'remove-model',
     title: 'Remove configured model',
-    hint: 'Type to search · Enter removes from config · Esc back',
+    hint: 'Remove a saved model entry',
     items,
     index: Math.max(0, items.findIndex((item) => item.selected)),
     multiple: false,
@@ -212,7 +243,7 @@ export function buildProviderMenu(providers: readonly ProviderChoice[]): Command
   return {
     kind: 'provider',
     title: 'Connect a provider',
-    hint: 'Type to search · Enter chooses · Esc back',
+    hint: 'Choose a provider preset',
     items,
     index: 0,
     multiple: false,
@@ -234,7 +265,7 @@ export function buildDisconnectProviderMenu(
   return {
     kind: 'provider-disconnect',
     title: 'Disconnect a provider',
-    hint: 'Type to search · Enter removes its stored key · Esc back',
+    hint: 'Remove a stored provider key',
     items,
     index: 0,
     multiple: false,
@@ -258,19 +289,19 @@ export function buildProviderModelMenu(
   if (provider.canSetKey) {
     items.push({
       id: SET_KEY_MENU_ITEM,
-      label: 'Set/update API key…',
+      label: `Set/update API key${GLYPHS.ellipsis}`,
     });
   }
   if (provider.canDisconnect) {
     items.push({
       id: DISCONNECT_MENU_ITEM,
-      label: 'Disconnect provider…',
+      label: `Disconnect provider${GLYPHS.ellipsis}`,
     });
   }
   return {
     kind: 'provider-model',
     title: provider.name,
-    hint: 'Type to search · Enter selects · Esc back',
+    hint: 'Choose a model for this provider',
     items,
     index: Math.max(0, items.findIndex((item) => item.selected)),
     multiple: false,
@@ -293,7 +324,7 @@ export function buildEffortMenu(current: EffortSetting): CommandMenuState {
   return {
     kind: 'effort',
     title: `Reasoning effort · ${current}`,
-    hint: 'Saved per model · Enter applies · Esc cancels',
+    hint: 'Saved per model',
     items,
     index: Math.max(0, items.findIndex((item) => item.selected)),
     multiple: false,
@@ -310,10 +341,10 @@ export function buildPolicyMenu(current: ApprovalMode, locked: boolean): Command
   }));
   return {
     kind: 'policy',
-    title: `Mode · ${formatStatus(current)}${locked ? ' (locked)' : ''}`,
+    title: `Approval mode · ${formatStatus(current)}${locked ? ' (locked)' : ''}`,
     hint: locked
-      ? 'Plan lock is active. Edit approval.profile and restart to change it.'
-      : 'Enter applies · Esc cancels',
+      ? 'Locked by config; edit approval.profile'
+      : 'Applies to the next prompt',
     items,
     index: Math.max(0, items.findIndex((item) => item.selected)),
     multiple: false,
@@ -332,11 +363,7 @@ export function buildTargetMenu(
   );
   const items: CommandMenuItem[] = [
     { id: 'all', label: 'all', description: 'every configured host' },
-    ...hosts.map((view) => ({
-      id: view.host.name,
-      label: view.host.name,
-      description: formatStatus(view.status),
-    })),
+    ...hosts.map(hostItem),
     ...tags.map((tag) => ({
       id: `tag:${tag}`,
       label: `tag:${tag}`,
@@ -370,7 +397,7 @@ export function buildTargetMenu(
   return {
     kind: 'target',
     title: 'Target set',
-    hint: 'Space toggles · Enter applies · Tab edits an expression · Esc cancels',
+    hint: 'Choose hosts, tags, or groups',
     items: resolvedItems,
     index: Math.max(0, resolvedItems.findIndex((item) => item.selected)),
     multiple: true,
@@ -389,15 +416,11 @@ export function buildConnectionMenu(
   hosts: readonly HostView[],
 ): CommandMenuState {
   if (kind === 'reconnect') {
-    const items = hosts.map((view) => ({
-      id: view.host.name,
-      label: view.host.name,
-      description: formatStatus(view.status),
-    }));
+    const items = hosts.map(hostItem);
     return {
       kind,
       title: 'Reconnect host',
-      hint: 'Enter reconnects the selected host · Esc back',
+      hint: 'Choose a host to reconnect',
       items,
       index: 0,
       multiple: false,
@@ -406,16 +429,12 @@ export function buildConnectionMenu(
   }
   const items = [
     { id: 'all', label: 'all', description: 'every configured host' },
-    ...hosts.map((view) => ({
-      id: view.host.name,
-      label: view.host.name,
-      description: formatStatus(view.status),
-    })),
+    ...hosts.map(hostItem),
   ];
   return {
     kind,
     title: kind === 'connect' ? 'Connect hosts' : 'Disconnect hosts',
-    hint: `Space toggles · Enter ${kind}s · Esc back`,
+    hint: kind === 'connect' ? 'Choose hosts to connect' : 'Choose hosts to disconnect',
     items,
     index: 0,
     multiple: true,
@@ -427,11 +446,12 @@ export function buildRunMenu(): CommandMenuState {
   return {
     kind: 'run',
     title: 'Run command',
-    hint: 'Enter runs · Esc cancels · supports --sudo and --timeout',
+    hint: 'Direct run · supports --sudo and --timeout',
     items: [],
     index: 0,
     multiple: false,
     selected: [],
+    listHidden: true,
     input: {
       label: 'command',
       value: '',
@@ -461,22 +481,22 @@ function groupChoices(
 export function buildHostsMenu(): CommandMenuState {
   const items = [
     { id: 'add', label: 'Add host', description: 'open the host form', section: 'Hosts' },
-    { id: 'edit-host', label: 'Edit host…', description: 'choose a host to edit', section: 'Hosts' },
-    { id: 'delete-host', label: 'Delete host…', description: 'choose a host to remove', section: 'Hosts' },
-    { id: 'connect', label: 'Connect hosts…', description: 'choose hosts to connect', section: 'Connection' },
-    { id: 'disconnect', label: 'Disconnect hosts…', description: 'choose hosts to disconnect', section: 'Connection' },
-    { id: 'reconnect', label: 'Reconnect host…', description: 'choose a host to reconnect', section: 'Connection' },
+    { id: 'edit-host', label: `Edit host${GLYPHS.ellipsis}`, description: 'choose a host to edit', section: 'Hosts' },
+    { id: 'delete-host', label: `Delete host${GLYPHS.ellipsis}`, description: 'choose a host to remove', section: 'Hosts' },
+    { id: 'connect', label: `Connect hosts${GLYPHS.ellipsis}`, description: 'choose hosts to connect', section: 'Connection' },
+    { id: 'disconnect', label: `Disconnect hosts${GLYPHS.ellipsis}`, description: 'choose hosts to disconnect', section: 'Connection' },
+    { id: 'reconnect', label: `Reconnect host${GLYPHS.ellipsis}`, description: 'choose a host to reconnect', section: 'Connection' },
     { id: 'create-group', label: 'Create group', description: 'add a new group', section: 'Groups' },
-    { id: 'rename-group', label: 'Rename group…', description: 'choose a group to rename', section: 'Groups' },
-    { id: 'delete-group', label: 'Delete group…', description: 'choose a group to remove', section: 'Groups' },
-    { id: 'move-host', label: 'Move host to group…', description: 'choose a host, then a destination', section: 'Groups' },
-    { id: 'move-group-up', label: 'Move group up…', description: 'choose a group to reorder', section: 'Groups' },
-    { id: 'move-group-down', label: 'Move group down…', description: 'choose a group to reorder', section: 'Groups' },
+    { id: 'rename-group', label: `Rename group${GLYPHS.ellipsis}`, description: 'choose a group to rename', section: 'Groups' },
+    { id: 'delete-group', label: `Delete group${GLYPHS.ellipsis}`, description: 'choose a group to remove', section: 'Groups' },
+    { id: 'move-host', label: `Move host to group${GLYPHS.ellipsis}`, description: 'choose a host, then a destination', section: 'Groups' },
+    { id: 'move-group-up', label: `Move group up${GLYPHS.ellipsis}`, description: 'choose a group to reorder', section: 'Groups' },
+    { id: 'move-group-down', label: `Move group down${GLYPHS.ellipsis}`, description: 'choose a group to reorder', section: 'Groups' },
   ];
   return {
     kind: 'hosts',
     title: 'Hosts',
-    hint: 'Enter selects · Esc closes',
+    hint: 'Manage hosts, connections, and groups',
     items,
     index: 0,
     multiple: false,
@@ -490,15 +510,11 @@ export function buildHostPickMenu(
 ): CommandMenuState {
   const title =
     action === 'edit-host' ? 'Edit host' : action === 'delete-host' ? 'Delete host' : 'Move host to group';
-  const items = hosts.map((view) => ({
-    id: view.host.name,
-    label: view.host.name,
-    description: `${formatStatus(view.status)} · ${hostGroup(view.host)}`,
-  }));
+  const items = hosts.map(hostItem);
   return {
     kind: 'host-pick',
     title,
-    hint: 'Enter chooses · Esc back',
+    hint: 'Choose a host',
     items,
     index: 0,
     multiple: false,
@@ -523,7 +539,7 @@ export function buildGroupPickMenu(
   return {
     kind: 'group-pick',
     title,
-    hint: 'Enter chooses · Esc back',
+    hint: 'Choose a group',
     items: groupChoices(hosts, groups).filter((item) => item.id !== UNGROUPED),
     index: 0,
     multiple: false,
@@ -544,7 +560,7 @@ export function buildGroupTargetMenu(
   return {
     kind: 'group-target',
     title: `Move ${hostName}`,
-    hint: 'Enter moves the host · Esc back',
+    hint: 'Choose the destination group',
     items,
     index: 0,
     multiple: false,
