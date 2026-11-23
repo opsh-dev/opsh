@@ -50,7 +50,16 @@ import { useKeyBindings } from './keys.js';
 import { opshTerminalTitle } from './terminalTitle.js';
 import { textAttributes } from './components/style.js';
 import { BREAKPOINTS, DIM_OPACITY, GLYPHS, OVERLAY, overlayWidth } from './design.js';
-import { syntaxStyles, themeFor, TRANSPARENT } from './theme.js';
+import {
+  generateSyntax,
+  modeForBackground,
+  setSystemThemeFromPalette,
+  subscribeThemes,
+  themeModelFor,
+  themeRevision,
+  TRANSPARENT,
+  type Mode,
+} from './theme.js';
 
 const PROMPT_KEY_BINDINGS: KeyBinding[] = [
   { name: 'return', action: 'submit' },
@@ -84,18 +93,36 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     (state.hosts.length > 0 && state.targetHosts.length === state.hosts.length);
   const renderer = useRenderer();
   const activeThemeId = state.themePreview ?? state.themeId;
-  const palette = themeFor(activeThemeId);
-  const caret = caretProps(palette);
+  const [revision, setRevision] = useState(() => themeRevision());
+  const [mode, setMode] = useState<Mode>(() => renderer.themeMode ?? 'dark');
+  const theme = themeModelFor(activeThemeId, mode);
+  const caret = caretProps(theme);
+  React.useEffect(() => subscribeThemes(() => setRevision(themeRevision())), []);
+  React.useEffect(() => {
+    let disposed = false;
+    renderer
+      .getPalette({ size: 16, timeout: 500 })
+      .then((colors) => {
+        if (disposed) return;
+        setSystemThemeFromPalette(colors);
+        const background = colors.defaultBackground ?? colors.palette[0];
+        if (background) setMode(modeForBackground(background));
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+    };
+  }, [renderer]);
   const syntaxStyle = React.useMemo(
-    () => SyntaxStyle.fromStyles(syntaxStyles(palette, 'transcript'), renderer.nativeScene),
-    [renderer, activeThemeId],
+    () => SyntaxStyle.fromStyles(generateSyntax(theme, 'transcript'), renderer.nativeScene),
+    [renderer, theme],
   );
   // Final answers get a wider semantic palette so headings, inline code,
   // emphasis, and links are distinguishable instead of all reading as
   // white-plus-orange.
   const finalSyntaxStyle = React.useMemo(
-    () => SyntaxStyle.fromStyles(syntaxStyles(palette, 'final'), renderer.nativeScene),
-    [renderer, activeThemeId],
+    () => SyntaxStyle.fromStyles(generateSyntax(theme, 'final'), renderer.nativeScene),
+    [renderer, theme],
   );
   React.useEffect(
     () => () => {
@@ -340,13 +367,13 @@ export function App(props: { controller: AppController; onExit: () => void }): R
 
   if (state.startupError) {
     return (
-      <ThemeProvider theme={activeThemeId}>
-        <box flexDirection="column" padding={1} backgroundColor={palette.bg.base}>
-          <text attributes={textAttributes({ bold: true })} fg={palette.status.error}>
+      <ThemeProvider theme={activeThemeId} mode={mode} revision={revision}>
+        <box flexDirection="column" padding={1} backgroundColor={theme.background.base}>
+          <text attributes={textAttributes({ bold: true })} fg={theme.text.feedback.error.base}>
             opsh could not start
           </text>
-          <text fg={palette.text.primary}>{state.startupError}</text>
-          <text fg={palette.text.muted}>Run "opsh --help" for usage. Config: ~/.config/opsh/config.yaml</text>
+          <text fg={theme.text.base}>{state.startupError}</text>
+          <text fg={theme.text.faint}>Run "opsh --help" for usage. Config: ~/.config/opsh/config.yaml</text>
         </box>
       </ThemeProvider>
     );
@@ -552,14 +579,14 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       }`;
 
   return (
-    <ThemeProvider theme={activeThemeId}>
+    <ThemeProvider theme={activeThemeId} mode={mode} revision={revision}>
       <box
         flexDirection="column"
         width={appWidth}
         height={rows}
         marginLeft={1}
         overflow="hidden"
-        backgroundColor={palette.bg.base}
+        backgroundColor={theme.background.base}
         onMouseDown={handleAppMouseDown}
       >
       <Header
@@ -679,9 +706,9 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                         : undefined
                     }
                     backgroundColor={TRANSPARENT}
-                    placeholderColor={palette.text.muted}
-                    textColor={palette.text.primary}
-                    focusedTextColor={palette.text.primary}
+                    placeholderColor={theme.text.faint}
+                    textColor={theme.text.base}
+                    focusedTextColor={theme.text.base}
                     {...caret}
                     onContentChange={handleInputChange}
                     onSubmit={() => controller.submitInput()}
@@ -717,7 +744,11 @@ export function App(props: { controller: AppController; onExit: () => void }): R
               width={sidebarWidth}
               flexShrink={0}
               border={['right']}
-              borderColor={state.focus === 'sidebar' ? palette.border.focused : palette.border.default}
+              borderColor={
+                state.focus === 'sidebar'
+                  ? theme.background.action.primary.focused
+                  : theme.border.base
+              }
               opacity={dimOpacity}
             />
             {paneGap > 0 ? <box width={paneGap} flexShrink={0} /> : null}

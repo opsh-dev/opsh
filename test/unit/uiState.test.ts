@@ -3,7 +3,7 @@ import { AppController } from '../../src/ui/AppController.js';
 import { UIStore } from '../../src/ui/store.js';
 import { TranscriptStream } from '../../src/ui/transcriptStream.js';
 import { buildTranscriptTurns } from '../../src/ui/transcriptModel.js';
-import { THEMES } from '../../src/ui/theme.js';
+import { themes } from '../../src/ui/theme.js';
 
 function makeStream(store: UIStore): TranscriptStream {
   return new TranscriptStream({
@@ -305,7 +305,7 @@ describe('theme menu', () => {
     const controller = new AppController();
     await controller.handleSlash('/themes');
     expect(controller.getSnapshot().themeMenu).toEqual({
-      index: THEMES.findIndex((entry) => entry.id === controller.getSnapshot().themeId),
+      index: themes().findIndex((entry) => entry.id === controller.getSnapshot().themeId),
     });
     expect(controller.getSnapshot().transcript).toHaveLength(0);
   });
@@ -316,7 +316,7 @@ describe('theme menu', () => {
     await controller.handleSlash('/themes');
 
     controller.themeMove(1);
-    expect(controller.getSnapshot().themePreview).toBe(THEMES[1]?.id);
+    expect(controller.getSnapshot().themePreview).toBe(themes()[1]?.id);
     expect(controller.getSnapshot().themeId).toBe(original);
 
     controller.closeThemes();
@@ -329,9 +329,9 @@ describe('theme menu', () => {
     const controller = new AppController();
     await controller.handleSlash('/themes');
     controller.previewTheme(2);
-    expect(controller.getSnapshot().themeId).not.toBe(THEMES[2]?.id);
+    expect(controller.getSnapshot().themeId).not.toBe(themes()[2]?.id);
     controller.chooseTheme();
-    expect(controller.getSnapshot().themeId).toBe(THEMES[2]?.id);
+    expect(controller.getSnapshot().themeId).toBe(themes()[2]?.id);
     expect(controller.getSnapshot().themePreview).toBeUndefined();
     expect(controller.getSnapshot().themeMenu).toBeUndefined();
   });

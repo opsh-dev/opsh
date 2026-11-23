@@ -3,7 +3,7 @@ import type { MouseEvent as OpenTuiMouseEvent } from '@opentui/core';
 import { BORDER_STYLE, SPACING, type KeyHint } from '../design.js';
 import { KeyHints } from './KeyHints.js';
 import { textAttributes } from './style.js';
-import { useTheme } from './ThemeProvider.js';
+import { ThemeSurfaceProvider, useTheme } from './ThemeProvider.js';
 
 /**
  * One frame for every floating menu, picker, workspace, and modal.
@@ -30,14 +30,34 @@ export function OverlayFrame(props: {
   children: React.ReactNode;
   onMouseDown?: (event: OpenTuiMouseEvent) => void;
 }): React.ReactNode {
+  return (
+    <ThemeSurfaceProvider surface="dialog">
+      <OverlayFrameBody {...props} />
+    </ThemeSurfaceProvider>
+  );
+}
+
+function OverlayFrameBody(props: {
+  title: React.ReactNode;
+  subtitle?: React.ReactNode;
+  headerRight?: React.ReactNode;
+  hints?: readonly KeyHint[];
+  hintPrefix?: string;
+  footer?: React.ReactNode;
+  width: number;
+  borderColor?: string;
+  titleColor?: string;
+  children: React.ReactNode;
+  onMouseDown?: (event: OpenTuiMouseEvent) => void;
+}): React.ReactNode {
   const theme = useTheme();
   return (
     <box
       width={props.width}
       flexDirection="column"
       borderStyle={BORDER_STYLE}
-      borderColor={props.borderColor ?? theme.border.default}
-      backgroundColor={theme.bg.elevated}
+      borderColor={props.borderColor ?? theme.border.base}
+      backgroundColor={theme.background.base}
       paddingX={SPACING.xs}
       flexShrink={0}
       onMouseDown={props.onMouseDown}
@@ -51,7 +71,7 @@ export function OverlayFrame(props: {
         >
           <text
             attributes={textAttributes({ bold: true })}
-            fg={props.titleColor ?? theme.text.primary}
+            fg={props.titleColor ?? theme.text.base}
             wrapMode="none"
             truncate
           >
@@ -63,7 +83,7 @@ export function OverlayFrame(props: {
         ) : null}
       </box>
       {props.subtitle ? (
-        <text fg={theme.text.muted} wrapMode="none" truncate>
+        <text fg={theme.text.faint} wrapMode="none" truncate>
           {props.subtitle}
         </text>
       ) : null}

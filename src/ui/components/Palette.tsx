@@ -66,7 +66,7 @@ export function Palette(props: {
       >
         <text
           attributes={textAttributes({ bold: true, underline: active })}
-          fg={active ? theme.accent.primary : theme.text.secondary}
+          fg={active ? theme.hue.accent[200] : theme.text.muted}
         >
           {label}
         </text>
@@ -83,7 +83,7 @@ export function Palette(props: {
       footer={
         <box flexDirection="row">
           {tab('commands', 'Commands')}
-          <text fg={theme.text.muted}>{GLYPHS.separator}</text>
+          <text fg={theme.text.faint}>{GLYPHS.separator}</text>
           {tab('keys', 'Keys')}
         </box>
       }

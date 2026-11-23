@@ -1,6 +1,6 @@
 # TUI
 
-`opsh` runs in the terminal's alternate screen, like vim, htop, or opencode. The shell behind it is preserved but not visible while opsh runs. Command output is scrolled inside the transcript rather than in the terminal's scrollback.
+`opsh` runs in the terminal's alternate screen, like vim or htop. The shell behind it is preserved but not visible while opsh runs. Command output is scrolled inside the transcript rather than in the terminal's scrollback.
 
 ## Layout
 
@@ -30,16 +30,16 @@
 
 ## Message tones
 
-Colors describe severity, not the command category. Every color is a semantic theme token:
+Colors describe severity, not the command category. Every color is a v2 theme token:
 
 | Token | Meaning | Examples |
 | --- | --- | --- |
-| `status.info` / accent | Neutral information, a listing, or current state | `/status`, `/context` |
-| `status.success` | A successful command result | `/audit`, an approved plan |
-| `status.warning` | Partial or degraded result, or a condition that needs attention | Some target terms did not match; a canceled task |
-| `status.error` | Failure or invalid input | Unknown command, failed connection, invalid argument |
+| `text.feedback.info.base` / `hue.accent` | Neutral information, a listing, or current state | `/status`, `/context` |
+| `text.feedback.success.base` | A successful command result | `/audit`, an approved plan |
+| `text.feedback.warning.base` | Partial or degraded result, or a condition that needs attention | Some target terms did not match; a canceled task |
+| `text.feedback.error.base` | Failure or invalid input | Unknown command, failed connection, invalid argument |
 
-When one command emits several messages, the strongest tone wins, so a failure never looks like a success. Risk uses a separate axis: `risk.safe` for read-only, `risk.modify` for modifying, and `risk.destructive` for destructive actions.
+When one command emits several messages, the strongest tone wins, so a failure never looks like a success. Risk badges use the same feedback hues: info for read-only, warning for modifying, and error for destructive actions.
 
 ## Scrolling and selection
 
@@ -127,7 +127,9 @@ The `/run` picker has a single command field. Enter the command exactly as you w
 
 The `/hosts` picker is a persistent workspace. On wide terminals, its left side is a compact preview of the main sidebar with group headings, status glyphs, and target markers; the right side changes between the grouped actions, host/group pickers, the host form, group prompt, and delete confirmations. The workspace header names the current step (`Edit host`, `Connect hosts`, `Move web-01`) and shows the same `N/M` counter as the floating pickers. The preview stays visible through every step, and the form or confirmation returns to the grouped actions when it closes. Embedded forms are centered in the right pane and render their own footer hints. On short terminals the workspace uses the full body height, covering the prompt, so the form and preview remain usable at `80x24`. `Esc` steps back to the `/hosts` actions; from the actions view it closes the workspace.
 
-`/themes` opens the **Themes** picker. Use `↑`/`↓` or hover with the mouse to preview a palette live across the whole TUI; each row shows five color swatches before its description, and the preview is temporary. Press `Enter` or click a row to apply the theme, or `Esc` to cancel and restore the previous one. The applied theme is saved in `state.json` and restored on the next start. Built-in themes are `opsh` (warm dark default), `midnight`, `nord`, `gruvbox`, `light`, and `minimal` (an ANSI-friendly low-color option). Every panel, dialog, transcript block, native control, and Markdown style reads the same semantic token set, so switching themes updates mounted views without a restart.
+`/themes` opens the **Themes** picker. Use `↑`/`↓` or hover with the mouse to preview a palette live across the whole TUI; each row shows five hue swatches before its description, and the preview is temporary. Press `Enter` or click a row to apply the theme, or `Esc` to cancel and restore the previous one. The applied theme is saved in `state.json` and restored on the next start. Built-in themes are `opsh` (warm dark default), `midnight`, `nord`, `gruvbox`, `light`, and `minimal` (an ANSI-friendly low-color option). A `system` theme follows the terminal's reported palette.
+
+Themes are v2 documents with hue scales (`accent`, `interactive`, `neutral`, plus categorical hues), semantic groups (`text`, `background`, `border`, `scrollbar`, `diff`, `syntax`, `markdown`), stateful action colors, and dialog surfaces. Every panel, dialog, transcript block, native control, and Markdown style reads the same resolved model, so switching themes updates mounted views without a restart. Custom themes are loaded from `~/.config/opsh/themes/*.json` and `<project>/.opsh/themes/*.json`; the project directory overrides a global theme with the same filename. Invalid files are skipped with a warning instead of blocking startup.
 
 Report commands use the same shape: a `You` prompt box followed by a neutral result rail. `/status` groups the active policy, model, effort, target, host count, and token usage; `/audit` shows time, host, risk, approval source, exit status, duration, and command. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines. The `/hosts` dialog shows host status directly, so it needs no separate list action. Immediate actions leave no transcript block; their effect appears in the status line, sidebar, or screen.
 
@@ -170,9 +172,9 @@ Within a task, the agent sends the message/tool loop to the model on each iterat
 | `plan` | auto | block | block | No | No |
 | `build` (default) | auto | ask | ask | Yes | Yes |
 
-opsh uses a restrained default dark palette with a warm accent for interactive chrome and semantic tokens for state: `status.success`, `status.warning`, `status.error`, and `status.info`. Surfaces, text hierarchy, borders, focus/hover/disabled states, risk, host markers, reasoning, diff, and syntax each have dedicated tokens; components never contain raw colors. Mode is a separate categorical axis: `mode.plan` and `mode.build` are defined by every theme so neither reuses the accent or the warning color. The prompt's top and bottom rules and its `❯` symbol use the mode color while the prompt has focus, so the input area itself shows which mode will run the next prompt; the sidebar divider uses `border.focused` while focused, and both fall back to `border.default` otherwise. The status line and each transcript prompt use the mode color too. The target label is neutral context, not a state color, so it does not compete with the mode.
+opsh uses a restrained default dark palette with a warm accent for interactive chrome. Themes expose hue scales (`accent`, `interactive`, `neutral`, categorical, and status hues), semantic groups (`text`, `background`, `border`, `scrollbar`, `diff`, `syntax`, `markdown`), and stateful action colors (`$hovered`, `$focused`, `$pressed`, `$selected`, `$disabled`); components never contain raw colors. Mode is a separate categorical axis: the `plan` and `build` hue scales are defined by every theme so neither reuses the accent or the warning color. The prompt's top and bottom rules and its `❯` symbol use the mode color while the prompt has focus, so the input area itself shows which mode will run the next prompt; the sidebar divider uses `background.action.primary.focused` while focused and `border.base` otherwise. The status line and each transcript prompt use the mode color too. The target label is neutral context, not a state color, so it does not compete with the mode.
 
-The header is flat with a single rule underneath, and the hosts sidebar is unframed apart from its vertical divider. The prompt uses matching top and bottom rules instead of a full box. Every overlay uses the same `OverlayFrame`: one single-line border, a title row, an optional context/breadcrumb line, a scrollable body, and a standardized key-hint footer. Titles truncate before the header counter or risk badge, and every overlay computes its body height from the same row budget. Approval dialogs, command pickers, the command palette, and the host form are centered, content-sized panels; the pickers and palette float over the transcript; nested data panels such as summaries, audit output, and approval details use `border.subtle`. Long approval details scroll once the dialog reaches the available height.
+The header is flat with a single rule underneath, and the hosts sidebar is unframed apart from its vertical divider. The prompt uses matching top and bottom rules instead of a full box. Every overlay uses the same `OverlayFrame`: one single-line border, a title row, an optional context/breadcrumb line, a scrollable body, and a standardized key-hint footer. Titles truncate before the header counter or risk badge, and every overlay computes its body height from the same row budget. Approval dialogs, command pickers, the command palette, and the host form are centered, content-sized panels; the pickers and palette float over the transcript; nested data panels such as summaries, audit output, and approval details use `background.raised.high`. Long approval details scroll once the dialog reaches the available height.
 
 `plan` is a hard ceiling: the agent is told not to modify anything, `write_file` and `propose_plan` are not offered, and the engine rejects writes and every modifying or destructive command even if the model asks. Read-only diagnostics still run. Plan mode never asks you to approve a plan: since nothing can execute, the plan is written as the assistant's normal reply for review only. Use build to execute it; the plan is kept in agent context, so after switching to `build` with `/policy` you can say “execute the plan.” Each transcript prompt records the mode it was sent in: the label and its rail use the mode color, and the label reads `Plan` or `Build`. Prompts without a recorded mode, such as older transcripts and slash-command output, keep the `You` label. Mode changes are session-only and reset on restart. The prompt status line shows the mode the next prompt will use. `build` still asks for `write_file`, sudo passwords, SSH secrets, multi-host targets, and plan approval.
 

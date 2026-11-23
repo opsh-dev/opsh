@@ -54,7 +54,7 @@ function Dialog(props: {
       hints={props.hints}
       hintPrefix={props.hintPrefix}
       width={approvalDialogWidth(props.width)}
-      borderColor={props.color ?? theme.border.default}
+      borderColor={props.color ?? theme.border.base}
       onMouseDown={(event) => event.stopPropagation()}
     >
       {props.children}
@@ -152,12 +152,12 @@ export function Modal(props: {
       request.risk ?? (request.kind === 'write-file' ? 'modifying' : undefined);
     const titleColor =
       request.kind === 'plan'
-        ? theme.accent.primary
+        ? theme.hue.accent[200]
         : risk === 'destructive'
-          ? theme.risk.destructive
+          ? theme.text.feedback.error.base
           : risk === 'modifying'
-            ? theme.risk.modify
-            : theme.risk.safe;
+            ? theme.text.feedback.warning.base
+            : theme.text.feedback.info.base;
     const editing = interaction.mode === 'edit-plan';
     const multiHost = request.kind === 'multi-host';
     const answer = interaction.mode === 'answer';
@@ -225,7 +225,7 @@ export function Modal(props: {
           risk ? (
             <RiskBadge risk={risk} />
           ) : request.kind === 'question' && request.hosts.length > 0 ? (
-            <text fg={theme.text.muted}>
+            <text fg={theme.text.faint}>
               {request.hosts.length} {request.hosts.length === 1 ? 'host' : 'hosts'}
             </text>
           ) : undefined
@@ -236,7 +236,7 @@ export function Modal(props: {
         <box
           flexDirection="column"
           borderStyle={BORDER_STYLE}
-          borderColor={theme.border.subtle}
+          borderColor={theme.background.raised.high}
           paddingX={SPACING.xs}
           height={viewport.rows + 2}
           overflow="hidden"
@@ -250,8 +250,8 @@ export function Modal(props: {
               initialValue={interaction.draft}
               focused
               wrapMode="word"
-              textColor={theme.text.primary}
-              focusedTextColor={theme.text.primary}
+              textColor={theme.text.base}
+              focusedTextColor={theme.text.base}
               {...caret}
               onContentChange={() => {
                 const editor = planEditor.current;
@@ -274,20 +274,20 @@ export function Modal(props: {
                   diff={request.diff}
                   wrapMode="word"
                   width="100%"
-                  fg={theme.text.primary}
-                  addedBg={theme.diff.addedBg}
-                  removedBg={theme.diff.removedBg}
-                  contextBg={theme.diff.contextBg}
-                  addedContentBg={theme.diff.addedBg}
-                  removedContentBg={theme.diff.removedBg}
-                  contextContentBg={theme.diff.contextBg}
-                  addedSignColor={theme.diff.addedSign}
-                  removedSignColor={theme.diff.removedSign}
-                  lineNumberFg={theme.text.muted}
-                  lineNumberBg={theme.diff.lineNumberBg}
+                  fg={theme.text.base}
+                  addedBg={theme.diff.background.added}
+                  removedBg={theme.diff.background.removed}
+                  contextBg={theme.diff.background.context}
+                  addedContentBg={theme.diff.background.added}
+                  removedContentBg={theme.diff.background.removed}
+                  contextContentBg={theme.diff.background.context}
+                  addedSignColor={theme.diff.text.added}
+                  removedSignColor={theme.diff.text.removed}
+                  lineNumberFg={theme.text.faint}
+                  lineNumberBg={theme.diff.lineNumber.background.added}
                 />
               ) : (
-                <text wrapMode="word" width="100%" fg={theme.text.primary}>{detailText}</text>
+                <text wrapMode="word" width="100%" fg={theme.text.base}>{detailText}</text>
               )}
             </scrollbox>
           )}
@@ -308,14 +308,14 @@ export function Modal(props: {
           </box>
         ) : answer ? (
           <box flexDirection="row">
-            <text fg={theme.accent.primary}>answer {GLYPHS.cursor} </text>
+            <text fg={theme.hue.accent[200]}>answer {GLYPHS.cursor} </text>
             <input
               flexGrow={1}
               value={interaction.answer}
               focused
               backgroundColor={TRANSPARENT}
-              textColor={theme.text.primary}
-              focusedTextColor={theme.text.primary}
+              textColor={theme.text.base}
+              focusedTextColor={theme.text.base}
               {...caret}
               onInput={(value) => props.onAnswerChange?.(value)}
               onSubmit={() => props.onSubmitAnswer?.()}
@@ -332,7 +332,7 @@ export function Modal(props: {
         frameless={props.frameless}
         width={props.width}
         height={props.height}
-        color={theme.risk.destructive}
+        color={theme.text.feedback.error.base}
         title={interaction.title}
         hints={[
           { keys: 'y', label: 'confirm' },
@@ -340,7 +340,7 @@ export function Modal(props: {
           HINTS.close,
         ]}
       >
-        <text fg={theme.text.primary}>{clip(interaction.detail, 12)}</text>
+        <text fg={theme.text.base}>{clip(interaction.detail, 12)}</text>
       </Dialog>
     );
   }
@@ -351,17 +351,17 @@ export function Modal(props: {
         frameless={props.frameless}
         width={props.width}
         height={props.height}
-        color={theme.status.warning}
+        color={theme.text.feedback.warning.base}
         title={interaction.title}
         hints={[HINTS.submit, HINTS.cancel]}
       >
-        <text fg={theme.text.primary}>{interaction.label}</text>
-        <text fg={theme.text.primary}>
-          <span fg={theme.accent.primary}>secret {GLYPHS.cursor} </span>
+        <text fg={theme.text.base}>{interaction.label}</text>
+        <text fg={theme.text.base}>
+          <span fg={theme.hue.accent[200]}>secret {GLYPHS.cursor} </span>
           <span>{GLYPHS.mask.repeat(Math.min(48, interaction.value.length))}</span>
           <Caret key={`secret-${interaction.value.length}`} />
         </text>
-        <text fg={theme.text.muted}>
+        <text fg={theme.text.faint}>
           {interaction.footer ?? 'Input is hidden and kept in memory only.'}
         </text>
       </Dialog>
@@ -378,19 +378,19 @@ export function Modal(props: {
         frameless={props.frameless}
         width={props.width}
         height={props.height}
-        color={theme.accent.primary}
+        color={theme.hue.accent[200]}
         title={interaction.title}
         hints={[{ keys: KEY_LABELS.enter, label: 'save' }, HINTS.cancel]}
       >
         <box flexDirection="row">
-          <text fg={theme.text.secondary}>{interaction.label}: </text>
+          <text fg={theme.text.muted}>{interaction.label}: </text>
           <input
             width={inputWidth}
             value={interaction.value}
             focused
             backgroundColor={TRANSPARENT}
-            textColor={theme.text.primary}
-            focusedTextColor={theme.text.primary}
+            textColor={theme.text.base}
+            focusedTextColor={theme.text.base}
             {...caret}
             onInput={(value) => props.onGroupValueChange?.(value)}
             onSubmit={() => props.onSubmitGroup?.()}
@@ -426,7 +426,7 @@ export function Modal(props: {
       frameless={props.frameless}
       width={props.width}
       height={props.height}
-      color={theme.accent.primary}
+      color={theme.hue.accent[200]}
       title={interaction.mode === 'add' ? 'Add host' : `Edit host ${interaction.originalName ?? ''}`}
       hints={[{ keys: KEY_LABELS.tab, label: 'next field' }, { keys: KEY_LABELS.enter, label: 'save' }, HINTS.cancel]}
     >
@@ -437,11 +437,11 @@ export function Modal(props: {
           return (
             <box key={field.key} flexDirection="column">
               <text>
-                <span fg={active ? theme.accent.primary : theme.text.secondary}>
+                <span fg={active ? theme.hue.accent[200] : theme.text.muted}>
                   {active ? `${GLYPHS.cursor} ` : '  '}
                   {field.label.padEnd(FORM_LABEL_WIDTH)}:{' '}
                 </span>
-                <span attributes={textAttributes({ bold: active })} fg={theme.text.primary}>
+                <span attributes={textAttributes({ bold: active })} fg={theme.text.base}>
                   {active ? `${GLYPHS.chevronLeft} ${value} ${GLYPHS.chevronRight}` : value}
                 </span>
               </text>
@@ -449,29 +449,29 @@ export function Modal(props: {
                 <text>
                   {'  '}
                   {authView.start > 0 ? (
-                    <span fg={theme.text.muted}>
+                    <span fg={theme.text.faint}>
                       {GLYPHS.ellipsis} ·{' '}
                     </span>
                   ) : null}
                   {authView.items.map((option, optionIndex) => (
                     <React.Fragment key={option}>
                       {optionIndex > 0 ? (
-                        <span fg={theme.text.muted}> · </span>
+                        <span fg={theme.text.faint}> · </span>
                       ) : null}
                       {option === value ? (
                         <span
                           attributes={textAttributes({ bold: true })}
-                          fg={theme.accent.primary}
+                          fg={theme.hue.accent[200]}
                         >
                           [{option}]
                         </span>
                       ) : (
-                        <span fg={theme.text.secondary}>{option}</span>
+                        <span fg={theme.text.muted}>{option}</span>
                       )}
                     </React.Fragment>
                   ))}
                   {HOST_AUTH_OPTIONS.length > authView.start + authView.items.length ? (
-                    <span fg={theme.text.muted}> · {GLYPHS.ellipsis}</span>
+                    <span fg={theme.text.faint}> · {GLYPHS.ellipsis}</span>
                   ) : null}
                 </text>
               ) : null}
@@ -490,7 +490,7 @@ export function Modal(props: {
         return (
           <box key={field.key} flexDirection="column">
             <box flexDirection="row">
-              <text fg={active ? theme.accent.primary : theme.text.secondary}>
+              <text fg={active ? theme.hue.accent[200] : theme.text.muted}>
                 {active ? `${GLYPHS.cursor} ` : '  '}
                 {field.label.padEnd(FORM_LABEL_WIDTH)}:{' '}
               </text>
@@ -499,8 +499,8 @@ export function Modal(props: {
                 value={value}
                 focused={active}
                 backgroundColor={TRANSPARENT}
-                textColor={active ? theme.text.primary : theme.text.secondary}
-                focusedTextColor={theme.text.primary}
+                textColor={active ? theme.text.base : theme.text.muted}
+                focusedTextColor={theme.text.base}
                 {...caret}
                 onInput={(next) => props.onHostValueChange?.(next)}
               />
@@ -508,32 +508,32 @@ export function Modal(props: {
             {field.key === 'keyPath' && active && keyOptions.length > 0 ? (
               <text>
                 {'  '}
-                {keyView.start > 0 ? <span fg={theme.text.muted}>{GLYPHS.ellipsis} · </span> : null}
+                {keyView.start > 0 ? <span fg={theme.text.faint}>{GLYPHS.ellipsis} · </span> : null}
                 {keyView.items.map((keyPath, offset) => {
                   const selected = keyPath === value;
                   return (
                     <React.Fragment key={keyPath}>
-                      {offset > 0 ? <span fg={theme.text.muted}> · </span> : null}
+                      {offset > 0 ? <span fg={theme.text.faint}> · </span> : null}
                       {selected ? (
-                        <span attributes={textAttributes({ bold: true })} fg={theme.accent.primary}>
+                        <span attributes={textAttributes({ bold: true })} fg={theme.hue.accent[200]}>
                           [{keyPath}]
                         </span>
                       ) : (
-                        <span fg={theme.text.secondary}>{keyPath}</span>
+                        <span fg={theme.text.muted}>{keyPath}</span>
                       )}
                     </React.Fragment>
                   );
                 })}
                 {keyOptions.length > keyView.start + keyView.items.length ? (
-                  <span fg={theme.text.muted}> · {GLYPHS.ellipsis}</span>
+                  <span fg={theme.text.faint}> · {GLYPHS.ellipsis}</span>
                 ) : null}
               </text>
             ) : null}
           </box>
         );
       })}
-      <text fg={theme.text.secondary}>{activeField ? `${activeLabel}: ${fieldHelp}` : ''}</text>
-      <text fg={theme.text.muted}>Passwords are never stored here.</text>
+      <text fg={theme.text.muted}>{activeField ? `${activeLabel}: ${fieldHelp}` : ''}</text>
+      <text fg={theme.text.faint}>Passwords are never stored here.</text>
     </Dialog>
   );
 }

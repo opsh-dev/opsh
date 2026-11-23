@@ -138,10 +138,10 @@ export function SearchableList<T extends SearchListItem>(props: {
       : '';
 
   if (props.loading) {
-    return <text fg={theme.text.muted}>Loading{GLYPHS.ellipsis}</text>;
+    return <text fg={theme.text.faint}>Loading{GLYPHS.ellipsis}</text>;
   }
   if (props.items.length === 0) {
-    return <text fg={theme.text.muted}>{props.emptyMessage ?? 'No items'}</text>;
+    return <text fg={theme.text.faint}>{props.emptyMessage ?? 'No items'}</text>;
   }
 
   return (
@@ -165,7 +165,7 @@ export function SearchableList<T extends SearchListItem>(props: {
       }}
     >
       {aboveLabel ? (
-        <text fg={theme.text.muted} wrapMode="none" truncate>
+        <text fg={theme.text.faint} wrapMode="none" truncate>
           {aboveLabel}
         </text>
       ) : null}
@@ -182,7 +182,7 @@ export function SearchableList<T extends SearchListItem>(props: {
           <React.Fragment key={`${item.id}:${index}`}>
             {item.section && item.section !== previousSection ? (
               <text
-                fg={theme.text.muted}
+                fg={theme.text.faint}
                 wrapMode="none"
                 truncate
                 attributes={textAttributes({ bold: true })}
@@ -194,7 +194,7 @@ export function SearchableList<T extends SearchListItem>(props: {
               height={1}
               flexShrink={0}
               paddingX={SPACING.xs}
-              backgroundColor={cursor ? theme.bg.selected : undefined}
+              backgroundColor={cursor ? theme.background.raised.high : undefined}
               onMouseMove={(event) => {
                 const last = lastPointer.current;
                 if (last && last.x === event.x && last.y === event.y) return;
@@ -212,11 +212,11 @@ export function SearchableList<T extends SearchListItem>(props: {
               }}
             >
               <text wrapMode="none" truncate>
-                <span fg={disabled ? theme.state.disabled : cursor ? theme.accent.primary : theme.text.muted}>
+                <span fg={disabled ? theme.text.action.primary.disabled : cursor ? theme.hue.accent[200] : theme.text.faint}>
                   {cursor ? `${GLYPHS.cursor} ` : '  '}
                 </span>
                 {props.multiple ? (
-                  <span fg={checked ? theme.status.success : theme.text.muted}>
+                  <span fg={checked ? theme.text.feedback.success.base : theme.text.faint}>
                     {checked ? `${GLYPHS.checked} ` : `${GLYPHS.unchecked} `}
                   </span>
                 ) : null}
@@ -225,11 +225,11 @@ export function SearchableList<T extends SearchListItem>(props: {
                     item.label.padEnd(labelWidth),
                     props.query ?? '',
                     disabled
-                      ? theme.state.disabled
+                      ? theme.text.action.primary.disabled
                       : cursor
-                        ? theme.text.primary
-                        : theme.text.secondary,
-                    theme.accent.primary,
+                        ? theme.text.base
+                        : theme.text.muted,
+                    theme.hue.accent[200],
                   )}
                 </span>
                 {meta ? (
@@ -239,10 +239,10 @@ export function SearchableList<T extends SearchListItem>(props: {
                   </>
                 ) : null}
                 {!props.multiple && checked ? (
-                  <span fg={theme.status.success}>{GLYPHS.active}</span>
+                  <span fg={theme.text.feedback.success.base}>{GLYPHS.active}</span>
                 ) : null}
                 {item.description ? (
-                  <span fg={theme.text.muted}> {item.description}</span>
+                  <span fg={theme.text.faint}> {item.description}</span>
                 ) : null}
               </text>
             </box>
@@ -250,7 +250,7 @@ export function SearchableList<T extends SearchListItem>(props: {
         );
       })}
       {metrics.hiddenBelow > 0 ? (
-        <text fg={theme.text.muted} wrapMode="none" truncate>
+        <text fg={theme.text.faint} wrapMode="none" truncate>
           {GLYPHS.moreDown} {metrics.hiddenBelow} more
         </text>
       ) : null}

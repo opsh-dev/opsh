@@ -29,7 +29,7 @@ export const Header = React.memo(function Header(props: {
       height={2}
       flexShrink={0}
       border={['bottom']}
-      borderColor={theme.border.default}
+      borderColor={theme.border.base}
       justifyContent="space-between"
       paddingX={SPACING.xs}
       overflow="hidden"
@@ -37,25 +37,25 @@ export const Header = React.memo(function Header(props: {
     >
       <box flexShrink={1} minWidth={0} marginRight={SPACING.sm}>
         <text selectable={false} wrapMode="none" truncate>
-          <span attributes={textAttributes({ bold: true })} fg={theme.accent.primary}>
+          <span attributes={textAttributes({ bold: true })} fg={theme.hue.accent[200]}>
             {GLYPHS.brand}
           </span>
-          <span attributes={textAttributes({ bold: true })} fg={theme.text.primary}>
+          <span attributes={textAttributes({ bold: true })} fg={theme.text.base}>
             {' '}
             opsh
           </span>
-          {minimal ? null : <span fg={theme.text.muted}> v{OPSH_VERSION}</span>}
-          {compact ? null : <span fg={theme.text.secondary}> · operator shell</span>}
+          {minimal ? null : <span fg={theme.text.faint}> v{OPSH_VERSION}</span>}
+          {compact ? null : <span fg={theme.text.muted}> · operator shell</span>}
         </text>
       </box>
       <box flexShrink={0}>
         <text selectable={false} wrapMode="none" truncate>
-          <span fg={props.connected > 0 ? theme.status.success : theme.text.muted}>
+          <span fg={props.connected > 0 ? theme.text.feedback.success.base : theme.text.faint}>
             {props.connected > 0 ? GLYPHS.connected : GLYPHS.idle}
           </span>
-          <span fg={theme.text.primary}> {props.connected}</span>
-          <span fg={theme.text.secondary}>/{props.total}</span>
-          {minimal ? null : <span fg={theme.text.secondary}> connected</span>}
+          <span fg={theme.text.base}> {props.connected}</span>
+          <span fg={theme.text.muted}>/{props.total}</span>
+          {minimal ? null : <span fg={theme.text.muted}> connected</span>}
         </text>
       </box>
     </box>
@@ -154,13 +154,13 @@ export function InputBar(props: {
     <box
       flexDirection="column"
       border={['top', 'bottom']}
-      borderColor={props.focused ? modeColor : theme.border.default}
+      borderColor={props.focused ? modeColor : theme.border.base}
       flexShrink={0}
     >
       {props.suggestions.length > 0 ? (
         <box
           flexDirection="column"
-          backgroundColor={theme.bg.elevated}
+          backgroundColor={theme.background.raised.base}
           marginBottom={SPACING.xs}
           flexShrink={0}
           onMouseDown={(event) => {
@@ -190,7 +190,7 @@ export function InputBar(props: {
               <box
                 key={`${entry.kind}-${entry.label}`}
                 paddingX={SPACING.xs}
-                backgroundColor={selected ? theme.bg.selected : undefined}
+                backgroundColor={selected ? theme.background.raised.high : undefined}
                 flexShrink={0}
                 onMouseMove={(event) => {
                   const last = lastPointer.current;
@@ -208,18 +208,18 @@ export function InputBar(props: {
                 }}
               >
                 <text
-                  fg={selected ? theme.accent.primary : undefined}
+                  fg={selected ? theme.hue.accent[200] : undefined}
                   wrapMode="none"
                   truncate
                 >
                   {selected ? `${GLYPHS.cursor} ` : '  '}
                   <span
                     attributes={textAttributes({ bold: selected })}
-                    fg={selected ? theme.text.primary : theme.text.secondary}
+                    fg={selected ? theme.text.base : theme.text.muted}
                   >
                     {entry.label.padEnd(labelWidth)}
                   </span>
-                  <span fg={theme.text.muted}> {entry.description}</span>
+                  <span fg={theme.text.faint}> {entry.description}</span>
                 </text>
               </box>
             );
@@ -237,8 +237,8 @@ export function InputBar(props: {
                   index === 0
                     ? props.focused
                       ? modeColor
-                      : theme.text.muted
-                    : theme.text.muted
+                      : theme.text.faint
+                    : theme.text.faint
                 }
               >
                 {index === 0 ? `${GLYPHS.brand} ` : `${GLYPHS.gutter} `}
@@ -258,22 +258,22 @@ export function InputBar(props: {
                 {formatStatus(props.approvalMode)}
                 {props.approvalLocked ? ' (locked)' : ''}
               </span>
-              <span fg={theme.text.muted}> · </span>
-              <span fg={theme.text.primary}>{props.targetLabel}</span>
-              <span fg={theme.text.muted}> · </span>
-              <span fg={theme.text.secondary}>{props.modelLabel}</span>
+              <span fg={theme.text.faint}> · </span>
+              <span fg={theme.text.base}>{props.targetLabel}</span>
+              <span fg={theme.text.faint}> · </span>
+              <span fg={theme.text.muted}>{props.modelLabel}</span>
               {props.effort !== 'default' && props.width >= BREAKPOINTS.transcriptTarget ? (
                 <>
-                  <span fg={theme.text.muted}> (</span>
-                  <span fg={theme.status.warning}>{props.effort}</span>
-                  <span fg={theme.text.muted}>)</span>
+                  <span fg={theme.text.faint}> (</span>
+                  <span fg={theme.text.feedback.warning.base}>{props.effort}</span>
+                  <span fg={theme.text.faint}>)</span>
                 </>
               ) : null}
             </text>
           </box>
           {shownStatus ? (
             <box flexShrink={0} width={Math.min(shownStatus.length, statusWidth)}>
-              <text selectable={false} fg={theme.text.muted} wrapMode="none" truncate>
+              <text selectable={false} fg={theme.text.faint} wrapMode="none" truncate>
                 {shownStatus}
               </text>
             </box>

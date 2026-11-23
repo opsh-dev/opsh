@@ -47,7 +47,8 @@ src/
   cli.ts              CLI entry point and TUI launcher
   config/ core/ ssh/ llm/ safety/ tools/   engine
   ui/
-    theme.ts          semantic tokens and built-in themes
+    theme.ts          facade for the v2 theme engine
+    theme/            theme schema, resolver, registry, and JSON assets
     design.ts         borders, spacing, overlay widths, glyphs, key hints
     components/       shared primitives, transcript, chrome, sidebar, menus, modal
     *Controller.ts    interactions, navigation, hosts, command menus, agent runtime
@@ -64,7 +65,7 @@ docs/                 user and developer documentation
 - Render modules and components must not import `AppController.ts`; pass state and callbacks.
 - Only `App.tsx`, `keys.ts`, `clipboard.ts`, and `src/ui/components/` may import React or OpenTUI.
 - `test/unit/architecture.test.ts` enforces these boundaries.
-- `src/ui/theme.ts` is the only module allowed to contain color literals. Components read semantic tokens with `useTheme()`.
+- Color literals live in `src/ui/theme/assets/*.json` theme documents. TypeScript theme modules must derive colors from those documents. Components read the resolved v2 model with `useTheme()`.
 - `src/ui/design.ts` owns border style, spacing, overlay widths, glyphs, and key-hint wording; do not hardcode those in panels.
 - Menus, pickers, workspaces, and modals use `OverlayFrame`; picker/menu/answer lists use `SearchableList`; overlay footers use `KeyHints`; approval risk labels use `RiskBadge`.
 - Keep the main window and every overlay usable at `80x24`; long content scrolls instead of clipping borders.
@@ -98,7 +99,7 @@ The safety layer is core. Do not weaken it to simplify UI work.
 - TypeScript is strict. Use ESM imports with `.js` extensions in `.ts` / `.tsx` files.
 - Keep source under `src/`; `dist/` is generated and gitignored.
 - Preserve existing naming, formatting, and component patterns.
-- Use semantic tokens (`bg.*`, `text.*`, `border.*`, `status.*`, `risk.*`, `host.*`, `reasoning.*`, `mode.*`, `diff.*`, `syntax.*`). Never add raw colors or literal color props to panels.
+- Use v2 tokens (`text.*`, `background.*`, `border.*`, `scrollbar.*`, `hue.*`, `categorical`, `diff.*`, `syntax.*`, `markdown.*`, and feedback/action state colors). Never add raw colors or literal color props to panels.
 - Use `GLYPHS`, `KEY_LABELS`, `HINTS`, and `SPACING` from `src/ui/design.ts`; do not add one-off glyphs or key-hint wording.
 - Tests use Vitest. Add or update tests for behavior changes, especially theme tokens/contrast, list windowing, command dispatch, menu state, policy behavior, and safety gates.
 - Update docs for user-facing commands, keys, config, or security behavior: `docs/TUI.md`, `docs/CONFIGURATION.md`, `docs/DESIGN.md`, `SECURITY.md`.

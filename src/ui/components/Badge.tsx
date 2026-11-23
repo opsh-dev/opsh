@@ -13,7 +13,7 @@ export function RiskBadge(props: {
   empty?: string;
 }): React.ReactNode {
   const theme = useTheme();
-  if (!props.risk) return props.empty ? <text fg={theme.text.muted}>{props.empty}</text> : null;
+  if (!props.risk) return props.empty ? <text fg={theme.text.faint}>{props.empty}</text> : null;
   return (
     <text fg={riskColor(theme, props.risk)} attributes={textAttributes({ bold: true })}>
       {props.risk}

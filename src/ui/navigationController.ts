@@ -3,7 +3,7 @@ import type { Tone } from './format.js';
 import { PALETTE_COMMANDS } from './palette.js';
 import { KEY_BINDINGS, type PaletteView } from './help.js';
 import type { UIState } from './state.js';
-import { THEMES, type ThemeId } from './theme.js';
+import { themes } from './theme.js';
 
 export interface NavigationDeps {
   getState: () => UIState;
@@ -12,7 +12,7 @@ export interface NavigationDeps {
   runPrompt: (input: string) => void;
   hostCount: () => number;
   /** Persist the confirmed theme without touching a live preview. */
-  persistTheme: (theme: ThemeId) => void;
+  persistTheme: (theme: string) => void;
   persistSidebarWidth: (width: number) => void;
   persistSidebarHidden: (hidden: boolean) => void;
 }
@@ -182,7 +182,7 @@ export class NavigationController {
     const state = this.deps.getState();
     const index = Math.max(
       0,
-      THEMES.findIndex((entry) => entry.id === state.themeId),
+      themes().findIndex((entry) => entry.id === state.themeId),
     );
     this.deps.update({
       themeMenu: { index },
@@ -200,18 +200,20 @@ export class NavigationController {
   previewTheme(index: number): void {
     const state = this.deps.getState();
     if (!state.themeMenu) return;
-    const next = Math.max(0, Math.min(THEMES.length - 1, Math.trunc(index)));
-    if (next === state.themeMenu.index && state.themePreview === THEMES[next]?.id) return;
+    const list = themes();
+    const next = Math.max(0, Math.min(list.length - 1, Math.trunc(index)));
+    if (next === state.themeMenu.index && state.themePreview === list[next]?.id) return;
     this.deps.update({
       themeMenu: { index: next },
-      themePreview: THEMES[next]?.id,
+      themePreview: list[next]?.id,
     });
   }
 
   themeMove(delta: number): void {
     const state = this.deps.getState();
-    if (!state.themeMenu || THEMES.length === 0) return;
-    const next = (state.themeMenu.index + delta + THEMES.length) % THEMES.length;
+    const list = themes();
+    if (!state.themeMenu || list.length === 0) return;
+    const next = (state.themeMenu.index + delta + list.length) % list.length;
     this.previewTheme(next);
   }
 
@@ -219,7 +221,7 @@ export class NavigationController {
   chooseTheme(): void {
     const state = this.deps.getState();
     if (!state.themeMenu) return;
-    const entry = THEMES[state.themeMenu.index];
+    const entry = themes()[state.themeMenu.index];
     if (!entry) {
       this.closeThemes();
       return;

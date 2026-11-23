@@ -205,6 +205,75 @@ Secrets are redacted before the line is written. The file is append-only by conv
 | `color` | `true` | Accepted by the schema but currently unused; color output follows the terminal's capabilities. |
 | `terminalTitle` | `true` | Set the terminal tab/window title to `opsh · <target>` while the TUI runs, update it when the target changes, and clear it on exit. Set to `false` to leave the title alone. Uses the standard OSC 0 sequence. |
 
+## Themes
+
+Themes are JSON documents. Built-ins ship with opsh; custom themes are discovered at startup from:
+
+- `~/.config/opsh/themes/*.json`
+- `<project>/.opsh/themes/*.json`
+
+A project file overrides a global file with the same name. Invalid documents are skipped with a warning; startup and the remaining themes continue.
+
+A theme document has a required `base` section and at least one of `dark` or `light`. The `base` section holds shared tokens and the `categorical` hue order. The mode section holds the hue scales. Colors can be hex, `transparent`, or references such as `$text.base` or `$hue.accent.200`.
+
+A document must resolve every required token group: `text` (including actions, formfield, and feedback), `background` (including raised surfaces, actions, formfield, and feedback), `border`, `scrollbar`, complete `diff`, all `syntax` tokens, and all `markdown` tokens. Use the built-in documents in `src/ui/theme/assets/` as a complete template. The excerpt below shows the shared-token and hue shape:
+
+```json
+{
+  "name": "paper",
+  "description": "warm light theme",
+  "base": {
+    "categorical": ["accent", "secondary", "info", "success", "warning", "error"],
+    "text": {
+      "base": "$hue.neutral.100",
+      "muted": "$hue.neutral.200",
+      "faint": "$hue.neutral.300"
+    },
+    "background": {
+      "base": "$hue.neutral.800",
+      "raised": {
+        "base": "$hue.neutral.700",
+        "high": "$hue.neutral.600",
+        "max": "$hue.neutral.500"
+      }
+    },
+    "border": { "base": "$hue.neutral.500" },
+    "scrollbar": { "base": "$hue.neutral.400" }
+  },
+  "light": {
+    "hue": {
+      "accent": {
+        "100": "#8a2f00",
+        "200": "#b34000",
+        "300": "#c24a00",
+        "400": "#d15400",
+        "500": "#e05e00",
+        "600": "#ef6900",
+        "700": "#fa780f",
+        "800": "#ff8a29",
+        "900": "#ff9d45"
+      },
+      "interactive": "$hue.accent",
+      "neutral": {
+        "100": "#1f2328",
+        "200": "#424a53",
+        "300": "#57606a",
+        "400": "#8c959f",
+        "500": "#d0d7de",
+        "600": "#e4e8ec",
+        "700": "#f0f0f0",
+        "800": "#fafafa",
+        "900": "#ffffff"
+      }
+    }
+  }
+}
+```
+
+Required hue names are `accent`, `interactive`, and `neutral`; other names can be used by categorical colors and token references. The full set of token groups, action states (`$hovered`, `$focused`, `$pressed`, `$selected`, `$disabled`), feedback kinds, dialog surfaces, syntax tokens, and Markdown tokens is defined in `src/ui/theme/types.ts`.
+
+The TUI reads the resolved v2 model through `useTheme()`. Switching themes updates the prompt, sidebar, transcript, overlays, dialogs, native controls, and Markdown syntax without a restart. The confirmed theme name is stored in `state.json`; if a custom theme is removed, opsh falls back to `opsh`.
+
 ## API keys
 
 API keys are resolved in this order:

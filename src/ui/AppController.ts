@@ -27,6 +27,7 @@ import { CommandMenuController } from './commandMenuController.js';
 import type { ModelChoice, ProviderChoice } from './commandMenu.js';
 import { buildModelChoices, providerHasUsableKey } from './modelChoices.js';
 import { UiPreferences } from './preferences.js';
+import { loadCustomThemes } from './theme.js';
 import { createServices } from './bootstrap.js';
 import type { HostFormValues, TranscriptItem } from './types.js';
 import type {
@@ -336,10 +337,11 @@ export class AppController implements Approver, SshSecretPrompts {
         notice: (text, tone) => this.notice(text, tone),
       });
 
+      const themeLoad = await loadCustomThemes();
       this.config = services.config;
       this.configFile = services.configFile;
       this.projectFile = services.projectFile;
-      this.warnings = services.warnings;
+      this.warnings = [...services.warnings, ...themeLoad.warnings];
       this.projectHostNames = services.projectHostNames;
       this.hostConfigs = services.hostConfigs;
       this.groups = services.groups;

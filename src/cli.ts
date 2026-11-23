@@ -335,7 +335,7 @@ async function startTui(): Promise<void> {
       // Ctrl+J is the portable newline binding. Kitty-aware terminals also let
       // the TUI distinguish Shift+Enter from Enter.
       useKittyKeyboard: {},
-      // Full-screen UI like vim/htop/opencode. The alternate screen has no
+      // Full-screen UI like vim/htop. The alternate screen has no
       // terminal scrollback, so the wheel cannot reveal the shell behind opsh;
       // transcript scrolling is handled inside the app instead.
       screenMode: 'alternate-screen',

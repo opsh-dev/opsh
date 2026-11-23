@@ -28,7 +28,7 @@ export const Toast = React.memo(function Toast(props: {
       maxWidth={Math.max(12, props.maxWidth)}
       borderStyle={BORDER_STYLE}
       borderColor={color}
-      backgroundColor={theme.bg.elevated}
+      backgroundColor={theme.background.raised.base}
       paddingX={SPACING.xs}
       flexShrink={0}
       onMouseDown={(event) => event.stopPropagation()}
@@ -37,7 +37,7 @@ export const Toast = React.memo(function Toast(props: {
         <span attributes={textAttributes({ bold: true })} fg={color}>
           {toneIcon(props.toast.tone)}{' '}
         </span>
-        <span fg={theme.text.primary}>{props.toast.text}</span>
+        <span fg={theme.text.base}>{props.toast.text}</span>
       </text>
     </box>
   );

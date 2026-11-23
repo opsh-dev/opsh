@@ -7,9 +7,10 @@ import {
   overlayBodyRows,
   overlayWidth,
 } from '../design.js';
-import { THEMES, type ThemeId } from '../theme.js';
+import { themeModelFor, themes } from '../theme.js';
 import { OverlayFrame } from './OverlayFrame.js';
 import { SearchableList } from './SearchableList.js';
+import { useTheme } from './ThemeProvider.js';
 
 const LABEL_WIDTH = 10;
 
@@ -19,14 +20,16 @@ const LABEL_WIDTH = 10;
  */
 export function ThemeMenu(props: {
   index: number;
-  confirmed: ThemeId;
+  confirmed: string;
   width: number;
   maxHeight?: number;
   onPreview: (index: number) => void;
   onSelect: (index: number) => void;
 }): React.ReactNode {
+  const active = useTheme();
   const width = overlayWidth(props.width, OVERLAY.menuWidth);
-  const items = THEMES.map((entry) => ({
+  const list = themes();
+  const items = list.map((entry) => ({
     id: entry.id,
     label: entry.label.padEnd(LABEL_WIDTH),
     description: entry.description,
@@ -54,15 +57,11 @@ export function ThemeMenu(props: {
         onHover={props.onPreview}
         onChoose={props.onSelect}
         renderMeta={(item) => {
-          const entry = THEMES.find((themeEntry) => themeEntry.id === item.id);
+          const entry = list.find((themeEntry) => themeEntry.id === item.id);
           if (!entry) return null;
-          const swatches = [
-            entry.tokens.accent.primary,
-            entry.tokens.status.info,
-            entry.tokens.status.success,
-            entry.tokens.status.warning,
-            entry.tokens.status.error,
-          ];
+          const swatches = themeModelFor(entry.id, active.mode)
+            .categorical.slice(0, 5)
+            .map((scale) => scale[200]);
           return (
             <>
               {swatches.map((color, index) => (

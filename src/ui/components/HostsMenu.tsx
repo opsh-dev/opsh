@@ -12,6 +12,7 @@ import { menuEmptyMessage } from '../commandMenu.js';
 import { hostStatusStyle } from '../hostStatus.js';
 import { buildSidebarEntries, windowSidebar } from '../sidebarModel.js';
 import type { CommandMenuState } from '../state.js';
+import { runningColor } from '../theme.js';
 import { textAttributes } from './style.js';
 import { HostStatusGlyph } from './Badge.js';
 import { OverlayFrame } from './OverlayFrame.js';
@@ -67,25 +68,25 @@ function HostsPreview(props: {
       width={props.width}
       flexDirection="column"
       border={['right']}
-      borderColor={theme.border.default}
+      borderColor={theme.border.base}
       paddingRight={SPACING.xs}
       marginRight={SPACING.xs}
       flexShrink={0}
     >
       <box flexDirection="row" justifyContent="space-between">
-        <text attributes={textAttributes({ bold: true })} fg={theme.text.secondary}>
+        <text attributes={textAttributes({ bold: true })} fg={theme.text.muted}>
           HOSTS
         </text>
         <text>
-          <span fg={theme.text.primary}>{targeted}</span>
-          <span fg={theme.text.muted}>/{props.hosts.length}</span>
+          <span fg={theme.text.base}>{targeted}</span>
+          <span fg={theme.text.faint}>/{props.hosts.length}</span>
           {props.width >= 24 && props.hosts.length > 0 ? (
-            <span fg={theme.text.muted}> targeted</span>
+            <span fg={theme.text.faint}> targeted</span>
           ) : null}
         </text>
       </box>
       {entries.length === 0 ? (
-        <text fg={theme.text.secondary} wrapMode="none" truncate>
+        <text fg={theme.text.muted} wrapMode="none" truncate>
           No hosts yet.
         </text>
       ) : (
@@ -98,7 +99,7 @@ function HostsPreview(props: {
                 wrapMode="none"
                 truncate
                 attributes={textAttributes({ bold: true })}
-                fg={theme.text.muted}
+                fg={theme.text.faint}
               >
                 {entry.label}
               </text>
@@ -106,7 +107,7 @@ function HostsPreview(props: {
           }
           if (entry.kind === 'empty') {
             return (
-              <text key={entry.key} fg={theme.text.muted} wrapMode="none" truncate>
+              <text key={entry.key} fg={theme.text.faint} wrapMode="none" truncate>
                 {'  '}(empty)
               </text>
             );
@@ -126,24 +127,24 @@ function HostsPreview(props: {
             <text key={entry.key} wrapMode="none" truncate>
               <span fg={style.color}>{style.icon}</span>
               {' '}
-              <span fg={theme.host.tag}>{isTargeted ? GLYPHS.target : ' '}</span>
+              <span fg={theme.hue.accent[200]}>{isTargeted ? GLYPHS.target : ' '}</span>
               {' '}
               <span
                 fg={
                   isTargeted && !allTargeted
-                    ? theme.text.primary
-                    : theme.text.secondary
+                    ? theme.text.base
+                    : theme.text.muted
                 }
               >
                 {name}
               </span>
-              <span fg={theme.status.running}>{reconnect}</span>
+              <span fg={runningColor(theme)}>{reconnect}</span>
             </text>
           );
         })
       )}
       {overflow ? (
-        <text fg={theme.text.muted} wrapMode="none" truncate>
+        <text fg={theme.text.faint} wrapMode="none" truncate>
           {GLYPHS.moreDown} {preview.hiddenBelow} more
         </text>
       ) : null}
@@ -199,7 +200,7 @@ export function HostsWorkspace(props: {
     <OverlayFrame
       title={props.title ?? 'Hosts'}
       subtitle={props.hint}
-      headerRight={counter ? <text fg={theme.text.muted}>{counter}</text> : undefined}
+      headerRight={counter ? <text fg={theme.text.faint}>{counter}</text> : undefined}
       width={width}
       hints={hints}
       onMouseDown={(event) => event.stopPropagation()}

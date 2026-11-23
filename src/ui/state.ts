@@ -3,7 +3,7 @@ import type { EffortSetting } from '../llm/effort.js';
 import type { HostView } from '../core/types.js';
 import type { Tone } from './format.js';
 import type { PaletteView } from './help.js';
-import { DEFAULT_THEME_ID, type ThemeId } from './theme.js';
+import { DEFAULT_THEME_ID } from './theme.js';
 import type { Interaction, TranscriptItem } from './types.js';
 
 export interface AgentTurnRetryState {
@@ -138,9 +138,9 @@ export interface UIState {
   /** Command picker opened by a slash command. */
   commandMenu?: CommandMenuState;
   /** Confirmed color theme. Preview selections do not change it until applied. */
-  themeId: ThemeId;
+  themeId: string;
   /** Theme under the cursor in the /themes menu; applied live but not persisted. */
-  themePreview?: ThemeId;
+  themePreview?: string;
   themeMenu?: { index: number };
   taskRunning: boolean;
   /** First Esc on a running task arms cancellation; the second cancels. */

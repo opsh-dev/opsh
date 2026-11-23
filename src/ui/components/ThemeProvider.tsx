@@ -1,23 +1,40 @@
 import React from 'react';
 import {
   DEFAULT_THEME_ID,
-  themeFor,
-  type ThemeId,
-  type ThemeTokens,
+  themeModelFor,
+  type Mode,
+  type ResolvedTheme,
+  type SurfaceName,
 } from '../theme.js';
 
-const ThemeContext = React.createContext<ThemeTokens>(themeFor(DEFAULT_THEME_ID));
+const ThemeContext = React.createContext<ResolvedTheme>(themeModelFor(DEFAULT_THEME_ID));
 
-/** Provide the active token set to every panel through React context. */
+/** Provide the active v2 theme to every panel through React context. */
 export function ThemeProvider(props: {
-  theme: ThemeId;
+  theme: string;
+  mode?: Mode;
+  /** Registry revision so terminal-derived system themes repaint. */
+  revision?: number;
   children: React.ReactNode;
 }): React.ReactNode {
-  const tokens = React.useMemo(() => themeFor(props.theme), [props.theme]);
-  return <ThemeContext.Provider value={tokens}>{props.children}</ThemeContext.Provider>;
+  const theme = React.useMemo(
+    () => themeModelFor(props.theme, props.mode),
+    [props.theme, props.mode, props.revision],
+  );
+  return <ThemeContext.Provider value={theme}>{props.children}</ThemeContext.Provider>;
 }
 
-/** Read the active tokens. Context changes re-render consumers, including memoized panels. */
-export function useTheme(): ThemeTokens {
+/** Switch to a resolved surface, such as a dialog or its footer. */
+export function ThemeSurfaceProvider(props: {
+  surface: SurfaceName;
+  children: React.ReactNode;
+}): React.ReactNode {
+  const theme = React.useContext(ThemeContext);
+  const surface = React.useMemo(() => theme.surface(props.surface), [theme, props.surface]);
+  return <ThemeContext.Provider value={surface}>{props.children}</ThemeContext.Provider>;
+}
+
+/** Read the active v2 tokens. Context changes re-render every consumer. */
+export function useTheme(): ResolvedTheme {
   return React.useContext(ThemeContext);
 }

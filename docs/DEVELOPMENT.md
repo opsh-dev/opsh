@@ -36,7 +36,8 @@ src/
   tools/          tool facade, target enforcement
     executor/     run_command, read/write file, ask/plan/summarize handlers
   ui/             OpenTUI components and controller facade
-    theme.ts      semantic token schema and built-in themes
+    theme.ts      facade for the v2 theme engine
+    theme/        schema, resolver, registry, system palettes, JSON assets
     design.ts     shared border, spacing, overlay, glyph, and key-hint constants
     components/   OverlayFrame, SearchableList, KeyHints, transcript, chrome, sidebar, modal, palette, toast
     transcript*   block grouping, wrapping, styled lines

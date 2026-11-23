@@ -1,7 +1,7 @@
 import React from 'react';
 import type { SyntaxStyle } from '@opentui/core';
 import type { TranscriptItem } from '../types.js';
-import { policyColor, riskColor, toneColor } from '../theme.js';
+import { policyColor, riskColor, runningColor, toneColor } from '../theme.js';
 import { GLYPHS, KEY_LABELS, SPACING } from '../design.js';
 import { hostOutputStyle } from '../hostStatus.js';
 import { countLabel, formatDuration, formatStatus, promptLabel } from '../format.js';
@@ -32,17 +32,17 @@ import { useTheme } from './ThemeProvider.js';
 
 function railColor(theme: ReturnType<typeof useTheme>, group: ToolGroup): string {
   const tone = groupTone(group.outputs);
-  if (tone === 'error') return theme.status.error;
-  if (tone === 'warning') return theme.status.warning;
-  if (tone === 'success') return theme.status.success;
-  return theme.text.muted;
+  if (tone === 'error') return theme.text.feedback.error.base;
+  if (tone === 'warning') return theme.text.feedback.warning.base;
+  if (tone === 'success') return theme.text.feedback.success.base;
+  return theme.text.faint;
 }
 
 /** Subtle alternating surface so adjacent host outputs are easy to scan. */
 function hostSurface(theme: ReturnType<typeof useTheme>, host: string): string {
   let hash = 0;
   for (const char of host) hash = (hash + char.codePointAt(0)!) % 2;
-  return hash === 0 ? theme.host.output : theme.host.outputAlt;
+  return hash === 0 ? theme.background.raised.base : theme.background.raised.high;
 }
 
 function Rail(props: {
@@ -104,25 +104,25 @@ function Welcome(): React.ReactNode {
     <box flexDirection="column" paddingY={SPACING.xs}>
       <text
         attributes={textAttributes({ bold: true })}
-        fg={theme.text.primary}
+        fg={theme.text.base}
         wrapMode="none"
         truncate
       >
         Welcome to opsh
       </text>
-      <text fg={theme.text.secondary} wrapMode="none" truncate>
+      <text fg={theme.text.muted} wrapMode="none" truncate>
         Ask the agent to operate your servers, or run a command directly.
       </text>
       <text> </text>
       {WELCOME_COMMANDS.map(([command, description]) => (
         <text key={command} wrapMode="none" truncate>
-          <span fg={theme.accent.primary}>{command.padEnd(10)}</span>
-          <span fg={theme.text.secondary}>{description}</span>
+          <span fg={theme.hue.accent[200]}>{command.padEnd(10)}</span>
+          <span fg={theme.text.muted}>{description}</span>
         </text>
       ))}
       <text> </text>
-      <text fg={theme.text.muted} wrapMode="none" truncate>
-        <span fg={theme.text.secondary}>{KEY_LABELS.ctrlP}</span> command palette
+      <text fg={theme.text.faint} wrapMode="none" truncate>
+        <span fg={theme.text.muted}>{KEY_LABELS.ctrlP}</span> command palette
         {GLYPHS.separator}type / for commands
       </text>
     </box>
@@ -134,16 +134,16 @@ function UserPrompt(props: { item: Extract<TranscriptItem, { kind: 'user' }> }):
   const theme = useTheme();
   const queued = props.item.queued === true;
   const color = queued
-    ? theme.text.secondary
+    ? theme.text.muted
     : props.item.mode
       ? policyColor(theme, props.item.mode)
-      : theme.accent.primary;
+      : theme.hue.accent[200];
   return (
-    <Rail color={color} background={theme.bg.elevated}>
+    <Rail color={color} background={theme.background.raised.base}>
       <text attributes={textAttributes({ bold: true })}>
         <span fg={color}>{queued ? 'Queued' : promptLabel(props.item.mode)}</span>
       </text>
-      <text wrapMode="word" fg={queued ? theme.text.secondary : theme.text.primary}>{props.item.text}</text>
+      <text wrapMode="word" fg={queued ? theme.text.muted : theme.text.base}>{props.item.text}</text>
     </Rail>
   );
 }
@@ -170,45 +170,45 @@ const HostSection = React.memo(function HostSection(props: {
       paddingLeft={SPACING.sm}
       backgroundColor={hostSurface(theme, item.host)}
     >
-      <text wrapMode="word" fg={theme.text.primary}>
+      <text wrapMode="word" fg={theme.text.base}>
         <span fg={style.color}>{style.icon} </span>
-        <span attributes={textAttributes({ bold: true })} fg={theme.text.primary}>{item.host}</span>
-        <span fg={theme.text.muted}> · {hostStatusLabel(item)}{duration}{hidden}</span>
+        <span attributes={textAttributes({ bold: true })} fg={theme.text.base}>{item.host}</span>
+        <span fg={theme.text.faint}> · {hostStatusLabel(item)}{duration}{hidden}</span>
       </text>
       {item.collapsed ? null : props.compact ? (
         <>
-          {item.status === 'running' ? <text fg={theme.status.running}>{GLYPHS.ellipsis} streaming</text> : null}
+          {item.status === 'running' ? <text fg={runningColor(theme)}>{GLYPHS.ellipsis} streaming</text> : null}
           {item.skippedReason ? (
-            <text wrapMode="word" fg={theme.text.muted}>
+            <text wrapMode="word" fg={theme.text.faint}>
               {item.status === 'blocked' ? 'reason: ' : 'skipped: '}
               {item.skippedReason}
             </text>
           ) : null}
-          {item.error ? <text wrapMode="word" fg={theme.status.error}>{item.error}</text> : null}
+          {item.error ? <text wrapMode="word" fg={theme.text.feedback.error.base}>{item.error}</text> : null}
           {tail && tail.earlier > 0 ? (
-            <text fg={theme.text.muted}>({countLabel(tail.earlier, 'earlier line')})</text>
+            <text fg={theme.text.faint}>({countLabel(tail.earlier, 'earlier line')})</text>
           ) : null}
-          {tail?.text ? <text wrapMode="word" fg={theme.text.primary}>{tail.text}</text> : null}
+          {tail?.text ? <text wrapMode="word" fg={theme.text.base}>{tail.text}</text> : null}
           {!tail?.text && item.status !== 'running' && !item.skippedReason && !item.error ? (
-            <text fg={theme.text.muted}>(no output)</text>
+            <text fg={theme.text.faint}>(no output)</text>
           ) : null}
         </>
       ) : (
         <>
-          {item.status === 'running' ? <text fg={theme.status.running}>{GLYPHS.ellipsis} streaming</text> : null}
+          {item.status === 'running' ? <text fg={runningColor(theme)}>{GLYPHS.ellipsis} streaming</text> : null}
           {item.skippedReason ? (
-            <text wrapMode="word" fg={theme.text.muted}>
+            <text wrapMode="word" fg={theme.text.faint}>
               {item.status === 'blocked' ? 'reason: ' : 'skipped: '}
               {item.skippedReason}
             </text>
           ) : null}
-          {item.error ? <text wrapMode="word" fg={theme.status.error}>{item.error}</text> : null}
-          {both ? <text fg={theme.text.muted}>stdout</text> : null}
-          {stdout ? <text wrapMode="word" fg={theme.text.primary}>{stdout}</text> : null}
-          {both ? <text fg={theme.status.error}>stderr</text> : null}
-          {stderr ? <text wrapMode="word" fg={theme.status.error}>{stderr}</text> : null}
+          {item.error ? <text wrapMode="word" fg={theme.text.feedback.error.base}>{item.error}</text> : null}
+          {both ? <text fg={theme.text.faint}>stdout</text> : null}
+          {stdout ? <text wrapMode="word" fg={theme.text.base}>{stdout}</text> : null}
+          {both ? <text fg={theme.text.feedback.error.base}>stderr</text> : null}
+          {stderr ? <text wrapMode="word" fg={theme.text.feedback.error.base}>{stderr}</text> : null}
           {!stdout && !stderr && item.status !== 'running' && !item.skippedReason && !item.error ? (
-            <text fg={theme.text.muted}>(no output)</text>
+            <text fg={theme.text.faint}>(no output)</text>
           ) : null}
         </>
       )}
@@ -243,7 +243,7 @@ function ToolGroupBlock(props: {
         />
         <box marginTop={SPACING.xs}>
           <Rail color={railColor(theme, group)}>
-            <text wrapMode="word" fg={theme.text.primary}>{toolStepLine(group)}</text>
+            <text wrapMode="word" fg={theme.text.base}>{toolStepLine(group)}</text>
             {group.outputs.length > 0 ? <text> </text> : null}
             {group.outputs.map((item, index) => (
               <React.Fragment key={item.id}>
@@ -260,23 +260,23 @@ function ToolGroupBlock(props: {
   const shellLine = parts.isCommand ? parts.summary : undefined;
   return (
     <Rail color={railColor(theme, group)}>
-      <text wrapMode="word" fg={theme.text.primary}>
+      <text wrapMode="word" fg={theme.text.base}>
         {props.compact ? (
-          <span fg={theme.text.primary}>{toolStepLine(group)}</span>
+          <span fg={theme.text.base}>{toolStepLine(group)}</span>
         ) : (
           <>
-            <span fg={theme.text.secondary}>{parts.icon} </span>
-            <span attributes={textAttributes({ bold: true })} fg={theme.text.primary}>{parts.label}</span>
+            <span fg={theme.text.muted}>{parts.icon} </span>
+            <span attributes={textAttributes({ bold: true })} fg={theme.text.base}>{parts.label}</span>
             {parts.risk ? <span fg={riskColor(theme, parts.risk)}>  {parts.risk}</span> : null}
             {!parts.isCommand && parts.summary ? (
-              <span fg={theme.text.secondary}>  {parts.summary}</span>
+              <span fg={theme.text.muted}>  {parts.summary}</span>
             ) : null}
-            <span fg={theme.text.muted}>  {hostCount}</span>
+            <span fg={theme.text.faint}>  {hostCount}</span>
           </>
         )}
       </text>
       {shellLine && !props.compact ? (
-        <text wrapMode="word" fg={theme.text.primary}><span fg={theme.accent.primary}>{GLYPHS.command} </span>{shellLine}</text>
+        <text wrapMode="word" fg={theme.text.base}><span fg={theme.hue.accent[200]}>{GLYPHS.command} </span>{shellLine}</text>
       ) : null}
       {group.outputs.length > 0 ? <text> </text> : null}
       {group.outputs.map((item, index) => (
@@ -300,24 +300,24 @@ const StandaloneHost = React.memo(function StandaloneHost(props: {
   const both = Boolean(stdout && stderr);
   return (
     <box flexDirection="column" backgroundColor={hostSurface(theme, item.host)}>
-      <text wrapMode="word" fg={theme.text.primary}>
-        <span fg={theme.text.muted}>{item.collapsed ? `${GLYPHS.collapse} ` : `${GLYPHS.expand} `}</span>
-        <span attributes={textAttributes({ bold: true })} fg={theme.text.primary}>{item.host}</span>
-        <span fg={theme.text.muted}> · </span>
+      <text wrapMode="word" fg={theme.text.base}>
+        <span fg={theme.text.faint}>{item.collapsed ? `${GLYPHS.collapse} ` : `${GLYPHS.expand} `}</span>
+        <span attributes={textAttributes({ bold: true })} fg={theme.text.base}>{item.host}</span>
+        <span fg={theme.text.faint}> · </span>
         <span fg={style.color}>{hostStatusLabel(item)}</span>
-        {item.durationMs > 0 ? <span fg={theme.text.muted}> · {formatDuration(item.durationMs)}</span> : null}
-        {item.collapsed ? <span fg={theme.text.muted}> · </span> : null}
+        {item.durationMs > 0 ? <span fg={theme.text.faint}> · {formatDuration(item.durationMs)}</span> : null}
+        {item.collapsed ? <span fg={theme.text.faint}> · </span> : null}
       </text>
-      <text wrapMode="word" fg={theme.text.primary}><span fg={theme.accent.primary}>{GLYPHS.command} </span>{item.command}</text>
+      <text wrapMode="word" fg={theme.text.base}><span fg={theme.hue.accent[200]}>{GLYPHS.command} </span>{item.command}</text>
       {item.collapsed ? null : (
         <box flexDirection="column" paddingLeft={SPACING.sm}>
-          {item.status === 'running' ? <text fg={theme.status.running}>{GLYPHS.ellipsis} streaming</text> : null}
-          {item.skippedReason ? <text wrapMode="word" fg={theme.text.muted}>{item.skippedReason}</text> : null}
-          {item.error ? <text wrapMode="word" fg={theme.status.error}>{item.error}</text> : null}
-          {both ? <text fg={theme.text.muted}>stdout</text> : null}
-          {stdout ? <text wrapMode="word" fg={theme.text.primary}>{stdout}</text> : null}
-          {both ? <text fg={theme.status.error}>stderr</text> : null}
-          {stderr ? <text wrapMode="word" fg={theme.status.error}>{stderr}</text> : null}
+          {item.status === 'running' ? <text fg={runningColor(theme)}>{GLYPHS.ellipsis} streaming</text> : null}
+          {item.skippedReason ? <text wrapMode="word" fg={theme.text.faint}>{item.skippedReason}</text> : null}
+          {item.error ? <text wrapMode="word" fg={theme.text.feedback.error.base}>{item.error}</text> : null}
+          {both ? <text fg={theme.text.faint}>stdout</text> : null}
+          {stdout ? <text wrapMode="word" fg={theme.text.base}>{stdout}</text> : null}
+          {both ? <text fg={theme.text.feedback.error.base}>stderr</text> : null}
+          {stderr ? <text wrapMode="word" fg={theme.text.feedback.error.base}>{stderr}</text> : null}
         </box>
       )}
     </box>
@@ -340,12 +340,12 @@ function ReasoningRow(props: { item: ThinkingItem }): React.ReactNode {
   return (
     <box flexDirection="column" onMouseDown={() => setExpanded((value) => !value)}>
       <text wrapMode="word">
-        <span fg={theme.reasoning.border}>{expanded ? GLYPHS.minus : GLYPHS.plus} </span>
-        <span fg={theme.reasoning.text}>Thought{duration}</span>
+        <span fg={theme.border.base}>{expanded ? GLYPHS.minus : GLYPHS.plus} </span>
+        <span fg={theme.text.faint}>Thought{duration}</span>
       </text>
       {expanded ? (
         <box paddingLeft={SPACING.sm}>
-          <text wrapMode="word" fg={theme.reasoning.text}>{item.text}</text>
+          <text wrapMode="word" fg={theme.text.faint}>{item.text}</text>
         </box>
       ) : null}
     </box>
@@ -362,7 +362,7 @@ function ToolStep(props: { group: ToolGroup }): React.ReactNode {
       color={
         props.group.outputs.length > 0
           ? railColor(theme, props.group)
-          : theme.reasoning.border
+          : theme.border.base
       }
     >
       <box
@@ -373,8 +373,8 @@ function ToolStep(props: { group: ToolGroup }): React.ReactNode {
         }}
       >
         <text wrapMode="word">
-          <span fg={theme.text.muted}>{expanded ? `${GLYPHS.expand} ` : `${GLYPHS.collapse} `}</span>
-          <span fg={theme.text.primary}>{toolStepLine(props.group)}</span>
+          <span fg={theme.text.faint}>{expanded ? `${GLYPHS.expand} ` : `${GLYPHS.collapse} `}</span>
+          <span fg={theme.text.base}>{toolStepLine(props.group)}</span>
         </text>
       </box>
       {expanded ? (
@@ -393,8 +393,8 @@ function PlanStep(props: { item: Extract<TranscriptItem, { kind: 'plan' }>; synt
   return (
     <box flexDirection="column">
       <text>
-        <span fg={theme.accent.primary}>{GLYPHS.plan} plan</span>
-        <span fg={theme.text.muted}> · {formatStatus(props.item.status)}</span>
+        <span fg={theme.hue.accent[200]}>{GLYPHS.plan} plan</span>
+        <span fg={theme.text.faint}> · {formatStatus(props.item.status)}</span>
       </text>
       <box paddingLeft={SPACING.sm}>
         <Markdown content={props.item.text} syntaxStyle={props.syntaxStyle} />
@@ -451,7 +451,7 @@ function TurnSummary(props: {
       }}
     >
       <text wrapMode="word">
-        <span fg={active ? theme.accent.primary : theme.text.secondary}>{line}</span>
+        <span fg={active ? theme.hue.accent[200] : theme.text.muted}>{line}</span>
       </text>
     </box>
   );
@@ -465,14 +465,14 @@ function CommandSectionView(props: {
   const { section } = props;
   switch (section.kind) {
     case 'text':
-      return <text wrapMode="word" fg={theme.text.primary}>{section.text}</text>;
+      return <text wrapMode="word" fg={theme.text.base}>{section.text}</text>;
     case 'markdown':
       return <Markdown content={section.text} syntaxStyle={props.syntaxStyle} />;
     case 'notice':
       return (
         <text wrapMode="word">
           <span fg={toneColor(theme, section.tone)}>{GLYPHS.notice} </span>
-          <span fg={section.tone === 'error' ? theme.status.error : section.tone === 'warn' ? theme.status.warning : theme.text.primary}>
+          <span fg={section.tone === 'error' ? theme.text.feedback.error.base : section.tone === 'warn' ? theme.text.feedback.warning.base : theme.text.base}>
             {section.text}
           </span>
         </text>
@@ -487,18 +487,18 @@ function CommandSectionView(props: {
             {section.format === 'markdown' ? (
               <Markdown content={section.text} syntaxStyle={props.syntaxStyle} />
             ) : (
-              <text wrapMode="word" fg={theme.text.primary}>{section.text}</text>
+              <text wrapMode="word" fg={theme.text.base}>{section.text}</text>
             )}
           </box>
-          {section.footer ? <text fg={theme.text.muted}>{section.footer}</text> : null}
+          {section.footer ? <text fg={theme.text.faint}>{section.footer}</text> : null}
         </box>
       );
     case 'plan':
       return (
         <box flexDirection="column">
           <text>
-            <span fg={theme.accent.primary}>{GLYPHS.plan} plan</span>
-            <span fg={theme.text.muted}> · {formatStatus(section.status)}</span>
+            <span fg={theme.hue.accent[200]}>{GLYPHS.plan} plan</span>
+            <span fg={theme.text.faint}> · {formatStatus(section.status)}</span>
           </text>
           <box paddingLeft={SPACING.sm}>
             <Markdown content={section.text} syntaxStyle={props.syntaxStyle} />
@@ -533,7 +533,7 @@ function CommandTurnView(props: {
       />
       {turn.sections.length > 0 || turn.footer ? (
         <box marginTop={SPACING.xs}>
-          <Rail color={theme.border.default}>
+          <Rail color={theme.border.base}>
             <box flexDirection="column">
               {turn.sections.map((section, index) => (
                 <box key={`${section.kind}-${index}`} marginTop={index > 0 ? SPACING.xs : 0}>
@@ -542,7 +542,7 @@ function CommandTurnView(props: {
               ))}
               {turn.footer ? (
                 <box marginTop={turn.sections.length > 0 ? SPACING.xs : 0}>
-                  <text wrapMode="word" fg={theme.text.muted}>{turn.footer}</text>
+                  <text wrapMode="word" fg={theme.text.faint}>{turn.footer}</text>
                 </box>
               ) : null}
             </box>
@@ -560,8 +560,8 @@ function RetryLine(props: { retry: NonNullable<AgentTurnBlock['retry']> }): Reac
   const spinner = TURN_SPINNER_FRAMES[Math.floor(Date.now() / 120) % TURN_SPINNER_FRAMES.length]!;
   return (
     <text wrapMode="word">
-      <span fg={theme.status.running}>{spinner} </span>
-      <span fg={theme.status.running}>{retrySummaryLine(props.retry)}</span>
+      <span fg={runningColor(theme)}>{spinner} </span>
+      <span fg={runningColor(theme)}>{retrySummaryLine(props.retry)}</span>
     </text>
   );
 }
@@ -595,7 +595,7 @@ function AgentTurnView(props: {
       ) : null}
       {turn.expanded && turn.steps.length > 0 ? (
         <box marginTop={SPACING.xs}>
-          <Rail color={theme.border.subtle}>
+          <Rail color={theme.background.raised.high}>
             <box flexDirection="column">
               {turn.steps.map((step, index) => (
                 <box key={step.id} marginTop={index > 0 ? SPACING.xs : 0}>
@@ -641,9 +641,9 @@ function Block(props: {
       return (
         <box flexDirection="column">
           <text>
-            <span fg={theme.accent.primary}>{GLYPHS.assistant} </span>
-            <span attributes={textAttributes({ bold: true })} fg={theme.text.primary}>opsh</span>
-            {item.streaming ? <span fg={theme.status.running}> · responding</span> : null}
+            <span fg={theme.hue.accent[200]}>{GLYPHS.assistant} </span>
+            <span attributes={textAttributes({ bold: true })} fg={theme.text.base}>opsh</span>
+            {item.streaming ? <span fg={runningColor(theme)}> · responding</span> : null}
           </text>
           <box paddingLeft={SPACING.sm}>
             <Markdown content={item.text} syntaxStyle={syntaxStyle} streaming={item.streaming} />
@@ -657,7 +657,7 @@ function Block(props: {
         <text wrapMode="word">
           <span fg={toneColor(theme, item.tone)}>{GLYPHS.notice} </span>
           <span
-            fg={item.tone === 'error' ? theme.status.error : item.tone === 'warn' ? theme.status.warning : theme.text.primary}
+            fg={item.tone === 'error' ? theme.text.feedback.error.base : item.tone === 'warn' ? theme.text.feedback.warning.base : theme.text.base}
             attributes={textAttributes({ bold: item.tone === 'error' || item.tone === 'warn' })}
           >
             {item.text}
@@ -669,26 +669,26 @@ function Block(props: {
         <Rail
           color={
             item.tone === 'error'
-              ? theme.status.error
+              ? theme.text.feedback.error.base
               : item.tone === 'warn'
-                ? theme.status.warning
+                ? theme.text.feedback.warning.base
                 : item.tone === 'success'
-                  ? theme.status.success
-                  : theme.accent.primary
+                  ? theme.text.feedback.success.base
+                  : theme.hue.accent[200]
           }
         >
-          <text attributes={textAttributes({ bold: true })} fg={theme.text.secondary}>You</text>
-          <text attributes={textAttributes({ bold: true })} fg={theme.text.primary}>{item.command}</text>
+          <text attributes={textAttributes({ bold: true })} fg={theme.text.muted}>You</text>
+          <text attributes={textAttributes({ bold: true })} fg={theme.text.base}>{item.command}</text>
           {item.text ? (
             item.format === 'markdown' ? (
               <Markdown content={item.text} syntaxStyle={syntaxStyle} />
             ) : (
-              <text wrapMode="word" fg={item.tone === 'error' ? theme.status.error : item.tone === 'warn' ? theme.status.warning : theme.text.primary}>
+              <text wrapMode="word" fg={item.tone === 'error' ? theme.text.feedback.error.base : item.tone === 'warn' ? theme.text.feedback.warning.base : theme.text.base}>
                 {item.text}
               </text>
             )
           ) : null}
-          {item.footer ? <text wrapMode="word" fg={theme.text.muted}>{item.footer}</text> : null}
+          {item.footer ? <text wrapMode="word" fg={theme.text.faint}>{item.footer}</text> : null}
         </Rail>
       );
     case 'tool': {
@@ -712,11 +712,11 @@ function Block(props: {
           <box paddingLeft={SPACING.sm}>
             <Markdown content={item.text} syntaxStyle={syntaxStyle} />
           </box>
-          {item.footer ? <text fg={theme.text.muted}>{item.footer}</text> : null}
+          {item.footer ? <text fg={theme.text.faint}>{item.footer}</text> : null}
         </box>
       );
     case 'audit':
-      return <text wrapMode="word" fg={theme.text.muted}>{item.text}</text>;
+      return <text wrapMode="word" fg={theme.text.faint}>{item.text}</text>;
     default:
       return null;
   }

@@ -90,7 +90,7 @@ export function CommandMenu(props: {
     <OverlayFrame
       title={menu.title}
       subtitle={subtitle}
-      headerRight={counter ? <text fg={theme.text.muted}>{counter}</text> : undefined}
+      headerRight={counter ? <text fg={theme.text.faint}>{counter}</text> : undefined}
       width={width}
       hints={hints}
       onMouseDown={(event) => event.stopPropagation()}
@@ -98,14 +98,14 @@ export function CommandMenu(props: {
       {menu.input ? (
         <box
           flexDirection="row"
-          backgroundColor={theme.bg.input}
+          backgroundColor={theme.background.formfield.base}
           paddingX={SPACING.xs}
           onMouseDown={(event) => {
             event.stopPropagation();
             props.onFocusInput(true);
           }}
         >
-          <text fg={menu.inputFocused ? theme.accent.primary : theme.text.secondary}>
+          <text fg={menu.inputFocused ? theme.hue.accent[200] : theme.text.muted}>
             {menu.input.label}:{' '}
           </text>
           <input
@@ -114,8 +114,8 @@ export function CommandMenu(props: {
             focused={menu.inputFocused}
             placeholder={menu.input.placeholder}
             backgroundColor={TRANSPARENT}
-            textColor={menu.inputFocused ? theme.text.primary : theme.text.secondary}
-            focusedTextColor={theme.text.primary}
+            textColor={menu.inputFocused ? theme.text.base : theme.text.muted}
+            focusedTextColor={theme.text.base}
             {...caret}
             onInput={(value) => props.onInputChange(value)}
             onSubmit={() => props.onSubmitInput()}

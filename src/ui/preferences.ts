@@ -1,6 +1,6 @@
 import { saveState, type OpshState } from '../config/state.js';
 import type { EffortSetting } from '../llm/effort.js';
-import { DEFAULT_THEME_ID, isThemeId, type ThemeId } from './theme.js';
+import { DEFAULT_THEME_ID, isThemeId } from './theme.js';
 
 const SAVE_DELAY_MS = 100;
 
@@ -26,7 +26,7 @@ export class UiPreferences {
     };
   }
 
-  get theme(): ThemeId {
+  get theme(): string {
     return isThemeId(this.state.theme) ? this.state.theme : DEFAULT_THEME_ID;
   }
 
@@ -46,7 +46,7 @@ export class UiPreferences {
     return { ...(this.state.effortByModel ?? {}) };
   }
 
-  setTheme(theme: ThemeId): void {
+  setTheme(theme: string): void {
     if (this.theme === theme) return;
     this.state = { ...this.state, theme };
     this.scheduleSave(0);

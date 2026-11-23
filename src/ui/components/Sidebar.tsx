@@ -5,6 +5,7 @@ import { hostGroup, UNGROUPED } from '../../core/group.js';
 import { GLYPHS, KEY_LABELS, SPACING } from '../design.js';
 import { hostStatusStyle } from '../hostStatus.js';
 import { buildSidebarEntries, windowSidebar } from '../sidebarModel.js';
+import { runningColor } from '../theme.js';
 import { textAttributes } from './style.js';
 import { useTheme } from './ThemeProvider.js';
 
@@ -179,7 +180,7 @@ export const Sidebar = React.memo(function Sidebar(props: {
     }
   }
   const dropLine = (key: string): React.ReactNode => (
-    <text key={key} fg={theme.accent.primary} wrapMode="none" truncate>
+    <text key={key} fg={theme.hue.accent[200]} wrapMode="none" truncate>
       {GLYPHS.rule.repeat(ruleWidth)}
     </text>
   );
@@ -196,7 +197,7 @@ export const Sidebar = React.memo(function Sidebar(props: {
       height={props.height}
       flexShrink={0}
       border={['right']}
-      borderColor={props.focused ? theme.border.focused : theme.border.default}
+      borderColor={props.focused ? theme.background.action.primary.focused : theme.border.base}
       paddingX={SPACING.xs}
       overflow="hidden"
       opacity={props.opacity}
@@ -230,21 +231,21 @@ export const Sidebar = React.memo(function Sidebar(props: {
       }}
     >
       <box flexDirection="row" justifyContent="space-between">
-        <text attributes={textAttributes({ bold: true })} fg={theme.text.secondary}>
+        <text attributes={textAttributes({ bold: true })} fg={theme.text.muted}>
           HOSTS
         </text>
         <text>
-          <span fg={theme.text.primary}>{props.targetHosts.length}</span>
-          <span fg={theme.text.muted}>/{props.hosts.length}</span>
-          {showTargetLabel ? <span fg={theme.text.muted}> targeted</span> : null}
+          <span fg={theme.text.base}>{props.targetHosts.length}</span>
+          <span fg={theme.text.faint}>/{props.hosts.length}</span>
+          {showTargetLabel ? <span fg={theme.text.faint}> targeted</span> : null}
         </text>
       </box>
       {entries.length === 0 ? (
         <>
-          <text fg={theme.text.secondary} wrapMode="none" truncate>
+          <text fg={theme.text.muted} wrapMode="none" truncate>
             No hosts yet.
           </text>
-          <text fg={theme.text.muted} wrapMode="none" truncate>
+          <text fg={theme.text.faint} wrapMode="none" truncate>
             Tab, then a to add.
           </text>
         </>
@@ -264,8 +265,8 @@ export const Sidebar = React.memo(function Sidebar(props: {
               <text
                 key={entry.key}
                 selectable={false}
-                fg={dropping ? theme.accent.primary : theme.text.muted}
-                bg={dropping ? theme.bg.selected : undefined}
+                fg={dropping ? theme.hue.accent[200] : theme.text.faint}
+                bg={dropping ? theme.background.raised.high : undefined}
                 attributes={textAttributes({ bold: true })}
                 onMouseDown={(event) => {
                   if (event.button !== 2) return;
@@ -302,8 +303,8 @@ export const Sidebar = React.memo(function Sidebar(props: {
               <text
                 key={entry.key}
                 selectable={false}
-                fg={dropping ? theme.accent.primary : theme.text.muted}
-                bg={dropping ? theme.bg.selected : undefined}
+                fg={dropping ? theme.hue.accent[200] : theme.text.faint}
+                bg={dropping ? theme.background.raised.high : undefined}
                 onMouseDown={(event) => {
                   if (event.button !== 2) return;
                   event.stopPropagation();
@@ -350,7 +351,7 @@ export const Sidebar = React.memo(function Sidebar(props: {
               key={entry.key}
               height={1}
               flexShrink={0}
-              backgroundColor={cursor ? theme.bg.selected : undefined}
+              backgroundColor={cursor ? theme.background.raised.high : undefined}
               onMouseDown={(event) => {
                 if (event.button === 0) {
                   event.stopPropagation();
@@ -371,43 +372,43 @@ export const Sidebar = React.memo(function Sidebar(props: {
               onMouseDragEnd={() => finishDrag()}
             >
               <text selectable={false} wrapMode="none" truncate>
-                <span fg={cursor ? theme.accent.primary : theme.text.muted}>{cursor ? GLYPHS.cursor : ' '}</span>
+                <span fg={cursor ? theme.hue.accent[200] : theme.text.faint}>{cursor ? GLYPHS.cursor : ' '}</span>
                 {' '}
                 <span fg={style.color}>{style.icon}</span>
                 {' '}
                 {/* The marker is the target state, so it keeps the target
                     color even when every host is targeted; names stay muted in
                     that default state to avoid shouting. */}
-                <span fg={theme.host.tag}>{targeted ? GLYPHS.target : ' '}</span>
+                <span fg={theme.hue.accent[200]}>{targeted ? GLYPHS.target : ' '}</span>
                 {' '}
                 <span
                   attributes={textAttributes({ bold: cursor })}
-                  fg={emphasized ? theme.text.primary : theme.text.secondary}
+                  fg={emphasized ? theme.text.base : theme.text.muted}
                 >
                   {name}
                 </span>
-                <span fg={theme.status.running}>{reconnect}</span>
+                <span fg={runningColor(theme)}>{reconnect}</span>
               </text>
             </box>
           );
         })
       )}
       {showCounter && more.length > 0 ? (
-        <text fg={theme.text.muted} wrapMode="none" truncate>
+        <text fg={theme.text.faint} wrapMode="none" truncate>
           {GLYPHS.ellipsis} {more.join(GLYPHS.separator)}
         </text>
       ) : null}
       {lineBefore === visible.length ? dropLine('drop-end') : null}
       <box flexGrow={1} />
-      <text fg={theme.border.default} wrapMode="none" truncate>
-        <span fg={theme.border.default}>{GLYPHS.rule.repeat(leftRule)}</span>
-        {ruleHint ? <span fg={theme.text.muted}> {ruleHint} </span> : null}
-        <span fg={theme.border.default}>{GLYPHS.rule.repeat(rightRule)}</span>
+      <text fg={theme.border.base} wrapMode="none" truncate>
+        <span fg={theme.border.base}>{GLYPHS.rule.repeat(leftRule)}</span>
+        {ruleHint ? <span fg={theme.text.faint}> {ruleHint} </span> : null}
+        <span fg={theme.border.base}>{GLYPHS.rule.repeat(rightRule)}</span>
       </text>
       {footer.map(([keys, action]) => (
         <text key={keys} wrapMode="none" truncate>
-          <span fg={theme.text.secondary}>{keys.padEnd(6)}</span>
-          <span fg={theme.text.muted}>{action}</span>
+          <span fg={theme.text.muted}>{keys.padEnd(6)}</span>
+          <span fg={theme.text.faint}>{action}</span>
         </text>
       ))}
     </box>

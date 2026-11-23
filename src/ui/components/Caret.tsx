@@ -1,23 +1,23 @@
 import React from 'react';
 import type { CursorStyleOptions } from '@opentui/core';
-import type { ThemeTokens } from '../theme.js';
+import type { ResolvedTheme } from '../theme.js';
 import { useTheme } from './ThemeProvider.js';
 
 const BLINK_MS = 500;
 
 /**
- * Matches OpenCode's terminal cursor: a solid block that blinks. Every native
- * editor uses this shape so the insertion point never depends on the caller.
+ * A solid block that blinks. Every native editor uses this shape so the
+ * insertion point never depends on the caller.
  */
 export const CARET_STYLE: CursorStyleOptions = { style: 'block', blinking: true };
 
-/** The caret reads as text, so it follows `text.primary` instead of the accent. */
-export function caretColor(theme: ThemeTokens): string {
-  return theme.text.primary;
+/** The caret reads as text, so it follows `text.base` instead of the accent. */
+export function caretColor(theme: ResolvedTheme): string {
+  return theme.text.base;
 }
 
 /** Shared cursor and selection props for every native input and textarea. */
-export function caretProps(theme: ThemeTokens): {
+export function caretProps(theme: ResolvedTheme): {
   cursorColor: string;
   cursorStyle: CursorStyleOptions;
   selectionBg: string;
@@ -26,8 +26,8 @@ export function caretProps(theme: ThemeTokens): {
   return {
     cursorColor: caretColor(theme),
     cursorStyle: CARET_STYLE,
-    selectionBg: theme.accent.primary,
-    selectionFg: theme.text.inverse,
+    selectionBg: theme.hue.accent[200],
+    selectionFg: theme.background.base,
   };
 }
 
@@ -47,10 +47,10 @@ export function Caret(props: {
   }, []);
   const char = props.char ?? ' ';
   return visible ? (
-    <span bg={caretColor(theme)} fg={theme.text.inverse}>
+    <span bg={caretColor(theme)} fg={theme.background.base}>
       {char}
     </span>
   ) : (
-    <span fg={theme.text.primary}>{char}</span>
+    <span fg={theme.text.base}>{char}</span>
   );
 }

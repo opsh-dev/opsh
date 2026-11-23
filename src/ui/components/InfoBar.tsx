@@ -1,6 +1,7 @@
 import React from 'react';
 import { BREAKPOINTS, GLYPHS, KEY_LABELS, SPACING, SPINNER_FRAMES } from '../design.js';
 import { formatTokens } from '../format.js';
+import { runningColor } from '../theme.js';
 import { useTheme } from './ThemeProvider.js';
 
 /**
@@ -45,7 +46,7 @@ export function InfoBar(props: {
   const leftWidth = Math.max(1, props.width - 2 - rightWidth);
 
   let left = `${GLYPHS.ready} Ready`;
-  let leftColor = theme.text.muted;
+  let leftColor = theme.text.faint;
   if (props.running) {
     const frame = SPINNER_FRAMES[tick % SPINNER_FRAMES.length] ?? SPINNER_FRAMES[0];
     const full = props.armed
@@ -53,7 +54,7 @@ export function InfoBar(props: {
       : `${frame} ${KEY_LABELS.escape} to cancel`;
     const compact = props.armed ? `${frame} ${KEY_LABELS.escape} again` : `${frame} ${KEY_LABELS.escape}`;
     left = full.length <= leftWidth ? full : compact;
-    leftColor = props.armed ? theme.status.warning : theme.status.running;
+    leftColor = props.armed ? theme.text.feedback.warning.base : runningColor(theme);
   }
 
   return (
@@ -73,13 +74,13 @@ export function InfoBar(props: {
         {usageText || paletteHint ? (
           <box flexShrink={0}>
             <text selectable={false} wrapMode="none">
-              {usageText ? <span fg={theme.text.secondary}>{usageText}</span> : null}
-              {usageText && paletteHint ? <span fg={theme.text.muted}> · </span> : null}
+              {usageText ? <span fg={theme.text.muted}>{usageText}</span> : null}
+              {usageText && paletteHint ? <span fg={theme.text.faint}> · </span> : null}
               {paletteHint ? (
                 <>
-                  <span fg={theme.text.primary}>{KEY_LABELS.ctrlP}</span>
+                  <span fg={theme.text.base}>{KEY_LABELS.ctrlP}</span>
                   {paletteHint.length > KEY_LABELS.ctrlP.length ? (
-                    <span fg={theme.text.muted}> commands</span>
+                    <span fg={theme.text.faint}> commands</span>
                   ) : null}
                 </>
               ) : null}
