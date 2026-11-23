@@ -258,9 +258,9 @@ export function InputBar(props: {
                 {formatStatus(props.approvalMode)}
                 {props.approvalLocked ? ' (locked)' : ''}
               </span>
-              <span fg={theme.text.faint}> · </span>
+              <span fg={theme.text.faint}>{GLYPHS.separator}</span>
               <span fg={theme.text.base}>{props.targetLabel}</span>
-              <span fg={theme.text.faint}> · </span>
+              <span fg={theme.text.faint}>{GLYPHS.separator}</span>
               <span fg={theme.text.muted}>{props.modelLabel}</span>
               {props.effort !== 'default' && props.width >= BREAKPOINTS.transcriptTarget ? (
                 <>

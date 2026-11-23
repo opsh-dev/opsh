@@ -90,3 +90,30 @@ export function toneColor(theme: ResolvedTheme, tone: string | undefined): strin
   if (tone === 'success') return theme.text.feedback.success.base;
   return theme.text.feedback.info.base;
 }
+
+/**
+ * Semantic overlay tones. The border of every menu, picker, and dialog says
+ * what the overlay is about:
+ *
+ * - `neutral`: navigation and pickers.
+ * - `accent`: operator-owned editing (host and group forms, plans).
+ * - `info`: read-only approvals and questions.
+ * - `warning`: modifying approvals and credential prompts.
+ * - `danger`: destructive approvals and irreversible confirmations.
+ */
+export type OverlayTone = 'neutral' | 'accent' | 'info' | 'warning' | 'danger';
+
+export function overlayToneColor(theme: ResolvedTheme, tone: OverlayTone): string {
+  if (tone === 'accent') return theme.hue.accent[200];
+  if (tone === 'info') return theme.text.feedback.info.base;
+  if (tone === 'warning') return theme.text.feedback.warning.base;
+  if (tone === 'danger') return theme.text.feedback.error.base;
+  return theme.border.base;
+}
+
+/** Overlay tone for a command risk level; unknown risk is never shown as safe. */
+export function riskTone(risk: string | undefined): OverlayTone {
+  if (risk === 'destructive') return 'danger';
+  if (risk === 'read-only' || risk === 'safe') return 'info';
+  return 'warning';
+}

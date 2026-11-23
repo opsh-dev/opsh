@@ -75,7 +75,7 @@ export function InfoBar(props: {
           <box flexShrink={0}>
             <text selectable={false} wrapMode="none">
               {usageText ? <span fg={theme.text.muted}>{usageText}</span> : null}
-              {usageText && paletteHint ? <span fg={theme.text.faint}> · </span> : null}
+              {usageText && paletteHint ? <span fg={theme.text.faint}>{GLYPHS.separator}</span> : null}
               {paletteHint ? (
                 <>
                   <span fg={theme.text.base}>{KEY_LABELS.ctrlP}</span>

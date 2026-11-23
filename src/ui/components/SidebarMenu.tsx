@@ -1,5 +1,12 @@
 import React from 'react';
-import { HINTS, OVERLAY_ROWS, fitHints, overlayBodyRows } from '../design.js';
+import {
+  HINTS,
+  OVERLAY_ROWS,
+  contextMenuWidth,
+  fitHints,
+  overlayBodyRows,
+  overlayContentWidth,
+} from '../design.js';
 import { OverlayFrame } from './OverlayFrame.js';
 import { SearchableList } from './SearchableList.js';
 
@@ -63,8 +70,6 @@ export function collectionMenuItems(): SidebarMenuItem[] {
   ];
 }
 
-const MENU_WIDTH = 36;
-
 /** Sidebar context menu anchored at the right-click position. */
 export function SidebarMenu(props: {
   menu: SidebarMenuState;
@@ -75,7 +80,7 @@ export function SidebarMenu(props: {
   onHover: (index: number) => void;
   onSelect: (index: number) => void;
 }): React.ReactNode {
-  const width = Math.min(MENU_WIDTH, Math.max(12, props.appWidth - 2));
+  const width = contextMenuWidth(props.appWidth);
   const maxRows = overlayBodyRows(Math.max(6, props.rows - 2), { hints: true });
   const height =
     Math.min(maxRows, props.items.length) +
@@ -84,11 +89,12 @@ export function SidebarMenu(props: {
     OVERLAY_ROWS.hints;
   const left = Math.max(0, Math.min(props.menu.x, props.appWidth - width));
   const top = Math.max(0, Math.min(props.menu.y, props.rows - height));
-  const hints = fitHints([HINTS.move, HINTS.select, HINTS.close], width - 4);
+  const hints = fitHints([HINTS.move, HINTS.select, HINTS.close], overlayContentWidth(width));
   return (
     <box position="absolute" left={left} top={top} width={width} zIndex={20} flexDirection="column">
       <OverlayFrame
         title={props.menu.title}
+        counter={{ index: props.index, total: props.items.length }}
         width={width}
         hints={hints}
         onMouseDown={(event) => event.stopPropagation()}

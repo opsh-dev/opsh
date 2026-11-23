@@ -2,40 +2,37 @@ import React from 'react';
 import {
   GLYPHS,
   HINTS,
-  KEY_LABELS,
   OVERLAY,
-  SPACING,
   fitHints,
   overlayBodyRows,
+  overlayContentWidth,
   overlayWidth,
   type KeyHint,
 } from '../design.js';
 import { menuBreadcrumb, menuEmptyMessage } from '../commandMenu.js';
 import type { CommandMenuState } from '../state.js';
-import { TRANSPARENT } from '../theme.js';
 import { HostStatusGlyph } from './Badge.js';
-import { caretProps } from './Caret.js';
+import { FormField } from './FormField.js';
 import { OverlayFrame } from './OverlayFrame.js';
 import { SearchableList } from './SearchableList.js';
-import { useTheme } from './ThemeProvider.js';
 
 function menuHints(menu: CommandMenuState, nested: boolean): KeyHint[] {
   const back = nested ? HINTS.back : HINTS.close;
   if (menu.kind === 'run') {
-    return [{ keys: KEY_LABELS.enter, label: 'run' }, HINTS.cancel];
+    return [HINTS.run, HINTS.cancel];
   }
   if (menu.search) return [HINTS.move, HINTS.select, back];
   const enter =
     menu.kind === 'effort' || menu.kind === 'policy' ? HINTS.apply : HINTS.select;
   if (menu.input && menu.inputFocused) {
-    return [enter, { keys: KEY_LABELS.tab, label: 'list' }, HINTS.cancel];
+    return [enter, HINTS.focusList, HINTS.cancel];
   }
   if (menu.multiple) {
     return [
       HINTS.move,
       HINTS.toggle,
       HINTS.apply,
-      ...(menu.input ? [{ keys: KEY_LABELS.tab, label: 'edit' }] : []),
+      ...(menu.input ? [HINTS.focusInput] : []),
       back,
     ];
   }
@@ -43,7 +40,7 @@ function menuHints(menu: CommandMenuState, nested: boolean): KeyHint[] {
     return [
       HINTS.move,
       enter,
-      { keys: KEY_LABELS.tab, label: 'edit' },
+      HINTS.focusInput,
       back,
     ];
   }
@@ -66,20 +63,14 @@ export function CommandMenu(props: {
   onFocusInput: (focused: boolean) => void;
   onSubmitInput: () => void;
 }): React.ReactNode {
-  const theme = useTheme();
-  const caret = caretProps(theme);
   const { menu } = props;
   const width = overlayWidth(props.width, OVERLAY.menuWidth);
-  const inputLabelWidth = menu.input ? menu.input.label.length : 0;
-  const inputWidth = Math.max(8, width - inputLabelWidth - 8);
-  const counter =
-    menu.items.length > 1 ? `${menu.index + 1}/${menu.items.length}` : '';
   const breadcrumb = menuBreadcrumb(menu);
   const nested = Boolean(breadcrumb);
   const subtitle = breadcrumb && menu.hint
     ? `${breadcrumb}${GLYPHS.separator}${menu.hint}`
     : breadcrumb ?? menu.hint;
-  const hints = fitHints(menuHints(menu, nested), width - 4);
+  const hints = fitHints(menuHints(menu, nested), overlayContentWidth(width));
   const maxRows = overlayBodyRows(props.maxHeight, {
     subtitle: Boolean(subtitle),
     hints: true,
@@ -90,37 +81,22 @@ export function CommandMenu(props: {
     <OverlayFrame
       title={menu.title}
       subtitle={subtitle}
-      headerRight={counter ? <text fg={theme.text.faint}>{counter}</text> : undefined}
+      counter={{ index: menu.index, total: menu.items.length }}
       width={width}
       hints={hints}
       onMouseDown={(event) => event.stopPropagation()}
     >
       {menu.input ? (
-        <box
-          flexDirection="row"
-          backgroundColor={theme.background.formfield.base}
-          paddingX={SPACING.xs}
-          onMouseDown={(event) => {
-            event.stopPropagation();
-            props.onFocusInput(true);
-          }}
-        >
-          <text fg={menu.inputFocused ? theme.hue.accent[200] : theme.text.muted}>
-            {menu.input.label}:{' '}
-          </text>
-          <input
-            width={inputWidth}
-            value={menu.input.value}
-            focused={menu.inputFocused}
-            placeholder={menu.input.placeholder}
-            backgroundColor={TRANSPARENT}
-            textColor={menu.inputFocused ? theme.text.base : theme.text.muted}
-            focusedTextColor={theme.text.base}
-            {...caret}
-            onInput={(value) => props.onInputChange(value)}
-            onSubmit={() => props.onSubmitInput()}
-          />
-        </box>
+        <FormField
+          label={menu.input.label}
+          width={overlayContentWidth(width)}
+          focused={menu.inputFocused === true}
+          value={menu.input.value}
+          placeholder={menu.input.placeholder}
+          onFocus={() => props.onFocusInput(true)}
+          onInput={(value) => props.onInputChange(value)}
+          onSubmit={() => props.onSubmitInput()}
+        />
       ) : null}
       {menu.listHidden ? null : (
         <SearchableList

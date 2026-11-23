@@ -5,6 +5,7 @@ import {
   OVERLAY,
   fitHints,
   overlayBodyRows,
+  overlayContentWidth,
   overlayWidth,
 } from '../design.js';
 import { themeModelFor, themes } from '../theme.js';
@@ -45,8 +46,9 @@ export function ThemeMenu(props: {
     <OverlayFrame
       title="Themes"
       subtitle={subtitle}
+      counter={{ index: props.index, total: items.length }}
       width={width}
-      hints={fitHints([HINTS.move, HINTS.apply, HINTS.cancel], width - 4)}
+      hints={fitHints([HINTS.move, HINTS.apply, HINTS.cancel], overlayContentWidth(width))}
       onMouseDown={(event) => event.stopPropagation()}
     >
       <SearchableList

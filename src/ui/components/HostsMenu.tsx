@@ -6,7 +6,9 @@ import {
   OVERLAY,
   SPACING,
   fitHints,
+  moreLabel,
   overlayBodyRows,
+  overlayContentWidth,
 } from '../design.js';
 import { menuEmptyMessage } from '../commandMenu.js';
 import { hostStatusStyle } from '../hostStatus.js';
@@ -145,7 +147,7 @@ function HostsPreview(props: {
       )}
       {overflow ? (
         <text fg={theme.text.faint} wrapMode="none" truncate>
-          {GLYPHS.moreDown} {preview.hiddenBelow} more
+          {moreLabel('down', preview.hiddenBelow)}
         </text>
       ) : null}
     </box>
@@ -170,7 +172,6 @@ export function HostsWorkspace(props: {
   showHints?: boolean;
   right: (size: { width: number; height: number }) => React.ReactNode;
 }): React.ReactNode {
-  const theme = useTheme();
   const width = Math.min(OVERLAY.workspaceWidth, Math.max(OVERLAY.minWidth, props.width));
   const showHints = props.showHints !== false;
   const bodyRows = overlayBodyRows(props.maxHeight, {
@@ -185,22 +186,20 @@ export function HostsWorkspace(props: {
           ...(props.menu?.multiple ? [HINTS.toggle, HINTS.apply] : [HINTS.select]),
           nested ? HINTS.back : HINTS.close,
         ],
-        width - 4,
+        overlayContentWidth(width),
       )
     : [];
   const wide = width >= 64;
   const previewWidth = Math.max(18, Math.min(30, Math.floor(width * 0.32)));
-  const rightWidth = Math.max(12, width - 4 - previewWidth - (wide ? 1 : 0));
-  const counter =
-    props.menu && props.menu.items.length > 1
-      ? `${props.menu.index + 1}/${props.menu.items.length}`
-      : '';
+  const rightWidth = Math.max(12, overlayContentWidth(width) - previewWidth - (wide ? 1 : 0));
 
   return (
     <OverlayFrame
       title={props.title ?? 'Hosts'}
       subtitle={props.hint}
-      headerRight={counter ? <text fg={theme.text.faint}>{counter}</text> : undefined}
+      counter={
+        props.menu ? { index: props.menu.index, total: props.menu.items.length } : undefined
+      }
       width={width}
       hints={hints}
       onMouseDown={(event) => event.stopPropagation()}

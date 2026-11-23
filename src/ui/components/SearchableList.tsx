@@ -1,5 +1,5 @@
 import React from 'react';
-import { GLYPHS, SPACING } from '../design.js';
+import { GLYPHS, SPACING, moreLabel } from '../design.js';
 import {
   clampWheelScroll,
   listMetrics,
@@ -128,7 +128,7 @@ export function SearchableList<T extends SearchListItem>(props: {
   const firstSection = viewItems[0]?.section;
   const aboveLabel =
     metrics.hiddenAbove > 0
-      ? `${GLYPHS.moreUp} ${metrics.hiddenAbove} more${
+      ? `${moreLabel('up', metrics.hiddenAbove)}${
           // A new section already gets its own heading at the top of the
           // window; only a mid-section start needs the extra context.
           firstSection && firstSection === sectionAbove
@@ -251,7 +251,7 @@ export function SearchableList<T extends SearchListItem>(props: {
       })}
       {metrics.hiddenBelow > 0 ? (
         <text fg={theme.text.faint} wrapMode="none" truncate>
-          {GLYPHS.moreDown} {metrics.hiddenBelow} more
+          {moreLabel('down', metrics.hiddenBelow)}
         </text>
       ) : null}
     </box>

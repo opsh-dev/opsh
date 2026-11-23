@@ -68,6 +68,7 @@ docs/                 user and developer documentation
 - Color literals live in `src/ui/theme/assets/*.json` theme documents. TypeScript theme modules must derive colors from those documents. Components read the resolved v2 model with `useTheme()`.
 - `src/ui/design.ts` owns border style, spacing, overlay widths, glyphs, and key-hint wording; do not hardcode those in panels.
 - Menus, pickers, workspaces, and modals use `OverlayFrame`; picker/menu/answer lists use `SearchableList`; overlay footers use `KeyHints`; approval risk labels use `RiskBadge`.
+- Overlay borders use `OverlayFrame`'s semantic `tone` (`neutral`, `accent`, `info`, `warning`, `danger`), never a raw color. List overlays pass `counter`. Text inputs in overlays use `FormField`; inline choice rows use `InlineChoices`. Footer hints come from `HINTS`; add a new entry rather than an inline `{ keys, label }`.
 - Keep the main window and every overlay usable at `80x24`; long content scrolls instead of clipping borders.
 - Prefer a focused controller/module and delegate from `AppController` rather than growing the facade.
 

@@ -1,6 +1,7 @@
 import React from 'react';
 import type { MouseEvent as OpenTuiMouseEvent } from '@opentui/core';
-import { BORDER_STYLE, SPACING, type KeyHint } from '../design.js';
+import { BORDER_STYLE, SPACING, listCounter, type KeyHint } from '../design.js';
+import { overlayToneColor, type OverlayTone } from '../theme.js';
 import { KeyHints } from './KeyHints.js';
 import { textAttributes } from './style.js';
 import { ThemeSurfaceProvider, useTheme } from './ThemeProvider.js';
@@ -18,6 +19,8 @@ export function OverlayFrame(props: {
   subtitle?: React.ReactNode;
   /** Counter, badge, or status aligned to the right of the title. */
   headerRight?: React.ReactNode;
+  /** List position shown as `3/12` when no `headerRight` is given. */
+  counter?: { index: number; total: number };
   /** Standard footer key hints. */
   hints?: readonly KeyHint[];
   /** Positional text shown before the key hints, such as a line range. */
@@ -25,8 +28,8 @@ export function OverlayFrame(props: {
   /** Optional custom row above the key hints (tabs, totals, warnings). */
   footer?: React.ReactNode;
   width: number;
-  borderColor?: string;
-  titleColor?: string;
+  /** Semantic border tone; defaults to `neutral`. */
+  tone?: OverlayTone;
   children: React.ReactNode;
   onMouseDown?: (event: OpenTuiMouseEvent) => void;
 }): React.ReactNode {
@@ -41,22 +44,27 @@ function OverlayFrameBody(props: {
   title: React.ReactNode;
   subtitle?: React.ReactNode;
   headerRight?: React.ReactNode;
+  counter?: { index: number; total: number };
   hints?: readonly KeyHint[];
   hintPrefix?: string;
   footer?: React.ReactNode;
   width: number;
-  borderColor?: string;
-  titleColor?: string;
+  tone?: OverlayTone;
   children: React.ReactNode;
   onMouseDown?: (event: OpenTuiMouseEvent) => void;
 }): React.ReactNode {
   const theme = useTheme();
+  const counter = props.counter
+    ? listCounter(props.counter.index, props.counter.total)
+    : '';
+  const headerRight =
+    props.headerRight ?? (counter ? <text fg={theme.text.faint}>{counter}</text> : null);
   return (
     <box
       width={props.width}
       flexDirection="column"
       borderStyle={BORDER_STYLE}
-      borderColor={props.borderColor ?? theme.border.base}
+      borderColor={overlayToneColor(theme, props.tone ?? 'neutral')}
       backgroundColor={theme.background.base}
       paddingX={SPACING.xs}
       flexShrink={0}
@@ -67,20 +75,18 @@ function OverlayFrameBody(props: {
           flexGrow={1}
           flexShrink={1}
           minWidth={0}
-          marginRight={props.headerRight ? SPACING.xs : 0}
+          marginRight={headerRight ? SPACING.xs : 0}
         >
           <text
             attributes={textAttributes({ bold: true })}
-            fg={props.titleColor ?? theme.text.base}
+            fg={theme.text.base}
             wrapMode="none"
             truncate
           >
             {props.title}
           </text>
         </box>
-        {props.headerRight ? (
-          <box flexShrink={0}>{props.headerRight}</box>
-        ) : null}
+        {headerRight ? <box flexShrink={0}>{headerRight}</box> : null}
       </box>
       {props.subtitle ? (
         <text fg={theme.text.faint} wrapMode="none" truncate>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { hintText, type KeyHint } from '../design.js';
+import { GLYPHS, hintText, type KeyHint } from '../design.js';
 import { ThemeSurfaceProvider, useTheme } from './ThemeProvider.js';
 
 /** One footer line with consistent key/label formatting. */
@@ -23,10 +23,10 @@ function KeyHintsLine(props: {
   return (
     <text fg={theme.text.faint} wrapMode="none" truncate>
       {props.prefix ? <span>{props.prefix}</span> : null}
-      {props.prefix && props.hints.length > 0 ? <span>{' · '}</span> : null}
+      {props.prefix && props.hints.length > 0 ? <span>{GLYPHS.separator}</span> : null}
       {props.hints.map((hint, index) => (
         <React.Fragment key={`${hint.keys}:${hint.label}`}>
-          {index > 0 ? <span>{' · '}</span> : null}
+          {index > 0 ? <span>{GLYPHS.separator}</span> : null}
           <span fg={theme.text.faint}>{hint.keys}</span>
           <span> {hint.label}</span>
         </React.Fragment>

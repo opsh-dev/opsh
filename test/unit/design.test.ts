@@ -3,10 +3,12 @@ import {
   GLYPHS,
   HINTS,
   OVERLAY,
+  contextMenuWidth,
   fitHints,
   hintText,
   keyHint,
   overlayBodyRows,
+  overlayContentWidth,
   overlayWidth,
   panelWidth,
 } from '../../src/ui/design.js';
@@ -43,6 +45,48 @@ describe('design system constants', () => {
   it('drops the movement hint before truncating a narrow footer', () => {
     const hints = fitHints([HINTS.move, HINTS.select, HINTS.close], 24);
     expect(hintText(hints)).toBe('Enter select · Esc close');
+  });
+
+  it('keeps the primary action and Esc when a footer is very narrow', () => {
+    const hints = fitHints(
+      [HINTS.move, HINTS.toggle, HINTS.apply, HINTS.focusInput, HINTS.back],
+      30,
+    );
+    expect(hints).toContain(HINTS.toggle);
+    expect(hints).toContain(HINTS.back);
+    expect(hintText(hints).length).toBeLessThanOrEqual(30);
+  });
+
+  it('keeps a combined n/Esc hint as the Esc hint', () => {
+    const hints = fitHints(
+      [HINTS.approve, HINTS.editPlan, HINTS.deny, HINTS.page],
+      26,
+    );
+    expect(hints).toEqual([HINTS.approve, HINTS.deny]);
+  });
+
+  it('never drops protected hints, even when they overflow', () => {
+    expect(fitHints([HINTS.move, HINTS.select, HINTS.page, HINTS.close], 4)).toEqual([
+      HINTS.select,
+      HINTS.close,
+    ]);
+  });
+
+  it('derives overlay content and context-menu widths from shared tokens', () => {
+    expect(overlayContentWidth(OVERLAY.menuWidth)).toBe(OVERLAY.menuWidth - 4);
+    expect(overlayContentWidth(2)).toBe(1);
+    expect(contextMenuWidth(120)).toBe(OVERLAY.contextWidth);
+    expect(contextMenuWidth(20)).toBe(18);
+    expect(contextMenuWidth(4)).toBe(OVERLAY.minWidth);
+  });
+
+  it('uses a distinct label for every hint meaning', () => {
+    const seen = new Map<string, string>();
+    for (const [name, hint] of Object.entries(HINTS)) {
+      const key = `${hint.keys} ${hint.label}`;
+      expect(seen.get(key), `${name} duplicates ${seen.get(key)}`).toBeUndefined();
+      seen.set(key, name);
+    }
   });
 
   it('budgets overlay rows from shared chrome', () => {

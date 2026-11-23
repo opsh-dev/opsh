@@ -303,10 +303,10 @@ const StandaloneHost = React.memo(function StandaloneHost(props: {
       <text wrapMode="word" fg={theme.text.base}>
         <span fg={theme.text.faint}>{item.collapsed ? `${GLYPHS.collapse} ` : `${GLYPHS.expand} `}</span>
         <span attributes={textAttributes({ bold: true })} fg={theme.text.base}>{item.host}</span>
-        <span fg={theme.text.faint}> · </span>
+        <span fg={theme.text.faint}>{GLYPHS.separator}</span>
         <span fg={style.color}>{hostStatusLabel(item)}</span>
         {item.durationMs > 0 ? <span fg={theme.text.faint}> · {formatDuration(item.durationMs)}</span> : null}
-        {item.collapsed ? <span fg={theme.text.faint}> · </span> : null}
+        {item.collapsed ? <span fg={theme.text.faint}>{GLYPHS.separator}</span> : null}
       </text>
       <text wrapMode="word" fg={theme.text.base}><span fg={theme.hue.accent[200]}>{GLYPHS.command} </span>{item.command}</text>
       {item.collapsed ? null : (

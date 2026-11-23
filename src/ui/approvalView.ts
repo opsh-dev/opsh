@@ -1,3 +1,4 @@
+import { panelWidth } from './design.js';
 import { wrappedLineCount } from './input.js';
 import type { ApprovalRequest } from '../core/types.js';
 
@@ -8,12 +9,9 @@ export interface ApprovalViewport {
   rows: number;
 }
 
-/** Widest approval dialog, leaving room for the sidebar and outer margins. */
-const MAX_APPROVAL_WIDTH = 88;
-
 /** Width of an approval dialog inside a pane of `available` columns. */
 export function approvalDialogWidth(available: number): number {
-  return Math.min(MAX_APPROVAL_WIDTH, Math.max(12, available - 4));
+  return panelWidth(available);
 }
 
 /**

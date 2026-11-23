@@ -2,10 +2,10 @@ import React from 'react';
 import {
   GLYPHS,
   HINTS,
-  KEY_LABELS,
   OVERLAY,
   fitHints,
   overlayBodyRows,
+  overlayContentWidth,
   overlayWidth,
   type KeyHint,
 } from '../design.js';
@@ -49,7 +49,7 @@ export function Palette(props: {
     props.view === 'commands'
       ? [
           HINTS.move,
-          { keys: KEY_LABELS.enter, label: 'run' },
+          HINTS.run,
           HINTS.switch,
           HINTS.close,
         ]
@@ -78,8 +78,9 @@ export function Palette(props: {
     <OverlayFrame
       title="Command palette"
       subtitle={subtitle}
+      counter={{ index: props.index, total: options.length }}
       width={width}
-      hints={fitHints(hints, width - 4)}
+      hints={fitHints(hints, overlayContentWidth(width))}
       footer={
         <box flexDirection="row">
           {tab('commands', 'Commands')}

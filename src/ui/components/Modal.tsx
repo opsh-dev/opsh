@@ -7,9 +7,10 @@ import {
   KEY_LABELS,
   SPACING,
   fitHints,
+  overlayContentWidth,
   type KeyHint,
 } from '../design.js';
-import { TRANSPARENT } from '../theme.js';
+import { riskTone, type OverlayTone } from '../theme.js';
 import { textAttributes } from './style.js';
 import {
   HOST_AUTH_OPTIONS,
@@ -25,10 +26,10 @@ import {
   answerChoiceMaxRows,
   CUSTOM_ANSWER_LABEL,
 } from '../approvalView.js';
-import { suggestionWindow } from '../slash.js';
 import { countLabel } from '../format.js';
-import { Caret, caretProps } from './Caret.js';
+import { caretProps } from './Caret.js';
 import { RiskBadge } from './Badge.js';
+import { FormField, InlineChoices, formLabelColumns } from './FormField.js';
 import { OverlayFrame } from './OverlayFrame.js';
 import { SearchableList } from './SearchableList.js';
 import { useTheme } from './ThemeProvider.js';
@@ -36,7 +37,7 @@ import { useTheme } from './ThemeProvider.js';
 function Dialog(props: {
   width: number;
   height: number;
-  color?: string;
+  tone: OverlayTone;
   frameless?: boolean;
   title: React.ReactNode;
   subtitle?: React.ReactNode;
@@ -45,7 +46,6 @@ function Dialog(props: {
   hintPrefix?: string;
   children: React.ReactNode;
 }): React.ReactNode {
-  const theme = useTheme();
   const panel = (
     <OverlayFrame
       title={props.title}
@@ -54,7 +54,7 @@ function Dialog(props: {
       hints={props.hints}
       hintPrefix={props.hintPrefix}
       width={approvalDialogWidth(props.width)}
-      borderColor={props.color ?? theme.border.base}
+      tone={props.tone}
       onMouseDown={(event) => event.stopPropagation()}
     >
       {props.children}
@@ -96,15 +96,15 @@ const FORM_LABEL_WIDTH = Math.max(...FORM_FIELDS.map((field) => field.label.leng
 
 /** What the active host-form field expects, shown below the fields. */
 const FIELD_HELP: Record<keyof HostFormValues, string> = {
-  name: 'required · unique host name used by /target and the sidebar',
-  address: 'required · hostname or IP address',
-  port: 'SSH port · default 22 · 1-65535',
-  user: 'required · SSH login user · defaults to your local username',
-  auth: 'required · SSH authentication method',
-  keyPath: `required for key auth · ${KEY_LABELS.upDown} pick a discovered key or type a path`,
-  tags: 'optional · comma-separated tags shown in the /target picker',
-  group: 'optional · sidebar group heading',
-  proxyJump: 'optional · jump host: host, user@host, or user@host:port',
+  name: `required${GLYPHS.separator}unique host name used by /target and the sidebar`,
+  address: `required${GLYPHS.separator}hostname or IP address`,
+  port: `SSH port${GLYPHS.separator}default 22${GLYPHS.separator}1-65535`,
+  user: `required${GLYPHS.separator}SSH login user${GLYPHS.separator}defaults to your local username`,
+  auth: `required${GLYPHS.separator}SSH authentication method`,
+  keyPath: `required for key auth${GLYPHS.separator}${KEY_LABELS.upDown} pick a discovered key or type a path`,
+  tags: `optional${GLYPHS.separator}comma-separated tags shown in the /target picker`,
+  group: `optional${GLYPHS.separator}sidebar group heading`,
+  proxyJump: `optional${GLYPHS.separator}jump host: host, user@host, or user@host:port`,
 };
 
 /** What the selected SSH auth method does, shown while `auth` is focused. */
@@ -136,6 +136,7 @@ export function Modal(props: {
   const theme = useTheme();
   const caret = caretProps(theme);
   const { interaction } = props;
+  const contentWidth = overlayContentWidth(approvalDialogWidth(props.width));
   const detailScroll = React.useRef<ScrollBoxRenderable>(null);
   const planEditor = React.useRef<TextareaRenderable>(null);
 
@@ -150,14 +151,10 @@ export function Modal(props: {
     // risk field for them; never paint a write as a safe action.
     const risk =
       request.risk ?? (request.kind === 'write-file' ? 'modifying' : undefined);
-    const titleColor =
-      request.kind === 'plan'
-        ? theme.hue.accent[200]
-        : risk === 'destructive'
-          ? theme.text.feedback.error.base
-          : risk === 'modifying'
-            ? theme.text.feedback.warning.base
-            : theme.text.feedback.info.base;
+    // Plans are operator edits; questions and target-set confirmations carry
+    // no command risk and read as informational.
+    const tone: OverlayTone =
+      request.kind === 'plan' ? 'accent' : risk ? riskTone(risk) : 'info';
     const editing = interaction.mode === 'edit-plan';
     const multiHost = request.kind === 'multi-host';
     const answer = interaction.mode === 'answer';
@@ -184,31 +181,23 @@ export function Modal(props: {
         ? 'Edit the plan inline'
         : undefined;
     const pageHint = scrollable ? HINTS.page : undefined;
-    const deny = { keys: 'n/Esc', label: 'deny' };
+    const page = pageHint ? [pageHint] : [];
     const hints: KeyHint[] = editing
-      ? [{ keys: KEY_LABELS.ctrlS, label: 'approve' }, HINTS.back]
+      ? [HINTS.approveEdit, HINTS.back]
       : answerSelecting
-        ? [HINTS.move, HINTS.select, deny, ...(pageHint ? [pageHint] : [])]
+        ? [HINTS.move, HINTS.select, HINTS.deny, ...page]
         : answer
           ? [
               HINTS.submit,
-              { keys: HINTS.back.keys, label: options.length > 0 ? 'back' : 'deny' },
+              options.length > 0
+                ? HINTS.back
+                : { keys: KEY_LABELS.escape, label: HINTS.deny.label },
             ]
           : request.kind === 'plan'
-            ? [
-                { keys: 'y', label: 'approve' },
-                { keys: 'e', label: 'edit' },
-                deny,
-                ...(pageHint ? [pageHint] : []),
-              ]
+            ? [HINTS.approve, HINTS.editPlan, HINTS.deny, ...page]
             : request.kind === 'question'
-              ? [HINTS.submit, deny, ...(pageHint ? [pageHint] : [])]
-              : [
-                  { keys: 'y', label: 'approve' },
-                  deny,
-                  ...(pageHint ? [pageHint] : []),
-                ];
-    const contentWidth = approvalDialogWidth(props.width) - 4;
+              ? [HINTS.submit, HINTS.deny, ...page]
+              : [HINTS.approve, HINTS.deny, ...page];
     const fittedHints = fitHints(
       hints,
       contentWidth - (position ? position.length + GLYPHS.separator.length : 0),
@@ -218,7 +207,7 @@ export function Modal(props: {
         frameless={props.frameless}
         width={props.width}
         height={props.height}
-        color={titleColor}
+        tone={tone}
         title={request.title}
         subtitle={subtitle}
         headerRight={
@@ -301,26 +290,20 @@ export function Modal(props: {
               }))}
               index={interaction.answerIndex}
               maxRows={answerRows}
-              emptyMessage="No options"
+              emptyMessage="No options available"
               onHover={props.onAnswerIndexChange}
               onChoose={props.onChooseAnswer}
             />
           </box>
         ) : answer ? (
-          <box flexDirection="row">
-            <text fg={theme.hue.accent[200]}>answer {GLYPHS.cursor} </text>
-            <input
-              flexGrow={1}
-              value={interaction.answer}
-              focused
-              backgroundColor={TRANSPARENT}
-              textColor={theme.text.base}
-              focusedTextColor={theme.text.base}
-              {...caret}
-              onInput={(value) => props.onAnswerChange?.(value)}
-              onSubmit={() => props.onSubmitAnswer?.()}
-            />
-          </box>
+          <FormField
+            label="Answer"
+            width={contentWidth}
+            focused
+            value={interaction.answer}
+            onInput={(value) => props.onAnswerChange?.(value)}
+            onSubmit={() => props.onSubmitAnswer?.()}
+          />
         ) : null}
       </Dialog>
     );
@@ -332,13 +315,9 @@ export function Modal(props: {
         frameless={props.frameless}
         width={props.width}
         height={props.height}
-        color={theme.text.feedback.error.base}
+        tone="danger"
         title={interaction.title}
-        hints={[
-          { keys: 'y', label: 'confirm' },
-          { keys: 'n', label: 'cancel' },
-          HINTS.close,
-        ]}
+        hints={[HINTS.confirm, HINTS.decline]}
       >
         <text fg={theme.text.base}>{clip(interaction.detail, 12)}</text>
       </Dialog>
@@ -351,16 +330,18 @@ export function Modal(props: {
         frameless={props.frameless}
         width={props.width}
         height={props.height}
-        color={theme.text.feedback.warning.base}
+        tone="warning"
         title={interaction.title}
         hints={[HINTS.submit, HINTS.cancel]}
       >
         <text fg={theme.text.base}>{interaction.label}</text>
-        <text fg={theme.text.base}>
-          <span fg={theme.hue.accent[200]}>secret {GLYPHS.cursor} </span>
-          <span>{GLYPHS.mask.repeat(Math.min(48, interaction.value.length))}</span>
-          <Caret key={`secret-${interaction.value.length}`} />
-        </text>
+        <FormField
+          label="Secret"
+          width={contentWidth}
+          focused
+          masked
+          value={interaction.value}
+        />
         <text fg={theme.text.faint}>
           {interaction.footer ?? 'Input is hidden and kept in memory only.'}
         </text>
@@ -369,33 +350,23 @@ export function Modal(props: {
   }
 
   if (interaction.type === 'group-form') {
-    const inputWidth = Math.max(
-      8,
-      approvalDialogWidth(props.width) - interaction.label.length - 8,
-    );
     return (
       <Dialog
         frameless={props.frameless}
         width={props.width}
         height={props.height}
-        color={theme.hue.accent[200]}
+        tone="accent"
         title={interaction.title}
-        hints={[{ keys: KEY_LABELS.enter, label: 'save' }, HINTS.cancel]}
+        hints={[HINTS.save, HINTS.cancel]}
       >
-        <box flexDirection="row">
-          <text fg={theme.text.muted}>{interaction.label}: </text>
-          <input
-            width={inputWidth}
-            value={interaction.value}
-            focused
-            backgroundColor={TRANSPARENT}
-            textColor={theme.text.base}
-            focusedTextColor={theme.text.base}
-            {...caret}
-            onInput={(value) => props.onGroupValueChange?.(value)}
-            onSubmit={() => props.onSubmitGroup?.()}
-          />
-        </box>
+        <FormField
+          label={interaction.label}
+          width={contentWidth}
+          focused
+          value={interaction.value}
+          onInput={(value) => props.onGroupValueChange?.(value)}
+          onSubmit={() => props.onSubmitGroup?.()}
+        />
       </Dialog>
     );
   }
@@ -410,25 +381,21 @@ export function Modal(props: {
   const authHelp = AUTH_HELP[interaction.values.auth as HostAuthOption];
   const fieldHelp =
     activeField === 'auth'
-      ? `${interaction.values.auth} · ${authHelp} · ${KEY_LABELS.leftRight} to change`
+      ? `${interaction.values.auth}${GLYPHS.separator}${authHelp}${GLYPHS.separator}${KEY_LABELS.leftRight} to change`
       : activeField === 'keyPath' && keyOptions.length === 0
-        ? 'required for key auth · type a private key path; no keys found in ~/.ssh'
+        ? `required for key auth${GLYPHS.separator}type a private key path; no keys found in ~/.ssh`
         : activeField
           ? FIELD_HELP[activeField]
           : '';
-  const authView = suggestionWindow(
-    HOST_AUTH_OPTIONS,
-    Math.max(0, HOST_AUTH_OPTIONS.indexOf(interaction.values.auth as HostAuthOption)),
-    3,
-  );
+  const choiceIndent = formLabelColumns(FORM_LABEL_WIDTH) + SPACING.xs;
   return (
     <Dialog
       frameless={props.frameless}
       width={props.width}
       height={props.height}
-      color={theme.hue.accent[200]}
+      tone="accent"
       title={interaction.mode === 'add' ? 'Add host' : `Edit host ${interaction.originalName ?? ''}`}
-      hints={[{ keys: KEY_LABELS.tab, label: 'next field' }, { keys: KEY_LABELS.enter, label: 'save' }, HINTS.cancel]}
+      hints={[HINTS.save, HINTS.nextField, HINTS.cancel]}
     >
       {fields.map((field, index) => {
         const value = interaction.values[field.key];
@@ -436,98 +403,50 @@ export function Modal(props: {
         if (field.key === 'auth') {
           return (
             <box key={field.key} flexDirection="column">
-              <text>
-                <span fg={active ? theme.hue.accent[200] : theme.text.muted}>
-                  {active ? `${GLYPHS.cursor} ` : '  '}
-                  {field.label.padEnd(FORM_LABEL_WIDTH)}:{' '}
-                </span>
-                <span attributes={textAttributes({ bold: active })} fg={theme.text.base}>
+              <FormField
+                label={field.label}
+                labelWidth={FORM_LABEL_WIDTH}
+                width={contentWidth}
+                focused={active}
+                value={value}
+              >
+                <text
+                  attributes={textAttributes({ bold: active })}
+                  fg={active ? theme.text.base : theme.text.muted}
+                  wrapMode="none"
+                  truncate
+                >
                   {active ? `${GLYPHS.chevronLeft} ${value} ${GLYPHS.chevronRight}` : value}
-                </span>
-              </text>
-              {active ? (
-                <text>
-                  {'  '}
-                  {authView.start > 0 ? (
-                    <span fg={theme.text.faint}>
-                      {GLYPHS.ellipsis} ·{' '}
-                    </span>
-                  ) : null}
-                  {authView.items.map((option, optionIndex) => (
-                    <React.Fragment key={option}>
-                      {optionIndex > 0 ? (
-                        <span fg={theme.text.faint}> · </span>
-                      ) : null}
-                      {option === value ? (
-                        <span
-                          attributes={textAttributes({ bold: true })}
-                          fg={theme.hue.accent[200]}
-                        >
-                          [{option}]
-                        </span>
-                      ) : (
-                        <span fg={theme.text.muted}>{option}</span>
-                      )}
-                    </React.Fragment>
-                  ))}
-                  {HOST_AUTH_OPTIONS.length > authView.start + authView.items.length ? (
-                    <span fg={theme.text.faint}> · {GLYPHS.ellipsis}</span>
-                  ) : null}
                 </text>
+              </FormField>
+              {active ? (
+                <InlineChoices
+                  options={HOST_AUTH_OPTIONS}
+                  value={value}
+                  visible={3}
+                  indent={choiceIndent}
+                />
               ) : null}
             </box>
           );
         }
-        const selectedIndex = Math.max(0, keyOptions.indexOf(value));
-        const keyView = suggestionWindow(keyOptions, selectedIndex, 2);
-        // Dialog content width is the border box minus borders (2) and
-        // horizontal padding (2). The label occupies the two-cell marker,
-        // the padded label, the colon, and one space.
-        const inputWidth = Math.max(
-          4,
-          approvalDialogWidth(props.width) - FORM_LABEL_WIDTH - 8,
-        );
         return (
           <box key={field.key} flexDirection="column">
-            <box flexDirection="row">
-              <text fg={active ? theme.hue.accent[200] : theme.text.muted}>
-                {active ? `${GLYPHS.cursor} ` : '  '}
-                {field.label.padEnd(FORM_LABEL_WIDTH)}:{' '}
-              </text>
-              <input
-                width={inputWidth}
-                value={value}
-                focused={active}
-                backgroundColor={TRANSPARENT}
-                textColor={active ? theme.text.base : theme.text.muted}
-                focusedTextColor={theme.text.base}
-                {...caret}
-                onInput={(next) => props.onHostValueChange?.(next)}
-              />
-            </box>
+            <FormField
+              label={field.label}
+              labelWidth={FORM_LABEL_WIDTH}
+              width={contentWidth}
+              focused={active}
+              value={value}
+              onInput={(next) => props.onHostValueChange?.(next)}
+            />
             {field.key === 'keyPath' && active && keyOptions.length > 0 ? (
-              <text>
-                {'  '}
-                {keyView.start > 0 ? <span fg={theme.text.faint}>{GLYPHS.ellipsis} · </span> : null}
-                {keyView.items.map((keyPath, offset) => {
-                  const selected = keyPath === value;
-                  return (
-                    <React.Fragment key={keyPath}>
-                      {offset > 0 ? <span fg={theme.text.faint}> · </span> : null}
-                      {selected ? (
-                        <span attributes={textAttributes({ bold: true })} fg={theme.hue.accent[200]}>
-                          [{keyPath}]
-                        </span>
-                      ) : (
-                        <span fg={theme.text.muted}>{keyPath}</span>
-                      )}
-                    </React.Fragment>
-                  );
-                })}
-                {keyOptions.length > keyView.start + keyView.items.length ? (
-                  <span fg={theme.text.faint}> · {GLYPHS.ellipsis}</span>
-                ) : null}
-              </text>
+              <InlineChoices
+                options={keyOptions}
+                value={value}
+                visible={2}
+                indent={choiceIndent}
+              />
             ) : null}
           </box>
         );
