@@ -27,7 +27,7 @@ import {
 } from '../approvalView.js';
 import { suggestionWindow } from '../slash.js';
 import { countLabel } from '../format.js';
-import { Caret } from './Caret.js';
+import { Caret, caretProps } from './Caret.js';
 import { RiskBadge } from './Badge.js';
 import { OverlayFrame } from './OverlayFrame.js';
 import { SearchableList } from './SearchableList.js';
@@ -134,6 +134,7 @@ export function Modal(props: {
   onSubmitGroup?: () => void;
 }): React.ReactNode {
   const theme = useTheme();
+  const caret = caretProps(theme);
   const { interaction } = props;
   const detailScroll = React.useRef<ScrollBoxRenderable>(null);
   const planEditor = React.useRef<TextareaRenderable>(null);
@@ -251,9 +252,7 @@ export function Modal(props: {
               wrapMode="word"
               textColor={theme.text.primary}
               focusedTextColor={theme.text.primary}
-              cursorColor={theme.accent.primary}
-              selectionBg={theme.accent.primary}
-              selectionFg={theme.text.inverse}
+              {...caret}
               onContentChange={() => {
                 const editor = planEditor.current;
                 if (editor) props.onDraftChange?.(editor.plainText);
@@ -317,9 +316,7 @@ export function Modal(props: {
               backgroundColor={TRANSPARENT}
               textColor={theme.text.primary}
               focusedTextColor={theme.text.primary}
-              cursorColor={theme.accent.primary}
-              selectionBg={theme.accent.primary}
-              selectionFg={theme.text.inverse}
+              {...caret}
               onInput={(value) => props.onAnswerChange?.(value)}
               onSubmit={() => props.onSubmitAnswer?.()}
             />
@@ -394,9 +391,7 @@ export function Modal(props: {
             backgroundColor={TRANSPARENT}
             textColor={theme.text.primary}
             focusedTextColor={theme.text.primary}
-            cursorColor={theme.accent.primary}
-            selectionBg={theme.accent.primary}
-            selectionFg={theme.text.inverse}
+            {...caret}
             onInput={(value) => props.onGroupValueChange?.(value)}
             onSubmit={() => props.onSubmitGroup?.()}
           />
@@ -506,9 +501,7 @@ export function Modal(props: {
                 backgroundColor={TRANSPARENT}
                 textColor={active ? theme.text.primary : theme.text.secondary}
                 focusedTextColor={theme.text.primary}
-                cursorColor={theme.accent.primary}
-                selectionBg={theme.accent.primary}
-                selectionFg={theme.text.inverse}
+                {...caret}
                 onInput={(next) => props.onHostValueChange?.(next)}
               />
             </box>

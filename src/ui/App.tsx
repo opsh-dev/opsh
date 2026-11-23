@@ -24,6 +24,7 @@ import { FloatingPanel } from './components/FloatingPanel.js';
 import { HostsActionList, HostsWorkspace } from './components/HostsMenu.js';
 import { ThemeMenu } from './components/ThemeMenu.js';
 import { ThemeProvider } from './components/ThemeProvider.js';
+import { caretProps } from './components/Caret.js';
 import {
   SidebarMenu,
   collectionMenuItems,
@@ -84,6 +85,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   const renderer = useRenderer();
   const activeThemeId = state.themePreview ?? state.themeId;
   const palette = themeFor(activeThemeId);
+  const caret = caretProps(palette);
   const syntaxStyle = React.useMemo(
     () => SyntaxStyle.fromStyles(syntaxStyles(palette, 'transcript'), renderer.nativeScene),
     [renderer, activeThemeId],
@@ -680,9 +682,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                     placeholderColor={palette.text.muted}
                     textColor={palette.text.primary}
                     focusedTextColor={palette.text.primary}
-                    cursorColor={palette.accent.primary}
-                    selectionBg={palette.accent.primary}
-                    selectionFg={palette.text.inverse}
+                    {...caret}
                     onContentChange={handleInputChange}
                     onSubmit={() => controller.submitInput()}
                   />

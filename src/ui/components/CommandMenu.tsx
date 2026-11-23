@@ -14,6 +14,7 @@ import { menuBreadcrumb, menuEmptyMessage } from '../commandMenu.js';
 import type { CommandMenuState } from '../state.js';
 import { TRANSPARENT } from '../theme.js';
 import { HostStatusGlyph } from './Badge.js';
+import { caretProps } from './Caret.js';
 import { OverlayFrame } from './OverlayFrame.js';
 import { SearchableList } from './SearchableList.js';
 import { useTheme } from './ThemeProvider.js';
@@ -66,6 +67,7 @@ export function CommandMenu(props: {
   onSubmitInput: () => void;
 }): React.ReactNode {
   const theme = useTheme();
+  const caret = caretProps(theme);
   const { menu } = props;
   const width = overlayWidth(props.width, OVERLAY.menuWidth);
   const inputLabelWidth = menu.input ? menu.input.label.length : 0;
@@ -114,9 +116,7 @@ export function CommandMenu(props: {
             backgroundColor={TRANSPARENT}
             textColor={menu.inputFocused ? theme.text.primary : theme.text.secondary}
             focusedTextColor={theme.text.primary}
-            cursorColor={theme.accent.primary}
-            selectionBg={theme.accent.primary}
-            selectionFg={theme.text.inverse}
+            {...caret}
             onInput={(value) => props.onInputChange(value)}
             onSubmit={() => props.onSubmitInput()}
           />
