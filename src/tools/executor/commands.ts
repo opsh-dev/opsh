@@ -1,8 +1,15 @@
 import type { RiskLevel } from '../../config/types.js';
 import type { CommandResult } from '../../core/types.js';
+import type { RiskAssessment } from '../../safety/risk.js';
 import { mapLimit } from '../../util/mapLimit.js';
 import type { ToolRuntime } from './runtime.js';
 import type { ToolContext, ToolResult, ToolHostResult } from './types.js';
+
+/** Why the operator is asked to approve a command. */
+function approvalReason(assessment: RiskAssessment, sudo: boolean): string {
+  if (sudo && assessment.level === 'read-only') return 'Runs with sudo';
+  return (assessment.known ? undefined : assessment.reason) ?? assessment.description;
+}
 
 export async function runCommand(
   runtime: ToolRuntime,
@@ -55,7 +62,13 @@ export async function runCommand(
     };
   }
 
-  const approval = await options.approvals.approveCommand(command, risk, connected, context.signal);
+  const approval = await options.approvals.approveCommand(
+    command,
+    risk,
+    connected,
+    context.signal,
+    approvalReason(baseRisk, sudo),
+  );
   if (!approval.approved) {
     runtime.emit({
       type: 'blocked',

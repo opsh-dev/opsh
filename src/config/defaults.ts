@@ -269,19 +269,6 @@ export const DEFAULT_RISK_RULES: RiskRule[] = [
   },
 ];
 
-export const SAFE_COMMAND_PATTERNS: RegExp[] = [
-  /^\s*(sudo\s+)?(ls|dir|pwd|whoami|id|hostname|uname|uptime|date|cal|which|type|command|file|stat|readlink|realpath|basename|dirname|echo|printf|true|false|test|env|printenv|nproc|arch|getconf|lscpu|lsblk|lsusb|lspci|free|df|du|mount|findmnt|vmstat|iostat|mpstat|sar|top\s+-b|ps|pgrep|pidof|ss|netstat|lsof|dmesg|journalctl|last|lastlog|w|who|users|groups|getent|dig|nslookup|host|ping|traceroute|tracepath|ip|ifconfig|route|arp|nc\s+-z|curl\s+(-I|--head)|wget\s+--spider|sha256sum|sha1sum|md5sum|cksum|wc|sort|uniq|cut|tr|column|jq|yq|diff|cmp|comm|strings|head|tail|less|more|cat|tac|nl|grep|egrep|fgrep|zgrep|awk|gawk|sed\s+-n|find|tree|xxd|od|hexdump)\b/,
-  /^\s*(sudo\s+)?systemctl\s+(status|is-active|is-enabled|is-failed|list-units|list-unit-files|show|cat|help)\b/,
-  /^\s*(sudo\s+)?service\s+\S+\s+status\b/,
-  /^\s*(sudo\s+)?docker\s+(ps|images|logs|inspect|stats|version|info|history|top)\b/,
-  /^\s*(sudo\s+)?podman\s+(ps|images|logs|inspect|stats|version|info)\b/,
-  /^\s*(sudo\s+)?kubectl\s+(get|describe|logs|top|explain|version|api-resources)\b/,
-  /^\s*(sudo\s+)?(mysql|mariadb|psql)\b[^\n]*(^|[\s"'-])(select|show|describe|explain)\b/i,
-  /^\s*(sudo\s+)?journalctl\b/,
-  /^\s*(sudo\s+)?find\b(?![\s\S]*\s(-delete|-exec|-execdir|-ok|-okdir|-fprint|-fls)\b)/,
-  /^\s*(sudo\s+)?(smartctl\s+-[aA]|nvme\s+list)\b/,
-];
-
 export const CONFIG_TEMPLATE = `# opsh configuration. Environment variables are used for API keys only.
 # This file is merged with ./opsh.yaml from the current directory (project wins).
 

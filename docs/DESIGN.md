@@ -130,6 +130,8 @@ The target set is resolved once per task from an expression and copied into the 
 
 ### Approvals and denials
 
+`RiskClassifier` combines the configured pattern rules with a read-only proof: `shell.ts` lists every command in the line and `readOnly.ts` checks each against an argument-aware allowlist. Extend the allowlist there, and add both a read-only and a must-ask case to `test/unit/safety/readOnly.test.ts`. See [SECURITY.md](../SECURITY.md) for how the two interact.
+
 `ApprovalManager` is the central policy gate. Auto-approved read-only commands still pass through it. Multi-host confirmation is cached per task and target set. Denied commands are stored in a session-wide set of normalized command strings, so a retry cannot slip through later in the same process.
 
 The operator can switch the session between `plan` and `build` with `/policy`. The mode is the single source of truth for approval risk, writes, target confirmation, and plan-first behavior; configuration does not carry separate switches. Mode selection is operator-only and session-only.

@@ -1,5 +1,6 @@
-import { SAFE_COMMAND_PATTERNS } from '../config/defaults.js';
+import { DEFAULT_RISK_RULES } from '../config/defaults.js';
 import type { RiskLevel, RiskRule } from '../config/types.js';
+import { whyNotReadOnly } from './readOnly.js';
 
 export interface RiskAssessment {
   level: RiskLevel;
@@ -16,54 +17,27 @@ export function maxRisk(a: RiskLevel, b: RiskLevel): RiskLevel {
   return RANK[a] >= RANK[b] ? a : b;
 }
 
-/** Split a shell command line into simple commands for read-only checks. Quote-aware but intentionally conservative. */
-export function splitShellSegments(command: string): string[] {
-  const segments: string[] = [];
-  let current = '';
-  let quote: '"' | "'" | undefined;
-  let escaped = false;
-  for (let i = 0; i < command.length; i++) {
-    const ch = command[i]!;
-    if (escaped) {
-      current += ch;
-      escaped = false;
-      continue;
-    }
-    if (ch === '\\' && quote !== "'") {
-      current += ch;
-      escaped = true;
-      continue;
-    }
-    if (quote) {
-      current += ch;
-      if (ch === quote) quote = undefined;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-      current += ch;
-      continue;
-    }
-    if (ch === '\n' || ch === ';') {
-      if (current.trim()) segments.push(current.trim());
-      current = '';
-      continue;
-    }
-    if (ch === '&' || ch === '|') {
-      const next = command[i + 1];
-      if (next === ch) i++;
-      if (current.trim()) segments.push(current.trim());
-      current = '';
-      continue;
-    }
-    current += ch;
-  }
-  if (current.trim()) segments.push(current.trim());
-  return segments;
+/** Built-in destructive rules that match a bare word, which also appears in log searches and listings. */
+const BARE_WORD_RULES = new Set(['shutdown', 'disk-wipe']);
+
+/** Redirections that discard or merge output, which built-in write rules should not report. */
+const HARMLESS_REDIRECTION = /\d*>&\d|(?:\d*|&)>>?\s*\/dev\/null(?![\w./-])/g;
+
+const BUILT_IN = new Map(DEFAULT_RISK_RULES.map((rule) => [rule.id, rule]));
+
+/** Rules are copied to the user's rules directory, so identify built-ins by content. */
+function isBuiltIn(rule: RiskRule): boolean {
+  const builtIn = BUILT_IN.get(rule.id);
+  return (
+    builtIn !== undefined &&
+    builtIn.pattern === rule.pattern &&
+    builtIn.risk === rule.risk &&
+    (builtIn.flags ?? 'i') === (rule.flags ?? 'i')
+  );
 }
 
 export class RiskClassifier {
-  private readonly compiled: Array<{ rule: RiskRule; regex: RegExp }>;
+  private readonly compiled: Array<{ rule: RiskRule; regex: RegExp; builtIn: boolean }>;
 
   constructor(rules: RiskRule[]) {
     this.compiled = rules
@@ -71,34 +45,40 @@ export class RiskClassifier {
       .map((rule) => ({
         rule,
         regex: new RegExp(rule.pattern, rule.flags ?? 'i'),
+        builtIn: isBuiltIn(rule),
       }));
   }
 
+  /**
+   * A command line is read-only only when every command in it is proven so.
+   * That proof overrides the built-in pattern rules that would misread it,
+   * except destructive ones, and never overrides a rule the operator wrote.
+   */
   classify(command: string): RiskAssessment {
     const normalized = command.trim();
     if (!normalized) {
       return { level: 'read-only', description: 'Empty command', ruleId: 'empty', known: true };
     }
-    let best: { rule: RiskRule; regex: RegExp } | undefined;
-    for (const entry of this.compiled) {
-      entry.regex.lastIndex = 0;
-      if (entry.regex.test(normalized)) {
-        if (!best || RANK[entry.rule.risk] > RANK[best.rule.risk]) best = entry;
-      }
+    const unproven = whyNotReadOnly(normalized);
+    const withoutDiscards = normalized.replace(HARMLESS_REDIRECTION, ' ');
+    let best: RiskRule | undefined;
+    for (const { rule, regex, builtIn } of this.compiled) {
+      const modifyingBuiltIn = builtIn && rule.risk === 'modifying';
+      if (unproven === undefined && builtIn && (modifyingBuiltIn || BARE_WORD_RULES.has(rule.id))) continue;
+      regex.lastIndex = 0;
+      if (!regex.test(modifyingBuiltIn ? withoutDiscards : normalized)) continue;
+      if (!best || RANK[rule.risk] > RANK[best.risk]) best = rule;
     }
     if (best) {
       return {
-        level: best.rule.risk,
-        ruleId: best.rule.id,
-        description: best.rule.description,
+        level: best.risk,
+        ruleId: best.id,
+        description: best.description,
         known: true,
-        ...(best.rule.reason ? { reason: best.rule.reason } : {}),
+        ...(best.reason ? { reason: best.reason } : {}),
       };
     }
-
-    const segments = splitShellSegments(normalized);
-    const allSafe = segments.length > 0 && segments.every((segment) => this.isReadOnlySegment(segment));
-    if (allSafe) {
+    if (unproven === undefined) {
       return {
         level: 'read-only',
         description: 'Read-only command',
@@ -111,14 +91,7 @@ export class RiskClassifier {
       description: 'Unrecognized command (treated as modifying)',
       ruleId: 'unknown-command',
       known: false,
-      reason: 'Unknown commands are conservatively treated as modifying.',
+      reason: unproven,
     };
   }
-
-  private isReadOnlySegment(segment: string): boolean {
-    const trimmed = segment.trim();
-    if (!trimmed) return true;
-    return SAFE_COMMAND_PATTERNS.some((pattern) => pattern.test(trimmed));
-  }
 }
-

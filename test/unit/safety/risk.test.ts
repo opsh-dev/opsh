@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_RISK_RULES } from '../../../src/config/defaults.js';
-import { RiskClassifier, maxRisk, splitShellSegments } from '../../../src/safety/risk.js';
+import { RiskClassifier, maxRisk } from '../../../src/safety/risk.js';
 
 const classifier = new RiskClassifier(DEFAULT_RISK_RULES);
 
@@ -42,9 +42,35 @@ describe('risk classification', () => {
     expect(classifier.classify(`mysql -e "DELETE FROM sessions WHERE expired=1"`).level).toBe('modifying');
   });
 
-  it('splits shell segments conservatively', () => {
-    expect(splitShellSegments('df -h && echo ok; uptime')).toEqual(['df -h', 'echo ok', 'uptime']);
-    expect(splitShellSegments(`grep 'a && b' /tmp/x`)).toEqual([`grep 'a && b' /tmp/x`]);
+  it('explains why an unknown command is not read-only', () => {
+    expect(classifier.classify('df -h; frobnicate --now 2>/dev/null').reason).toBe(
+      'Not recognized as read-only: frobnicate --now',
+    );
+    expect(classifier.classify('ls `id`').reason).toContain('backtick');
+  });
+
+  it('keeps destructive rules as a backstop for proven read-only commands', () => {
+    expect(classifier.classify('grep "rm -rf /" /var/log/auth.log').level).toBe('destructive');
+    expect(classifier.classify('reboot').level).toBe('destructive');
+    expect(classifier.classify('echo ok; reboot').level).toBe('destructive');
+  });
+
+  it('lets an operator rule override a proven read-only command', () => {
+    const custom = new RiskClassifier([
+      ...DEFAULT_RISK_RULES,
+      { id: 'no-df', description: 'df asks here', risk: 'modifying', pattern: '\\bdf\\b' },
+    ]);
+    expect(custom.classify('df -h').level).toBe('modifying');
+    // An edited copy of a built-in is the operator's rule too.
+    const edited = new RiskClassifier(
+      DEFAULT_RISK_RULES.map((rule) => (rule.id === 'user-change' ? { ...rule, pattern: 'passwd' } : rule)),
+    );
+    expect(edited.classify('cat /etc/passwd').level).toBe('modifying');
+  });
+
+  it('recognizes built-in rules loaded from the copied rules file', () => {
+    const copied = new RiskClassifier(DEFAULT_RISK_RULES.map((rule) => ({ ...rule, flags: rule.flags, enabled: true })));
+    expect(copied.classify('df -h 2>/dev/null').level).toBe('read-only');
   });
 
   it('ranks risk levels', () => {

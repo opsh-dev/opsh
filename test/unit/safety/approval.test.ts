@@ -47,6 +47,13 @@ describe('approval policy', () => {
     expect(approver.requests.map((request) => request.title)).toEqual(['Approve modifying command?', 'Approve DESTRUCTIVE command?']);
   });
 
+  it('shows why a command needs approval, redacted', async () => {
+    const { approvals, approver } = manager();
+    await approvals.approveCommand('x', 'modifying', ['web-01'], undefined, 'Not recognized as read-only: x password=hunter2');
+    expect(approver.requests[0]!.detail).toContain('Reason: Not recognized as read-only: x');
+    expect(approver.requests[0]!.detail).not.toContain('hunter2');
+  });
+
   it('blocks modifying and destructive commands in plan mode without asking', async () => {
     const { approvals, approver } = manager({ profile: 'plan' });
     for (const risk of ['modifying', 'destructive'] as const) {

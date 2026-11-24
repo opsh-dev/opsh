@@ -124,6 +124,8 @@ export class ApprovalManager {
     risk: RiskLevel,
     hosts: string[],
     signal?: AbortSignal,
+    /** Why the command needs approval, shown to the operator. */
+    reason?: string,
   ): Promise<CommandApprovalResult> {
     if (this.isCommandDenied(command)) {
       return {
@@ -157,7 +159,7 @@ export class ApprovalManager {
             : risk === 'modifying'
               ? 'Approve modifying command?'
               : 'Approve command?',
-        detail: `Risk: ${risk}\nHosts (${hosts.length}): ${hosts.join(', ')}\n\n$ ${safeCommand}`,
+        detail: `Risk: ${risk}\n${reason ? `Reason: ${this.redactor.redact(reason)}\n` : ''}Hosts (${hosts.length}): ${hosts.join(', ')}\n\n$ ${safeCommand}`,
         hosts,
         risk,
         command: safeCommand,

@@ -29,6 +29,10 @@ The resolved target set is copied into every tool execution context. `run_comman
 
 Every command is classified before execution. Rules live in `~/.config/opsh/rules/*.yaml` and extend the built-ins. The highest matching risk wins. Unknown commands are treated as `modifying`.
 
+A command line is `read-only` only when opsh can prove it. `src/safety/shell.ts` parses the `sh` syntax and lists every command in pipelines, subshells, substitutions, loops, and conditionals. Each one must match the argument-aware allowlist in `src/safety/readOnly.ts`: `ip addr` is a read and `ip link set` is not; `sort` is a read and `sort -o` is not. Redirecting to `/dev/null` or between descriptors is harmless; any other output redirection is a write. Syntax the parser does not cover (backticks, heredocs, functions, arithmetic), unlisted commands or options, and assignments such as `PATH=` are not proven, so opsh asks.
+
+That proof overrides built-in `modifying` patterns, which match text anywhere in the command, and the built-in `shutdown` and `disk-wipe` patterns. All other destructive patterns always apply. Rules you add or edit always apply as well. A custom `read-only` rule covers the whole command line when no stricter rule matches, so anchor it at both ends. Calls that set `sudo: true` are at least `modifying`.
+
 | Mode | Read-only | Modifying / destructive | `write_file` | Multi-host confirmation |
 | --- | --- | --- | --- | --- |
 | `plan` | auto | block | block | off |
@@ -84,7 +88,7 @@ Every executed command is appended to `~/.local/share/opsh/audit.jsonl` as JSON 
 
 ## Known limitations
 
-1. **Pattern classification is not a shell parser.** Aliases, variables, `eval`, base64 decoding, fetched scripts, custom binaries, interpreters, or unusual quoting can evade rules. Unknown commands still require approval by default, but a destructive command can masquerade as modifying. Review destructive-looking commands.
+1. **Classification is not a sandbox.** The read-only check trusts that the remote `PATH` runs the standard tools under their usual names. Destructive rules are text patterns: aliases, variables, `eval`, base64 decoding, fetched scripts, custom binaries, or interpreters can evade them. Such commands still require approval, but a destructive command can masquerade as modifying. Review destructive-looking commands.
 2. **The model sees command output.** Redaction is pattern-based. Secrets that do not look like known patterns may reach the model or transcript. Prefer narrow commands and use `read_file` sparingly.
 3. **Prompt injection.** Remote output is untrusted text and may contain instructions aimed at the model. Target and approval rules still apply, but the model may propose misleading steps. Review plans and approvals.
 4. **Approval fatigue.** Approving quickly defeats the purpose. `build` asks before every change; do not treat repeated prompts as a formality.
