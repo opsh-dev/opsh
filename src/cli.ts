@@ -49,8 +49,11 @@ function suppressFfiExperimentalWarning(): void {
 }
 
 async function startTui(): Promise<void> {
+  // Bun builds embed their own runtime and use OpenTUI's Bun FFI backend, so the
+  // Node version gate only applies to the Node build.
+  const isBun = typeof (process.versions as Record<string, string | undefined>).bun === 'string';
   const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number);
-  if (nodeMajor < 26 || (nodeMajor === 26 && nodeMinor < 4)) {
+  if (!isBun && (nodeMajor < 26 || (nodeMajor === 26 && nodeMinor < 4))) {
     fail('opsh: the TUI requires Node.js 26.4 or newer (OpenTUI uses Node FFI).');
   }
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
