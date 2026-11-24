@@ -68,10 +68,7 @@ function TurnSummary(props: {
   return (
     <box
       flexDirection="column"
-      onMouseDown={(event) => {
-        event.stopPropagation?.();
-        props.onToggleTurn?.(row.turnId);
-      }}
+      onMouseDown={() => props.onToggleTurn?.(row.turnId)}
     >
       <text wrapMode="word">
         <span fg={active ? theme.hue.accent[200] : theme.text.muted}>{line}</span>

@@ -89,9 +89,7 @@ export function JumpToBottom(props: {
       onMouseOver={() => setHovered(true)}
       onMouseOut={() => setHovered(false)}
       onMouseDown={(event) => {
-        if (event.button !== 0) return;
-        event.stopPropagation();
-        props.onJump();
+        if (event.button === 0) props.onJump();
       }}
     >
       <text

@@ -210,10 +210,7 @@ export function ToolStep(props: { group: ToolGroup }): React.ReactNode {
     >
       <box
         flexDirection="column"
-        onMouseDown={(event) => {
-          event.stopPropagation?.();
-          toggle();
-        }}
+        onMouseDown={toggle}
       >
         <text wrapMode="word">
           <span fg={theme.text.faint}>{expanded ? `${GLYPHS.expand} ` : `${GLYPHS.collapse} `}</span>

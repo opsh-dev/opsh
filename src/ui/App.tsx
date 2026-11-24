@@ -348,8 +348,11 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     toggleTurn,
   });
 
-  const handlePromptMouseDown = (event: OpenTuiMouseEvent): void => {
-    if (event.button === 0) controller.setFocus('input');
+  // Covers the whole right pane: a click in the transcript or the prompt
+  // returns the keyboard to the prompt.
+  const handlePaneMouseDown = (event: OpenTuiMouseEvent): void => {
+    if (event.button !== 0 || overlayOpen) return;
+    controller.setFocus('input');
   };
   const handleSidebarMouseDown = useStableCallback((event: OpenTuiMouseEvent): void => {
     if (event.button !== 0 || overlayOpen) return;
@@ -486,6 +489,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           flexShrink={0}
           minHeight={0}
           position="relative"
+          onMouseDown={handlePaneMouseDown}
         >
           <box
             flexDirection="column"
@@ -553,7 +557,6 @@ export function App(props: { controller: AppController; onExit: () => void }): R
               width={transcriptWidth}
               flexDirection="column"
               opacity={dimOpacity}
-              onMouseDown={handlePromptMouseDown}
             >
               <InputBar
                 width={transcriptWidth}
