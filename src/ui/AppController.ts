@@ -9,7 +9,7 @@ import { ToolExecutor } from '../tools/executor.js';
 import { modelApiKeyEnv, modelDisplay, modelKeySource } from '../llm/registry.js';
 import { refreshModelCatalogIfStale } from '../llm/catalogSource.js';
 import { resolveTarget, targetCountLabel } from '../core/target.js';
-import { countLabel, type Tone } from './format.js';
+import { type Tone } from './format.js';
 import type { MenuArgs, MenuKind } from './menu/types.js';
 import type { UIState } from './state.js';
 import { UIStore } from './store.js';
@@ -305,10 +305,6 @@ export class AppController implements Approver, SshSecretPrompts {
         lastAuditPath: this.config.audit.path,
       });
       if (this.warnings.length) for (const warning of this.warnings) this.notice(warning, 'warn');
-      this.notice(
-        `opsh ready · ${countLabel(this.hostConfigs.length, 'host')} · ${this.runtime.model?.label ?? this.runtime.model?.id ?? '(no model configured)'}`,
-        'success',
-      );
       this.models.warnAboutCatalog(services.catalogStatus);
       const keyStatus = modelKeySource(this.runtime.model);
       const keyEnv = modelApiKeyEnv(this.runtime.model);
