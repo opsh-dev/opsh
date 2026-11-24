@@ -1,5 +1,6 @@
-import type { LlmModelConfig, OpshConfig } from '../config/types.js';
-import type { ContextView } from '../core/agent/context.js';
+import type { LlmModelConfig } from '../llm/config.js';
+import type { OpshConfig } from '../config/types.js';
+import type { ContextView } from '../agent/context.js';
 import type { AuditEntry } from '../core/types.js';
 import { modelDisplay } from '../llm/registry.js';
 import type { LLMMessage } from '../llm/types.js';
@@ -7,7 +8,7 @@ import { tailAuditFile } from '../safety/audit.js';
 import { GLYPHS } from './design.js';
 import { countLabel, formatDuration, formatStatus, type Tone } from './format.js';
 import type { UIState } from './state.js';
-import type { TranscriptItem } from './types.js';
+import type { TranscriptItem } from './transcript/types.js';
 
 export interface ReporterDeps {
   getState: () => UIState;

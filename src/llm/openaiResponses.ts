@@ -1,4 +1,4 @@
-import type { LlmModelConfig } from '../config/types.js';
+import type { LlmModelConfig } from './config.js';
 import { LLMError, classifyFailure, numericStatus } from './errors.js';
 import { debugLog, fetchOnce, readWithIdleTimeout } from './http.js';
 import { credentialFor } from './credentials.js';

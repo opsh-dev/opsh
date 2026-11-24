@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { configDir } from '../../config/paths.js';
+import { configDir } from '../../util/paths.js';
 import { setCustomThemes, type CustomThemeResult } from './registry.js';
 
 /** Global themes live beside config.yaml; project themes live in `.opsh/themes`. */

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { expandHome, sshConfigPath } from './paths.js';
+import { expandHome, sshConfigPath } from '../util/paths.js';
 import type { AuthMethod, HostConfig } from './types.js';
 
 interface Block {

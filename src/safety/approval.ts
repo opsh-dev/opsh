@@ -1,5 +1,5 @@
 import type { ApprovalConfig, ApprovalMode, RiskLevel } from '../config/types.js';
-import { UserError } from '../util/misc.js';
+import { UserError } from '../util/errors.js';
 import type { ApprovalDecision, ApprovalRequest, Approver } from '../core/types.js';
 import { Redactor } from './redaction.js';
 import { APPROVAL_MODES, type ApprovalModePreset } from './modes.js';

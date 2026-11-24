@@ -1,6 +1,6 @@
 import type { RiskLevel } from '../../config/types.js';
 import type { CommandResult } from '../../core/types.js';
-import { mapLimit } from '../../util/misc.js';
+import { mapLimit } from '../../util/mapLimit.js';
 import type { ToolRuntime } from './runtime.js';
 import type { ToolContext, ToolResult, ToolHostResult } from './types.js';
 

@@ -1,4 +1,4 @@
-import { promptTextWidth } from './input.js';
+import { promptTextWidth } from './input/promptText.js';
 
 /** Pure geometry for the main TUI frame. */
 export interface AppLayout {

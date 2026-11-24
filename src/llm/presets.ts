@@ -1,4 +1,4 @@
-import type { LlmConfig, LlmModelConfig } from '../config/types.js';
+import type { LlmConfig, LlmModelConfig } from './config.js';
 
 /** Defaults filled in when a model names a preset. Model fields always win. */
 export interface ProviderPreset {

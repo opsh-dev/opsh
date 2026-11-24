@@ -1,5 +1,5 @@
 import type { Anthropic } from '@anthropic-ai/sdk';
-import type { LlmModelConfig } from '../config/types.js';
+import type { LlmModelConfig } from './config.js';
 import { anthropicEffortParams } from './effort.js';
 import { LLMError, classifyFailure } from './errors.js';
 import { debugLog } from './http.js';

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { ConnectionManager } from '../../src/ssh/manager.js';
-import { mapLimit } from '../../src/util/misc.js';
+import { mapLimit } from '../../src/util/mapLimit.js';
 import { LocalSshd, noPrompts, testAppConfig, testSshConfig } from './fixtures/sshd.js';
 import type { HostConfig } from '../../src/config/types.js';
 

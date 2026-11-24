@@ -1,5 +1,5 @@
 import { createTwoFilesPatch } from 'diff';
-import { mapLimit } from '../../util/misc.js';
+import { mapLimit } from '../../util/mapLimit.js';
 import type { ToolRuntime } from './runtime.js';
 import type { ToolContext, ToolHostResult, ToolResult } from './types.js';
 

@@ -10,8 +10,8 @@ import {
   overlayContentWidth,
   type KeyHint,
 } from '../design.js';
-import { hostStatusStyle } from '../hostStatus.js';
-import { buildSidebarEntries, windowSidebar } from '../sidebarModel.js';
+import { hostStatusStyle } from '../hosts/hostStatus.js';
+import { buildSidebarEntries, windowSidebar } from '../hosts/sidebarModel.js';
 import { runningColor, type OverlayTone } from '../theme.js';
 import { textAttributes } from './style.js';
 import { OverlayFrame } from './OverlayFrame.js';

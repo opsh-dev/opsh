@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import process from 'node:process';
 import { OPSH_VERSION } from './config/defaults.js';
-import { configDir, auditPath } from './config/paths.js';
+import { configDir, auditPath } from './util/paths.js';
 import { enableCodeCache, fail, lazyNativeBindings, saveCodeCacheWhenIdle } from './startup.js';
 
 const HELP = `opsh ${OPSH_VERSION} — Operator Shell

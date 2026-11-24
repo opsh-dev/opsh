@@ -47,26 +47,33 @@ src/
   cli.ts              CLI entry point and TUI launcher
   cliCommands.ts      non-interactive subcommands, loaded on demand
   startup.ts          code cache and lazy native bindings
-  config/ core/ ssh/ llm/ safety/ tools/   engine
+  util/ llm/ config/ core/ safety/ ssh/ tools/ agent/   engine, lowest layer first
   ui/
+    App.tsx  AppController.ts  state.ts  store.ts  shell and shared state
     theme.ts          facade for the v2 theme engine
     theme/            theme schema, resolver, registry, and JSON assets
     design.ts         borders, spacing, overlay widths, glyphs, key hints
     components/       shared primitives, transcript, chrome, sidebar, menus, modal
-    *Controller.ts    interactions, navigation, hosts, menus, agent runtime
+    transcript/       transcript items, grouping, rows, event stream
+    menu/             menu models, definitions, controller, palette
+    models/           model and provider choices, stored keys
+    hosts/            host and group actions, forms, sidebar model
+    interaction/      approvals, secrets, confirmations, and form queue
+    input/            keys, slash commands, prompt text, mouse, clipboard
 test/
-  unit/
+  support/            shared fixtures and the mock LLM provider
+  unit/               mirrors src/
   integration/        real sshd and Docker fixtures
 docs/                 user and developer documentation
 ```
 
 ## Architecture rules
 
-- The engine (`config/`, `core/`, `ssh/`, `llm/`, `safety/`, `tools/`) must not import from `src/ui`.
-- In `src/ui`, dependencies flow one way: `types.ts` / `state.ts` → pure rendering and controllers → `AppController.ts` → `App.tsx`.
+- The engine must not import from `src/ui`. Its folders are layered, and each may import only lower ones: `util` → `llm` → `config` → `core` → `safety`, `ssh` → `tools` → `agent`.
+- In `src/ui`, dependencies flow one way: `state.ts` and each feature's `types.ts` → pure rendering and controllers → `AppController.ts` → `App.tsx`.
 - Render modules and components must not import `AppController.ts`; pass state and callbacks.
 - Only `App.tsx`, `keys.ts`, `clipboard.ts`, and `src/ui/components/` may import React or OpenTUI.
-- `test/unit/architecture.test.ts` enforces these boundaries.
+- `test/unit/architecture.test.ts` enforces these boundaries. Update its module lists when you move or add a module they name.
 - Color literals live in `src/ui/theme/assets/*.json` theme documents. TypeScript theme modules must derive colors from those documents. Components read the resolved v2 model with `useTheme()`.
 - `src/ui/design.ts` owns border style, spacing, overlay widths, glyphs, and key-hint wording; do not hardcode those in panels.
 - Menus, pickers, workspaces, and modals use `OverlayFrame`; picker/menu/answer lists use `SearchableList`; overlay footers use `KeyHints`; approval risk labels use `RiskBadge`.
@@ -79,9 +86,9 @@ docs/                 user and developer documentation
 ## UI model
 
 - Slash commands never take inline arguments. They run an action, print a report, or open a picker.
-- `PALETTE_COMMANDS` in `src/ui/palette.ts` is the command catalog; keep suggestions, the palette, and dispatch in sync.
-- Every menu (pickers, palette, themes, context menus, `/hosts` steps) is one `MenuState`: built in `menu.ts`, given behavior in `menuDefinitions.ts`, navigated by `MenuController`, rendered by `Menu` / `MenuBody`. Add a `MenuKind` and a definition; do not add another menu component, state field, or key branch.
-- Host and group actions live in `hostActions.ts`, shared by context menus and `/hosts`. Forms, secrets, and confirmations render through `FormBody`, framed by `Modal` or the `/hosts` workspace.
+- `PALETTE_COMMANDS` in `src/ui/menu/palette.ts` is the command catalog; keep suggestions, the palette, and dispatch in sync.
+- Every menu (pickers, palette, themes, context menus, `/hosts` steps) is one `MenuState`: built in `menu/menu.ts`, given behavior in `menu/menuDefinitions.ts`, navigated by `MenuController`, rendered by `Menu` / `MenuBody`. Add a `MenuKind` and a definition; do not add another menu component, state field, or key branch.
+- Host and group actions live in `hosts/hostActions.ts`, shared by context menus and `/hosts`. Forms, secrets, and confirmations render through `FormBody`, framed by `Modal` or the `/hosts` workspace.
 - `/hosts` is a persistent two-pane workspace; keep its preview mounted across interactions. On short terminals it may use the full body height so embedded forms fit.
 - Floating pickers, the command palette, and the theme picker dim the background but keep the prompt visible. Approval dialogs take over the transcript pane.
 - Native OpenTUI `<select>` menus are intentionally gone. Use `SearchableList` for pickers, context menus, and answer choices. The prompt's slash-suggestion window is part of the input surface, not an overlay.
@@ -94,10 +101,10 @@ The safety layer is core. Do not weaken it to simplify UI work.
 - All remote actions go through `ToolExecutor` and `ApprovalManager`.
 - Target containment is enforced in the engine, not only in prompts.
 - Risk levels are `read-only`, `modifying`, and `destructive`. Unknown commands default to `modifying` and are marked `known: false`.
-- Approval modes are `read-only`, `standard`, `trusted`, and `unsafe`. Legacy values `strict` and `balanced` map to `standard`; `yolo` maps to `unsafe`.
+- Approval modes are `plan` and `build` (default), defined in `src/safety/modes.ts`.
 - The mode is the single source of truth for command approval, write approval, multi-host confirmation, and plan-first behavior. Do not add separate approval switches unless explicitly requested.
-- `trusted` asks for destructive commands, unknown commands, writes, and multi-host targets. `unsafe` removes approval gates, but SSH and sudo credentials still prompt.
-- A configured `read-only` profile is a hard lock that `/policy` cannot override.
+- `plan` auto-runs read-only commands and blocks modifying and destructive commands and file writes. `build` auto-runs read-only commands and asks before every modifying, destructive, or unknown command, every write, and multi-host targets above `confirmThreshold`. SSH and sudo credentials always prompt.
+- A configured `plan` profile is a hard lock that `/policy` cannot override.
 - Never bypass audit, redaction, target checks, sudo prompting, host-key verification, or timeout/kill behavior.
 
 ## Conventions

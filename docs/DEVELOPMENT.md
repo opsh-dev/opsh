@@ -27,32 +27,38 @@ Node.js 26.4 or newer is required; OpenTUI uses Node's FFI. The TUI requires an 
 ```text
 src/
   cli.ts          CLI entry point and TUI launcher
-  config/         XDG paths, config/hosts validation, SSH import, rules
-  core/           target resolution, task model, agent facade
-    agent/        task loop, direct commands, tool dispatch, system prompt
-  ssh/            ssh2 connection manager, jump hosts, known hosts
-  llm/            provider interface, registry, Anthropic/OpenAI-compatible
+  util/           XDG paths, errors, small shared helpers
+  llm/            provider interface, model config, registry, catalog
+  config/         config/hosts validation, SSH import, rules
+  core/           target resolution, groups, shared task and approval types
   safety/         risk classifier, approvals, redaction, audit, sudo
+  ssh/            ssh2 connection manager, jump hosts, known hosts
   tools/          tool facade, target enforcement
     executor/     run_command, read/write file, ask/plan/summarize handlers
+  agent/          agent facade, task loop, direct commands, system prompt
   ui/             OpenTUI components and controller facade
     theme.ts      facade for the v2 theme engine
     theme/        schema, resolver, registry, system palettes, JSON assets
     design.ts     shared border, spacing, overlay, glyph, and key-hint constants
     components/   OverlayFrame, SearchableList, Menu, FormBody, KeyHints, transcript, chrome, sidebar, modal, toast
-    transcript*   block grouping, wrapping, styled lines
-    *Controller   interactions, navigation, hosts, agent runtime
+    transcript/   items, block grouping, virtual rows, event stream
+    menu/         menu models, definitions, controller, palette
+    models/       model and provider choices, stored keys
+    hosts/        host and group actions, forms, sidebar model
+    interaction/  approvals, secrets, confirmations, and form queue
+    input/        keys, slash commands, prompt text, mouse, clipboard
 test/
-  unit/
+  support/        shared fixtures and the mock LLM provider
+  unit/           mirrors src/
   integration/    real OpenSSH fixtures and Docker fixture
 docs/             user and developer documentation
 ```
 
-The engine (`src/core`, `src/tools`, `src/safety`, `src/ssh`, `src/llm`) must not import from `src/ui`. Tests exercise the engine without a terminal.
+The engine must not import from `src/ui`, and its folders are layered: `util` → `llm` → `config` → `core` → `safety`, `ssh` → `tools` → `agent`. Each folder may import only lower layers. Tests exercise the engine without a terminal.
 
-In `src/ui`, keep the dependency direction one-way: `types.ts`/`state.ts` → pure rendering and controllers → `AppController.ts` → `App.tsx`. Render modules must import types from `types.ts`/`state.ts`, not from the controller. When a controller file grows a new reason to change, split that reason into its own module and delegate from the facade rather than adding another block to `AppController`.
+In `src/ui`, keep the dependency direction one-way: `state.ts` and each feature's `types.ts` → pure rendering and controllers → `AppController.ts` → `App.tsx`. Render modules must import types from `state.ts` or a feature's `types.ts`, not from the controller. When a controller file grows a new reason to change, split that reason into its own module and delegate from the facade rather than adding another block to `AppController`.
 
-`test/unit/architecture.test.ts` enforces these boundaries: the engine must not import `src/ui`, render modules and `types.ts`/`state.ts` must not import the controller, and only `App.tsx`, `keys.ts`, and `components/` may import React or OpenTUI.
+`test/unit/architecture.test.ts` enforces these boundaries: engine folders import only lower layers, render modules and pure logic must not import stateful modules, `state.ts` and feature `types.ts` files stay at the bottom, only `App.tsx` and `keys.ts` import `AppController`, and only `App.tsx`, `keys.ts`, `clipboard.ts`, and `components/` may import React or OpenTUI. It also fails when a module it names has moved.
 
 ## Tests
 
@@ -97,7 +103,7 @@ See [the Docker fixture README](../test/integration/docker/README.md) for the fu
 
 ## Adding a provider
 
-Implement the `LLMProvider` interface in `src/llm/`, register the provider kind in `src/config/types.ts` and `src/llm/registry.ts`, and add validation plus tests. Provider construction must not write secrets. Local providers should support cancellation and streaming tool calls if they are intended to drive the agent.
+Implement the `LLMProvider` interface in `src/llm/`, register the provider kind in `src/llm/config.ts` and `src/llm/registry.ts`, and add validation plus tests. Provider construction must not write secrets. Local providers should support cancellation and streaming tool calls if they are intended to drive the agent.
 
 ## Packaging
 

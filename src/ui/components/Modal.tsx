@@ -11,14 +11,14 @@ import {
   type KeyHint,
 } from '../design.js';
 import { riskTone, type OverlayTone } from '../theme.js';
-import type { Interaction } from '../types.js';
+import type { Interaction } from '../interaction/types.js';
 import {
   approvalDialogLayout,
   approvalDialogWidth,
   approvalDetailText,
   answerChoiceMaxRows,
   CUSTOM_ANSWER_LABEL,
-} from '../approvalView.js';
+} from '../interaction/approvalView.js';
 import { caretProps } from './Caret.js';
 import { RiskBadge } from './Badge.js';
 import { FormBody, formHints, formTitle, formTone } from './FormBody.js';

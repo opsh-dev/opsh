@@ -30,6 +30,7 @@ function importSpecifiers(source: string): string[] {
   const patterns = [
     /from\s+['"]([^'"]+)['"]/g,
     /import\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
+    /import\s+['"]([^'"]+)['"]/g,
   ];
   for (const pattern of patterns) {
     for (const match of source.matchAll(pattern)) specs.add(match[1]!);
@@ -59,13 +60,13 @@ async function scanSources(): Promise<SourceFile[]> {
 
 function violations(
   sources: readonly SourceFile[],
-  predicate: (source: SourceFile, resolved: string, specifier: string) => boolean,
+  predicate: (source: SourceFile, target: string) => boolean,
 ): string[] {
   const found: string[] = [];
   for (const source of sources) {
     for (const specifier of source.imports) {
       const target = resolveRelative(source.file, specifier);
-      if (target !== undefined && predicate(source, target, specifier)) {
+      if (target !== undefined && predicate(source, target)) {
         found.push(`${source.id} imports ${specifier}`);
       }
     }
@@ -73,66 +74,154 @@ function violations(
   return found;
 }
 
-const ENGINE_PREFIXES = ['config/', 'core/', 'llm/', 'safety/', 'ssh/', 'tools/'];
+/**
+ * Engine folders from the bottom up. A folder may import itself and the folders
+ * listed before it; `ssh` and `safety` share a level and stay independent.
+ */
+const ENGINE_LAYERS: readonly (readonly string[])[] = [
+  ['util'],
+  ['llm'],
+  ['config'],
+  ['core'],
+  ['safety', 'ssh'],
+  ['tools'],
+  ['agent'],
+];
+
+function folderOf(id: string): string {
+  return id.split('/')[0]!;
+}
+
+function engineLevel(folder: string): number {
+  return ENGINE_LAYERS.findIndex((folders) => folders.includes(folder));
+}
+
+/** Modules that may import the controller facade. */
+const FACADE_CLIENTS = ['ui/App', 'ui/input/keys'];
+
+/** Stateful UI modules besides `*Controller`. Only the facade constructs them. */
+const STATEFUL_MODULES = [
+  'ui/agentRuntime',
+  'ui/bootstrap',
+  'ui/input/commands',
+  'ui/menu/menuDefinitions',
+  'ui/preferences',
+  'ui/reports',
+  'ui/store',
+  'ui/transcript/transcriptStream',
+];
+
+/** Non-component modules that may import React or OpenTUI. */
+const FRAMEWORK_MODULES = ['ui/App', 'ui/input/clipboard', 'ui/input/keys'];
+
+/** Pure modules the shared UI contracts may import. */
+const CONTRACT_DEPENDENCIES = ['ui/format', 'ui/hosts/hostActions', 'ui/hosts/hostForm', 'ui/theme'];
 
 function isUi(id: string): boolean {
-  return id === 'ui' || id.startsWith('ui/');
+  return id.startsWith('ui/');
+}
+
+function isComponent(id: string): boolean {
+  return id.startsWith('ui/components/');
+}
+
+function isStateful(id: string): boolean {
+  return /Controller$/.test(id) || STATEFUL_MODULES.includes(id);
+}
+
+/** Shared data shapes: `ui/state` and each feature's `types`. */
+function isContract(id: string): boolean {
+  return id === 'ui/state' || (/^ui\/.+\/types$/.test(id) && !id.startsWith('ui/theme/'));
 }
 
 describe('architecture boundaries', () => {
-  it('keeps the engine independent of the UI', async () => {
-    const sources = await scanSources();
-    const found = violations(
-      sources,
-      (source, target) =>
-        ENGINE_PREFIXES.some((prefix) => source.id.startsWith(prefix)) && isUi(target),
-    );
-    expect(found, 'engine modules must not import from src/ui').toEqual([]);
-  });
-
-  it('keeps render modules independent of the controller', async () => {
-    const sources = await scanSources();
-    const renderIds = [
-      'ui/theme',
-      'ui/format',
-      'ui/transcriptModel',
-    ];
-    const found = violations(
-      sources,
-      (source, target) =>
-        (renderIds.includes(source.id) || source.id.startsWith('ui/components/')) &&
-        target === 'ui/AppController',
-    );
-    expect(found, 'render modules must depend on types/state, not AppController').toEqual([]);
-  });
-
-  it('keeps types and state at the bottom of the UI graph', async () => {
-    const sources = await scanSources();
-    const bottom = ['ui/types', 'ui/state'];
-    const controllers = [
+  it('names only modules that exist', async () => {
+    const ids = new Set((await scanSources()).map((source) => source.id));
+    const named = [
       'ui/AppController',
-      'ui/agentRuntime',
-      'ui/bootstrap',
-      'ui/commands',
-      'ui/hostController',
-      'ui/interactionController',
-      'ui/navigationController',
-      'ui/reports',
-      'ui/store',
-      'ui/transcriptStream',
+      'ui/state',
+      ...FACADE_CLIENTS,
+      ...STATEFUL_MODULES,
+      ...FRAMEWORK_MODULES,
+      ...CONTRACT_DEPENDENCIES,
     ];
+    expect(
+      named.filter((id) => !ids.has(id)),
+      'update these rules when a module moves',
+    ).toEqual([]);
+  });
+
+  it('assigns every source folder to a layer', async () => {
+    const folders = (await scanSources())
+      .filter((source) => source.id.includes('/'))
+      .map((source) => folderOf(source.id));
+    expect([...new Set(folders)].sort()).toEqual([...ENGINE_LAYERS.flat(), 'ui'].sort());
+  });
+
+  it('keeps engine folders layered and independent of the UI', async () => {
+    const sources = await scanSources();
+    const found = violations(sources, (source, target) => {
+      const from = folderOf(source.id);
+      const to = folderOf(target);
+      const level = engineLevel(from);
+      if (level < 0 || from === to) return false;
+      const targetLevel = engineLevel(to);
+      return targetLevel < 0 || targetLevel >= level;
+    });
+    expect(found, 'engine folders may only import lower layers').toEqual([]);
+  });
+
+  it('keeps the controller facade at the top of the UI', async () => {
+    const sources = await scanSources();
     const found = violations(
       sources,
-      (source, target) => bottom.includes(source.id) && controllers.includes(target),
+      (source, target) =>
+        target === 'ui/AppController' && isUi(source.id) && !FACADE_CLIENTS.includes(source.id),
     );
-    expect(found, 'types.ts and state.ts must not import controllers').toEqual([]);
+    expect(found, 'only App.tsx and keys.ts may import AppController').toEqual([]);
+  });
+
+  it('keeps render modules and pure logic independent of stateful modules', async () => {
+    const sources = await scanSources();
+    const found = violations(
+      sources,
+      (source, target) =>
+        isUi(source.id) &&
+        !isStateful(source.id) &&
+        !FACADE_CLIENTS.includes(source.id) &&
+        isStateful(target),
+    );
+    expect(found, 'components and models must receive state and callbacks').toEqual([]);
+  });
+
+  it('keeps components out of non-render modules', async () => {
+    const sources = await scanSources();
+    const found = violations(
+      sources,
+      (source, target) =>
+        isComponent(target) && !isComponent(source.id) && source.id !== 'ui/App',
+    );
+    expect(found, 'only App.tsx and components may import components').toEqual([]);
+  });
+
+  it('keeps shared UI contracts at the bottom of the UI graph', async () => {
+    const sources = await scanSources();
+    const found = violations(
+      sources,
+      (source, target) =>
+        isContract(source.id) &&
+        isUi(target) &&
+        !isContract(target) &&
+        !CONTRACT_DEPENDENCIES.includes(target),
+    );
+    expect(found, 'state.ts and feature types.ts must stay at the bottom').toEqual([]);
   });
 
   it('keeps UI color literals in the theme module', async () => {
     const files = await listSources(path.join(SRC, 'ui'));
     const found: string[] = [];
     for (const file of files) {
-      if (file.endsWith('/theme.ts')) continue;
+      if (moduleId(file) === 'ui/theme') continue;
       const source = await fs.readFile(file, 'utf8');
       if (/#[0-9a-fA-F]{6}\b/.test(source) || /\bfg=["'](?:red|green|blue|yellow|white|black|gray|grey|cyan|magenta)["']/.test(source)) {
         found.push(moduleId(file));
@@ -147,7 +236,7 @@ describe('architecture boundaries', () => {
       /(?:fg|bg|backgroundColor|borderColor|cursorColor|selectionBg|selectionFg|textColor|focusedTextColor|selectedBackgroundColor|selectedTextColor)=["'][^"']+["']/;
     const found: string[] = [];
     for (const file of files) {
-      if (file.endsWith('/theme.ts') || file.endsWith('/design.ts')) continue;
+      if (['ui/theme', 'ui/design'].includes(moduleId(file))) continue;
       const source = await fs.readFile(file, 'utf8');
       if (colorProps.test(source)) found.push(moduleId(file));
       if (
@@ -163,20 +252,12 @@ describe('architecture boundaries', () => {
 
   it('keeps the controller layer free of React and OpenTUI', async () => {
     const sources = await scanSources();
-    const frameworkFiles = new Set(['ui/App', 'ui/clipboard', 'ui/keys']);
     const found: string[] = [];
     for (const source of sources) {
-      if (!source.id.startsWith('ui/')) continue;
-      if (frameworkFiles.has(source.id) || source.id.startsWith('ui/components/')) continue;
+      if (!isUi(source.id)) continue;
+      if (FRAMEWORK_MODULES.includes(source.id) || isComponent(source.id)) continue;
       for (const specifier of source.imports) {
-        if (
-          specifier === 'react' ||
-          specifier.startsWith('react/') ||
-          specifier === '@opentui/core' ||
-          specifier.startsWith('@opentui/core/') ||
-          specifier === '@opentui/react' ||
-          specifier.startsWith('@opentui/react/')
-        ) {
+        if (/^(?:react|@opentui\/(?:core|react))(?:\/|$)/.test(specifier)) {
           found.push(`${source.id} imports ${specifier}`);
         }
       }

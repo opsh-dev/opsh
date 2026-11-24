@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isEffortSetting, type EffortSetting } from '../llm/effort.js';
-import { statePath } from './paths.js';
+import { statePath } from '../util/paths.js';
 
 export interface OpshState {
   activeModel?: string;

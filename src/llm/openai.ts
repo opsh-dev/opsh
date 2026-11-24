@@ -1,4 +1,4 @@
-import type { LlmModelConfig } from '../config/types.js';
+import type { LlmModelConfig } from './config.js';
 import { openAIEffortBody } from './effort.js';
 import { LLMError, classifyFailure, numericStatus } from './errors.js';
 import { debugLog, fetchOnce, readWithIdleTimeout } from './http.js';

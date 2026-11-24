@@ -1,5 +1,5 @@
 import type { OpshConfig, RiskRule } from './types.js';
-import { auditPath, defaultKnownHostsPath } from './paths.js';
+import { auditPath, defaultKnownHostsPath } from '../util/paths.js';
 
 export const OPSH_VERSION = '0.1.0';
 

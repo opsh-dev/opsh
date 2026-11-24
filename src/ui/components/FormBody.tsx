@@ -13,8 +13,8 @@ import {
   hostFormFields,
   type HostAuthOption,
   type HostFormValues,
-  type Interaction,
-} from '../types.js';
+} from '../hosts/hostForm.js';
+import type { Interaction } from '../interaction/types.js';
 import { FormField, InlineChoices, formLabelColumns } from './FormField.js';
 import { textAttributes } from './style.js';
 import { useTheme } from './ThemeProvider.js';

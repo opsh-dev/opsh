@@ -1,6 +1,6 @@
 import React from 'react';
 import { GLYPHS, SPACING } from '../design.js';
-import { suggestionWindow } from '../slash.js';
+import { suggestionWindow } from '../input/slash.js';
 import { TRANSPARENT } from '../theme.js';
 import { textAttributes } from './style.js';
 import { Caret, caretProps } from './Caret.js';

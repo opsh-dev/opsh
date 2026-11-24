@@ -15,7 +15,7 @@ Non-goals: a shell sandbox, full shell-language semantic analysis, or protection
 
 - **TypeScript on Node.js 26.4+.** One language for the SSH engine, provider clients, CLI, and tests.
 - **`ssh2`.** Explicit host-key verification, concurrent channels, jump-host forwarding, keepalives, keyboard-interactive prompts, and programmatic timeouts. No parsing of OpenSSH stderr or terminal prompts.
-- **OpenTUI.** React components over OpenTUI's native cell renderer for the transcript, sidebar, approvals, host forms, and inline plan editor. The TUI runs in the terminal's alternate screen. Rendering lives in `src/ui/`; `src/core/` imports no UI modules.
+- **OpenTUI.** React components over OpenTUI's native cell renderer for the transcript, sidebar, approvals, host forms, and inline plan editor. The TUI runs in the terminal's alternate screen. Rendering lives in `src/ui/`; the engine imports no UI modules.
 - **Provider interface.** Anthropic and OpenAI-compatible implementations cover hosted and local endpoints. A registry resolves model ids, key environment variables, base URLs, pricing, and the active selection. Tests use `MockLLMProvider`.
 
 ## Layers
@@ -44,28 +44,42 @@ CLI (src/cli.ts)
 
 ```text
 src/ui/
-  types.ts                 transcript items, interactions, host-form values
   state.ts                 UIState snapshot
   store.ts                 external store, transcript append, toasts, command folding
-  clipboard.ts             OpenTUI native clipboard service adapter
-  interactionController.ts approval/plan/secret/host-form queue
   navigationController.ts  focus, sidebar, prompt editing, scrolling
-  hostController.ts        add/edit/delete/import and (dis)connect
   preferences.ts           persisted theme, sidebar layout, model, and effort
   agentRuntime.ts          provider, active model, effort, prompt/direct runs
-  commands.ts              slash-command router
-  menuController.ts        opening, nesting, cursor, search, and selection for every menu
-  menuDefinitions.ts       what each menu shows and does
-  menu.ts                  pure menu models, titles, hints, and widths
-  hostActions.ts           host and group actions shared by context menus and /hosts
   reports.ts               /status, /context, /audit
   bootstrap.ts             config/host/SSH/tool construction
-  transcriptStream.ts      agent and tool events → transcript items
-  keys.ts                  keyboard routing hook
   layout.ts                pure frame geometry
+  transcript/
+    types.ts               transcript items and live turn state
+    blocks.ts              grouped blocks and turns
+    transcriptModel.ts     transcript items → blocks and turns
+    transcriptRows.ts      blocks → rows
+    virtualRows.ts         row heights and the mounted window
+    transcriptStream.ts    agent and tool events → transcript items
+    toolGroup.ts, hostOutputText.ts, turnSummary.ts   labels and text
+  menu/
+    menuController.ts      opening, nesting, cursor, search, and selection for every menu
+    menuDefinitions.ts     what each menu shows and does
+    menu.ts                pure menu models, titles, hints, and widths
+    palette.ts             slash-command catalog
+  models/
+    modelController.ts     model and provider choices, stored keys, model removal
+  hosts/
+    hostController.ts      add/edit/delete/import and (dis)connect
+    hostActions.ts         host and group actions shared by context menus and /hosts
+    hostForm.ts            host-form values and fields
+  interaction/
+    interactionController.ts approval/plan/secret/host-form queue
+  input/
+    keys.ts                keyboard routing hook
+    commands.ts            slash-command router
+    clipboard.ts           OpenTUI native clipboard service adapter
 ```
 
-The render layer (`transcriptModel`, components) depends only on `types.ts` and `state.ts`, never on `AppController`. Keep that direction: types and pure logic at the bottom, the controller facade above them, React at the top. `components/ThemeProvider.tsx` supplies the active resolved v2 theme through React context; panels call `useTheme()` instead of reading a mutable global. Built-in color literals live in `ui/theme/assets/*.json`; the engine in `ui/theme/` validates, resolves, and merges custom documents, and `ui/design.ts` owns border style, spacing, overlay widths (`menuMinWidth`, `menuWidth`, `listWidth`, `workspaceWidth`), content-width and row budgets, glyphs, overflow labels, fit-to-width footer hints, and the `HINTS` vocabulary (one label per meaning). Shared `OverlayFrame` (with a semantic `tone`), `Menu`/`MenuBody`, `FormBody`, `SearchableList`, `FormField`/`InlineChoices`, `KeyHints`, and badge primitives keep menus, modals, forms, and pickers on one layout and interaction model; panels never pass raw border colors or build their own input rows. Menus track item identity rather than array identity so caller-created rows do not reset wheel scrolling.
+The render layer (`transcriptModel`, components) depends only on `state.ts`, feature `types.ts` files, and pure modules, never on `AppController`. Keep that direction: types and pure logic at the bottom, the controller facade above them, React at the top. `components/ThemeProvider.tsx` supplies the active resolved v2 theme through React context; panels call `useTheme()` instead of reading a mutable global. Built-in color literals live in `ui/theme/assets/*.json`; the engine in `ui/theme/` validates, resolves, and merges custom documents, and `ui/design.ts` owns border style, spacing, overlay widths (`menuMinWidth`, `menuWidth`, `listWidth`, `workspaceWidth`), content-width and row budgets, glyphs, overflow labels, fit-to-width footer hints, and the `HINTS` vocabulary (one label per meaning). Shared `OverlayFrame` (with a semantic `tone`), `Menu`/`MenuBody`, `FormBody`, `SearchableList`, `FormField`/`InlineChoices`, `KeyHints`, and badge primitives keep menus, modals, forms, and pickers on one layout and interaction model; panels never pass raw border colors or build their own input rows. Menus track item identity rather than array identity so caller-created rows do not reset wheel scrolling.
 
 Transcript blocks are rendered with OpenTUI's native `<markdown>`, `<diff>`, and text renderables inside a native `<scrollbox>`. Do not reintroduce a custom Markdown parser or pre-wrapped row model; OpenTUI owns parsing, wrapping, syntax highlighting, tables, and scrolling.
 
@@ -91,7 +105,7 @@ SSH passwords, key passphrases, and sudo passwords live only in memory and are c
 
 `llm.models` is a list of model entries. Each entry carries an id, provider, served model name, optional key environment variable, base URL, stream settings, and per-model pricing. The registry falls back to legacy single-model fields when the list is empty.
 
-A curated bundled provider catalog (`src/llm/catalog.ts`) is the offline fallback. On startup `src/llm/catalogSource.ts` loads `~/.local/share/opsh/models.json`, replaces the active catalog from the models.dev public feed, and refreshes it in the background every five minutes. Providers whose API opsh cannot speak are filtered out at normalization time. Configured `llm.models` entries always win when ids collide. `/models` lists configured entries under **Custom** and groups the models of key-backed providers under the provider name; the active model stays visible even if its key is removed. `/models` resolves both configured and catalog ids, so a preset selection persists exactly like a hand-written model id.
+A curated bundled provider catalog (`src/llm/catalogData.ts`) is the offline fallback. On startup `src/llm/catalogSource.ts` loads `~/.local/share/opsh/models.json`, replaces the active catalog from the models.dev public feed, and refreshes it in the background every five minutes. Providers whose API opsh cannot speak are filtered out at normalization time. Configured `llm.models` entries always win when ids collide. `/models` lists configured entries under **Custom** and groups the models of key-backed providers under the provider name; the active model stays visible even if its key is removed. `/models` resolves both configured and catalog ids, so a preset selection persists exactly like a hand-written model id.
 
 API keys are resolved per model at provider construction from the environment first, then from `~/.local/share/opsh/auth.json` (mode `0600`). `/models` writes the file only after a hidden prompt; the key is never included in config, state, transcripts, audit entries, or task history.
 

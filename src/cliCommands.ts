@@ -1,7 +1,7 @@
 import process from 'node:process';
 import { ensureInitialConfigFiles, loadConfig, loadHostsFile, loadProjectHosts, mergeHosts, saveHostsFile } from './config/loader.js';
 import { importSshConfig } from './config/sshConfig.js';
-import { configDir, hostsPath, rulesDir, auditPath, statePath } from './config/paths.js';
+import { configDir, hostsPath, rulesDir, auditPath, statePath } from './util/paths.js';
 import { loadState, saveState } from './config/state.js';
 import { availableModels, findAnyModel, modelApiKeyEnv, modelDisplay, modelKeySource, pickInitialModel } from './llm/registry.js';
 import { loadCredentials } from './llm/credentials.js';

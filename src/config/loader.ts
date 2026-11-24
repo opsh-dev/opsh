@@ -12,9 +12,10 @@ import {
   projectConfigPath,
   rulesDir,
   tasksDir,
-} from './paths.js';
+} from '../util/paths.js';
 import type { HostConfig, HostsFile, LoadedConfig, OpshConfig, RiskRule } from './types.js';
-import { deepMerge, UserError } from '../util/misc.js';
+import { deepMerge } from '../util/deepMerge.js';
+import { UserError } from '../util/errors.js';
 import { PROVIDER_PRESETS } from '../llm/presets.js';
 import { findCatalogModel } from '../llm/catalog.js';
 

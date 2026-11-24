@@ -3,8 +3,8 @@ import type { BoxRenderable, MouseEvent as OpenTuiMouseEvent } from '@opentui/co
 import type { HostView } from '../../core/types.js';
 import { hostGroup, UNGROUPED } from '../../core/group.js';
 import { GLYPHS, KEY_LABELS, SPACING } from '../design.js';
-import { hostStatusStyle } from '../hostStatus.js';
-import { buildSidebarEntries, windowSidebar } from '../sidebarModel.js';
+import { hostStatusStyle } from '../hosts/hostStatus.js';
+import { buildSidebarEntries, windowSidebar } from '../hosts/sidebarModel.js';
 import { runningColor } from '../theme.js';
 import { textAttributes } from './style.js';
 import { useTheme } from './ThemeProvider.js';

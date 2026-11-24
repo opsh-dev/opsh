@@ -1,4 +1,4 @@
-import type { LlmConfig, LlmModelConfig } from '../config/types.js';
+import type { LlmConfig, LlmModelConfig } from './config.js';
 import type { LLMProvider } from './types.js';
 import { AnthropicProvider } from './anthropic.js';
 import { GeminiProvider } from './gemini.js';

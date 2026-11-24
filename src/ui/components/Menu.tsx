@@ -8,8 +8,8 @@ import {
   overlayBodyRows,
   overlayContentWidth,
 } from '../design.js';
-import { THEME_SWATCHES, menuColumns, menuEmptyMessage, menuHints, menuTitle } from '../menu.js';
-import type { MenuState } from '../state.js';
+import { THEME_SWATCHES, menuColumns, menuEmptyMessage, menuHints, menuTitle } from '../menu/menu.js';
+import type { MenuState } from '../menu/types.js';
 import { themeModelFor } from '../theme.js';
 import { FormField } from './FormField.js';
 import { OverlayFrame } from './OverlayFrame.js';

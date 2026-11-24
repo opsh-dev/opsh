@@ -1,34 +1,32 @@
 import type { HostConfig, OpshConfig } from '../config/types.js';
 import { saveHostsFile } from '../config/loader.js';
-import { authPath, configPath, rulesDir } from '../config/paths.js';
+import { rulesDir } from '../util/paths.js';
 import { ConnectionManager } from '../ssh/manager.js';
 import { Redactor } from '../safety/redaction.js';
 import { ApprovalManager } from '../safety/approval.js';
 import { InMemorySudo } from '../safety/sudo.js';
 import { ToolExecutor } from '../tools/executor.js';
-import { availableModels, modelApiKeyEnv, modelDisplay, modelKeySource } from '../llm/registry.js';
-import { findCatalogProvider, getModelCatalog, type CatalogProvider } from '../llm/catalog.js';
-import { refreshModelCatalogIfStale, type CatalogLoadResult } from '../llm/catalogSource.js';
-import { removeModelFromConfig } from '../config/modelConfig.js';
-import { storeCredential, deleteCredential, credentialSource } from '../llm/credentials.js';
+import { modelApiKeyEnv, modelDisplay, modelKeySource } from '../llm/registry.js';
+import { refreshModelCatalogIfStale } from '../llm/catalogSource.js';
 import { resolveTarget, targetCountLabel } from '../core/target.js';
 import { countLabel, type Tone } from './format.js';
-import type { MenuArgs, MenuKind, UIState } from './state.js';
+import type { MenuArgs, MenuKind } from './menu/types.js';
+import type { UIState } from './state.js';
 import { UIStore } from './store.js';
-import { InteractionController } from './interactionController.js';
-import { dispatchSlash } from './commands.js';
+import { InteractionController } from './interaction/interactionController.js';
+import { dispatchSlash } from './input/commands.js';
 import { Reporter } from './reports.js';
-import { TranscriptStream } from './transcriptStream.js';
-import { HostController } from './hostController.js';
+import { TranscriptStream } from './transcript/transcriptStream.js';
+import { HostController } from './hosts/hostController.js';
 import { AgentRuntime } from './agentRuntime.js';
 import { NavigationController } from './navigationController.js';
-import { MenuController } from './menuController.js';
-import type { ModelChoice, ProviderChoice } from './menu.js';
-import { buildModelChoices, providerHasUsableKey } from './modelChoices.js';
+import { MenuController } from './menu/menuController.js';
+import { ModelController } from './models/modelController.js';
 import { UiPreferences } from './preferences.js';
 import { loadCustomThemes } from './theme.js';
 import { createServices } from './bootstrap.js';
-import type { HostFormValues, TranscriptItem } from './types.js';
+import type { HostFormValues } from './hosts/hostForm.js';
+import type { TranscriptItem } from './transcript/types.js';
 import type {
   ApprovalDecision,
   ApprovalRequest,
@@ -128,21 +126,31 @@ export class AppController implements Approver, SshSecretPrompts {
     enqueueInteraction: (interaction) => this.dialogs.enqueueInteraction(interaction),
     preferences: () => this.preferences,
   });
+  private models = new ModelController({
+    getState: () => this.state,
+    notice: (text, tone) => this.notice(text, tone),
+    error: (text) => this.error(text),
+    config: () => this.config,
+    activeModel: () => this.runtime.model,
+    selectModel: (id) => this.runtime.selectModel(id),
+    requestSecret: (title, label, host, signal, footer) =>
+      this.dialogs.requestSecret(title, label, host, signal, footer),
+  });
   private menu = new MenuController({
     getState: () => this.state,
     update: (patch) => this.update(patch),
     notice: (text, tone) => this.notice(text, tone),
     error: (text) => this.error(text),
-    models: () => this.commandModels(),
-    removableModels: () => this.removableModels(),
-    providers: () => this.providerChoices(),
+    models: () => this.models.choices(),
+    removableModels: () => this.models.removable(),
+    providers: () => this.models.providers(),
     applyTarget: (expression) => this.applyTarget(expression),
     selectModel: (id) => this.selectModel(id),
-    ensureProviderKey: (providerId) => this.ensureProviderKey(providerId),
-    selectCatalogModel: (providerId, modelId) => this.selectCatalogModel(providerId, modelId),
-    updateProviderKey: (providerId) => this.updateProviderKey(providerId),
-    disconnectProvider: (providerId) => this.disconnectProvider(providerId),
-    removeConfiguredModel: (id) => this.removeConfiguredModel(id),
+    ensureProviderKey: (providerId) => this.models.ensureProviderKey(providerId),
+    selectCatalogModel: (providerId, modelId) => this.models.selectCatalogModel(providerId, modelId),
+    updateProviderKey: (providerId) => this.models.updateProviderKey(providerId),
+    disconnectProvider: (providerId) => this.models.disconnectProvider(providerId),
+    removeConfiguredModel: (id) => this.models.removeConfiguredModel(id),
     setEffort: (value) => this.setEffort(value),
     requestApprovalMode: (mode) => this.requestApprovalMode(mode),
     applyTheme: (id) => {
@@ -182,98 +190,6 @@ export class AppController implements Approver, SshSecretPrompts {
   private projectHostNames = new Set<string>();
   private seenHostErrors = new Set<string>();
   private cancelArmTimer?: ReturnType<typeof setTimeout>;
-  private catalogStatus?: CatalogLoadResult;
-
-  private commandModels(): ModelChoice[] {
-    if (!this.config) return [];
-    return buildModelChoices(
-      availableModels(this.config.llm),
-      getModelCatalog(),
-      this.state.modelId || this.config.llm.active,
-      providerHasUsableKey,
-    );
-  }
-
-  private removableModels(): ModelChoice[] {
-    if (!this.config) return [];
-    return this.config.llm.models.map((model) => ({
-      id: model.id,
-      label: model.label ?? model.id,
-    }));
-  }
-
-  private providerChoices(): ProviderChoice[] {
-    return getModelCatalog().map((provider) => {
-      const hasEnvKey = provider.models.some((model) => modelKeySource(model) === 'env');
-      return {
-        id: provider.id,
-        name: provider.name,
-        canSetKey: Boolean(provider.apiKeyEnv) && !hasEnvKey,
-        canDisconnect: Boolean(this.storedKeyEnv(provider)),
-        models: provider.models.map((model) => ({
-          id: model.id,
-          label: model.label ?? model.id,
-        })),
-      };
-    });
-  }
-
-  /** The stored env name for a provider's key, if the key is not from the shell. */
-  private storedKeyEnv(provider: CatalogProvider): string | undefined {
-    const env = provider.apiKeyEnv;
-    if (!env) return undefined;
-    if (credentialSource(env) === 'stored') return env;
-    // Gemini accepts either variable.
-    if (env === 'GEMINI_API_KEY' && credentialSource('GOOGLE_API_KEY') === 'stored') {
-      return 'GOOGLE_API_KEY';
-    }
-    return undefined;
-  }
-
-  private async promptAndStoreKey(provider: CatalogProvider): Promise<boolean> {
-    if (!provider.apiKeyEnv) return true;
-    let key: string;
-    try {
-      key = await this.dialogs.requestSecret(
-        'Model API key',
-        `${provider.name} API key (${provider.apiKeyEnv}):`,
-        provider.name,
-        undefined,
-        `Stored in ${authPath()} with mode 0600.`,
-      );
-    } catch {
-      return false;
-    }
-    if (!key.trim()) return false;
-    try {
-      await storeCredential(provider.apiKeyEnv, key);
-      this.notice(`Saved ${provider.name} API key in ${authPath()}.`, 'success');
-    } catch (error) {
-      this.notice(
-        `Could not save ${provider.name} API key: ${(error as Error).message}. It is still used for this session.`,
-        'warn',
-      );
-    }
-    return true;
-  }
-
-  private warnAboutCatalog(): void {
-    if (!this.catalogStatus || this.catalogStatus.source === 'network' || this.catalogStatus.source === 'cache') {
-      return;
-    }
-    const detail = this.catalogStatus.error ? ` ${this.catalogStatus.error}` : '';
-    if (this.catalogStatus.source === 'empty') {
-      this.notice(
-        `Could not load the model catalog.${detail} No bundled defaults are available. Add a model under llm.models in ${configPath()}.`,
-        'warn',
-      );
-      return;
-    }
-    this.notice(
-      `Could not load the model catalog.${detail} Showing bundled model defaults while opsh retries in the background. Add other models under llm.models in ${configPath()}, or run /models again after reconnecting.`,
-      'warn',
-    );
-  }
 
   terminalTitleEnabled(): boolean {
     return this.config?.ui.terminalTitle ?? true;
@@ -353,7 +269,6 @@ export class AppController implements Approver, SshSecretPrompts {
       this.sudo = services.sudo;
       this.manager = services.manager;
       this.executor = services.executor;
-      this.catalogStatus = services.catalogStatus;
       this.preferences = new UiPreferences(services.savedState, (message) =>
         this.notice(message, 'warn'),
       );
@@ -394,7 +309,7 @@ export class AppController implements Approver, SshSecretPrompts {
         `opsh ready · ${countLabel(this.hostConfigs.length, 'host')} · ${this.runtime.model?.label ?? this.runtime.model?.id ?? '(no model configured)'}`,
         'success',
       );
-      this.warnAboutCatalog();
+      this.models.warnAboutCatalog(services.catalogStatus);
       const keyStatus = modelKeySource(this.runtime.model);
       const keyEnv = modelApiKeyEnv(this.runtime.model);
       if (this.runtime.model && keyStatus === 'missing' && keyEnv) {
@@ -570,113 +485,6 @@ export class AppController implements Approver, SshSecretPrompts {
 
   async selectModel(id: string): Promise<void> {
     await this.runtime.selectModel(id);
-  }
-
-  async ensureProviderKey(providerId: string): Promise<boolean> {
-    const provider = findCatalogProvider(providerId);
-    if (!provider) {
-      this.error(`Unknown provider preset "${providerId}". Open /models again.`);
-      return false;
-    }
-    if (!provider.apiKeyEnv) return true;
-    const status = provider.models[0] ? modelKeySource(provider.models[0]) : 'missing';
-    if (status !== 'missing') return true;
-    const saved = await this.promptAndStoreKey(provider);
-    if (!saved) {
-      this.notice(`No API key was stored for ${provider.name}.`, 'warn');
-      return false;
-    }
-    return true;
-  }
-
-  async selectCatalogModel(providerId: string, modelId: string): Promise<boolean> {
-    const provider = findCatalogProvider(providerId);
-    const model = provider?.models.find((item) => item.id === modelId);
-    if (!provider || !model) {
-      this.error(`Unknown provider preset "${providerId}". Open /models again.`);
-      return false;
-    }
-    if (provider.apiKeyEnv && modelKeySource(model) === 'missing') {
-      const saved = await this.promptAndStoreKey(provider);
-      if (!saved) {
-        this.notice(`Model not selected. No API key was stored for ${provider.name}.`, 'warn');
-        return false;
-      }
-    }
-    await this.runtime.selectModel(modelId);
-    return this.runtime.model?.id === modelId;
-  }
-
-  async updateProviderKey(providerId: string): Promise<boolean> {
-    const provider = findCatalogProvider(providerId);
-    if (!provider?.apiKeyEnv) {
-      this.error(`Provider preset "${providerId}" does not use an API key.`);
-      return false;
-    }
-    return this.promptAndStoreKey(provider);
-  }
-
-  async disconnectProvider(providerId: string): Promise<boolean> {
-    const provider = findCatalogProvider(providerId);
-    if (!provider?.apiKeyEnv) {
-      this.error(`Provider preset "${providerId}" does not use an API key.`);
-      return false;
-    }
-    const env = this.storedKeyEnv(provider);
-    if (!env) {
-      this.notice(
-        `${provider.name} has no stored API key to remove. Environment keys are managed by your shell.`,
-        'warn',
-      );
-      return false;
-    }
-    try {
-      await deleteCredential(env);
-    } catch (error) {
-      this.error(`Could not remove the ${provider.name} API key: ${(error as Error).message}`);
-      return false;
-    }
-    this.notice(`Removed the stored ${provider.name} API key from ${authPath()}.`, 'success');
-    const active = this.runtime.model;
-    if (active && provider.models.some((model) => model.id === active.id)) {
-      // Rebuild the provider so a removed key cannot keep being used silently.
-      await this.runtime.selectModel(active.id);
-    }
-    return true;
-  }
-
-  async removeConfiguredModel(id: string): Promise<boolean> {
-    if (this.state.taskRunning) {
-      this.error('Cannot remove a model while a task is running.');
-      return false;
-    }
-    if (!this.config.llm.models.some((model) => model.id === id)) {
-      this.error(`"${id}" is not a configured model.`);
-      return false;
-    }
-    if (this.runtime.model?.id === id) {
-      this.notice(`Switch to another model before removing "${id}".`, 'warn');
-      return false;
-    }
-    const result = await removeModelFromConfig(id).catch((error: unknown) => {
-      this.error(`Could not remove model "${id}": ${(error as Error).message}`);
-      return undefined;
-    });
-    if (!result) return false;
-    if (!result.removed) {
-      if (result.reason === 'project') {
-        this.notice(
-          `"${id}" is defined in ${result.file}. Edit that file to remove it.`,
-          'warn',
-        );
-      } else {
-        this.notice(`Could not find "${id}" under llm.models in ${configPath()}.`, 'warn');
-      }
-      return false;
-    }
-    this.config.llm.models = this.config.llm.models.filter((model) => model.id !== id);
-    this.notice(`Removed model "${id}" from ${result.file}.`, 'success');
-    return true;
   }
 
   async connectCommand(arg: string): Promise<void> {

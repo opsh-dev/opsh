@@ -1,6 +1,7 @@
-import type { HostConfig, LlmModelConfig, OpshConfig } from '../config/types.js';
-import { tasksDir } from '../config/paths.js';
-import { AgentEngine, type AgentEvent } from '../core/agent.js';
+import type { HostConfig, OpshConfig } from '../config/types.js';
+import type { LlmModelConfig } from '../llm/config.js';
+import { tasksDir } from '../util/paths.js';
+import { AgentEngine, type AgentEvent } from '../agent/engine.js';
 import { isEffortSetting, toReasoningEffort, type EffortSetting } from '../llm/effort.js';
 import {
   createProvider,
@@ -24,8 +25,9 @@ import type { ToolExecutor } from '../tools/executor.js';
 import type { Tone } from './format.js';
 import type { UiPreferences } from './preferences.js';
 import type { UIState } from './state.js';
-import type { TranscriptStream } from './transcriptStream.js';
-import type { Interaction, TranscriptItem } from './types.js';
+import type { TranscriptStream } from './transcript/transcriptStream.js';
+import type { Interaction } from './interaction/types.js';
+import type { TranscriptItem } from './transcript/types.js';
 
 export interface AgentRuntimeDeps {
   getState: () => UIState;

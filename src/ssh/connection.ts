@@ -3,7 +3,7 @@ import os from 'node:os';
 import { EventEmitter } from 'node:events';
 import type { Client as SshClient, ClientChannel, ConnectConfig } from 'ssh2';
 import type { HostConfig, SshConfig } from '../config/types.js';
-import { expandHome } from '../config/paths.js';
+import { expandHome } from '../util/paths.js';
 import type { ExecOptions, ExecResult } from '../core/types.js';
 import { CappedText } from './capture.js';
 import { KnownHosts, keyTypeFromBlob, hostKeyErrorMessage, type HostKeyVerification } from './knownHosts.js';

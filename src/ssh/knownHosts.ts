@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, createHmac } from 'node:crypto';
 import type { HostKeyPolicy } from '../config/types.js';
-import { expandHome } from '../config/paths.js';
+import { expandHome } from '../util/paths.js';
 
 type HostKeyStatus = 'match' | 'mismatch' | 'unknown';
 

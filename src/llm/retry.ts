@@ -1,4 +1,4 @@
-import type { LlmConfig, LlmModelConfig } from '../config/types.js';
+import type { LlmConfig, LlmModelConfig } from './config.js';
 import { LLMError, classifyFailure, describeRetry } from './errors.js';
 import { resolveModel } from './presets.js';
 import type { LLMProvider, LLMRequest, LLMResponse, LLMStreamEvent } from './types.js';

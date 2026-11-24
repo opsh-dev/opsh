@@ -1,7 +1,7 @@
 import React from 'react';
 import type { HostView } from '../../core/types.js';
 import { GLYPHS } from '../design.js';
-import { hostStatusStyle } from '../hostStatus.js';
+import { hostStatusStyle } from '../hosts/hostStatus.js';
 import { riskColor, toneColor } from '../theme.js';
 import { textAttributes } from './style.js';
 import { useTheme } from './ThemeProvider.js';

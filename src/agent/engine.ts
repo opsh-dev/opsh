@@ -1,0 +1,167 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type { LLMMessage, LLMProvider, LLMToolUseBlock } from '../llm/types.js';
+import type { LlmRetryConfig } from '../llm/retry.js';
+import { toReasoningEffort, type EffortSetting, type ReasoningEffort } from '../llm/effort.js';
+import type { ToolResult, ToolStreamEvent } from '../tools/executor.js';
+import type { TaskRecord } from '../core/types.js';
+import { runDirectCommand } from './direct.js';
+import { ConversationContext } from './context.js';
+import type { AgentRuntime } from './runtime.js';
+import { runTask } from './runTask.js';
+import { executeTool } from './tools.js';
+import type {
+  AgentEngineOptions,
+  AgentEvent,
+  DirectCommandOptions,
+  RunTaskOptions,
+} from './types.js';
+
+export type {
+  AgentEngineOptions,
+  AgentEvent,
+  DirectCommandOptions,
+  RunTaskOptions,
+} from './types.js';
+
+/**
+ * Public agent facade. The task loop, direct-command path, tool dispatch, and
+ * system prompt live in `agent/`; this class owns the provider, context, cost
+ * accounting, and task persistence.
+ */
+export class AgentEngine implements AgentRuntime {
+  readonly options: AgentEngineOptions;
+  private readonly context = new ConversationContext();
+  provider?: LLMProvider;
+  currentTask?: TaskRecord;
+  currentOnEvent?: (event: AgentEvent) => void;
+  inputCostPerMTok: number;
+  outputCostPerMTok: number;
+  cacheReadCostPerMTok: number;
+  cacheWriteCostPerMTok: number;
+  reasoningEffort?: ReasoningEffort;
+  readOnly = false;
+
+  constructor(options: AgentEngineOptions) {
+    this.options = options;
+    this.provider = options.provider;
+    this.inputCostPerMTok = options.inputCostPerMTok;
+    this.outputCostPerMTok = options.outputCostPerMTok;
+    this.cacheReadCostPerMTok = options.cacheReadCostPerMTok;
+    this.cacheWriteCostPerMTok = options.cacheWriteCostPerMTok;
+    this.reasoningEffort = options.reasoningEffort;
+    this.options.executor.setEventHandlers({
+      onEvent: (event) => this.toolEvent(event),
+      onCommandResult: (result) => {
+        this.currentTask?.commandResults.push(result);
+      },
+    });
+  }
+
+  setProvider(provider: LLMProvider): void {
+    this.provider = provider;
+  }
+
+  clearProvider(): void {
+    this.provider = undefined;
+  }
+
+  setPricing(
+    inputPerMTok: number,
+    outputPerMTok: number,
+    cacheReadPerMTok = inputPerMTok,
+    cacheWritePerMTok = inputPerMTok,
+  ): void {
+    this.inputCostPerMTok = inputPerMTok;
+    this.outputCostPerMTok = outputPerMTok;
+    this.cacheReadCostPerMTok = cacheReadPerMTok;
+    this.cacheWriteCostPerMTok = cacheWritePerMTok;
+  }
+
+  setApprovalPolicy(confirmMultiHost: boolean, planFirst: boolean): void {
+    this.options.confirmMultiHost = confirmMultiHost;
+    this.options.planFirst = planFirst;
+  }
+
+  setLlmRetry(config: LlmRetryConfig): void {
+    this.options.llmRetry = config;
+  }
+
+  setReasoningEffort(effort: EffortSetting): void {
+    this.reasoningEffort = toReasoningEffort(effort);
+  }
+
+  /** Messages retained for cross-task context. This is in-memory only. */
+  contextMessages(): LLMMessage[] {
+    return this.context.messages();
+  }
+
+  contextView(): ReturnType<ConversationContext['view']> {
+    return this.context.view();
+  }
+
+  /** Clear the cross-task context without touching transcripts or task files. */
+  clearContext(): void {
+    this.context.clear();
+  }
+
+  hasProvider(): boolean {
+    return this.provider !== undefined;
+  }
+
+  emit(event: AgentEvent): void {
+    if (this.currentOnEvent) this.currentOnEvent(event);
+    else this.options.onEvent?.(event);
+  }
+
+  runTask(run: RunTaskOptions): Promise<TaskRecord> {
+    return runTask(this, run);
+  }
+
+  runDirectCommand(run: DirectCommandOptions): Promise<TaskRecord> {
+    return runDirectCommand(this, run);
+  }
+
+  executeTool(
+    toolUse: LLMToolUseBlock,
+    task: TaskRecord,
+    targetSet: Set<string>,
+    run: RunTaskOptions,
+    signal: AbortSignal,
+  ): Promise<ToolResult> | ToolResult {
+    return executeTool(this, toolUse, task, targetSet, run, signal);
+  }
+
+  private toolEvent(event: ToolStreamEvent): void {
+    this.emit({ type: 'tool-event', event });
+    if (event.type === 'plan') this.emit({ type: 'plan', plan: event.plan });
+  }
+
+  async finish(
+    task: TaskRecord,
+    signal: AbortSignal,
+    originalSignal: AbortSignal | undefined,
+    onAbort: () => void,
+  ): Promise<TaskRecord> {
+    void signal;
+    originalSignal?.removeEventListener('abort', onAbort);
+    task.endedAt = task.endedAt ?? new Date().toISOString();
+    if (task.status === 'running') task.status = 'completed';
+    this.options.approvals.resetTask(task.id);
+    this.context.record(task, this.options.redactor);
+    try {
+      await fs.mkdir(this.options.tasksDir, { recursive: true });
+      await fs.writeFile(
+        path.join(this.options.tasksDir, `${task.id}.json`),
+        JSON.stringify(this.options.redactor.redactObject(task), null, 2),
+        { mode: 0o600 },
+      );
+    } catch {
+      // Task history is best effort; the audit log is the durable command record.
+    }
+    this.emit({ type: 'task-end', task });
+    this.currentTask = undefined;
+    this.currentOnEvent = undefined;
+    return task;
+  }
+}

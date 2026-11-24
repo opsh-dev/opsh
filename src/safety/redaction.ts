@@ -1,5 +1,5 @@
 import { DEFAULT_REDACTION_PATTERNS } from '../config/defaults.js';
-import { UserError } from '../util/misc.js';
+import { UserError } from '../util/errors.js';
 
 const REDACTED = '[REDACTED]';
 

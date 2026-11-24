@@ -1,8 +1,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { LlmModelConfig, LlmProviderKind } from '../config/types.js';
-import { modelCatalogPath } from '../config/paths.js';
-import { MODEL_CATALOG, getModelCatalog, setModelCatalog, type CatalogProvider } from './catalog.js';
+import type { LlmModelConfig, LlmProviderKind } from './config.js';
+import { modelCatalogPath } from '../util/paths.js';
+import { MODEL_CATALOG, type CatalogProvider } from './catalogData.js';
+import { getModelCatalog, setModelCatalog } from './catalog.js';
 import { PROVIDER_PRESETS } from './presets.js';
 
 const CATALOG_URL = 'https://models.dev/api.json';

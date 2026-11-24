@@ -1,7 +1,7 @@
 import type { RiskLevel } from '../config/types.js';
 import type { AuditEntry, CommandResult } from '../core/types.js';
 import type { Redactor } from '../safety/redaction.js';
-import { truncateMiddle } from '../util/misc.js';
+import { truncateMiddle } from '../util/text.js';
 import { askUser, proposePlan, summarize } from './executor/agentTools.js';
 import { runCommand as runCommandTool } from './executor/commands.js';
 import { readFile as readFileTool, writeFile as writeFileTool } from './executor/files.js';

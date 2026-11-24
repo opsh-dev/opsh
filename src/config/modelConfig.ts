@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import YAML from 'yaml';
-import { UserError } from '../util/misc.js';
-import { configPath, projectConfigPath } from './paths.js';
+import { UserError } from '../util/errors.js';
+import { configPath, projectConfigPath } from '../util/paths.js';
 
 export interface RemoveConfiguredModelResult {
   removed: boolean;

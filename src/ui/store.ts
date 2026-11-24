@@ -1,6 +1,6 @@
 import { formatStatus, statusTone, strongerTone, type Tone } from './format.js';
 import { initialUIState, type UIState } from './state.js';
-import type { CommandOutputSection, TranscriptItem } from './types.js';
+import type { CommandOutputSection, TranscriptItem } from './transcript/types.js';
 
 /**
  * Small external store for the UI snapshot. React reads it through

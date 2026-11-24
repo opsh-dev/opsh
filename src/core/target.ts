@@ -1,5 +1,5 @@
 import type { HostConfig } from '../config/types.js';
-import { UserError } from '../util/misc.js';
+import { UserError } from '../util/errors.js';
 
 type Token =
   | { type: 'AND' | 'OR' | 'NOT' | 'LPAREN' | 'RPAREN' }

@@ -9,8 +9,8 @@ import {
   matchRanges,
   selectionWindowStart,
   type ListModelItem,
-} from '../listModel.js';
-import { wheelRows } from '../mouse.js';
+} from '../menu/listModel.js';
+import { wheelRows } from '../input/mouse.js';
 import type { HostView } from '../../core/types.js';
 import { HostStatusGlyph } from './Badge.js';
 import { textAttributes } from './style.js';

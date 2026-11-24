@@ -10,7 +10,7 @@ import {
   saveHostsFile,
 } from '../config/loader.js';
 import { importSshConfig } from '../config/sshConfig.js';
-import { configDir } from '../config/paths.js';
+import { configDir } from '../util/paths.js';
 import { loadState, type OpshState } from '../config/state.js';
 import { loadCredentials } from '../llm/credentials.js';
 import { loadModelCatalog, type CatalogLoadResult } from '../llm/catalogSource.js';
