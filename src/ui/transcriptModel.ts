@@ -25,7 +25,10 @@ export type TranscriptBlock = TranscriptItem | ToolGroup;
  * Host results carry the tool id; the id-less fallback keeps older transcripts
  * and synthetic results grouped correctly.
  */
-export function groupTranscript(items: readonly TranscriptItem[]): TranscriptBlock[] {
+export function groupTranscript(
+  items: readonly TranscriptItem[],
+  reuse: (group: ToolGroup) => ToolGroup = (group) => group,
+): TranscriptBlock[] {
   const blocks: TranscriptBlock[] = [];
   for (let index = 0; index < items.length; index++) {
     const item = items[index]!;
@@ -46,7 +49,7 @@ export function groupTranscript(items: readonly TranscriptItem[]): TranscriptBlo
       blocks.push(item);
       continue;
     }
-    blocks.push({ kind: 'tool-group', id: `group-${item.id}`, tool: item, outputs });
+    blocks.push(reuse({ kind: 'tool-group', id: `group-${item.id}`, tool: item, outputs }));
     index = cursor - 1;
   }
   return blocks;
@@ -156,10 +159,9 @@ function stderrText(item: HostOutputItem): string {
 
 function countLines(text: string): number {
   if (!text) return 0;
+  // `indexOf` is native; this runs over the whole buffer for every live chunk.
   let count = 1;
-  for (let index = 0; index < text.length; index++) {
-    if (text.charCodeAt(index) === 10) count++;
-  }
+  for (let index = text.indexOf('\n'); index >= 0; index = text.indexOf('\n', index + 1)) count++;
   return count;
 }
 
@@ -170,8 +172,7 @@ function clipFirstLines(
 ): string {
   let total = 1;
   let cut = -1;
-  for (let index = 0; index < text.length; index++) {
-    if (text.charCodeAt(index) !== 10) continue;
+  for (let index = text.indexOf('\n'); index >= 0; index = text.indexOf('\n', index + 1)) {
     total++;
     if (total === maxLines + 1 && cut < 0) cut = index;
   }
@@ -524,26 +525,93 @@ function directCommandTurn(
   };
 }
 
+function sameItems(left: readonly unknown[], right: readonly unknown[]): boolean {
+  return left.length === right.length && left.every((item, index) => item === right[index]);
+}
+
+interface OpenTurn {
+  id: string;
+  user?: UserItem;
+  items: TranscriptItem[];
+  direct?: boolean;
+}
+
+interface CachedTurn {
+  user?: UserItem;
+  items: readonly TranscriptItem[];
+  state?: AgentTurnState;
+  block: AgentTurnBlock | CommandTurnBlock;
+}
+
+/**
+ * Remembers the previous build so unchanged turns and tool groups keep their
+ * object identity. Memoized rows can then skip everything except the block that
+ * is streaming, whatever the length of the transcript.
+ */
+export class TranscriptTurnCache {
+  private turns = new Map<string, CachedTurn>();
+  private nextTurns = new Map<string, CachedTurn>();
+  private groups = new Map<string, ToolGroup>();
+  private readonly commands = new WeakMap<TranscriptItem, CommandTurnBlock>();
+
+  begin(): void {
+    this.nextTurns = new Map();
+  }
+
+  /** Forget turns that are no longer in the transcript, for example after /clear. */
+  end(): void {
+    this.turns = this.nextTurns;
+    if (this.turns.size === 0) this.groups.clear();
+  }
+
+  turn(key: string, entry: Omit<CachedTurn, 'block'>, build: () => CachedTurn['block']): CachedTurn['block'] {
+    const previous = this.turns.get(key);
+    const block =
+      previous &&
+      previous.user === entry.user &&
+      previous.state === entry.state &&
+      sameItems(previous.items, entry.items)
+        ? previous.block
+        : build();
+    this.nextTurns.set(key, { ...entry, block });
+    return block;
+  }
+
+  command(item: Extract<TranscriptItem, { kind: 'command' }>): CommandTurnBlock {
+    let block = this.commands.get(item);
+    if (!block) {
+      block = commandTurnFromItem(item);
+      this.commands.set(item, block);
+    }
+    return block;
+  }
+
+  group = (next: ToolGroup): ToolGroup => {
+    const previous = this.groups.get(next.id);
+    if (previous && previous.tool === next.tool && sameItems(previous.outputs, next.outputs)) {
+      return previous;
+    }
+    this.groups.set(next.id, next);
+    return next;
+  };
+}
+
 export function buildTranscriptTurns(
   items: readonly TranscriptItem[],
   turns: Record<string, AgentTurnState> = {},
+  cache = new TranscriptTurnCache(),
 ): TurnBlock[] {
   const output: TurnBlock[] = [];
+  cache.begin();
   const queued: UserItem[] = [];
-  let current:
-    | { id: string; user?: UserItem; items: TranscriptItem[]; direct?: boolean }
-    | undefined;
+  let current: OpenTurn | undefined;
 
-  const flush = (): void => {
-    if (!current) return;
-    const turn = current;
-    current = undefined;
-    const blocks = groupTranscript(turn.items);
+  const build = (turn: OpenTurn): AgentTurnBlock | CommandTurnBlock => {
+    const blocks = groupTranscript(turn.items, cache.group);
     if (turn.direct) {
       // `/run` is an operator command, not an agent turn: use the shared
       // command prompt + result layout.
-      output.push(directCommandTurn(turn, blocks));
-      return;
+      return directCommandTurn(turn, blocks);
     }
     const lastExecution = lastIndexWhere(blocks, isExecutionBlock);
     const summaryIndex = lastIndexWhere(blocks, (block) => block.kind === 'summary');
@@ -616,13 +684,28 @@ export function buildTranscriptTurns(
       counts,
       ...(state?.retry ? { retry: state.retry } : {}),
     };
-    output.push(agentTurn);
+    return agentTurn;
+  };
+
+  const flush = (): void => {
+    if (!current) return;
+    const turn = current;
+    current = undefined;
+    const state = turns[turn.id];
+    output.push(
+      cache.turn(
+        // The same turn id can be flushed twice when standalone items split it.
+        `${turn.id}:${turn.user?.id ?? turn.items[0]?.id ?? ''}`,
+        { items: turn.items, ...(turn.user ? { user: turn.user } : {}), ...(state ? { state } : {}) },
+        () => build(turn),
+      ),
+    );
   };
 
   for (const item of items) {
     if (item.kind === 'command') {
       flush();
-      output.push(commandTurnFromItem(item));
+      output.push(cache.command(item));
       continue;
     }
     if (item.kind === 'user') {
@@ -658,6 +741,7 @@ export function buildTranscriptTurns(
     output.push(item);
   }
   flush();
+  cache.end();
   for (const item of queued) {
     output.push({
       kind: 'agent-turn',

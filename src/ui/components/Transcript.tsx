@@ -1,12 +1,13 @@
 import React from 'react';
-import type { SyntaxStyle } from '@opentui/core';
+import type { BoxRenderable, ScrollBoxRenderable, SyntaxStyle } from '@opentui/core';
+import { useRenderer } from '@opentui/react';
+import type { AgentTurnRetryState } from '../state.js';
 import type { TranscriptItem } from '../types.js';
 import { policyColor, riskColor, runningColor, toneColor } from '../theme.js';
 import { GLYPHS, KEY_LABELS, SPACING } from '../design.js';
 import { hostOutputStyle } from '../hostStatus.js';
 import { countLabel, formatDuration, formatStatus, promptLabel } from '../format.js';
 import {
-  blockGapBefore,
   groupTone,
   hostLineCount,
   hostStatusLabel,
@@ -18,15 +19,15 @@ import {
   toolStepLine,
   turnSummaryLine,
   TURN_SPINNER_FRAMES,
-  type AgentTurnBlock,
   type CommandResultSection,
   type CommandTurnBlock,
   type HostOutputItem,
   type ThinkingItem,
   type ToolGroup,
   type TranscriptBlock,
-  type TurnBlock,
 } from '../transcriptModel.js';
+import type { TranscriptRow } from '../transcriptRows.js';
+import { RowHeights, rowSpan, rowWindow, type RowWindow } from '../virtualRows.js';
 import { textAttributes } from './style.js';
 import { useTheme } from './ThemeProvider.js';
 
@@ -87,6 +88,25 @@ function useActiveTicker(active: boolean): void {
     timer.unref?.();
     return () => clearInterval(timer);
   }, [active]);
+}
+
+/** Layout and expansion state that outlives the rows it describes. */
+export class TranscriptViewState {
+  readonly heights = new RowHeights();
+  readonly expanded = new Map<string, boolean>();
+}
+
+const ViewStateContext = React.createContext(new TranscriptViewState());
+
+/** Like `useState`, but rows keep their state while they are scrolled away. */
+function useExpanded(id: string, initial: boolean): [boolean, () => void] {
+  const { expanded } = React.useContext(ViewStateContext);
+  const [value, setValue] = React.useState(expanded.get(id) ?? initial);
+  const toggle = (): void => {
+    expanded.set(id, !value);
+    setValue(!value);
+  };
+  return [value, toggle];
 }
 
 const WELCOME_COMMANDS: ReadonlyArray<readonly [string, string]> = [
@@ -330,7 +350,7 @@ function ReasoningRow(props: { item: ThinkingItem }): React.ReactNode {
   const { item } = props;
   // Reasoning rows stay compact until clicked; their text needs no extra
   // global toggle once the row itself is expanded.
-  const [expanded, setExpanded] = React.useState(false);
+  const [expanded, toggle] = useExpanded(props.item.id, false);
   const duration =
     item.durationMs && item.durationMs > 0
       ? `${GLYPHS.separator}${formatDuration(item.durationMs)}`
@@ -338,7 +358,7 @@ function ReasoningRow(props: { item: ThinkingItem }): React.ReactNode {
         ? `${GLYPHS.separator}${GLYPHS.ellipsis}`
         : '';
   return (
-    <box flexDirection="column" onMouseDown={() => setExpanded((value) => !value)}>
+    <box flexDirection="column" onMouseDown={toggle}>
       <text wrapMode="word">
         <span fg={theme.border.base}>{expanded ? GLYPHS.minus : GLYPHS.plus} </span>
         <span fg={theme.text.faint}>Thought{duration}</span>
@@ -356,7 +376,7 @@ function ToolStep(props: { group: ToolGroup }): React.ReactNode {
   const theme = useTheme();
   // Tool/command blocks start expanded; clicking the header collapses the
   // per-host output without hiding the whole turn.
-  const [expanded, setExpanded] = React.useState(true);
+  const [expanded, toggle] = useExpanded(props.group.id, true);
   return (
     <Rail
       color={
@@ -369,7 +389,7 @@ function ToolStep(props: { group: ToolGroup }): React.ReactNode {
         flexDirection="column"
         onMouseDown={(event) => {
           event.stopPropagation?.();
-          setExpanded((value) => !value);
+          toggle();
         }}
       >
         <text wrapMode="word">
@@ -431,23 +451,23 @@ function StepBlock(props: {
 
 /** Collapsed execution summary; the click target mirrors Ctrl+O. */
 function TurnSummary(props: {
-  turn: AgentTurnBlock;
+  row: Extract<TranscriptRow, { kind: 'summary' }>;
   onToggleTurn?: (id: string) => void;
-  showHint?: boolean;
 }): React.ReactNode {
   const theme = useTheme();
-  const active = props.turn.finishedAt === undefined;
+  const { row } = props;
+  const active = row.finishedAt === undefined;
   useActiveTicker(active);
   const spinner = active
     ? TURN_SPINNER_FRAMES[Math.floor(Date.now() / 120) % TURN_SPINNER_FRAMES.length]!
     : GLYPHS.ready;
-  const line = turnSummaryLine(props.turn, { spinner, showHint: props.showHint });
+  const line = turnSummaryLine({ ...row, counts: row }, { spinner, showHint: row.showHint });
   return (
     <box
       flexDirection="column"
       onMouseDown={(event) => {
         event.stopPropagation?.();
-        props.onToggleTurn?.(props.turn.id);
+        props.onToggleTurn?.(row.turnId);
       }}
     >
       <text wrapMode="word">
@@ -554,7 +574,7 @@ function CommandTurnView(props: {
 }
 
 /** Transient retry status. It is intentionally not part of the collapsible trace. */
-function RetryLine(props: { retry: NonNullable<AgentTurnBlock['retry']> }): React.ReactNode {
+function RetryLine(props: { retry: AgentTurnRetryState }): React.ReactNode {
   const theme = useTheme();
   useActiveTicker(true);
   const spinner = TURN_SPINNER_FRAMES[Math.floor(Date.now() / 120) % TURN_SPINNER_FRAMES.length]!;
@@ -563,65 +583,6 @@ function RetryLine(props: { retry: NonNullable<AgentTurnBlock['retry']> }): Reac
       <span fg={runningColor(theme)}>{spinner} </span>
       <span fg={runningColor(theme)}>{retrySummaryLine(props.retry)}</span>
     </text>
-  );
-}
-
-/** The four-part agent turn: prompt, narrative, execution trace, answer. */
-function AgentTurnView(props: {
-  turn: AgentTurnBlock;
-  syntaxStyle: SyntaxStyle;
-  finalSyntaxStyle?: SyntaxStyle;
-  onToggleTurn?: (id: string) => void;
-  showHint?: boolean;
-}): React.ReactNode {
-  const theme = useTheme();
-  const { turn } = props;
-  return (
-    <box flexDirection="column">
-      {turn.user ? <UserPrompt item={turn.user} /> : null}
-      {turn.retry ? (
-        <box marginTop={SPACING.xs}>
-          <RetryLine retry={turn.retry} />
-        </box>
-      ) : null}
-      {turn.steps.length > 0 ? (
-        <box marginTop={SPACING.xs}>
-          <TurnSummary
-            turn={turn}
-            onToggleTurn={props.onToggleTurn}
-            showHint={props.showHint}
-          />
-        </box>
-      ) : null}
-      {turn.expanded && turn.steps.length > 0 ? (
-        <box marginTop={SPACING.xs}>
-          <Rail color={theme.background.raised.high}>
-            <box flexDirection="column">
-              {turn.steps.map((step, index) => (
-                <box key={step.id} marginTop={index > 0 ? SPACING.xs : 0}>
-                  <StepBlock block={step} syntaxStyle={props.syntaxStyle} />
-                </box>
-              ))}
-            </box>
-          </Rail>
-        </box>
-      ) : null}
-      {turn.notes.map((item) => (
-        <box key={item.id} marginTop={SPACING.xs}>
-          <Block block={item} syntaxStyle={props.syntaxStyle} />
-        </box>
-      ))}
-      {turn.final ? (
-        <box marginTop={SPACING.xs} paddingLeft={SPACING.sm}>
-          {/* Align the answer with the summary text after the spinner glyph. */}
-          <Markdown
-            content={turn.final.text}
-            syntaxStyle={props.finalSyntaxStyle ?? props.syntaxStyle}
-            streaming={turn.final.kind === 'assistant' ? turn.final.streaming : false}
-          />
-        </box>
-      ) : null}
-    </box>
   );
 }
 
@@ -722,50 +683,193 @@ function Block(props: {
   }
 }
 
-/** Native OpenTUI markdown/code/text blocks inside one scroll viewport. */
-export const Transcript = React.memo(function Transcript(props: {
-  blocks: TurnBlock[];
+interface RowStyles {
   syntaxStyle: SyntaxStyle;
-  finalSyntaxStyle?: SyntaxStyle;
-  welcome?: boolean;
+  finalSyntaxStyle: SyntaxStyle;
+  onToggleTurn?: (id: string) => void;
+}
+
+function RowContent(props: RowStyles & { row: TranscriptRow }): React.ReactNode {
+  const theme = useTheme();
+  const { row, syntaxStyle } = props;
+  switch (row.kind) {
+    case 'welcome':
+      return <Welcome />;
+    case 'block':
+      return <Block block={row.block} syntaxStyle={syntaxStyle} />;
+    case 'command':
+      return <CommandTurnView turn={row.turn} syntaxStyle={syntaxStyle} />;
+    case 'prompt':
+      return <UserPrompt item={row.item} />;
+    case 'retry':
+      return <RetryLine retry={row.retry} />;
+    case 'summary':
+      return <TurnSummary row={row} onToggleTurn={props.onToggleTurn} />;
+    case 'step':
+      return (
+        <Rail color={theme.background.raised.high}>
+          <box flexDirection="column" paddingTop={row.first ? 0 : SPACING.xs}>
+            <StepBlock block={row.block} syntaxStyle={syntaxStyle} />
+          </box>
+        </Rail>
+      );
+    case 'note':
+      return <Block block={row.item} syntaxStyle={syntaxStyle} />;
+    case 'final':
+      // Align the answer with the summary text after the spinner glyph.
+      return (
+        <box paddingLeft={SPACING.sm}>
+          <Markdown
+            content={row.item.text}
+            syntaxStyle={props.finalSyntaxStyle}
+            streaming={row.item.kind === 'assistant' ? row.item.streaming : false}
+          />
+        </box>
+      );
+  }
+}
+
+/** A mounted row that reports its laid-out height. */
+const RowFrame = React.memo(function RowFrame(
+  props: RowStyles & {
+    row: TranscriptRow;
+    nodes: Map<string, BoxRenderable>;
+    onHeight: (key: string, height: number) => void;
+  },
+): React.ReactNode {
+  const { row, nodes, onHeight, ...styles } = props;
+  const { key } = row;
+  const ref = React.useRef<BoxRenderable>(null);
+  React.useLayoutEffect(() => {
+    if (ref.current) nodes.set(key, ref.current);
+    return () => {
+      nodes.delete(key);
+    };
+  }, [key, nodes]);
+  return (
+    <box
+      ref={ref}
+      flexDirection="column"
+      flexShrink={0}
+      paddingTop={row.gap}
+      onSizeChange={() => {
+        if (ref.current) onHeight(key, ref.current.height);
+      }}
+    >
+      <RowContent row={row} {...styles} />
+    </box>
+  );
+});
+
+/**
+ * Native OpenTUI markdown/code/text rows inside one scroll viewport. Only rows
+ * near the viewport are mounted; the rest are blank space of the same height, so
+ * layout and paint cost do not grow with the session.
+ */
+export const Transcript = React.memo(function Transcript(props: {
+  rows: readonly TranscriptRow[];
+  scroll: React.RefObject<ScrollBoxRenderable | null>;
+  viewportHeight: number;
+  view: TranscriptViewState;
+  syntaxStyle: SyntaxStyle;
+  finalSyntaxStyle: SyntaxStyle;
   onToggleTurn?: (id: string) => void;
 }): React.ReactNode {
-  // Ctrl+O targets the newest agent turn. Only that summary advertises the
-  // shortcut; older summaries still toggle on click but no longer show it.
-  const hintTurnId = React.useMemo(() => {
-    for (let index = props.blocks.length - 1; index >= 0; index--) {
-      const block = props.blocks[index]!;
-      if (block.kind === 'agent-turn' && block.user?.queued !== true) return block.id;
+  const { rows, scroll, viewportHeight, view } = props;
+  const { heights } = view;
+  const renderer = useRenderer();
+  const [nodes] = React.useState(() => new Map<string, BoxRenderable>());
+  const mounted = React.useRef<RowWindow>({ start: 0, end: 0 });
+  const listeners = React.useRef(new Set<() => void>());
+  const pending = React.useRef(false);
+
+  const isFollowing = (): boolean => {
+    const box = scroll.current;
+    return !box || Math.round(box.scrollTop) >= Math.round(box.scrollHeight) - viewportHeight;
+  };
+  const currentWindow = (): RowWindow => {
+    const next = rowWindow(rows, heights, {
+      top: isFollowing() ? undefined : scroll.current!.scrollTop,
+      height: viewportHeight,
+    });
+    if (!renderer.hasSelection) return next;
+    // Unmounting a selected row would drop its text from the copy.
+    return {
+      start: Math.min(next.start, mounted.current.start),
+      end: Math.min(rows.length, Math.max(next.end, mounted.current.end)),
+    };
+  };
+
+  // The window is external state: it depends on the native scroll position and
+  // measured heights. Subscribing this way re-renders before the next frame.
+  const subscribe = React.useCallback(
+    (listener: () => void) => {
+      const bar = scroll.current?.verticalScrollBar;
+      const all = listeners.current;
+      all.add(listener);
+      bar?.on('change', listener);
+      return () => {
+        all.delete(listener);
+        bar?.off('change', listener);
+      };
+    },
+    [scroll],
+  );
+  const windowKey = React.useSyncExternalStore(subscribe, () => {
+    const next = currentWindow();
+    return `${next.start}:${next.end}`;
+  });
+  const [start, end] = windowKey.split(':').map(Number) as [number, number];
+
+  const onHeight = React.useCallback(
+    (key: string, height: number) => {
+      if (!heights.set(key, height) || pending.current) return;
+      // Heights arrive during native layout; one notification covers the frame.
+      pending.current = true;
+      queueMicrotask(() => {
+        pending.current = false;
+        for (const listener of listeners.current) listener();
+      });
+    },
+    [heights],
+  );
+
+  React.useLayoutEffect(() => {
+    const previous = mounted.current;
+    mounted.current = { start, end };
+    heights.prune(rows);
+    const box = scroll.current;
+    if (!box || isFollowing() || previous.start === start) return;
+    // Rows entering above the viewport may differ from the space they replace.
+    // Hold the first visible row still while the new layout settles.
+    for (let index = Math.max(start, previous.start); index < Math.min(end, previous.end); index++) {
+      const node = nodes.get(rows[index]!.key);
+      if (!node || node.screenY + node.height <= box.screenY) continue;
+      const release = box.anchor(node);
+      box.afterLayout(release);
+      return;
     }
-    return undefined;
-  }, [props.blocks]);
+  });
 
-  const showWelcome = props.welcome === true;
-
+  const before = rowSpan(rows, heights, 0, start);
+  const after = rowSpan(rows, heights, end, rows.length);
   return (
-    <box flexDirection="column" minHeight={0} paddingX={1} paddingBottom={1}>
-      {showWelcome ? <Welcome /> : null}
-      {props.blocks.map((block, index) => (
-        <box
-          key={block.id}
-          flexDirection="column"
-          marginTop={blockGapBefore(index > 0 ? props.blocks[index - 1] : undefined, block)}
-        >
-          {block.kind === 'agent-turn' ? (
-            <AgentTurnView
-              turn={block}
-              syntaxStyle={props.syntaxStyle}
-              finalSyntaxStyle={props.finalSyntaxStyle}
-              onToggleTurn={props.onToggleTurn}
-              showHint={block.id === hintTurnId}
-            />
-          ) : block.kind === 'command-turn' ? (
-            <CommandTurnView turn={block} syntaxStyle={props.syntaxStyle} />
-          ) : (
-            <Block block={block} syntaxStyle={props.syntaxStyle} />
-          )}
-        </box>
-      ))}
-    </box>
+    <ViewStateContext.Provider value={view}>
+      <box flexDirection="column" minHeight={0} paddingX={1} paddingBottom={1}>
+        {before > 0 ? <box height={before} flexShrink={0} /> : null}
+        {rows.slice(start, end).map((row) => (
+          <RowFrame
+            key={row.key}
+            row={row}
+            nodes={nodes}
+            onHeight={onHeight}
+            syntaxStyle={props.syntaxStyle}
+            finalSyntaxStyle={props.finalSyntaxStyle}
+            onToggleTurn={props.onToggleTurn}
+          />
+        ))}
+        {after > 0 ? <box height={after} flexShrink={0} /> : null}
+      </box>
+    </ViewStateContext.Provider>
   );
 });

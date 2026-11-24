@@ -14,7 +14,7 @@ import { createOpshClipboard } from './clipboard.js';
 import { PALETTE_COMMANDS } from './palette.js';
 import { Header, InputBar } from './components/Chrome.js';
 import { Sidebar } from './components/Sidebar.js';
-import { Transcript } from './components/Transcript.js';
+import { Transcript, TranscriptViewState } from './components/Transcript.js';
 import { Modal } from './components/Modal.js';
 import { Toast } from './components/Toast.js';
 import { Palette } from './components/Palette.js';
@@ -44,7 +44,8 @@ type OpenSidebarMenu =
   | { kind: 'collection'; x: number; y: number };
 import { wrappedLineCount } from './input.js';
 import { slashSuggestions } from './slash.js';
-import { buildTranscriptTurns } from './transcriptModel.js';
+import { buildTranscriptTurns, TranscriptTurnCache } from './transcriptModel.js';
+import { buildTranscriptRows, type TranscriptRow } from './transcriptRows.js';
 import { computeLayout } from './layout.js';
 import { useKeyBindings } from './keys.js';
 import { opshTerminalTitle } from './terminalTitle.js';
@@ -83,6 +84,15 @@ class TranscriptScrollAcceleration implements ScrollAcceleration {
   reset(): void {
     this.inner.reset();
   }
+}
+
+/** A callback with a stable identity that always runs the latest closure. */
+function useStableCallback<Args extends unknown[], Result>(
+  callback: (...args: Args) => Result,
+): (...args: Args) => Result {
+  const latest = useRef(callback);
+  latest.current = callback;
+  return React.useCallback((...args: Args) => latest.current(...args), []);
 }
 
 export function App(props: { controller: AppController; onExit: () => void }): React.ReactNode {
@@ -206,10 +216,17 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   );
   // Thinking stays in the model so the collapsed summary can count it, and the
   // expanded execution block shows the reasoning in place.
-  const blocks = React.useMemo(
-    () => buildTranscriptTurns(state.transcript, state.turns),
-    [state.transcript, state.turns],
-  );
+  const [turnCache] = useState(() => new TranscriptTurnCache());
+  const [transcriptView] = useState(() => new TranscriptViewState());
+  const previousRows = useRef<readonly TranscriptRow[]>([]);
+  const transcriptRows = React.useMemo(() => {
+    const rows = buildTranscriptRows(
+      buildTranscriptTurns(state.transcript, state.turns, turnCache),
+      { welcome: state.showWelcome, previous: previousRows.current },
+    );
+    previousRows.current = rows;
+    return rows;
+  }, [state.transcript, state.turns, state.showWelcome, turnCache]);
   const visibleBodyHeight = Math.max(1, bodyHeight - transcriptInset);
 
   useEffect(() => {
@@ -278,7 +295,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     transcriptScroll.current?.scrollTo(edge === 'top' ? 0 : Number.POSITIVE_INFINITY);
     syncScrollBack();
   };
-  const toggleTurn = (id?: string): void => {
+  const toggleTurn = useStableCallback((id?: string): void => {
     const box = transcriptScroll.current;
     const top = box?.scrollTop;
     const following = state.scrollBack === 0;
@@ -290,7 +307,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
         syncScrollBack();
       });
     }
-  };
+  });
 
   useSelectionHandler((selection) => {
     try {
@@ -365,27 +382,13 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     toggleTurn,
   });
 
-  if (state.startupError) {
-    return (
-      <ThemeProvider theme={activeThemeId} mode={mode} revision={revision}>
-        <box flexDirection="column" padding={1} backgroundColor={theme.background.base}>
-          <text attributes={textAttributes({ bold: true })} fg={theme.text.feedback.error.base}>
-            opsh could not start
-          </text>
-          <text fg={theme.text.base}>{state.startupError}</text>
-          <text fg={theme.text.faint}>Run "opsh --help" for usage. Config: ~/.config/opsh/config.yaml</text>
-        </box>
-      </ThemeProvider>
-    );
-  }
-
   const handlePromptMouseDown = (event: OpenTuiMouseEvent): void => {
     if (event.button === 0) controller.setFocus('input');
   };
-  const handleSidebarMouseDown = (event: OpenTuiMouseEvent): void => {
+  const handleSidebarMouseDown = useStableCallback((event: OpenTuiMouseEvent): void => {
     if (event.button !== 0 || overlayOpen) return;
     controller.setFocus('sidebar');
-  };
+  });
   const handleAppMouseDown = (event: OpenTuiMouseEvent): void => {
     if (sidebarMenu) setSidebarMenu(null);
     if (event.button !== 0 || state.interaction) return;
@@ -393,39 +396,45 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     if (state.themeMenu) controller.closeThemes();
     if (state.palette) controller.closePalette();
   };
-  const handleSelectHost = (index: number): void => {
+  const handleSidebarResize = useStableCallback((width: number): void => {
+    if (overlayOpen) return;
+    controller.setSidebarWidth(
+      Math.max(18, Math.min(width, maxSidebar)),
+    );
+  });
+  const handleSelectHost = useStableCallback((index: number): void => {
     if (overlayOpen) return;
     setSidebarMenu(null);
     controller.selectSidebarHost(index);
-  };
-  const handleHostMenu = (index: number, x: number, y: number): void => {
+  });
+  const handleHostMenu = useStableCallback((index: number, x: number, y: number): void => {
     if (overlayOpen) return;
     const host = state.hosts[index];
     if (!host) return;
     controller.selectSidebarHost(index);
     setSidebarMenuIndex(0);
     setSidebarMenu({ kind: 'host', host: host.host.name, index, x, y });
-  };
-  const handleGroupMenu = (group: string, x: number, y: number): void => {
+  });
+  const handleGroupMenu = useStableCallback((group: string, x: number, y: number): void => {
     if (overlayOpen) return;
     controller.setFocus('sidebar');
     setSidebarMenuIndex(0);
     setSidebarMenu({ kind: 'group', group, x, y });
-  };
-  const handleCollectionMenu = (x: number, y: number): void => {
+  });
+  const handleCollectionMenu = useStableCallback((x: number, y: number): void => {
     if (overlayOpen) return;
     controller.setFocus('sidebar');
     setSidebarMenuIndex(0);
     setSidebarMenu({ kind: 'collection', x, y });
-  };
-  const handleMoveHost = (host: string, group: string | null): void => {
+  });
+  const handleMoveHost = useStableCallback((host: string, group: string | null): void => {
     if (overlayOpen) return;
     controller.moveHostToGroup(host, group);
-  };
-  const handleMoveGroup = (group: string, target: string | null): void => {
+  });
+  const handleMoveGroup = useStableCallback((group: string, target: string | null): void => {
     if (overlayOpen) return;
     controller.moveGroup(group, target);
-  };
+  });
   const handleMenuSelect = (index: number): void => {
     const menu = sidebarMenu;
     if (!menu) return;
@@ -578,6 +587,20 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           : ` · ${targetExpression}`
       }`;
 
+  if (state.startupError) {
+    return (
+      <ThemeProvider theme={activeThemeId} mode={mode} revision={revision}>
+        <box flexDirection="column" padding={1} backgroundColor={theme.background.base}>
+          <text attributes={textAttributes({ bold: true })} fg={theme.text.feedback.error.base}>
+            opsh could not start
+          </text>
+          <text fg={theme.text.base}>{state.startupError}</text>
+          <text fg={theme.text.faint}>Run "opsh --help" for usage. Config: ~/.config/opsh/config.yaml</text>
+        </box>
+      </ThemeProvider>
+    );
+  }
+
   return (
     <ThemeProvider theme={activeThemeId} mode={mode} revision={revision}>
       <box
@@ -613,12 +636,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
             onCollectionMenu={handleCollectionMenu}
             onMoveHost={handleMoveHost}
             onMoveGroup={handleMoveGroup}
-            onResize={(width) => {
-              if (overlayOpen) return;
-              controller.setSidebarWidth(
-                Math.max(18, Math.min(width, maxSidebar)),
-              );
-            }}
+            onResize={handleSidebarResize}
           />
         ) : null}
         {paneGap > 0 ? <box width={paneGap} flexShrink={0} /> : null}
@@ -669,8 +687,10 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 horizontalScrollbarOptions={{ visible: false }}
               >
                 <Transcript
-                  blocks={blocks}
-                  welcome={state.showWelcome}
+                  rows={transcriptRows}
+                  scroll={transcriptScroll}
+                  viewportHeight={visibleBodyHeight}
+                  view={transcriptView}
                   syntaxStyle={syntaxStyle}
                   finalSyntaxStyle={finalSyntaxStyle}
                   onToggleTurn={toggleTurn}

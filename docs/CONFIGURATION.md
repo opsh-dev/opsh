@@ -13,6 +13,8 @@
 
 `$XDG_CONFIG_HOME` replaces `~/.config`, and `$XDG_DATA_HOME` replaces `~/.local/share`.
 
+Compiled code is cached in `~/.cache/opsh/code` (`$XDG_CACHE_HOME` replaces `~/.cache`) to speed up launches. It holds no configuration or session data and is safe to delete. Set `NODE_COMPILE_CACHE` to use a different directory or `NODE_DISABLE_COMPILE_CACHE=1` to turn it off.
+
 Merge behavior:
 
 - Scalars and objects from the project file override the user file.

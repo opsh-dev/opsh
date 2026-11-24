@@ -1,9 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import { EventEmitter } from 'node:events';
-import ssh2 from 'ssh2';
 import type { Client as SshClient, ClientChannel, ConnectConfig } from 'ssh2';
-const { Client, utils } = ssh2;
 import type { HostConfig, SshConfig } from '../config/types.js';
 import { expandHome } from '../config/paths.js';
 import type { ExecOptions, ExecResult } from '../core/types.js';
@@ -39,6 +37,15 @@ function isEncryptedKeyError(error: unknown): boolean {
   return /passphrase|encrypted/i.test(message);
 }
 
+type Ssh2 = typeof import('ssh2');
+let ssh2Module: Ssh2 | undefined;
+
+/** ssh2 is only needed once a host connects, so it does not delay startup. */
+async function loadSsh2(): Promise<Ssh2> {
+  ssh2Module ??= (await import('ssh2')).default as unknown as Ssh2;
+  return ssh2Module;
+}
+
 function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
@@ -65,10 +72,11 @@ export class SshConnection {
   async connect(signal?: AbortSignal): Promise<void> {
     if (this.connected && this.client) return;
     await this.close();
+    const ssh2 = await loadSsh2();
     const proxies = this.resolveProxyChain();
     let sock: any;
     for (const [index, proxy] of proxies.entries()) {
-      const jumpClient = this.makeClient();
+      const jumpClient = this.makeClient(ssh2);
       await this.connectClient(jumpClient, proxy.host, sock, signal);
       this.jumpClients.push(jumpClient);
       const next = proxies[index + 1]?.host ?? this.host;
@@ -80,7 +88,7 @@ export class SshConnection {
       });
     }
 
-    const client = this.makeClient();
+    const client = this.makeClient(ssh2);
     await this.connectClient(client, this.host, sock, signal);
     this.client = client;
     this.connected = true;
@@ -118,8 +126,8 @@ export class SshConnection {
     return chain;
   }
 
-  private makeClient(): SshClient {
-    return new Client();
+  private makeClient(ssh2: Ssh2): SshClient {
+    return new ssh2.Client();
   }
 
   private async connectClient(
@@ -171,7 +179,7 @@ export class SshConnection {
       if (target.auth.passphraseEnv && process.env[target.auth.passphraseEnv]) {
         config.passphrase = process.env[target.auth.passphraseEnv];
       } else {
-        const parsed = utils.parseKey(key);
+        const parsed = (await loadSsh2()).utils.parseKey(key);
         if (parsed instanceof Error && isEncryptedKeyError(parsed)) {
           config.passphrase = await this.prompts.passphrase(target.name, keyPath, signal);
         }

@@ -1,4 +1,4 @@
-import { Anthropic } from '@anthropic-ai/sdk';
+import type { Anthropic } from '@anthropic-ai/sdk';
 import type { LlmModelConfig } from '../config/types.js';
 import { anthropicEffortParams } from './effort.js';
 import { LLMError, classifyFailure } from './errors.js';
@@ -101,7 +101,8 @@ export class AnthropicProvider implements LLMProvider {
   readonly name: string;
   readonly model: string;
   private readonly config: LlmModelConfig;
-  private readonly client: Anthropic;
+  private readonly apiKey: string;
+  private client?: Anthropic;
   private readonly promptCaching: boolean;
 
   constructor(config: LlmModelConfig) {
@@ -118,14 +119,23 @@ export class AnthropicProvider implements LLMProvider {
         `opsh: model "${this.config.id}" needs an Anthropic API key. Set ${env} (or ANTHROPIC_API_KEY), or choose the provider in /models to store a key.`,
       );
     }
-    this.client = new Anthropic({
-      apiKey,
-      ...(this.config.baseURL ? { baseURL: this.config.baseURL } : {}),
-      // Retries are owned by runModelCall so they are bounded, visible, and
-      // consistent with every other provider.
-      maxRetries: 0,
-      timeout: this.config.requestTimeoutMs ?? 120_000,
-    });
+    this.apiKey = apiKey;
+  }
+
+  /** The SDK is a large module, so load it with the first request, not at startup. */
+  private async sdkClient(): Promise<Anthropic> {
+    if (!this.client) {
+      const sdk = await import('@anthropic-ai/sdk');
+      this.client ??= new sdk.Anthropic({
+        apiKey: this.apiKey,
+        ...(this.config.baseURL ? { baseURL: this.config.baseURL } : {}),
+        // Retries are owned by runModelCall so they are bounded, visible, and
+        // consistent with every other provider.
+        maxRetries: 0,
+        timeout: this.config.requestTimeoutMs ?? 120_000,
+      });
+    }
+    return this.client;
   }
 
   async stream(
@@ -183,7 +193,8 @@ export class AnthropicProvider implements LLMProvider {
     totalTimer.unref?.();
 
     try {
-      const stream = this.client.messages.stream(
+      const client = await this.sdkClient();
+      const stream = client.messages.stream(
         {
           model: this.model,
           max_tokens: maxTokens,

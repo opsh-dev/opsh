@@ -45,6 +45,8 @@ If the environment runs Node.js older than the project requires, say so explicit
 ```text
 src/
   cli.ts              CLI entry point and TUI launcher
+  cliCommands.ts      non-interactive subcommands, loaded on demand
+  startup.ts          code cache and lazy native bindings
   config/ core/ ssh/ llm/ safety/ tools/   engine
   ui/
     theme.ts          facade for the v2 theme engine
@@ -70,6 +72,7 @@ docs/                 user and developer documentation
 - Menus, pickers, workspaces, and modals use `OverlayFrame`; picker/menu/answer lists use `SearchableList`; overlay footers use `KeyHints`; approval risk labels use `RiskBadge`.
 - Overlay borders use `OverlayFrame`'s semantic `tone` (`neutral`, `accent`, `info`, `warning`, `danger`), never a raw color. List overlays pass `counter`. Text inputs in overlays use `FormField`; inline choice rows use `InlineChoices`. Footer hints come from `HINTS`; add a new entry rather than an inline `{ keys, label }`.
 - Keep the main window and every overlay usable at `80x24`; long content scrolls instead of clipping borders.
+- The transcript is virtualized: rows mount only near the viewport, so keep row-local state in `useExpanded` and preserve object identity for unchanged turns and rows. See "Performance" in `docs/DEVELOPMENT.md`.
 - Prefer a focused controller/module and delegate from `AppController` rather than growing the facade.
 
 ## UI model

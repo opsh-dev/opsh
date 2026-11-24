@@ -82,10 +82,18 @@ See [the Docker fixture README](../test/integration/docker/README.md) for the fu
 ## TUI notes
 
 - The TUI uses OpenTUI's alternate screen. The terminal's scrollback is not used while the app runs.
-- The prompt has a max-height input window. The transcript viewport is a fixed-height box; wheel and PageUp/PageDown update `scrollBack`, and `App.tsx` slices the visible rows.
+- The prompt has a max-height input window. The transcript viewport is a fixed-height box; wheel and PageUp/PageDown update `scrollBack`.
 - OpenTUI owns selection, Markdown rendering, scrolling, text editing, diffs, and list widgets. Keep application code to transcript grouping, controller state, slash completion, and submit routing. Do not reintroduce coordinate-based selection, a custom Markdown parser, or manual text wrapping.
 - When changing layout code, keep the prompt and header `flexShrink={0}` and leave shrinking to the transcript viewport.
 - Test rendering changes manually in a real terminal; unit tests cannot validate ANSI layout.
+
+## Performance
+
+- **Transcript rows are virtualized.** `transcriptRows.ts` flattens turns into rows, `virtualRows.ts` picks the rows within one viewport of the visible area, and `Transcript.tsx` mounts only those. Everything else is blank space of the same height. Native layout and paint cost follows the number of mounted nodes, so never mount the whole transcript.
+- **Identity drives re-rendering.** `TranscriptTurnCache` and `buildTranscriptRows` return the same objects for unchanged turns and rows, and `RowFrame` is memoized. Do not create new row or block objects for unchanged data, and pass stable callbacks (`useStableCallback`) to memoized panels.
+- **Rows can unmount at any time.** Keep row-local state in `useExpanded`, not `useState`.
+- **Hot paths run per stream chunk.** Host output is scanned on every chunk, so prefer native string methods over per-character loops.
+- **Startup.** `cli.ts` loads only what the command needs, the Anthropic SDK and `ssh2` load on first use, `startup.ts` binds native symbols on first call, and compiled code is cached in `~/.cache/opsh/code`. React's production build is used unless `NODE_ENV` is set; run with `NODE_ENV=development` for React warnings, and never measure performance that way.
 
 ## Adding a provider
 

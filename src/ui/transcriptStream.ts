@@ -96,7 +96,8 @@ export class TranscriptStream {
     if (!id) return;
     const state = this.deps.getState();
     const turn = state.turns[id];
-    if (!turn) return;
+    // Every stream delta clears the retry line; most have nothing to clear.
+    if (!turn || (!retry && !turn.retry)) return;
     const next = { ...turn };
     if (retry) next.retry = retry;
     else delete next.retry;
