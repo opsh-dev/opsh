@@ -25,7 +25,7 @@ describe('session context controls', () => {
     expect((item as { text: string }).text).toContain('Agent context is empty');
   });
 
-  it('clears only the transcript with /clear and both with /reset', async () => {
+  it('clears the transcript with /clear', async () => {
     const controller = new AppController();
     controller.showNotice('first notice');
     await controller.handleSlash('/clear');
@@ -35,15 +35,15 @@ describe('session context controls', () => {
         .transcript.some((item) => item.kind === 'notice' && item.text === 'first notice'),
     ).toBe(false);
     expect(controller.getSnapshot().transcript).toHaveLength(0);
+  });
 
-    controller.showNotice('second notice');
+  it('rejects the removed /reset command', async () => {
+    const controller = new AppController();
     await controller.handleSlash('/reset');
-    expect(
-      controller
-        .getSnapshot()
-        .transcript.some((item) => item.kind === 'notice' && item.text === 'second notice'),
-    ).toBe(false);
-    expect(controller.getSnapshot().transcript).toHaveLength(0);
+    expect(controller.getSnapshot().transcript[0]).toMatchObject({
+      kind: 'notice',
+      tone: 'error',
+    });
   });
 });
 
@@ -55,15 +55,11 @@ describe('welcome panel', () => {
     expect(controller.getSnapshot().showWelcome).toBe(true);
   });
 
-  it('stays hidden after /clear and /reset', async () => {
+  it('stays hidden after /clear', async () => {
     const controller = new AppController();
     expect(controller.getSnapshot().showWelcome).toBe(true);
     await controller.handleSlash('/clear');
     expect(controller.getSnapshot().showWelcome).toBe(false);
-
-    const resetController = new AppController();
-    await resetController.handleSlash('/reset');
-    expect(resetController.getSnapshot().showWelcome).toBe(false);
   });
 });
 

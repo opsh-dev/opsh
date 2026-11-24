@@ -6,8 +6,6 @@ describe('quiet state-only commands', () => {
     const controller = new AppController();
     await controller.handleSlash('/clear');
     expect(controller.getSnapshot().transcript).toHaveLength(0);
-    await controller.handleSlash('/reset');
-    expect(controller.getSnapshot().transcript).toHaveLength(0);
     await controller.handleSlash('/target');
     expect(controller.getSnapshot().transcript).toHaveLength(0);
   });

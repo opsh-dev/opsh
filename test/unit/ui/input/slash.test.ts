@@ -11,7 +11,7 @@ const commands: SlashCommand[] = [
   { command: '/target', description: 'Set target' },
   { command: '/run', description: 'Run directly' },
   { command: '/models', description: 'Choose a model' },
-  { command: '/reset', description: 'Reset the session' },
+  { command: '/clear', description: 'Clear the session' },
   { command: '/help', description: 'Show help' },
 ];
 
@@ -25,7 +25,7 @@ describe('slash command suggestions', () => {
   });
 
   it('filters by prefix case-insensitively', () => {
-    expect(slashSuggestions(commands, '/re').map((entry) => entry.label)).toEqual(['/reset']);
+    expect(slashSuggestions(commands, '/cl').map((entry) => entry.label)).toEqual(['/clear']);
     expect(slashSuggestions(commands, '/TAR').map((entry) => entry.label)).toEqual(['/target']);
     expect(slashSuggestions(commands, '/zzz')).toEqual([]);
   });
@@ -36,9 +36,9 @@ describe('slash command suggestions', () => {
 
   it('lists commands alphabetically', () => {
     expect(slashSuggestions(commands, '/').map((entry) => entry.label)).toEqual([
+      '/clear',
       '/help',
       '/models',
-      '/reset',
       '/run',
       '/target',
     ]);
@@ -72,7 +72,7 @@ describe('suggestion window', () => {
       '/run',
     ]);
     expect(suggestionWindow(commands, 4, 2).items.map((entry) => entry.command)).toEqual([
-      '/reset',
+      '/clear',
       '/help',
     ]);
     expect(suggestionWindow(commands, 4, 2).start).toBe(3);

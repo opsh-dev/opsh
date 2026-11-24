@@ -100,7 +100,7 @@ export class Reporter {
     const messages = view.messages.length > 0 ? view.messages : this.deps.contextMessages();
     if (messages.length === 0) {
       this.deps.notice(
-        'Agent context is empty. It is populated after the first task and cleared by /reset.',
+        'Agent context is empty. It is populated after the first task and cleared by /clear.',
       );
       return;
     }
@@ -115,7 +115,7 @@ export class Reporter {
       'Agent context',
       body,
       'info',
-      `In-memory only · ~${view.estimatedTokens} tokens · ${countLabel(view.turns.length, 'retained turn')} · /reset clears it`,
+      `In-memory only · ~${view.estimatedTokens} tokens · ${countLabel(view.turns.length, 'retained turn')} · /clear clears it`,
     );
   }
 

@@ -377,9 +377,9 @@ export class AppController implements Approver, SshSecretPrompts {
     this.reporter.showContext();
   }
 
-  resetSession(): boolean {
+  clearSession(): boolean {
     if (this.state.taskRunning) {
-      this.error('Cannot reset while a task is running. Stop it with /stop or Esc twice.');
+      this.error('Cannot clear while a task is running. Stop it with /stop or Esc twice.');
       return false;
     }
     this.runtime.clearContext();

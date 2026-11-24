@@ -20,7 +20,7 @@
 
 ## Transcript
 
-- On launch the transcript opens with a compact `Welcome to opsh` panel listing `/target`, `/hosts`, `/run`, `/models`, `/help`, and the `Ctrl+P` palette shortcut. It stays at the top of the transcript until `/clear` or `/reset`, so changing modes or running commands does not dismiss it. It is ordinary transcript content, so the native scrollbox and mouse selection behave the same way.
+- On launch the transcript opens with a compact `Welcome to opsh` panel listing `/target`, `/hosts`, `/run`, `/models`, `/help`, and the `Ctrl+P` palette shortcut. It stays at the top of the transcript until `/clear`, so changing modes or running commands does not dismiss it. It is ordinary transcript content, so the native scrollbox and mouse selection behave the same way.
 - Prompts and replies are stacked as separate blocks with an indented body, so wrapped text stays visually attached to its label. Tool calls and their host results form one block. Top-level blocks are separated by one blank line; consecutive notices stay compact as a log run.
 - Assistant replies, plans, summaries, and reports use OpenTUI's native Markdown renderable: headings, lists, blockquotes, rules, inline code, emphasis, links, fenced code blocks, and GFM tables are parsed and wrapped by OpenTUI. Raw prompts are shown verbatim.
 - Tool calls render as a block header with a friendly label (`shell`, `read`, `write`), a colored risk badge (`read-only`, `modifying`, `destructive`), the command or path once, and a host count. Each host result is a nested section inside the same block.
@@ -117,7 +117,7 @@ Commands never take inline arguments. A command either performs an immediate act
 
 - **Pickers**: `/target`, `/run`, `/models`, `/themes`, `/effort`, `/policy`, and `/hosts`.
 - **Reports**: `/status`, `/audit`, and `/context`.
-- **Immediate actions**: `/sidebar`, `/stop`, `/clear`, `/reset`, `/help`, `/quit`, and `/exit`.
+- **Immediate actions**: `/sidebar`, `/stop`, `/clear`, `/help`, `/quit`, and `/exit`.
 
 Every menu — pickers, the command palette, themes, right-click menus, and `/hosts` steps — is the same component with the same keys:
 
@@ -158,8 +158,7 @@ Report commands use the same shape: a `You` prompt box followed by a neutral res
 | `/audit` | Show recent audit entries |
 | `/stop` | Cancel the running task, in-flight commands, and queued prompts |
 | `/context` | Show the in-memory agent context |
-| `/clear` | Clear the transcript only; agent context is kept |
-| `/reset` | Clear the transcript and the agent context |
+| `/clear` | Clear the transcript and the agent context |
 | `/help` | Open the command palette and keys reference |
 | `/quit`, `/exit` | Exit opsh |
 
@@ -170,8 +169,7 @@ Report commands use the same shape: a `You` prompt box followed by a neutral res
 Within a task, the agent sends the message/tool loop to the model on each iteration. Before a request, the history is kept inside `app.maxContextChars`: the newest tool results stay intact, older output is shortened and then omitted, and old `write_file` bodies are stubbed. Each tool result is also capped at `app.maxToolResultChars` across all hosts. Task history retains the redacted output up to `app.maxCaptureBytes` per stream; the transcript keeps a bounded preview with a truncation marker. Across tasks, opsh keeps structured in-memory turns: the prompt, plan, bounded per-host tool and command outcomes, and the final summary. Recent turns are kept raw; older turns are condensed into a rolling summary. Requests are assembled within an approximate 12k-token budget. The context is not persisted across restarts.
 
 - `/context` shows the summary and recent turns that will be sent with the next task, plus the approximate token size.
-- `/clear` clears the transcript only. The agent context remains.
-- `/reset` clears both the transcript and the agent context.
+- `/clear` clears both the transcript and the agent context.
 - `/status` shows the current context size.
 
 ## Mode

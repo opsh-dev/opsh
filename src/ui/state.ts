@@ -25,7 +25,7 @@ export interface UIState {
   modelId: string;
   modelLabel: string;
   effort: EffortSetting;
-  /** Launch welcome panel; dismissed only by /clear or /reset. */
+  /** Launch welcome panel; dismissed only by /clear. */
   showWelcome: boolean;
   transcript: TranscriptItem[];
   /** Collapsible execution state and live counters, keyed by agent turn id. */

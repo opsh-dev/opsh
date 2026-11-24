@@ -514,7 +514,7 @@ export function describeFailure(error: LLMError): string {
       case 'invalid_output':
         return ' The provider ended the stream unexpectedly.';
       case 'context_overflow':
-        return ' Shorten the request or clear context with /reset.';
+        return ' Shorten the request or clear context with /clear.';
       case 'content_policy':
         return ' Adjust the request and try again.';
       default:
