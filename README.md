@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/opsh-terminal-plan.svg" width="900" alt="opsh TUI showing a transcript, host output, and the prompt">
+  <img src="docs/assets/opsh-terminal.png" width="900" alt="opsh TUI showing a transcript, host output, and the prompt">
 </p>
 
 > [!WARNING]
