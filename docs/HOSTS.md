@@ -105,8 +105,8 @@ The list follows the configured order: `hosts.yaml` order, with project `opsh.ya
 
 In the sidebar:
 
-- Right-click a group heading for `Add host here`, `Rename group`, `Delete group`, and move the group up or down.
-- Right-click empty sidebar space for `New group` (`n`) and `Add host` (`a`).
+- Right-click a group heading for `Add host`, `Rename`, `Delete`, and `Move up` / `Move down` where the group can move.
+- Right-click empty sidebar space for `Add host` (`a`) and `New group` (`n`).
 - Keyboard: `g` opens the group picker (rename, delete, move up/down), `m` moves the selected host to another group, and `n` creates a group.
 - Drag a host row onto a group heading, or onto a host in another group, to move it. Dropping onto `ungrouped` clears the explicit group and a first tag matching that group.
 - Drag a group heading onto another group heading: dragging down places it after that group, dragging up places it before it. Drop it on `ungrouped` or the empty space below the list to move it last. An accent line marks the insertion point while dragging.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { OVERLAY, listCounter, moreLabel, overlayContentWidth } from '../../src/ui/design.js';
+import { OVERLAY, moreLabel, overlayContentWidth } from '../../src/ui/design.js';
 import {
   formLabelColumns,
   formValueWidth,
@@ -7,14 +7,6 @@ import {
 import { overlayToneColor, riskTone, themes } from '../../src/ui/theme.js';
 
 describe('overlay consistency helpers', () => {
-  it('formats list counters and hides them for one row', () => {
-    expect(listCounter(0, 12)).toBe('1/12');
-    expect(listCounter(11, 12)).toBe('12/12');
-    expect(listCounter(0, 1)).toBe('');
-    expect(listCounter(0, 0)).toBe('');
-    expect(listCounter(-1, 3)).toBe('1/3');
-  });
-
   it('formats overflow rows the same way everywhere', () => {
     expect(moreLabel('up', 3)).toBe('↑ 3 more');
     expect(moreLabel('down', 1)).toBe('↓ 1 more');

@@ -352,7 +352,7 @@ export class InteractionController {
       type: 'group-form',
       mode,
       title: mode === 'create' ? 'New group' : `Rename group ${originalName ?? ''}`.trim(),
-      label: mode === 'create' ? 'group name' : 'new name',
+      label: mode === 'create' ? 'Name' : 'New name',
       value: mode === 'rename' ? originalName ?? '' : '',
       ...(originalName ? { originalName } : {}),
       ...(hosts ? { hosts: true } : {}),

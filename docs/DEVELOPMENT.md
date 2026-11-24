@@ -39,7 +39,7 @@ src/
     theme.ts      facade for the v2 theme engine
     theme/        schema, resolver, registry, system palettes, JSON assets
     design.ts     shared border, spacing, overlay, glyph, and key-hint constants
-    components/   OverlayFrame, SearchableList, KeyHints, transcript, chrome, sidebar, modal, palette, toast
+    components/   OverlayFrame, SearchableList, Menu, FormBody, KeyHints, transcript, chrome, sidebar, modal, toast
     transcript*   block grouping, wrapping, styled lines
     *Controller   interactions, navigation, hosts, agent runtime
 test/

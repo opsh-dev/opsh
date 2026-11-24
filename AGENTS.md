@@ -53,7 +53,7 @@ src/
     theme/            theme schema, resolver, registry, and JSON assets
     design.ts         borders, spacing, overlay widths, glyphs, key hints
     components/       shared primitives, transcript, chrome, sidebar, menus, modal
-    *Controller.ts    interactions, navigation, hosts, command menus, agent runtime
+    *Controller.ts    interactions, navigation, hosts, menus, agent runtime
 test/
   unit/
   integration/        real sshd and Docker fixtures
@@ -70,7 +70,8 @@ docs/                 user and developer documentation
 - Color literals live in `src/ui/theme/assets/*.json` theme documents. TypeScript theme modules must derive colors from those documents. Components read the resolved v2 model with `useTheme()`.
 - `src/ui/design.ts` owns border style, spacing, overlay widths, glyphs, and key-hint wording; do not hardcode those in panels.
 - Menus, pickers, workspaces, and modals use `OverlayFrame`; picker/menu/answer lists use `SearchableList`; overlay footers use `KeyHints`; approval risk labels use `RiskBadge`.
-- Overlay borders use `OverlayFrame`'s semantic `tone` (`neutral`, `accent`, `info`, `warning`, `danger`), never a raw color. List overlays pass `counter`. Text inputs in overlays use `FormField`; inline choice rows use `InlineChoices`. Footer hints come from `HINTS`; add a new entry rather than an inline `{ keys, label }`.
+- Overlay borders use `OverlayFrame`'s semantic `tone` (`neutral`, `accent`, `info`, `warning`, `danger`), never a raw color. Text inputs in overlays use `FormField`; inline choice rows use `InlineChoices`. Footer hints come from `HINTS`; add a new entry rather than an inline `{ keys, label }`.
+- Menus stay minimal: a title and options. Add a description only when a label is not enough, a subtitle only for a warning, and a hint only for an unconventional key (never arrows, Enter, or Esc). Offer only context-menu actions that apply. The current value is a `●` left of its label; widths follow the content. Approval dialogs are exempt: never trim safety information.
 - Keep the main window and every overlay usable at `80x24`; long content scrolls instead of clipping borders.
 - The transcript is virtualized: rows mount only near the viewport, so keep row-local state in `useExpanded` and preserve object identity for unchanged turns and rows. See "Performance" in `docs/DEVELOPMENT.md`.
 - Prefer a focused controller/module and delegate from `AppController` rather than growing the facade.
@@ -79,7 +80,8 @@ docs/                 user and developer documentation
 
 - Slash commands never take inline arguments. They run an action, print a report, or open a picker.
 - `PALETTE_COMMANDS` in `src/ui/palette.ts` is the command catalog; keep suggestions, the palette, and dispatch in sync.
-- Parameterized commands use `CommandMenu` / `CommandMenuController`.
+- Every menu (pickers, palette, themes, context menus, `/hosts` steps) is one `MenuState`: built in `menu.ts`, given behavior in `menuDefinitions.ts`, navigated by `MenuController`, rendered by `Menu` / `MenuBody`. Add a `MenuKind` and a definition; do not add another menu component, state field, or key branch.
+- Host and group actions live in `hostActions.ts`, shared by context menus and `/hosts`. Forms, secrets, and confirmations render through `FormBody`, framed by `Modal` or the `/hosts` workspace.
 - `/hosts` is a persistent two-pane workspace; keep its preview mounted across interactions. On short terminals it may use the full body height so embedded forms fit.
 - Floating pickers, the command palette, and the theme picker dim the background but keep the prompt visible. Approval dialogs take over the transcript pane.
 - Native OpenTUI `<select>` menus are intentionally gone. Use `SearchableList` for pickers, context menus, and answer choices. The prompt's slash-suggestion window is part of the input surface, not an overlay.

@@ -1,21 +1,19 @@
 import { PALETTE_COMMANDS } from './palette.js';
-import type { CommandMenuKind, UIState } from './state.js';
+import type { MenuKind, UIState } from './state.js';
 
 export interface CommandsHost {
   getSnapshot: () => UIState;
   update: (patch: Partial<UIState>) => void;
   error: (text: string) => void;
   finishCommand: (command: string, start: number) => void;
-  showThemes: () => void;
   showStatus: () => void;
   showContext: () => void;
   toggleSidebar: () => void;
   showAudit: () => Promise<void>;
   cancelTask: () => void;
   resetSession: () => boolean;
-  openPalette: () => void;
   requestExit: () => void;
-  openCommandMenu: (kind: CommandMenuKind) => void;
+  openMenu: (kind: MenuKind) => void;
 }
 
 /** Commands whose report output is folded into one transcript block. */
@@ -42,13 +40,10 @@ export async function dispatchSlash(raw: string, host: CommandsHost): Promise<vo
       return;
     }
     if (spec.menu) {
-      host.openCommandMenu(spec.menu);
+      host.openMenu(spec.menu);
       return;
     }
     switch (command) {
-      case '/themes':
-        host.showThemes();
-        return;
       case '/status':
         host.showStatus();
         return;
@@ -70,9 +65,6 @@ export async function dispatchSlash(raw: string, host: CommandsHost): Promise<vo
         return;
       case '/reset':
         host.resetSession();
-        return;
-      case '/help':
-        host.openPalette();
         return;
       case '/quit':
       case '/exit':

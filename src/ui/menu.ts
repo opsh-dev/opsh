@@ -1,0 +1,501 @@
+import { groupOrder, hostGroup, UNGROUPED } from '../core/group.js';
+import type { HostView } from '../core/types.js';
+import { EFFORT_SETTINGS, type EffortSetting } from '../llm/effort.js';
+import { APPROVAL_MODE_ORDER, type ApprovalMode } from '../safety/modes.js';
+import {
+  GLYPHS,
+  HINTS,
+  OVERLAY,
+  hintText,
+  overlayContentWidth,
+  type KeyHint,
+} from './design.js';
+import { formatStatus } from './format.js';
+import { KEY_BINDINGS } from './help.js';
+import {
+  PICK_LABELS,
+  groupActions,
+  hostActions,
+  type PickAction,
+} from './hostActions.js';
+import { listColumns } from './listModel.js';
+import { PALETTE_COMMANDS } from './palette.js';
+import type { MenuItem, MenuKind, MenuState } from './state.js';
+import { themes } from './theme.js';
+
+export interface ModelChoice {
+  id: string;
+  label: string;
+  description?: string;
+  /** Catalog provider that owns the model, for provider-aware selection. */
+  provider?: string;
+  /** Heading used to group the row in /models. */
+  section?: string;
+}
+
+/** A catalog provider shown by the preset picker. */
+export interface ProviderChoice {
+  id: string;
+  name: string;
+  /** Offer a separate "set/update API key" row in the model picker. */
+  canSetKey: boolean;
+  /** Offer "disconnect provider" when a stored key can be removed. */
+  canDisconnect: boolean;
+  models: ModelChoice[];
+}
+
+/** Section heading for models declared under `llm.models`. */
+export const CUSTOM_MODEL_SECTION = 'Custom';
+/** Root-menu row that opens the provider preset picker. */
+export const PROVIDERS_MENU_ITEM = '__providers';
+/** Provider-model row that replaces a stored API key. */
+export const SET_KEY_MENU_ITEM = '__set-key';
+/** Provider-model row that removes a stored API key. */
+export const DISCONNECT_MENU_ITEM = '__disconnect';
+/** Model-menu row that opens the configured-model removal picker. */
+export const REMOVE_CONFIGURED_MENU_ITEM = '__remove-configured';
+/** Model-menu row that opens the provider disconnect picker. */
+export const DISCONNECT_PROVIDER_MENU_ITEM = '__disconnect-provider';
+/** Synthetic row shown when a search has no matches. */
+export const NO_MATCH_MENU_ITEM = '__no-match';
+
+/** Swatches shown after each label in /themes. */
+export const THEME_SWATCHES = 5;
+
+/** The step a nested menu started from. */
+export function menuRoot(menu: MenuState): MenuState {
+  let root = menu;
+  while (root.parent) root = root.parent;
+  return root;
+}
+
+/** Nested steps name the menu they started from: `Models › Anthropic`. */
+export function menuTitle(menu: MenuState): string {
+  const root = menuRoot(menu);
+  return root === menu ? menu.title : `${root.title}${GLYPHS.breadcrumb}${menu.title}`;
+}
+
+/** Only unconventional keys are listed; plain menus have no footer. */
+export function menuHints(menu: MenuState): KeyHint[] {
+  if (menu.tabs) return [HINTS.switch];
+  if (menu.search || menu.listHidden) return [];
+  if (menu.input && menu.inputFocused) return [HINTS.focusList];
+  return [
+    ...(menu.multiple ? [HINTS.toggle] : []),
+    ...(menu.input ? [HINTS.focusInput] : []),
+  ];
+}
+
+/** Content columns a menu needs, stable while its rows are being filtered. */
+export function menuColumns(menu: MenuState): number {
+  // Text fields and tabbed reference lists get the full width, so neither
+  // resizes as the operator types or switches.
+  if (menu.tabs) return overlayContentWidth(OVERLAY.listWidth);
+  if (menu.input) return overlayContentWidth(OVERLAY.menuWidth);
+  return Math.max(
+    menuTitle(menu).length,
+    menu.warning?.length ?? 0,
+    hintText(menuHints(menu)).length,
+    menuEmptyMessage(menu).length,
+    listColumns(menu.items, {
+      multiple: menu.multiple,
+      metaColumns: menu.kind === 'theme' ? THEME_SWATCHES : 0,
+    }),
+  );
+}
+
+/** Empty-state wording shared by every menu. */
+export function menuEmptyMessage(menu: Pick<MenuState, 'kind'>): string {
+  switch (menu.kind) {
+    case 'model':
+    case 'remove-model':
+    case 'provider-model':
+      return 'No models available';
+    case 'provider':
+    case 'provider-disconnect':
+      return 'No providers available';
+    case 'host-pick':
+      return 'No hosts available';
+    case 'group-pick':
+    case 'group-target':
+    case 'groups':
+      return 'No groups available';
+    default:
+      return 'No actions available';
+  }
+}
+
+/** Filter searchable menu rows by their visible label. */
+export function filterMenuItems(items: readonly MenuItem[], query: string): MenuItem[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [...items];
+  const matches = items.filter((item) => item.label.toLowerCase().includes(needle));
+  return matches.length > 0 ? matches : [{ id: NO_MATCH_MENU_ITEM, label: 'No matches' }];
+}
+
+function buildMenu(
+  kind: MenuKind,
+  title: string,
+  items: MenuItem[],
+  options: Partial<MenuState> = {},
+): MenuState {
+  return {
+    kind,
+    title,
+    items,
+    index: Math.max(0, items.findIndex((item) => item.selected)),
+    multiple: false,
+    selected: [],
+    ...options,
+  };
+}
+
+/** A menu whose field filters its rows. */
+function buildSearchMenu(
+  kind: MenuKind,
+  title: string,
+  items: MenuItem[],
+  placeholder: string,
+): MenuState {
+  return buildMenu(kind, title, items, {
+    input: { label: 'Search', value: '', placeholder },
+    inputFocused: true,
+    search: true,
+    allItems: items,
+  });
+}
+
+/** `undefined` means the expression cannot be represented as a term list. */
+function simpleTargetTerms(expression: string): string[] | undefined {
+  const trimmed = expression.trim();
+  if (!trimmed) return [];
+  if (/[()"']|\b(?:AND|OR|NOT)\b/i.test(trimmed)) return undefined;
+  return trimmed
+    .split(',')
+    .map((term) => term.trim())
+    .filter(Boolean);
+}
+
+function unique(values: Iterable<string>): string[] {
+  return [...new Set(values)];
+}
+
+/** Host row shared by target and host-pick menus. */
+function hostItem(view: HostView): MenuItem {
+  return { id: view.host.name, label: view.host.name, status: view.status };
+}
+
+/** Picker rows shared by model lists. */
+function modelItem(model: ModelChoice, currentId: string | undefined): MenuItem {
+  return { id: model.id, label: model.label, selected: model.id === currentId };
+}
+
+export function buildPaletteMenu(tab: string = 'commands'): MenuState {
+  const rows =
+    tab === 'keys'
+      ? KEY_BINDINGS.map((entry) => ({ label: entry.keys, description: entry.description }))
+      : PALETTE_COMMANDS.map((entry) => ({
+          label: entry.command,
+          description: entry.description,
+        }));
+  return buildMenu(
+    'palette',
+    'Command palette',
+    rows.map((row) => ({ id: row.label, ...row })),
+    {
+      tabs: [
+        { id: 'commands', label: 'Commands' },
+        { id: 'keys', label: 'Keys' },
+      ],
+    },
+  );
+}
+
+export function buildThemeMenu(currentId: string): MenuState {
+  return buildMenu(
+    'theme',
+    'Themes',
+    themes().map((entry) => ({
+      id: entry.id,
+      label: entry.label,
+      selected: entry.id === currentId,
+    })),
+  );
+}
+
+export function buildModelMenu(
+  models: readonly ModelChoice[],
+  currentId: string | undefined,
+  hasProviders = false,
+  hasConfigured = false,
+  hasDisconnectable = false,
+): MenuState {
+  const items: MenuItem[] = models.map((model) => ({
+    ...modelItem(model, currentId),
+    ...(model.provider ? { providerId: model.provider } : {}),
+    ...(model.section ? { section: model.section } : {}),
+  }));
+  const customEnd = items.reduce(
+    (last, item, index) => (item.section === CUSTOM_MODEL_SECTION ? index : last),
+    -1,
+  );
+  if (hasConfigured) {
+    items.splice(customEnd + 1, 0, {
+      id: REMOVE_CONFIGURED_MENU_ITEM,
+      label: `Remove model${GLYPHS.ellipsis}`,
+      section: CUSTOM_MODEL_SECTION,
+    });
+  }
+  if (hasProviders) {
+    items.push({
+      id: PROVIDERS_MENU_ITEM,
+      label: `Connect provider${GLYPHS.ellipsis}`,
+      section: 'Providers',
+    });
+  }
+  if (hasDisconnectable) {
+    items.push({
+      id: DISCONNECT_PROVIDER_MENU_ITEM,
+      label: `Disconnect provider${GLYPHS.ellipsis}`,
+      section: 'Providers',
+    });
+  }
+  return buildSearchMenu('model', 'Models', items, 'model name');
+}
+
+export function buildRemoveConfiguredModelMenu(
+  models: readonly ModelChoice[],
+  currentId: string | undefined,
+): MenuState {
+  return buildSearchMenu(
+    'remove-model',
+    'Remove model',
+    models.map((model) => modelItem(model, currentId)),
+    'model name',
+  );
+}
+
+function providerItems(providers: readonly ProviderChoice[]): MenuItem[] {
+  return providers.map((provider) => ({ id: provider.id, label: provider.name }));
+}
+
+export function buildProviderMenu(providers: readonly ProviderChoice[]): MenuState {
+  return buildSearchMenu(
+    'provider',
+    'Connect provider',
+    providerItems(providers),
+    'provider name',
+  );
+}
+
+export function buildDisconnectProviderMenu(providers: readonly ProviderChoice[]): MenuState {
+  return buildSearchMenu(
+    'provider-disconnect',
+    'Disconnect provider',
+    providerItems(providers),
+    'provider name',
+  );
+}
+
+export function buildProviderModelMenu(
+  provider: ProviderChoice,
+  currentId: string | undefined,
+): MenuState {
+  const items = provider.models.map((model) => modelItem(model, currentId));
+  if (provider.canSetKey) {
+    items.push({ id: SET_KEY_MENU_ITEM, label: `Set API key${GLYPHS.ellipsis}` });
+  }
+  if (provider.canDisconnect) {
+    items.push({ id: DISCONNECT_MENU_ITEM, label: `Disconnect provider${GLYPHS.ellipsis}` });
+  }
+  return buildSearchMenu('provider-model', provider.name, items, 'model name');
+}
+
+export function buildEffortMenu(current: EffortSetting): MenuState {
+  return buildMenu(
+    'effort',
+    'Effort',
+    EFFORT_SETTINGS.map((level) => ({ id: level, label: level, selected: level === current })),
+  );
+}
+
+/** One-line mode summaries that stay readable at 80 columns. */
+const MODE_SUMMARY: Record<ApprovalMode, string> = {
+  plan: 'Read-only; blocks every change',
+  build: 'Asks before every change',
+};
+
+export function buildPolicyMenu(current: ApprovalMode, locked: boolean): MenuState {
+  return buildMenu(
+    'policy',
+    'Approval mode',
+    APPROVAL_MODE_ORDER.map((mode) => ({
+      id: mode,
+      label: formatStatus(mode),
+      description: MODE_SUMMARY[mode],
+      selected: mode === current,
+    })),
+    locked ? { warning: 'Locked by config; edit approval.profile' } : {},
+  );
+}
+
+export function buildTargetMenu(
+  expression: string,
+  targetHosts: readonly string[],
+  hosts: readonly HostView[],
+): MenuState {
+  const tags = unique(hosts.flatMap((view) => view.host.tags));
+  const groups = unique(
+    hosts.flatMap((view) => (view.host.group ? [view.host.group] : [])),
+  );
+  const items: MenuItem[] = [
+    { id: 'all', label: 'all' },
+    ...hosts.map(hostItem),
+    ...tags.map((tag) => ({ id: `tag:${tag}`, label: `tag:${tag}` })),
+    ...groups.map((group) => ({ id: `group:${group}`, label: `group:${group}` })),
+  ];
+  const ids = new Set(items.map((item) => item.id));
+  // The sidebar writes `manual` when hosts are toggled directly. It is not an
+  // expression, so start from the resolved host list instead of trying to
+  // resolve the literal word.
+  const manual = expression === 'manual';
+  const terms = manual ? [] : simpleTargetTerms(expression);
+  const representable = terms?.every((term) => ids.has(term)) ? terms : undefined;
+  const selected =
+    expression === 'all'
+      ? ['all']
+      : manual
+        ? targetHosts.filter((name) => ids.has(name))
+        : representable ?? targetHosts.filter((name) => ids.has(name));
+  const complex = !manual && representable === undefined;
+  const selectedSet = new Set(selected);
+  const resolvedItems = items.map((item) => ({
+    ...item,
+    selected: selectedSet.has(item.id),
+  }));
+  return buildMenu('target', 'Target', resolvedItems, {
+    multiple: true,
+    selected,
+    input: {
+      label: 'Expression',
+      value: complex ? expression : '',
+      placeholder: 'tag:web AND NOT tag:staging',
+    },
+    inputFocused: complex,
+  });
+}
+
+export function buildRunMenu(): MenuState {
+  return buildMenu('run', 'Run command', [], {
+    listHidden: true,
+    input: { label: 'Command', value: '', placeholder: '[--sudo] [--timeout 30] df -h' },
+    inputFocused: true,
+  });
+}
+
+const pickItem = (id: PickAction): MenuItem => ({
+  id,
+  label: `${PICK_LABELS[id]}${GLYPHS.ellipsis}`,
+});
+
+export function buildHostsMenu(): MenuState {
+  const section = (name: string, items: MenuItem[]): MenuItem[] =>
+    items.map((item) => ({ ...item, section: name }));
+  return buildMenu('hosts', 'Hosts', [
+    ...section('Hosts', [
+      { id: 'add', label: 'Add host' },
+      pickItem('edit-host'),
+      pickItem('delete-host'),
+    ]),
+    ...section('Connection', [
+      pickItem('connect'),
+      pickItem('disconnect'),
+      pickItem('reconnect'),
+    ]),
+    ...section('Groups', [
+      { id: 'create-group', label: 'New group' },
+      pickItem('rename-group'),
+      pickItem('delete-group'),
+      pickItem('move-host'),
+      pickItem('move-group-up'),
+      pickItem('move-group-down'),
+    ]),
+  ]);
+}
+
+export function buildHostPickMenu(action: PickAction, hosts: readonly HostView[]): MenuState {
+  const multiple = action === 'connect' || action === 'disconnect';
+  return buildMenu(
+    'host-pick',
+    PICK_LABELS[action],
+    [...(multiple ? [{ id: 'all', label: 'all' }] : []), ...hosts.map(hostItem)],
+    { multiple },
+  );
+}
+
+function groupNames(hosts: readonly HostView[], groups: readonly string[]): string[] {
+  return groupOrder(
+    hosts.map((view) => view.host),
+    groups,
+  );
+}
+
+function namedGroupItems(hosts: readonly HostView[], groups: readonly string[]): MenuItem[] {
+  return groupNames(hosts, groups)
+    .filter((group) => group !== UNGROUPED)
+    .map((group) => ({ id: group, label: group }));
+}
+
+export function buildGroupPickMenu(
+  action: PickAction,
+  hosts: readonly HostView[],
+  groups: readonly string[],
+): MenuState {
+  return buildMenu('group-pick', PICK_LABELS[action], namedGroupItems(hosts, groups));
+}
+
+export function buildGroupTargetMenu(
+  hostName: string,
+  hosts: readonly HostView[],
+  groups: readonly string[],
+): MenuState {
+  const names = groupNames(hosts, groups);
+  const view = hosts.find((entry) => entry.host.name === hostName);
+  const current = view ? hostGroup(view.host) : undefined;
+  const items = (names.includes(UNGROUPED) ? names : [...names, UNGROUPED]).map((group) => ({
+    id: group,
+    label: group,
+    selected: group === current,
+  }));
+  return buildMenu('group-target', `Move ${hostName}`, items, { index: 0 });
+}
+
+/** Right-click menu for one host. */
+export function buildHostActionsMenu(view: HostView, targeted: boolean): MenuState {
+  return buildMenu('host-actions', view.host.name, hostActions(view.status, targeted));
+}
+
+/** Group list opened with `g`; choosing one opens its actions. */
+export function buildGroupsMenu(
+  hosts: readonly HostView[],
+  groups: readonly string[],
+): MenuState {
+  return buildMenu('groups', 'Groups', namedGroupItems(hosts, groups));
+}
+
+/** Right-click menu for a group heading or an empty group row. */
+export function buildGroupActionsMenu(
+  group: string,
+  hosts: readonly HostView[],
+  groups: readonly string[],
+): MenuState {
+  return buildMenu('group-actions', group, groupActions(group, groupNames(hosts, groups)));
+}
+
+/** Right-click menu for empty sidebar space. */
+export function buildSidebarActionsMenu(): MenuState {
+  return buildMenu('sidebar-actions', 'Hosts', [
+    { id: 'add', label: 'Add host' },
+    { id: 'create-group', label: 'New group' },
+  ]);
+}

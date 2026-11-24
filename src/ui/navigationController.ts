@@ -1,9 +1,6 @@
 import { targetCountLabel } from '../core/target.js';
 import type { Tone } from './format.js';
-import { PALETTE_COMMANDS } from './palette.js';
-import { KEY_BINDINGS, type PaletteView } from './help.js';
 import type { UIState } from './state.js';
-import { themes } from './theme.js';
 
 export interface NavigationDeps {
   getState: () => UIState;
@@ -11,15 +8,12 @@ export interface NavigationDeps {
   notice: (text: string, tone?: Tone) => void;
   runPrompt: (input: string) => void;
   hostCount: () => number;
-  /** Persist the confirmed theme without touching a live preview. */
-  persistTheme: (theme: string) => void;
   persistSidebarWidth: (width: number) => void;
   persistSidebarHidden: (hidden: boolean) => void;
 }
 
 /**
- * Focus, sidebar, prompt editing, transcript scrolling, palette state, and the
- * collapse toggle. These are the controller actions the React key handler
+ * Focus, sidebar, prompt editing, transcript scrolling, and the collapse toggle. These are the controller actions the React key handler
  * calls directly.
  */
 export class NavigationController {
@@ -79,13 +73,13 @@ export class NavigationController {
     this.deps.update({ sidebarIndex: clamped, focus: 'sidebar' });
   }
 
-  toggleSidebarTarget(): void {
+  /** Add or remove a host from the target set; defaults to the sidebar cursor. */
+  toggleSidebarTarget(hostName = this.selectedHostName()): void {
     const state = this.deps.getState();
-    const host = state.hosts[state.sidebarIndex]?.host;
-    if (!host) return;
+    if (!hostName) return;
     const selected = new Set(state.targetHosts);
-    if (selected.has(host.name)) selected.delete(host.name);
-    else selected.add(host.name);
+    if (selected.has(hostName)) selected.delete(hostName);
+    else selected.add(hostName);
     const names = [...selected];
     this.deps.update({
       targetExpression: 'manual',
@@ -175,117 +169,5 @@ export class NavigationController {
       }
     }
     this.deps.notice('No agent turn or command output blocks to collapse.');
-  }
-
-  /** Open the theme picker at the confirmed theme, without changing it yet. */
-  openThemes(): void {
-    const state = this.deps.getState();
-    const index = Math.max(
-      0,
-      themes().findIndex((entry) => entry.id === state.themeId),
-    );
-    this.deps.update({
-      themeMenu: { index },
-      themePreview: undefined,
-      focus: 'input',
-    });
-  }
-
-  closeThemes(): void {
-    // Clearing the preview restores the confirmed theme on the next render.
-    this.deps.update({ themeMenu: undefined, themePreview: undefined });
-  }
-
-  /** Hover/keyboard preview. It applies live but does not change `themeId`. */
-  previewTheme(index: number): void {
-    const state = this.deps.getState();
-    if (!state.themeMenu) return;
-    const list = themes();
-    const next = Math.max(0, Math.min(list.length - 1, Math.trunc(index)));
-    if (next === state.themeMenu.index && state.themePreview === list[next]?.id) return;
-    this.deps.update({
-      themeMenu: { index: next },
-      themePreview: list[next]?.id,
-    });
-  }
-
-  themeMove(delta: number): void {
-    const state = this.deps.getState();
-    const list = themes();
-    if (!state.themeMenu || list.length === 0) return;
-    const next = (state.themeMenu.index + delta + list.length) % list.length;
-    this.previewTheme(next);
-  }
-
-  /** Commit the previewed theme, or the one under the cursor when none was previewed. */
-  chooseTheme(): void {
-    const state = this.deps.getState();
-    if (!state.themeMenu) return;
-    const entry = themes()[state.themeMenu.index];
-    if (!entry) {
-      this.closeThemes();
-      return;
-    }
-    this.deps.update({
-      themeId: entry.id,
-      themePreview: undefined,
-      themeMenu: undefined,
-    });
-    this.deps.persistTheme(entry.id);
-  }
-
-  openPalette(view: PaletteView = 'commands'): void {
-    this.deps.update({
-      palette: true,
-      paletteView: view,
-      paletteIndex: 0,
-    });
-  }
-
-  closePalette(): void {
-    this.deps.update({ palette: false });
-  }
-
-  togglePaletteView(): void {
-    const state = this.deps.getState();
-    const view: PaletteView = state.paletteView === 'commands' ? 'keys' : 'commands';
-    this.deps.update({ palette: true, paletteView: view, paletteIndex: 0 });
-  }
-
-  setPaletteIndex(index: number): void {
-    const state = this.deps.getState();
-    const length =
-      state.paletteView === 'commands' ? PALETTE_COMMANDS.length : KEY_BINDINGS.length;
-    const next = Math.max(0, Math.min(Math.max(0, length - 1), Math.trunc(index)));
-    if (next !== state.paletteIndex) this.deps.update({ paletteIndex: next });
-  }
-
-  paletteMove(delta: number): void {
-    const state = this.deps.getState();
-    const length =
-      state.paletteView === 'commands' ? PALETTE_COMMANDS.length : KEY_BINDINGS.length;
-    const max = length - 1;
-    let index = state.paletteIndex + delta;
-    if (state.paletteView === 'keys') {
-      index = Math.max(0, Math.min(max, index));
-    } else {
-      if (index < 0) index = max;
-      if (index > max) index = 0;
-    }
-    this.deps.update({ paletteIndex: index });
-  }
-
-  choosePalette(): void {
-    const state = this.deps.getState();
-    if (state.paletteView !== 'commands') return;
-    const entry = PALETTE_COMMANDS[state.paletteIndex];
-    if (!entry) return;
-    // Selecting /help keeps the overlay open and jumps to the shortcut reference.
-    if (entry.command === '/help') {
-      this.deps.update({ paletteView: 'keys', paletteIndex: 0 });
-      return;
-    }
-    this.deps.update({ palette: false, focus: 'input', input: '' });
-    this.deps.runPrompt(entry.command);
   }
 }

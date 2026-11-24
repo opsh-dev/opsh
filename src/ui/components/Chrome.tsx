@@ -135,8 +135,8 @@ export function InputBar(props: {
       props.suggestions.length > suggestionView.items.length
         ? ` · ${selectedSuggestion + 1}/${props.suggestions.length}`
         : '';
-    status = `${KEY_LABELS.tab} complete · ${KEY_LABELS.enter} run · ${KEY_LABELS.upDown} move${counter}`;
-    compactStatus = `${KEY_LABELS.tab} · ${KEY_LABELS.enter} run · ${KEY_LABELS.upDown}${counter}`;
+    status = `${KEY_LABELS.tab} complete${counter}`;
+    compactStatus = `${KEY_LABELS.tab}${counter}`;
   } else if (props.scrollBack > 0) {
     status = `scrolled ↑ ${props.scrollBack} line(s) · ${KEY_LABELS.ctrlEnd} to follow`;
     compactStatus = `↑ ${props.scrollBack} lines · ${KEY_LABELS.ctrlEnd}`;

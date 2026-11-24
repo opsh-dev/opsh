@@ -12,6 +12,9 @@ import { wrappedLineCount } from './input.js';
 import type { Suggestion } from './slash.js';
 import type { UIState } from './state.js';
 
+/** Rows moved by PgUp/PgDn in a menu. */
+const MENU_PAGE_ROWS = 5;
+
 function isEnter(key: { return: boolean }, input: string): boolean {
   return key.return || input === '\r' || input === '\n';
 }
@@ -36,12 +39,6 @@ export interface KeyBindingContext {
   setSlashIndex: Dispatch<SetStateAction<number>>;
   /** Clear an OpenTUI native selection; returns whether one existed. */
   clearNativeSelection?: () => boolean;
-  /** A sidebar context menu is open. The shared list owns navigation keys. */
-  sidebarMenuOpen?: boolean;
-  sidebarMenuIndex?: number;
-  moveSidebarMenu?: (delta: number) => void;
-  chooseSidebarMenu?: () => void;
-  closeSidebarMenu?: () => void;
   /** Sidebar keyboard actions for groups. */
   openGroupPicker?: () => void;
   openMoveHostMenu?: () => void;
@@ -57,7 +54,7 @@ export interface KeyBindingContext {
 }
 
 /**
- * All keyboard routing for the TUI: palette, modals, global shortcuts,
+ * All keyboard routing for the TUI: menus, modals, global shortcuts,
  * suggestions, sidebar navigation, and prompt editing. Kept out of `App.tsx`
  * so the JSX stays a layout description.
  */
@@ -76,7 +73,7 @@ export function useKeyBindings(
     // shortcuts so they do not also edit or move inside the native textarea.
     const consume = (): void => event.preventDefault();
 
-    if (key.escape && !state.interaction && !state.palette && !state.themeMenu) {
+    if (key.escape && !state.interaction && !state.menu) {
       if (context.clearNativeSelection?.()) {
         consume();
         return;
@@ -88,161 +85,36 @@ export function useKeyBindings(
       controller.ctrlC();
       return;
     }
-    if (context.sidebarMenuOpen) {
-      if (key.escape) {
+    const menu = state.menu;
+    if (menu && !state.interaction) {
+      const typing = Boolean(menu.input && menu.inputFocused);
+      const listKeys = !typing || menu.search === true;
+      if (key.escape || (menu.kind === 'palette' && key.ctrl && input === 'p')) {
         consume();
-        context.closeSidebarMenu?.();
-      } else if (key.upArrow) {
-        consume();
-        context.moveSidebarMenu?.(-1);
-      } else if (key.downArrow) {
-        consume();
-        context.moveSidebarMenu?.(1);
-      } else if (key.pageUp) {
-        consume();
-        context.moveSidebarMenu?.(-5);
-      } else if (key.pageDown) {
-        consume();
-        context.moveSidebarMenu?.(5);
+        controller.backMenu();
       } else if (isEnter(key, input)) {
         consume();
-        context.chooseSidebarMenu?.();
+        controller.chooseMenuItem();
+      } else if (listKeys && (key.upArrow || key.downArrow)) {
+        consume();
+        controller.menuMove(key.upArrow ? -1 : 1);
+      } else if (listKeys && (key.pageUp || key.pageDown)) {
+        consume();
+        controller.menuPage(key.pageUp ? -MENU_PAGE_ROWS : MENU_PAGE_ROWS);
+      } else if (menu.tabs && (key.tab || key.leftArrow || key.rightArrow)) {
+        consume();
+        controller.nextMenuTab(key.leftArrow || key.shift ? -1 : 1);
+      } else if (key.tab) {
+        consume();
+        if (menu.input && !menu.search && !menu.listHidden) controller.focusMenuInput(!typing);
+      } else if (!typing && menu.multiple && input === ' ') {
+        consume();
+        controller.toggleMenuItem();
+      } else if (!typing && menu.input && input === 'e') {
+        consume();
+        controller.focusMenuInput(true);
       }
-      return;
-    }
-    if (state.themeMenu) {
-      if (key.escape) {
-        consume();
-        controller.closeThemes();
-      } else if (key.upArrow) {
-        consume();
-        controller.themeMove(-1);
-      } else if (key.downArrow) {
-        consume();
-        controller.themeMove(1);
-      } else if (isEnter(key, input)) {
-        consume();
-        controller.chooseTheme();
-      }
-      // Mouse hover/click is handled by the theme rows themselves.
-      return;
-    }
-    // Palette takes precedence.
-    if (state.palette) {
-      if (key.escape || (key.ctrl && input === 'p')) {
-        consume();
-        controller.closePalette();
-      } else if (key.tab || key.leftArrow || key.rightArrow) {
-        consume();
-        controller.togglePaletteView();
-      } else if (key.upArrow) {
-        consume();
-        controller.paletteMove(-1);
-      } else if (key.downArrow) {
-        consume();
-        controller.paletteMove(1);
-      } else if (key.pageUp) {
-        consume();
-        controller.paletteMove(-5);
-      } else if (key.pageDown) {
-        consume();
-        controller.paletteMove(5);
-      } else if (isEnter(key, input)) {
-        consume();
-        controller.choosePalette();
-      }
-      return;
-    }
-
-    if (state.commandMenu && !state.interaction) {
-      const menu = state.commandMenu;
-      if (key.escape) {
-        consume();
-        controller.backCommandMenu();
-        return;
-      }
-      if (menu.inputFocused && menu.input) {
-        if (menu.search) {
-          if (key.upArrow) {
-            consume();
-            controller.commandMenuMove(-1);
-            return;
-          }
-          if (key.downArrow) {
-            consume();
-            controller.commandMenuMove(1);
-            return;
-          }
-          if (key.pageUp) {
-            consume();
-            controller.commandMenuMove(-5);
-            return;
-          }
-          if (key.pageDown) {
-            consume();
-            controller.commandMenuMove(5);
-            return;
-          }
-          if (isEnter(key, input)) {
-            consume();
-            controller.chooseCommandMenuItem();
-            return;
-          }
-          if (key.tab) {
-            consume();
-            return;
-          }
-          // The search field owns printable input and cursor movement.
-          return;
-        }
-        if (key.tab && menu.items.length > 0) {
-          consume();
-          controller.focusCommandMenuInput(false);
-          return;
-        }
-        if (isEnter(key, input)) {
-          consume();
-          controller.submitCommandMenuInput();
-          return;
-        }
-        // Expression and command editing belongs to the native <input>.
-        return;
-      }
-      if (key.upArrow) {
-        consume();
-        controller.commandMenuMove(-1);
-        return;
-      }
-      if (key.downArrow) {
-        consume();
-        controller.commandMenuMove(1);
-        return;
-      }
-      if (key.pageUp) {
-        consume();
-        controller.commandMenuMove(-5);
-        return;
-      }
-      if (key.pageDown) {
-        consume();
-        controller.commandMenuMove(5);
-        return;
-      }
-      if (menu.multiple && input === ' ') {
-        consume();
-        controller.toggleCommandMenuItem();
-        return;
-      }
-      if (isEnter(key, input)) {
-        consume();
-        controller.chooseCommandMenuItem();
-        return;
-      }
-      if (menu.input && (key.tab || input === 'e')) {
-        consume();
-        controller.focusCommandMenuInput(true);
-        return;
-      }
+      // Text editing belongs to the native <input>.
       return;
     }
 
@@ -406,7 +278,7 @@ export function useKeyBindings(
 
     if (key.ctrl && (input === 'p' || input === 'P')) {
       consume();
-      controller.openPalette();
+      controller.openMenu('palette');
       return;
     }
     if (key.ctrl && (input === 'o' || input === 'O')) {
@@ -529,7 +401,7 @@ export function useKeyBindings(
     // Native textarea/input elements own paste for the prompt, plan, answer,
     // and host form. The masked secret prompt is rendered by opsh, so it
     // consumes paste here.
-    if (state.exitRequested || state.palette) return;
+    if (state.exitRequested) return;
     const interaction = state.interaction;
     if (!interaction || interaction.type !== 'secret') return;
     const text = decodePasteBytes(event.bytes).replace(/\r/g, '\n');

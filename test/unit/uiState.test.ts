@@ -225,7 +225,7 @@ describe('slash command blocks', () => {
   it('opens the host maintenance menu from /hosts', async () => {
     const controller = new AppController();
     await controller.handleSlash('/hosts');
-    const menu = controller.getSnapshot().commandMenu;
+    const menu = controller.getSnapshot().menu;
     expect(menu).toMatchObject({ kind: 'hosts' });
     expect(menu?.items.map((item) => item.id)).toEqual([
       'add',
@@ -259,14 +259,14 @@ describe('slash command blocks', () => {
   it('opens a menu for commands that need a parameter', async () => {
     const controller = new AppController();
     await controller.handleSlash('/effort');
-    expect(controller.getSnapshot().commandMenu).toMatchObject({ kind: 'effort' });
+    expect(controller.getSnapshot().menu).toMatchObject({ kind: 'effort' });
     expect(controller.getSnapshot().transcript).toHaveLength(0);
   });
 
   it('opens the run form without running anything yet', async () => {
     const controller = new AppController();
     await controller.handleSlash('/run');
-    expect(controller.getSnapshot().commandMenu).toMatchObject({
+    expect(controller.getSnapshot().menu).toMatchObject({
       kind: 'run',
       inputFocused: true,
     });
@@ -285,8 +285,8 @@ describe('slash command blocks', () => {
   it('does not create output blocks for state-only commands', async () => {
     const controller = new AppController();
     await controller.handleSlash('/target');
-    expect(controller.getSnapshot().commandMenu).toMatchObject({ kind: 'target' });
-    controller.backCommandMenu();
+    expect(controller.getSnapshot().menu).toMatchObject({ kind: 'target' });
+    controller.backMenu();
     await controller.handleSlash('/sidebar');
     expect(controller.getSnapshot().transcript).toHaveLength(0);
     expect(controller.getSnapshot().sidebarHidden).toBe(true);
@@ -304,7 +304,8 @@ describe('theme menu', () => {
   it('opens from /themes without leaving a transcript block', async () => {
     const controller = new AppController();
     await controller.handleSlash('/themes');
-    expect(controller.getSnapshot().themeMenu).toEqual({
+    expect(controller.getSnapshot().menu).toMatchObject({
+      kind: 'theme',
       index: themes().findIndex((entry) => entry.id === controller.getSnapshot().themeId),
     });
     expect(controller.getSnapshot().transcript).toHaveLength(0);
@@ -315,12 +316,12 @@ describe('theme menu', () => {
     const original = controller.getSnapshot().themeId;
     await controller.handleSlash('/themes');
 
-    controller.themeMove(1);
+    controller.menuMove(1);
     expect(controller.getSnapshot().themePreview).toBe(themes()[1]?.id);
     expect(controller.getSnapshot().themeId).toBe(original);
 
-    controller.closeThemes();
-    expect(controller.getSnapshot().themeMenu).toBeUndefined();
+    controller.backMenu();
+    expect(controller.getSnapshot().menu).toBeUndefined();
     expect(controller.getSnapshot().themePreview).toBeUndefined();
     expect(controller.getSnapshot().themeId).toBe(original);
   });
@@ -328,12 +329,12 @@ describe('theme menu', () => {
   it('commits a hovered theme only when it is selected', async () => {
     const controller = new AppController();
     await controller.handleSlash('/themes');
-    controller.previewTheme(2);
+    controller.setMenuIndex(2);
     expect(controller.getSnapshot().themeId).not.toBe(themes()[2]?.id);
-    controller.chooseTheme();
+    controller.chooseMenuItem();
     expect(controller.getSnapshot().themeId).toBe(themes()[2]?.id);
     expect(controller.getSnapshot().themePreview).toBeUndefined();
-    expect(controller.getSnapshot().themeMenu).toBeUndefined();
+    expect(controller.getSnapshot().menu).toBeUndefined();
   });
 });
 

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   clampWheelScroll,
+  hasSelectionColumn,
+  listColumns,
   listMetrics,
   matchRanges,
   selectionWindowStart,
@@ -90,5 +92,26 @@ describe('shared list model', () => {
       { start: 2, end: 4 },
     ]);
     expect(matchRanges('Alpha', '')).toEqual([]);
+  });
+
+  it('reserves the selection column only for lists with a current value', () => {
+    expect(hasSelectionColumn([{ selected: false }, { selected: true }])).toBe(true);
+    // A search that hides the current row must not shift the labels.
+    expect(hasSelectionColumn([{ selected: false }])).toBe(true);
+    expect(hasSelectionColumn([{}, {}])).toBe(false);
+    expect(hasSelectionColumn([])).toBe(false);
+  });
+
+  it('measures the widest row with its markers and description', () => {
+    expect(listColumns([{ id: 'a', label: 'Alpha' }])).toBe(9);
+    expect(listColumns([{ id: 'a', label: 'Alpha', selected: true }])).toBe(11);
+    expect(listColumns([{ id: 'a', label: 'Alpha', status: 'connected' }])).toBe(11);
+    expect(listColumns([{ id: 'a', label: 'Alpha' }], { multiple: true })).toBe(13);
+    expect(
+      listColumns([
+        { id: 'a', label: 'Alpha' },
+        { id: 'b', label: 'B', description: 'text' },
+      ]),
+    ).toBe(14);
   });
 });

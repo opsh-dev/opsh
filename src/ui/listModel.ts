@@ -5,6 +5,55 @@ export interface ListModelItem {
   section?: string;
 }
 
+/**
+ * Single-select lists reserve a marker column left of the labels. Rows that
+ * define `selected`, even as false, keep the column while a search hides the
+ * current row, so labels do not shift as the operator types.
+ */
+export function hasSelectionColumn(
+  items: readonly { selected?: boolean }[],
+): boolean {
+  return items.some((item) => item.selected !== undefined);
+}
+
+/** Columns in front of a label: padding, cursor, marker, and status glyph. */
+export function listPrefixColumns(
+  items: readonly { selected?: boolean; status?: unknown }[],
+  multiple = false,
+): number {
+  return (
+    1 +
+    2 +
+    (multiple ? 4 : hasSelectionColumn(items) ? 2 : 0) +
+    (hasStatusColumn(items) ? 2 : 0)
+  );
+}
+
+/** Host lists reserve a status column so labels align with non-host rows. */
+export function hasStatusColumn(items: readonly { status?: unknown }[]): boolean {
+  return items.some((item) => item.status !== undefined);
+}
+
+/** Label column width; long labels overflow it rather than widening every row. */
+export function listLabelColumns(items: readonly ListModelItem[]): number {
+  return Math.min(28, Math.max(0, ...items.map((item) => item.label.length)));
+}
+
+/** Columns the widest row or section heading needs, including row padding. */
+export function listColumns(
+  items: readonly (ListModelItem & { selected?: boolean; status?: unknown })[],
+  options: { multiple?: boolean; metaColumns?: number } = {},
+): number {
+  const prefix = listPrefixColumns(items, options.multiple);
+  const padded = listLabelColumns(items);
+  const meta = options.metaColumns ? options.metaColumns + 1 : 0;
+  return items.reduce((widest, item) => {
+    const trailing = meta + (item.description ? item.description.length + 1 : 0);
+    const label = trailing > 0 ? Math.max(padded, item.label.length) : item.label.length;
+    return Math.max(widest, prefix + label + trailing + 1, item.section?.length ?? 0);
+  }, 0);
+}
+
 export interface ListMetrics {
   /** Number of item rows that fit after section headings and overflow rows. */
   visibleRows: number;

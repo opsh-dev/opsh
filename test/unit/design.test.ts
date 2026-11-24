@@ -3,10 +3,10 @@ import {
   GLYPHS,
   HINTS,
   OVERLAY,
-  contextMenuWidth,
   fitHints,
   hintText,
   keyHint,
+  menuWidth,
   overlayBodyRows,
   overlayContentWidth,
   overlayWidth,
@@ -39,17 +39,16 @@ describe('design system constants', () => {
   it('formats key hints consistently', () => {
     expect(keyHint('Esc', 'close')).toBe('Esc close');
     expect(hintText([HINTS.move, HINTS.select])).toBe('↑/↓ move · Enter select');
-    expect(hintText([HINTS.move, HINTS.apply])).toBe('↑/↓ move · Enter apply');
   });
 
   it('drops the movement hint before truncating a narrow footer', () => {
-    const hints = fitHints([HINTS.move, HINTS.select, HINTS.close], 24);
-    expect(hintText(hints)).toBe('Enter select · Esc close');
+    const hints = fitHints([HINTS.move, HINTS.select, HINTS.back], 24);
+    expect(hintText(hints)).toBe('Enter select · Esc back');
   });
 
   it('keeps the primary action and Esc when a footer is very narrow', () => {
     const hints = fitHints(
-      [HINTS.move, HINTS.toggle, HINTS.apply, HINTS.focusInput, HINTS.back],
+      [HINTS.move, HINTS.toggle, HINTS.select, HINTS.focusInput, HINTS.back],
       30,
     );
     expect(hints).toContain(HINTS.toggle);
@@ -66,18 +65,20 @@ describe('design system constants', () => {
   });
 
   it('never drops protected hints, even when they overflow', () => {
-    expect(fitHints([HINTS.move, HINTS.select, HINTS.page, HINTS.close], 4)).toEqual([
+    expect(fitHints([HINTS.move, HINTS.select, HINTS.page, HINTS.back], 4)).toEqual([
       HINTS.select,
-      HINTS.close,
+      HINTS.back,
     ]);
   });
 
-  it('derives overlay content and context-menu widths from shared tokens', () => {
+  it('derives overlay content and menu widths from shared tokens', () => {
     expect(overlayContentWidth(OVERLAY.menuWidth)).toBe(OVERLAY.menuWidth - 4);
     expect(overlayContentWidth(2)).toBe(1);
-    expect(contextMenuWidth(120)).toBe(OVERLAY.contextWidth);
-    expect(contextMenuWidth(20)).toBe(18);
-    expect(contextMenuWidth(4)).toBe(OVERLAY.minWidth);
+    expect(menuWidth(120, 10)).toBe(OVERLAY.menuMinWidth);
+    expect(menuWidth(120, 40)).toBe(44);
+    expect(menuWidth(120, 500)).toBe(OVERLAY.menuWidth);
+    expect(menuWidth(20, 40)).toBe(16);
+    expect(menuWidth(4, 40)).toBe(OVERLAY.minWidth);
   });
 
   it('uses a distinct label for every hint meaning', () => {
@@ -91,9 +92,8 @@ describe('design system constants', () => {
 
   it('budgets overlay rows from shared chrome', () => {
     expect(overlayBodyRows(20, { subtitle: true, hints: true })).toBe(15);
-    expect(
-      overlayBodyRows(20, { subtitle: true, hints: true, footer: true, extra: 1 }),
-    ).toBe(13);
+    expect(overlayBodyRows(20, { subtitle: true, hints: true, extra: 1 })).toBe(14);
+    expect(overlayBodyRows(20)).toBe(17);
     // Never return a negative body on a tiny terminal.
     expect(overlayBodyRows(1, { subtitle: true, hints: true })).toBe(1);
   });

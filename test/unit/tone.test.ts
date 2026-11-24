@@ -35,7 +35,7 @@ describe('quiet state-only commands', () => {
   it('rejects arguments for commands that now open a picker', async () => {
     const controller = new AppController();
     await controller.handleSlash('/target web-01');
-    expect(controller.getSnapshot().commandMenu).toBeUndefined();
+    expect(controller.getSnapshot().menu).toBeUndefined();
     expect(controller.getSnapshot().transcript[0]).toMatchObject({
       kind: 'notice',
       tone: 'error',

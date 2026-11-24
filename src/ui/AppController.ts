@@ -12,9 +12,8 @@ import { refreshModelCatalogIfStale, type CatalogLoadResult } from '../llm/catal
 import { removeModelFromConfig } from '../config/modelConfig.js';
 import { storeCredential, deleteCredential, credentialSource } from '../llm/credentials.js';
 import { resolveTarget, targetCountLabel } from '../core/target.js';
-import type { PaletteView } from './help.js';
 import { countLabel, type Tone } from './format.js';
-import type { CommandMenuKind, UIState } from './state.js';
+import type { MenuArgs, MenuKind, UIState } from './state.js';
 import { UIStore } from './store.js';
 import { InteractionController } from './interactionController.js';
 import { dispatchSlash } from './commands.js';
@@ -23,8 +22,8 @@ import { TranscriptStream } from './transcriptStream.js';
 import { HostController } from './hostController.js';
 import { AgentRuntime } from './agentRuntime.js';
 import { NavigationController } from './navigationController.js';
-import { CommandMenuController } from './commandMenuController.js';
-import type { ModelChoice, ProviderChoice } from './commandMenu.js';
+import { MenuController } from './menuController.js';
+import type { ModelChoice, ProviderChoice } from './menu.js';
 import { buildModelChoices, providerHasUsableKey } from './modelChoices.js';
 import { UiPreferences } from './preferences.js';
 import { loadCustomThemes } from './theme.js';
@@ -51,9 +50,6 @@ export class AppController implements Approver, SshSecretPrompts {
     },
     hostCount: () => this.hostConfigs.length,
     // Before init the TUI is not interactive and state.json must stay untouched.
-    persistTheme: (theme) => {
-      if (this.state.ready) this.preferences.setTheme(theme);
-    },
     persistSidebarWidth: (width) => {
       if (this.state.ready) this.preferences.setSidebarWidth(width);
     },
@@ -132,7 +128,7 @@ export class AppController implements Approver, SshSecretPrompts {
     enqueueInteraction: (interaction) => this.dialogs.enqueueInteraction(interaction),
     preferences: () => this.preferences,
   });
-  private commandMenu = new CommandMenuController({
+  private menu = new MenuController({
     getState: () => this.state,
     update: (patch) => this.update(patch),
     notice: (text, tone) => this.notice(text, tone),
@@ -149,10 +145,16 @@ export class AppController implements Approver, SshSecretPrompts {
     removeConfiguredModel: (id) => this.removeConfiguredModel(id),
     setEffort: (value) => this.setEffort(value),
     requestApprovalMode: (mode) => this.requestApprovalMode(mode),
+    applyTheme: (id) => {
+      this.update({ themeId: id });
+      if (this.state.ready) this.preferences.setTheme(id);
+    },
+    runPrompt: (input) => void this.runPrompt(input),
     connectCommand: (arg) => this.connectCommand(arg),
     disconnectCommand: (arg) => this.disconnectCommand(arg),
     reconnectCommand: (arg) => this.reconnectCommand(arg),
     runDirect: (raw) => this.runDirect(raw),
+    toggleTarget: (host) => this.toggleSidebarTarget(host),
     openHostForm: (mode, defaults, hosts) => this.openHostForm(mode, defaults, hosts),
     requestDeleteHost: (name, hosts) => this.requestDeleteHost(name, hosts),
     openGroupPrompt: (mode, originalName, hosts) => this.openGroupPrompt(mode, originalName, hosts),
@@ -237,7 +239,7 @@ export class AppController implements Approver, SshSecretPrompts {
         `${provider.name} API key (${provider.apiKeyEnv}):`,
         provider.name,
         undefined,
-        `Stored in ${authPath()} with mode 0600. Enter saves · Esc cancels.`,
+        `Stored in ${authPath()} with mode 0600.`,
       );
     } catch {
       return false;
@@ -489,45 +491,53 @@ export class AppController implements Approver, SshSecretPrompts {
     this.runtime.requestApprovalMode(arg);
   }
 
-  openCommandMenu(kind: CommandMenuKind): void {
+  openMenu(kind: MenuKind, args?: MenuArgs, anchor?: { x: number; y: number }): void {
     if (kind === 'model') refreshModelCatalogIfStale();
-    this.commandMenu.open(kind);
+    this.menu.open(kind, args, anchor);
   }
 
-  backCommandMenu(): void {
-    this.commandMenu.back();
+  backMenu(): void {
+    this.menu.back();
   }
 
-  closeCommandMenu(): void {
-    this.commandMenu.close();
+  closeMenu(): void {
+    this.menu.close();
   }
 
-  commandMenuMove(delta: number): void {
-    this.commandMenu.move(delta);
+  menuMove(delta: number): void {
+    this.menu.move(delta);
   }
 
-  setCommandMenuIndex(index: number): void {
-    this.commandMenu.setIndex(index);
+  menuPage(delta: number): void {
+    this.menu.page(delta);
   }
 
-  toggleCommandMenuItem(): void {
-    this.commandMenu.toggle();
+  setMenuIndex(index: number): void {
+    this.menu.setIndex(index);
   }
 
-  chooseCommandMenuItem(): void {
-    this.commandMenu.choose();
+  toggleMenuItem(): void {
+    this.menu.toggle();
   }
 
-  setCommandMenuInput(value: string): void {
-    this.commandMenu.setInput(value);
+  chooseMenuItem(): void {
+    this.menu.choose();
   }
 
-  focusCommandMenuInput(focused: boolean): void {
-    this.commandMenu.focusInput(focused);
+  setMenuInput(value: string): void {
+    this.menu.setInput(value);
   }
 
-  submitCommandMenuInput(): void {
-    this.commandMenu.submitInput();
+  focusMenuInput(focused: boolean): void {
+    this.menu.focusInput(focused);
+  }
+
+  switchMenuTab(tab: string): void {
+    this.menu.switchTab(tab);
+  }
+
+  nextMenuTab(delta: number): void {
+    this.menu.nextTab(delta);
   }
 
   async handleSlash(raw: string): Promise<void> {
@@ -747,8 +757,8 @@ export class AppController implements Approver, SshSecretPrompts {
     this.nav.setSidebarWidth(width);
   }
 
-  toggleSidebarTarget(): void {
-    this.nav.toggleSidebarTarget();
+  toggleSidebarTarget(host?: string): void {
+    this.nav.toggleSidebarTarget(host);
   }
 
   selectSidebarHost(index: number): void {
@@ -808,50 +818,6 @@ export class AppController implements Approver, SshSecretPrompts {
 
   toggleLastOutput(): void {
     this.nav.toggleLastOutput();
-  }
-
-  showThemes(): void {
-    this.nav.openThemes();
-  }
-
-  closeThemes(): void {
-    this.nav.closeThemes();
-  }
-
-  previewTheme(index: number): void {
-    this.nav.previewTheme(index);
-  }
-
-  themeMove(delta: number): void {
-    this.nav.themeMove(delta);
-  }
-
-  chooseTheme(): void {
-    this.nav.chooseTheme();
-  }
-
-  openPalette(view: PaletteView = 'commands'): void {
-    this.nav.openPalette(view);
-  }
-
-  closePalette(): void {
-    this.nav.closePalette();
-  }
-
-  togglePaletteView(): void {
-    this.nav.togglePaletteView();
-  }
-
-  setPaletteIndex(index: number): void {
-    this.nav.setPaletteIndex(index);
-  }
-
-  paletteMove(delta: number): void {
-    this.nav.paletteMove(delta);
-  }
-
-  choosePalette(): void {
-    this.nav.choosePalette();
   }
 
   // Approval / interaction queue -------------------------------------------------

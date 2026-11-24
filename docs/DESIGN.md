@@ -49,13 +49,15 @@ src/ui/
   store.ts                 external store, transcript append, toasts, command folding
   clipboard.ts             OpenTUI native clipboard service adapter
   interactionController.ts approval/plan/secret/host-form queue
-  navigationController.ts  focus, sidebar, prompt editing, scrolling, palette, theme picker
+  navigationController.ts  focus, sidebar, prompt editing, scrolling
   hostController.ts        add/edit/delete/import and (dis)connect
   preferences.ts           persisted theme, sidebar layout, model, and effort
   agentRuntime.ts          provider, active model, effort, prompt/direct runs
   commands.ts              slash-command router
-  commandMenuController.ts menu state for /target, /run, /models, /effort, /policy, and connections
-  commandMenu.ts           pure menu models and option builders
+  menuController.ts        opening, nesting, cursor, search, and selection for every menu
+  menuDefinitions.ts       what each menu shows and does
+  menu.ts                  pure menu models, titles, hints, and widths
+  hostActions.ts           host and group actions shared by context menus and /hosts
   reports.ts               /status, /context, /audit
   bootstrap.ts             config/host/SSH/tool construction
   transcriptStream.ts      agent and tool events → transcript items
@@ -63,7 +65,7 @@ src/ui/
   layout.ts                pure frame geometry
 ```
 
-The render layer (`transcriptModel`, components) depends only on `types.ts` and `state.ts`, never on `AppController`. Keep that direction: types and pure logic at the bottom, the controller facade above them, React at the top. `components/ThemeProvider.tsx` supplies the active resolved v2 theme through React context; panels call `useTheme()` instead of reading a mutable global. Built-in color literals live in `ui/theme/assets/*.json`; the engine in `ui/theme/` validates, resolves, and merges custom documents, and `ui/design.ts` owns border style, spacing, overlay widths (`contextWidth`, `menuWidth`, `listWidth`, `workspaceWidth`), content-width and row budgets, glyphs, list counters, overflow labels, fit-to-width footer hints, and the `HINTS` vocabulary (one label per meaning). Shared `OverlayFrame` (with a semantic `tone` and `counter`), `SearchableList`, `FormField`/`InlineChoices`, `KeyHints`, and badge primitives keep menus, modals, forms, and pickers on one layout and interaction model; panels never pass raw border colors or build their own input rows. Menus track item identity rather than array identity so caller-created rows do not reset wheel scrolling.
+The render layer (`transcriptModel`, components) depends only on `types.ts` and `state.ts`, never on `AppController`. Keep that direction: types and pure logic at the bottom, the controller facade above them, React at the top. `components/ThemeProvider.tsx` supplies the active resolved v2 theme through React context; panels call `useTheme()` instead of reading a mutable global. Built-in color literals live in `ui/theme/assets/*.json`; the engine in `ui/theme/` validates, resolves, and merges custom documents, and `ui/design.ts` owns border style, spacing, overlay widths (`menuMinWidth`, `menuWidth`, `listWidth`, `workspaceWidth`), content-width and row budgets, glyphs, overflow labels, fit-to-width footer hints, and the `HINTS` vocabulary (one label per meaning). Shared `OverlayFrame` (with a semantic `tone`), `Menu`/`MenuBody`, `FormBody`, `SearchableList`, `FormField`/`InlineChoices`, `KeyHints`, and badge primitives keep menus, modals, forms, and pickers on one layout and interaction model; panels never pass raw border colors or build their own input rows. Menus track item identity rather than array identity so caller-created rows do not reset wheel scrolling.
 
 Transcript blocks are rendered with OpenTUI's native `<markdown>`, `<diff>`, and text renderables inside a native `<scrollbox>`. Do not reintroduce a custom Markdown parser or pre-wrapped row model; OpenTUI owns parsing, wrapping, syntax highlighting, tables, and scrolling.
 

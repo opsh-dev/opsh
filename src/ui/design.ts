@@ -14,9 +14,8 @@ export const SPACING = {
 
 export const OVERLAY = {
   minWidth: 12,
-  /** Anchored context menus (sidebar right-click). */
-  contextWidth: 36,
-  /** Slash-command pickers and the theme picker. */
+  /** Menus fit their content between these two widths. */
+  menuMinWidth: 24,
   menuWidth: 72,
   /** The command palette, approvals, and other dialogs. */
   listWidth: 88,
@@ -46,7 +45,6 @@ export const OVERLAY_ROWS = {
   title: 1,
   subtitle: 1,
   hints: 1,
-  footer: 1,
 } as const;
 
 export function overlayBodyRows(
@@ -54,7 +52,6 @@ export function overlayBodyRows(
   options: {
     subtitle?: boolean;
     hints?: boolean;
-    footer?: boolean;
     extra?: number;
   } = {},
 ): number {
@@ -63,7 +60,6 @@ export function overlayBodyRows(
     OVERLAY_ROWS.title +
     (options.subtitle ? OVERLAY_ROWS.subtitle : 0) +
     (options.hints ? OVERLAY_ROWS.hints : 0) +
-    (options.footer ? OVERLAY_ROWS.footer : 0) +
     (options.extra ?? 0);
   return Math.max(1, maxHeight - chrome);
 }
@@ -112,10 +108,10 @@ export const GLYPHS = {
   notice: '•',
   ready: '∴',
   separator: ' · ',
+  breadcrumb: ' › ',
   ellipsis: '…',
   checked: '[x]',
   unchecked: '[ ]',
-  active: ' · active',
   moreUp: '↑',
   moreDown: '↓',
   page: '…',
@@ -151,22 +147,20 @@ export const KEY_LABELS = {
 } as const;
 
 /**
- * The footer vocabulary. One meaning per label:
+ * The footer vocabulary. One meaning per label. Menus only hint keys that are
+ * not conventional (`Space toggle`, `Tab edit`): arrows, Enter, and Esc work
+ * the same everywhere and are never listed. Dialogs list their decision keys.
  *
- * - `Esc close` leaves a top-level overlay with nothing to discard.
- * - `Esc back` returns to the previous step of a nested menu or form.
- * - `Esc cancel` abandons an edit, a live preview, or a pending input.
- * - `Enter select` picks a row; `apply` commits a setting; `run` executes;
- *   `submit` sends typed input; `save` persists a form.
+ * - `Esc back` returns to the previous step of a dialog.
+ * - `Esc cancel` abandons an edit or a pending input.
+ * - `Enter select` picks a row; `submit` sends typed input; `save` persists a
+ *   form.
  */
 export const HINTS = {
-  close: { keys: KEY_LABELS.escape, label: 'close' },
   cancel: { keys: KEY_LABELS.escape, label: 'cancel' },
   back: { keys: KEY_LABELS.escape, label: 'back' },
   move: { keys: KEY_LABELS.upDown, label: 'move' },
   select: { keys: KEY_LABELS.enter, label: 'select' },
-  apply: { keys: KEY_LABELS.enter, label: 'apply' },
-  run: { keys: KEY_LABELS.enter, label: 'run' },
   submit: { keys: KEY_LABELS.enter, label: 'submit' },
   save: { keys: KEY_LABELS.enter, label: 'save' },
   toggle: { keys: KEY_LABELS.space, label: 'toggle' },
@@ -209,12 +203,6 @@ export function fitHints(hints: readonly KeyHint[], contentWidth: number): KeyHi
   return kept;
 }
 
-/** `3/12` position counter for list overlays; empty for zero or one row. */
-export function listCounter(index: number, total: number): string {
-  if (total <= 1) return '';
-  return `${Math.min(total, Math.max(0, index) + 1)}/${total}`;
-}
-
 /** Overflow row for a windowed list: `↑ 3 more`, `↓ 2 more`. */
 export function moreLabel(direction: 'up' | 'down', count: number): string {
   return `${direction === 'up' ? GLYPHS.moreUp : GLYPHS.moreDown} ${count} more`;
@@ -239,7 +227,8 @@ export function panelWidth(available: number): number {
   return overlayWidth(available, OVERLAY.listWidth);
 }
 
-/** Width for a context menu anchored inside an app of `available` columns. */
-export function contextMenuWidth(available: number): number {
-  return Math.min(OVERLAY.contextWidth, Math.max(OVERLAY.minWidth, available - 2));
+/** Width of a menu whose content needs `columns`, inside a pane of `available`. */
+export function menuWidth(available: number, columns: number, max: number = OVERLAY.menuWidth): number {
+  const wanted = Math.max(OVERLAY.menuMinWidth, columns + OVERLAY_CHROME_COLUMNS);
+  return overlayWidth(available, Math.min(max, wanted));
 }

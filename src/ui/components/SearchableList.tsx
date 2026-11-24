@@ -2,18 +2,25 @@ import React from 'react';
 import { GLYPHS, SPACING, moreLabel } from '../design.js';
 import {
   clampWheelScroll,
+  hasSelectionColumn,
+  hasStatusColumn,
+  listLabelColumns,
   listMetrics,
   matchRanges,
   selectionWindowStart,
   type ListModelItem,
 } from '../listModel.js';
 import { wheelRows } from '../mouse.js';
+import type { HostView } from '../../core/types.js';
+import { HostStatusGlyph } from './Badge.js';
 import { textAttributes } from './style.js';
 import { useTheme } from './ThemeProvider.js';
 
 export interface SearchListItem extends ListModelItem {
   /** Current value for a single-select list. */
   selected?: boolean;
+  /** Host status glyph shown before the label. */
+  status?: HostView['status'];
   disabled?: boolean;
 }
 
@@ -76,7 +83,7 @@ export function SearchableList<T extends SearchListItem>(props: {
   onHover?: (index: number) => void;
   onChoose?: (index: number) => void;
   onToggle?: (index: number) => void;
-  /** Optional swatch or badge rendered after the label. */
+  /** Optional swatch rendered after the label. */
   renderMeta?: (item: T, state: SearchableListState) => React.ReactNode;
 }): React.ReactNode {
   const theme = useTheme();
@@ -117,10 +124,12 @@ export function SearchableList<T extends SearchListItem>(props: {
     metrics.start,
     metrics.start + metrics.visibleRows,
   );
-  const labelWidth = Math.min(
-    28,
-    Math.max(10, ...props.items.map((item) => item.label.length)),
-  );
+  const labelWidth =
+    props.renderMeta || props.items.some((item) => item.description)
+      ? listLabelColumns(props.items)
+      : 0;
+  const statusColumn = hasStatusColumn(props.items);
+  const selectionColumn = !props.multiple && hasSelectionColumn(props.items);
   // When a wheel-scrolled window starts mid-section, carry the section name in
   // the overflow row so grouped menus never lose their context.
   const sectionAbove =
@@ -220,6 +229,20 @@ export function SearchableList<T extends SearchListItem>(props: {
                     {checked ? `${GLYPHS.checked} ` : `${GLYPHS.unchecked} `}
                   </span>
                 ) : null}
+                {selectionColumn ? (
+                  <span fg={theme.text.feedback.success.base}>
+                    {checked ? `${GLYPHS.current} ` : '  '}
+                  </span>
+                ) : null}
+                {statusColumn ? (
+                  item.status ? (
+                    <>
+                      <HostStatusGlyph status={item.status} />{' '}
+                    </>
+                  ) : (
+                    '  '
+                  )
+                ) : null}
                 <span attributes={textAttributes({ bold: cursor })}>
                   {labelSpans(
                     item.label.padEnd(labelWidth),
@@ -237,9 +260,6 @@ export function SearchableList<T extends SearchListItem>(props: {
                     {' '}
                     {meta}
                   </>
-                ) : null}
-                {!props.multiple && checked ? (
-                  <span fg={theme.text.feedback.success.base}>{GLYPHS.active}</span>
                 ) : null}
                 {item.description ? (
                   <span fg={theme.text.faint}> {item.description}</span>

@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { HostView } from '../../src/core/types.js';
 import {
-  buildConnectionMenu,
   buildEffortMenu,
+  buildGroupActionsMenu,
+  buildHostActionsMenu,
+  buildHostPickMenu,
   buildHostsMenu,
   buildModelMenu,
   buildPolicyMenu,
@@ -12,16 +14,21 @@ import {
   buildTargetMenu,
   DISCONNECT_PROVIDER_MENU_ITEM,
   filterMenuItems,
-  menuBreadcrumb,
+  menuColumns,
   menuEmptyMessage,
+  menuHints,
+  menuTitle,
   NO_MATCH_MENU_ITEM,
   PROVIDERS_MENU_ITEM,
   REMOVE_CONFIGURED_MENU_ITEM,
   SET_KEY_MENU_ITEM,
   type ModelChoice,
   type ProviderChoice,
-} from '../../src/ui/commandMenu.js';
-import { CommandMenuController } from '../../src/ui/commandMenuController.js';
+} from '../../src/ui/menu.js';
+import { MenuController } from '../../src/ui/menuController.js';
+import { OVERLAY, menuWidth } from '../../src/ui/design.js';
+import { PALETTE_COMMANDS } from '../../src/ui/palette.js';
+import { themes } from '../../src/ui/theme.js';
 import { UIStore } from '../../src/ui/store.js';
 import { hosts } from './fixtures.js';
 
@@ -31,15 +38,97 @@ const views: HostView[] = hosts.map((host) => ({
   attempt: 0,
 }));
 
-describe('command menu breadcrumbs', () => {
-  it('labels only nested model and host flows', () => {
-    // Root titles already name their section, so their breadcrumb is omitted.
-    expect(menuBreadcrumb({ kind: 'model' })).toBeUndefined();
-    expect(menuBreadcrumb({ kind: 'hosts' })).toBeUndefined();
-    expect(menuBreadcrumb({ kind: 'provider' })).toBe('Models');
-    expect(menuBreadcrumb({ kind: 'provider-model' })).toBe('Models');
-    expect(menuBreadcrumb({ kind: 'group-pick' })).toBe('Hosts');
-    expect(menuBreadcrumb({ kind: 'connect' })).toBe('Hosts');
+describe('minimal menu chrome', () => {
+  it('names the root only for nested steps', () => {
+    const root = buildHostsMenu();
+    expect(menuTitle(root)).toBe('Hosts');
+    const pick = { ...buildHostPickMenu('move-host', views), parent: root };
+    expect(menuTitle({ ...buildEffortMenu('low'), title: 'Move web-01', parent: pick })).toBe(
+      'Hosts › Move web-01',
+    );
+  });
+
+  it('keeps the current value out of titles', () => {
+    expect(buildEffortMenu('high').title).toBe('Effort');
+    expect(buildPolicyMenu('build', false).title).toBe('Approval mode');
+  });
+
+  it('only shows a warning when the policy is locked', () => {
+    expect(buildPolicyMenu('build', false).warning).toBeUndefined();
+    expect(buildPolicyMenu('plan', true).warning).toContain('Locked');
+  });
+
+  it('describes policy rows but not self-explanatory ones', () => {
+    expect(buildPolicyMenu('build', false).items.every((item) => item.description)).toBe(true);
+    for (const menu of [
+      buildEffortMenu('low'),
+      buildHostsMenu(),
+      buildTargetMenu('all', [], views),
+      buildHostPickMenu('edit-host', views),
+    ]) {
+      expect(menu.items.some((item) => item.description)).toBe(false);
+    }
+  });
+
+  it('hints only unconventional keys', () => {
+    expect(menuHints(buildEffortMenu('low'))).toEqual([]);
+    expect(menuHints(buildRunMenu())).toEqual([]);
+    expect(menuHints(buildHostPickMenu('connect', views)).map((hint) => hint.label)).toEqual([
+      'toggle',
+    ]);
+    expect(menuHints(buildTargetMenu('', [], views)).map((hint) => hint.label)).toEqual([
+      'toggle',
+      'edit',
+    ]);
+  });
+
+  it('fits the width to the content', () => {
+    const effort = menuWidth(120, menuColumns(buildEffortMenu('low')));
+    expect(effort).toBe(OVERLAY.menuMinWidth);
+    const policy = menuWidth(120, menuColumns(buildPolicyMenu('build', false)));
+    expect(policy).toBeGreaterThan(effort);
+    expect(policy).toBeLessThanOrEqual(OVERLAY.menuWidth);
+    expect(menuWidth(30, menuColumns(buildPolicyMenu('build', false)))).toBeLessThanOrEqual(30);
+  });
+});
+
+describe('context menus', () => {
+  const ids = (menu: { items: Array<{ id: string }> }) => menu.items.map((item) => item.id);
+
+  it('offers only connection actions that apply', () => {
+    const host = views[0]!.host;
+    const menu = (status: HostView['status']) =>
+      ids(buildHostActionsMenu({ host, status, attempt: 0 }, false));
+    expect(menu('disconnected')).toEqual(['connect', 'target', 'edit-host', 'delete-host']);
+    expect(menu('auth-failed')[0]).toBe('connect');
+    expect(menu('connected')).toEqual([
+      'disconnect',
+      'reconnect',
+      'target',
+      'edit-host',
+      'delete-host',
+    ]);
+  });
+
+  it('labels the target action from the current target set', () => {
+    const label = (targeted: boolean) =>
+      buildHostActionsMenu(views[0]!, targeted).items.find((item) => item.id === 'target')?.label;
+    expect(label(true)).toBe('Untarget');
+    expect(label(false)).toBe('Target');
+  });
+
+  it('drops group moves at the edges and edits of the ungrouped bucket', () => {
+    const groups = ['a', 'b', 'c'];
+    expect(ids(buildGroupActionsMenu('a', [], groups))).not.toContain('move-group-up');
+    expect(ids(buildGroupActionsMenu('c', [], groups))).not.toContain('move-group-down');
+    expect(ids(buildGroupActionsMenu('b', [], groups))).toEqual([
+      'add',
+      'rename-group',
+      'move-group-up',
+      'move-group-down',
+      'delete-group',
+    ]);
+    expect(ids(buildGroupActionsMenu('ungrouped', [], groups))).toEqual(['add']);
   });
 });
 
@@ -93,7 +182,7 @@ describe('command menu builders', () => {
   });
 
   it('offers all and hosts for connect and disconnect', () => {
-    const menu = buildConnectionMenu('connect', views);
+    const menu = buildHostPickMenu('connect', views);
     expect(menu.multiple).toBe(true);
     expect(menu.items.map((item) => item.id)).toEqual([
       'all',
@@ -103,7 +192,7 @@ describe('command menu builders', () => {
   });
 
   it('offers one host for reconnect', () => {
-    const menu = buildConnectionMenu('reconnect', views);
+    const menu = buildHostPickMenu('reconnect', views);
     expect(menu.multiple).toBe(false);
     expect(menu.items.every((item) => item.id !== 'all')).toBe(true);
   });
@@ -112,7 +201,6 @@ describe('command menu builders', () => {
     const policy = buildPolicyMenu('build', false);
     expect(policy.items.map((item) => item.id)).toEqual(['plan', 'build']);
     expect(policy.items.map((item) => item.label)).toEqual(['Plan', 'Build']);
-    expect(policy.title).toBe('Approval mode · Build');
     expect(policy.items.find((item) => item.selected)?.id).toBe('build');
     const effort = buildEffortMenu('high');
     expect(effort.items.find((item) => item.selected)?.id).toBe('high');
@@ -156,7 +244,6 @@ describe('command menu builders', () => {
     expect(list.items[0]).toMatchObject({ id: 'anthropic', label: 'Anthropic' });
     const models = buildProviderModelMenu(providers[0]!, 'claude-x');
     expect(models.kind).toBe('provider-model');
-    expect(models.provider).toBe('anthropic');
     expect(models.inputFocused).toBe(true);
     expect(models.items.find((item) => item.selected)?.id).toBe('claude-x');
     expect(models.items.at(-1)?.id).toBe(SET_KEY_MENU_ITEM);
@@ -209,6 +296,9 @@ function makeController(
   });
   const applyTarget = vi.fn();
   const error = vi.fn();
+  const applyTheme = vi.fn();
+  const runPrompt = vi.fn();
+  const toggleTarget = vi.fn();
   const runDirect = vi.fn(async () => {});
   const connectCommand = vi.fn(async () => {});
   const reconnectCommand = vi.fn(async () => {});
@@ -224,7 +314,7 @@ function makeController(
   const updateProviderKey = vi.fn(async () => true);
   const disconnectProvider = vi.fn(async () => true);
   const removeConfiguredModel = vi.fn(async () => true);
-  const controller = new CommandMenuController({
+  const controller = new MenuController({
     getState: () => store.getSnapshot(),
     update: (patch) => store.update(patch),
     notice: vi.fn(),
@@ -241,6 +331,9 @@ function makeController(
     removeConfiguredModel,
     setEffort: vi.fn(),
     requestApprovalMode: vi.fn(),
+    applyTheme,
+    runPrompt,
+    toggleTarget,
     connectCommand,
     disconnectCommand: vi.fn(async () => {}),
     reconnectCommand,
@@ -256,6 +349,9 @@ function makeController(
     store,
     controller,
     applyTarget,
+    applyTheme,
+    runPrompt,
+    toggleTarget,
     error,
     runDirect,
     connectCommand,
@@ -282,24 +378,24 @@ describe('command menu interaction', () => {
     controller.setIndex(2);
     controller.setIndex(2);
     controller.setIndex(2);
-    expect(store.getSnapshot().commandMenu?.index).toBe(2);
+    expect(store.getSnapshot().menu?.index).toBe(2);
     controller.setIndex(1);
-    expect(store.getSnapshot().commandMenu?.index).toBe(1);
+    expect(store.getSnapshot().menu?.index).toBe(1);
   });
 
   it('keeps all exclusive in multi-select menus', () => {
     const { store, controller } = makeController();
     controller.open('target');
     controller.toggle(); // all
-    expect(store.getSnapshot().commandMenu?.selected).toEqual(['all']);
+    expect(store.getSnapshot().menu?.selected).toEqual(['all']);
 
     controller.move(1);
     controller.toggle(); // web-01 clears all
-    expect(store.getSnapshot().commandMenu?.selected).toEqual(['web-01']);
+    expect(store.getSnapshot().menu?.selected).toEqual(['web-01']);
 
     controller.move(-1);
     controller.toggle(); // all clears web-01
-    expect(store.getSnapshot().commandMenu?.selected).toEqual(['all']);
+    expect(store.getSnapshot().menu?.selected).toEqual(['all']);
   });
 
   it('applies the checked target terms', () => {
@@ -309,7 +405,7 @@ describe('command menu interaction', () => {
     controller.toggle();
     controller.choose();
     expect(applyTarget).toHaveBeenCalledWith('web-01');
-    expect(store.getSnapshot().commandMenu).toBeUndefined();
+    expect(store.getSnapshot().menu).toBeUndefined();
   });
 
   it('keeps the menu open when nothing is selected', () => {
@@ -318,16 +414,16 @@ describe('command menu interaction', () => {
     controller.choose();
     expect(applyTarget).not.toHaveBeenCalled();
     expect(error).toHaveBeenCalled();
-    expect(store.getSnapshot().commandMenu).toBeDefined();
+    expect(store.getSnapshot().menu).toBeDefined();
   });
 
   it('submits the run field and closes the menu', () => {
     const { store, controller, runDirect } = makeController();
     controller.open('run');
     controller.setInput('df -P -h');
-    controller.submitInput();
+    controller.choose();
     expect(runDirect).toHaveBeenCalledWith('df -P -h');
-    expect(store.getSnapshot().commandMenu).toBeUndefined();
+    expect(store.getSnapshot().menu).toBeUndefined();
   });
 
   it('applies a typed target expression instead of the checkboxes', () => {
@@ -335,9 +431,9 @@ describe('command menu interaction', () => {
     controller.open('target');
     controller.setInput('tag:web AND NOT tag:staging');
     controller.focusInput(true);
-    controller.submitInput();
+    controller.choose();
     expect(applyTarget).toHaveBeenCalledWith('tag:web AND NOT tag:staging');
-    expect(store.getSnapshot().commandMenu).toBeUndefined();
+    expect(store.getSnapshot().menu).toBeUndefined();
   });
 
   it('reconnects a host through the /hosts menu', () => {
@@ -384,7 +480,7 @@ describe('command menu interaction', () => {
     controller.choose();
     expect(openHostForm).toHaveBeenCalledWith('edit', { host: views[1]?.host.name }, true);
     // The root menu stays mounted underneath the form.
-    expect(store.getSnapshot().commandMenu?.kind).toBe('hosts');
+    expect(store.getSnapshot().menu?.kind).toBe('hosts');
   });
 
   it('steps back to the /hosts root before closing', () => {
@@ -392,11 +488,11 @@ describe('command menu interaction', () => {
     controller.open('hosts');
     controller.move(1); // Edit host…
     controller.choose();
-    expect(store.getSnapshot().commandMenu?.kind).toBe('host-pick');
+    expect(store.getSnapshot().menu?.kind).toBe('host-pick');
     controller.back();
-    expect(store.getSnapshot().commandMenu?.kind).toBe('hosts');
+    expect(store.getSnapshot().menu?.kind).toBe('hosts');
     controller.back();
-    expect(store.getSnapshot().commandMenu).toBeUndefined();
+    expect(store.getSnapshot().menu).toBeUndefined();
   });
 
   it('moves a host through the /hosts pickers', () => {
@@ -437,12 +533,12 @@ describe('command menu interaction', () => {
     const { store, controller, selectCatalogModel } = makeController({ providers });
     controller.open('model');
     controller.setInput('open');
-    expect(store.getSnapshot().commandMenu?.items.map((item) => item.id)).toEqual(['openai']);
+    expect(store.getSnapshot().menu?.items.map((item) => item.id)).toEqual(['openai']);
     controller.choose(); // open the filtered provider
-    await vi.waitFor(() => expect(store.getSnapshot().commandMenu?.kind).toBe('provider-model'));
-    expect(store.getSnapshot().commandMenu?.provider).toBe('openai');
+    await vi.waitFor(() => expect(store.getSnapshot().menu?.kind).toBe('provider-model'));
+    expect(store.getSnapshot().menu?.args?.provider).toBe('openai');
     controller.setInput('gpt');
-    expect(store.getSnapshot().commandMenu?.items.map((item) => item.id)).toEqual(['gpt-x']);
+    expect(store.getSnapshot().menu?.items.map((item) => item.id)).toEqual(['gpt-x']);
     controller.choose();
     await vi.waitFor(() => expect(selectCatalogModel).toHaveBeenCalledWith('openai', 'gpt-x'));
   });
@@ -459,10 +555,10 @@ describe('command menu interaction', () => {
     const { store, controller, selectCatalogModel } = makeController({ providers });
     controller.open('model');
     controller.setInput('nope');
-    expect(store.getSnapshot().commandMenu?.items[0]?.id).toBe(NO_MATCH_MENU_ITEM);
+    expect(store.getSnapshot().menu?.items[0]?.id).toBe(NO_MATCH_MENU_ITEM);
     controller.choose();
     expect(selectCatalogModel).not.toHaveBeenCalled();
-    expect(store.getSnapshot().commandMenu?.kind).toBe('provider');
+    expect(store.getSnapshot().menu?.kind).toBe('provider');
   });
 
   it('creates a group from /hosts', () => {
@@ -484,8 +580,8 @@ describe('command menu interaction', () => {
     ];
     const { store, controller } = makeController({ providers });
     controller.open('model');
-    expect(store.getSnapshot().commandMenu?.kind).toBe('provider');
-    expect(store.getSnapshot().commandMenu?.items[0]?.id).toBe('anthropic');
+    expect(store.getSnapshot().menu?.kind).toBe('provider');
+    expect(store.getSnapshot().menu?.items[0]?.id).toBe('anthropic');
   });
 
   it('navigates from the model menu to a preset provider and model', async () => {
@@ -504,12 +600,12 @@ describe('command menu interaction', () => {
     controller.open('model');
     controller.move(1); // Connect a provider…
     controller.choose();
-    expect(store.getSnapshot().commandMenu?.kind).toBe('provider');
+    expect(store.getSnapshot().menu?.kind).toBe('provider');
     controller.choose(); // provider
-    await vi.waitFor(() => expect(store.getSnapshot().commandMenu?.kind).toBe('provider-model'));
+    await vi.waitFor(() => expect(store.getSnapshot().menu?.kind).toBe('provider-model'));
     controller.choose(); // model
     await vi.waitFor(() => expect(selectCatalogModel).toHaveBeenCalledWith('anthropic', 'claude-x'));
-    await vi.waitFor(() => expect(store.getSnapshot().commandMenu).toBeUndefined());
+    await vi.waitFor(() => expect(store.getSnapshot().menu).toBeUndefined());
   });
 
   it('keeps the provider menu open when preset selection is cancelled', async () => {
@@ -525,10 +621,10 @@ describe('command menu interaction', () => {
     selectCatalogModel.mockResolvedValueOnce(false);
     controller.open('model');
     controller.choose(); // provider
-    await vi.waitFor(() => expect(store.getSnapshot().commandMenu?.kind).toBe('provider-model'));
+    await vi.waitFor(() => expect(store.getSnapshot().menu?.kind).toBe('provider-model'));
     controller.choose(); // model
     await vi.waitFor(() => expect(selectCatalogModel).toHaveBeenCalled());
-    expect(store.getSnapshot().commandMenu?.kind).toBe('provider-model');
+    expect(store.getSnapshot().menu?.kind).toBe('provider-model');
   });
 
   it('selects a grouped provider model from the model menu', async () => {
@@ -538,12 +634,12 @@ describe('command menu interaction', () => {
       ],
     });
     controller.open('model');
-    expect(store.getSnapshot().commandMenu?.items[0]?.section).toBe('Anthropic');
+    expect(store.getSnapshot().menu?.items[0]?.section).toBe('Anthropic');
     controller.choose();
     await vi.waitFor(() =>
       expect(selectCatalogModel).toHaveBeenCalledWith('anthropic', 'claude-x'),
     );
-    await vi.waitFor(() => expect(store.getSnapshot().commandMenu).toBeUndefined());
+    await vi.waitFor(() => expect(store.getSnapshot().menu).toBeUndefined());
   });
 
   it('filters grouped models by their visible name', () => {
@@ -555,7 +651,7 @@ describe('command menu interaction', () => {
     });
     controller.open('model');
     controller.setInput('gpt');
-    expect(store.getSnapshot().commandMenu?.items.map((item) => item.id)).toEqual(['gpt-x']);
+    expect(store.getSnapshot().menu?.items.map((item) => item.id)).toEqual(['gpt-x']);
   });
 
   it('offers the set-key row and reopens the provider menu after saving', async () => {
@@ -570,11 +666,11 @@ describe('command menu interaction', () => {
     const { store, controller, updateProviderKey } = makeController({ providers });
     controller.open('model');
     controller.choose(); // provider
-    await vi.waitFor(() => expect(store.getSnapshot().commandMenu?.kind).toBe('provider-model'));
+    await vi.waitFor(() => expect(store.getSnapshot().menu?.kind).toBe('provider-model'));
     controller.move(1); // Set/update API key…
     controller.choose();
     await vi.waitFor(() => expect(updateProviderKey).toHaveBeenCalledWith('anthropic'));
-    await vi.waitFor(() => expect(store.getSnapshot().commandMenu?.kind).toBe('provider-model'));
+    await vi.waitFor(() => expect(store.getSnapshot().menu?.kind).toBe('provider-model'));
   });
 
   it('offers disconnect for a stored key and closes after removal', async () => {
@@ -590,11 +686,11 @@ describe('command menu interaction', () => {
     const { store, controller, disconnectProvider } = makeController({ providers });
     controller.open('model'); // provider picker
     controller.choose(); // provider
-    await vi.waitFor(() => expect(store.getSnapshot().commandMenu?.kind).toBe('provider-model'));
+    await vi.waitFor(() => expect(store.getSnapshot().menu?.kind).toBe('provider-model'));
     controller.move(2); // Set/update API key…, then Disconnect provider…
     controller.choose();
     await vi.waitFor(() => expect(disconnectProvider).toHaveBeenCalledWith('anthropic'));
-    await vi.waitFor(() => expect(store.getSnapshot().commandMenu).toBeUndefined());
+    await vi.waitFor(() => expect(store.getSnapshot().menu).toBeUndefined());
   });
 
   it('removes a configured model and reopens /models', async () => {
@@ -607,16 +703,16 @@ describe('command menu interaction', () => {
     });
     controller.open('model');
     const index =
-      store.getSnapshot().commandMenu?.items.findIndex(
+      store.getSnapshot().menu?.items.findIndex(
         (item) => item.id === REMOVE_CONFIGURED_MENU_ITEM,
       ) ?? -1;
     expect(index).toBeGreaterThanOrEqual(0);
     controller.setIndex(index);
     controller.choose();
-    expect(store.getSnapshot().commandMenu?.kind).toBe('remove-model');
+    expect(store.getSnapshot().menu?.kind).toBe('remove-model');
     controller.choose();
     await vi.waitFor(() => expect(removeConfiguredModel).toHaveBeenCalledWith('local'));
-    await vi.waitFor(() => expect(store.getSnapshot().commandMenu?.kind).toBe('model'));
+    await vi.waitFor(() => expect(store.getSnapshot().menu?.kind).toBe('model'));
   });
 
   it('disconnects a provider from the root /models menu', async () => {
@@ -637,16 +733,16 @@ describe('command menu interaction', () => {
     });
     controller.open('model');
     const index =
-      store.getSnapshot().commandMenu?.items.findIndex(
+      store.getSnapshot().menu?.items.findIndex(
         (item) => item.id === DISCONNECT_PROVIDER_MENU_ITEM,
       ) ?? -1;
     expect(index).toBeGreaterThanOrEqual(0);
     controller.setIndex(index);
     controller.choose();
-    expect(store.getSnapshot().commandMenu?.kind).toBe('provider-disconnect');
+    expect(store.getSnapshot().menu?.kind).toBe('provider-disconnect');
     controller.choose();
     await vi.waitFor(() => expect(disconnectProvider).toHaveBeenCalledWith('anthropic'));
-    await vi.waitFor(() => expect(store.getSnapshot().commandMenu).toBeUndefined());
+    await vi.waitFor(() => expect(store.getSnapshot().menu).toBeUndefined());
   });
 
   it('keeps the provider picker open when the key prompt is cancelled', async () => {
@@ -663,6 +759,88 @@ describe('command menu interaction', () => {
     controller.open('model');
     controller.choose(); // provider
     await vi.waitFor(() => expect(ensureProviderKey).toHaveBeenCalledWith('anthropic'));
-    expect(store.getSnapshot().commandMenu?.kind).toBe('provider');
+    expect(store.getSnapshot().menu?.kind).toBe('provider');
+  });
+
+  it('wraps arrow moves but stops page moves at the ends', () => {
+    const { store, controller } = makeController();
+    controller.open('sidebar-actions');
+    controller.page(-5);
+    expect(store.getSnapshot().menu?.index).toBe(0);
+    controller.page(5);
+    expect(store.getSnapshot().menu?.index).toBe(1);
+    controller.move(1);
+    expect(store.getSnapshot().menu?.index).toBe(0);
+  });
+
+  it('previews a theme under the cursor and restores it on back', () => {
+    const { store, controller, applyTheme } = makeController();
+    controller.open('theme');
+    controller.page(1);
+    expect(store.getSnapshot().themePreview).toBe(themes()[1]?.id);
+    controller.back();
+    expect(store.getSnapshot().menu).toBeUndefined();
+    expect(store.getSnapshot().themePreview).toBeUndefined();
+    expect(applyTheme).not.toHaveBeenCalled();
+  });
+
+  it('clears a theme preview when another menu replaces it', () => {
+    const { store, controller } = makeController();
+    controller.open('theme');
+    controller.move(1);
+    controller.open('effort');
+    expect(store.getSnapshot().themePreview).toBeUndefined();
+  });
+
+  it('runs a palette command and switches tabs', () => {
+    const { store, controller, runPrompt } = makeController();
+    controller.open('palette');
+    controller.setIndex(PALETTE_COMMANDS.findIndex((entry) => entry.command === '/help'));
+    controller.choose();
+    expect(store.getSnapshot().menu?.args?.tab).toBe('keys');
+    controller.choose(); // a key row runs nothing
+    expect(runPrompt).not.toHaveBeenCalled();
+    controller.nextTab(1);
+    expect(store.getSnapshot().menu?.args?.tab).toBe('commands');
+    controller.choose();
+    expect(runPrompt).toHaveBeenCalledWith(PALETTE_COMMANDS[0]?.command);
+    expect(store.getSnapshot().menu).toBeUndefined();
+  });
+
+  it('closes a context menu after its action, outside the workspace', () => {
+    const { store, controller, openHostForm, toggleTarget } = makeController();
+    const host = views[0]!.host.name;
+    const choose = (id: string) => {
+      controller.open('host-actions', { host }, { x: 3, y: 4 });
+      const items = store.getSnapshot().menu!.items;
+      controller.setIndex(items.findIndex((item) => item.id === id));
+      controller.choose();
+    };
+    choose('edit-host');
+    expect(openHostForm).toHaveBeenCalledWith('edit', { host }, false);
+    expect(store.getSnapshot().menu).toBeUndefined();
+    choose('target');
+    expect(toggleTarget).toHaveBeenCalledWith(host);
+  });
+
+  it('keeps nested context menus at the same position', () => {
+    const { store, controller } = makeController();
+    controller.open('groups', {}, { x: 2, y: 5 });
+    controller.choose();
+    expect(store.getSnapshot().menu).toMatchObject({
+      kind: 'group-actions',
+      anchor: { x: 2, y: 5 },
+    });
+    controller.back();
+    expect(store.getSnapshot().menu).toMatchObject({ kind: 'groups', anchor: { x: 2, y: 5 } });
+  });
+
+  it('returns to the same row when stepping back', () => {
+    const { store, controller } = makeController();
+    controller.open('hosts');
+    controller.setIndex(7); // Rename group…
+    controller.choose();
+    controller.back();
+    expect(store.getSnapshot().menu).toMatchObject({ kind: 'hosts', index: 7 });
   });
 });

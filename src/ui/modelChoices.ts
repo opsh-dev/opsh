@@ -1,7 +1,7 @@
 import type { LlmModelConfig } from '../config/types.js';
 import type { CatalogProvider } from '../llm/catalog.js';
 import { credentialSource } from '../llm/credentials.js';
-import { CUSTOM_MODEL_SECTION, type ModelChoice } from './commandMenu.js';
+import { CUSTOM_MODEL_SECTION, type ModelChoice } from './menu.js';
 
 export { CUSTOM_MODEL_SECTION };
 

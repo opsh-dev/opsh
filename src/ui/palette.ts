@@ -1,10 +1,10 @@
-import type { CommandMenuKind } from './state.js';
+import type { MenuKind } from './state.js';
 
 export interface CommandSpec {
   command: string;
   description: string;
-  /** Slash commands that need a parameter open this picker instead. */
-  menu?: CommandMenuKind;
+  /** Menu opened by the command. */
+  menu?: MenuKind;
 }
 
 /**
@@ -12,21 +12,21 @@ export interface CommandSpec {
  * palette, and dispatcher all read this list.
  */
 export const PALETTE_COMMANDS: readonly CommandSpec[] = [
-  { command: '/target', description: 'Choose the target hosts, tags, or groups', menu: 'target' },
-  { command: '/run', description: 'Run a command directly on the target without the LLM', menu: 'run' },
-  { command: '/models', description: 'Choose a model or connect a provider preset', menu: 'model' },
-  { command: '/themes', description: 'Preview and apply a color theme' },
+  { command: '/target', description: 'Choose target hosts', menu: 'target' },
+  { command: '/run', description: 'Run a command without the LLM', menu: 'run' },
+  { command: '/models', description: 'Choose a model or provider', menu: 'model' },
+  { command: '/themes', description: 'Choose a color theme', menu: 'theme' },
   { command: '/effort', description: 'Choose the reasoning effort', menu: 'effort' },
-  { command: '/policy', description: 'Choose the approval policy', menu: 'policy' },
-  { command: '/status', description: 'Show mode, model, target, hosts, and usage' },
-  { command: '/sidebar', description: 'Show or hide the hosts sidebar' },
-  { command: '/hosts', description: 'List, add, edit, or delete hosts and manage groups', menu: 'hosts' },
-  { command: '/audit', description: 'Show recent audit log entries' },
-  { command: '/stop', description: 'Cancel the running task and commands' },
-  { command: '/context', description: 'Show the agent context retained for follow-up tasks' },
-  { command: '/clear', description: 'Clear the transcript (agent context is kept)' },
-  { command: '/reset', description: 'Clear the transcript and the agent context' },
-  { command: '/help', description: 'Open the command palette and keys reference' },
+  { command: '/policy', description: 'Choose the approval mode', menu: 'policy' },
+  { command: '/status', description: 'Show session status and usage' },
+  { command: '/sidebar', description: 'Show or hide the sidebar' },
+  { command: '/hosts', description: 'Manage hosts and groups', menu: 'hosts' },
+  { command: '/audit', description: 'Show recent audit entries' },
+  { command: '/stop', description: 'Cancel the running task' },
+  { command: '/context', description: 'Show the retained agent context' },
+  { command: '/clear', description: 'Clear the transcript only' },
+  { command: '/reset', description: 'Clear transcript and context' },
+  { command: '/help', description: 'Show commands and keys', menu: 'palette' },
   { command: '/quit', description: 'Exit opsh' },
-  { command: '/exit', description: 'Exit opsh (alias for /quit)' },
+  { command: '/exit', description: 'Exit opsh' },
 ];

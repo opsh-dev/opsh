@@ -2,48 +2,20 @@ import React from 'react';
 import type { HostView } from '../../core/types.js';
 import {
   GLYPHS,
-  HINTS,
   OVERLAY,
   SPACING,
   fitHints,
   moreLabel,
   overlayBodyRows,
   overlayContentWidth,
+  type KeyHint,
 } from '../design.js';
-import { menuEmptyMessage } from '../commandMenu.js';
 import { hostStatusStyle } from '../hostStatus.js';
 import { buildSidebarEntries, windowSidebar } from '../sidebarModel.js';
-import type { CommandMenuState } from '../state.js';
-import { runningColor } from '../theme.js';
+import { runningColor, type OverlayTone } from '../theme.js';
 import { textAttributes } from './style.js';
-import { HostStatusGlyph } from './Badge.js';
 import { OverlayFrame } from './OverlayFrame.js';
-import { SearchableList } from './SearchableList.js';
 import { useTheme } from './ThemeProvider.js';
-
-/** Grouped action/picker list used in the right pane of the /hosts workspace. */
-export function HostsActionList(props: {
-  menu: CommandMenuState;
-  maxRows: number;
-  onHover: (index: number) => void;
-  onToggle: () => void;
-  onChoose: () => void;
-}): React.ReactNode {
-  return (
-    <SearchableList
-      items={props.menu.items}
-      index={props.menu.index}
-      maxRows={props.maxRows}
-      multiple={props.menu.multiple}
-      selected={props.menu.selected}
-      emptyMessage={menuEmptyMessage(props.menu)}
-      onHover={props.onHover}
-      onChoose={() => props.onChoose()}
-      onToggle={() => props.onToggle()}
-      renderMeta={(item) => <HostStatusGlyph status={item.status} />}
-    />
-  );
-}
 
 /** Left-hand host/group status preview, matching the main sidebar. */
 function HostsPreview(props: {
@@ -55,13 +27,10 @@ function HostsPreview(props: {
 }): React.ReactNode {
   const theme = useTheme();
   const entries = buildSidebarEntries(props.hosts, props.groups, false);
-  let capacity = Math.max(1, props.height - 1);
+  let capacity = Math.max(1, props.height);
   const overflow = entries.length > capacity;
   if (overflow) capacity = Math.max(1, capacity - 1);
   const preview = windowSidebar(entries, -1, capacity, 0);
-  const targeted = props.hosts.filter((view) =>
-    props.targetHosts.includes(view.host.name),
-  ).length;
   const allTargeted =
     props.hosts.length > 0 && props.targetHosts.length === props.hosts.length;
 
@@ -75,18 +44,6 @@ function HostsPreview(props: {
       marginRight={SPACING.xs}
       flexShrink={0}
     >
-      <box flexDirection="row" justifyContent="space-between">
-        <text attributes={textAttributes({ bold: true })} fg={theme.text.muted}>
-          HOSTS
-        </text>
-        <text>
-          <span fg={theme.text.base}>{targeted}</span>
-          <span fg={theme.text.faint}>/{props.hosts.length}</span>
-          {props.width >= 24 && props.hosts.length > 0 ? (
-            <span fg={theme.text.faint}> targeted</span>
-          ) : null}
-        </text>
-      </box>
       {entries.length === 0 ? (
         <text fg={theme.text.muted} wrapMode="none" truncate>
           No hosts yet.
@@ -156,7 +113,8 @@ function HostsPreview(props: {
 
 /**
  * Persistent /hosts workspace. The host/group preview stays mounted while the
- * right pane changes between the action menu, pickers, forms, and confirmations.
+ * right pane changes between the action menu, pickers, forms, and
+ * confirmations. Everything shares this one frame.
  */
 export function HostsWorkspace(props: {
   hosts: HostView[];
@@ -164,43 +122,26 @@ export function HostsWorkspace(props: {
   targetHosts: string[];
   width: number;
   maxHeight: number;
-  menu?: CommandMenuState;
-  /** Step name shown in the workspace header; defaults to the section title. */
-  title?: string;
-  hint: string;
-  /** Embedded forms render their own footer hints. */
-  showHints?: boolean;
+  title: React.ReactNode;
+  hints: readonly KeyHint[];
+  tone?: OverlayTone;
   right: (size: { width: number; height: number }) => React.ReactNode;
 }): React.ReactNode {
   const width = Math.min(OVERLAY.workspaceWidth, Math.max(OVERLAY.minWidth, props.width));
-  const showHints = props.showHints !== false;
-  const bodyRows = overlayBodyRows(props.maxHeight, {
-    subtitle: true,
-    hints: showHints,
-  });
-  const nested = props.menu ? props.menu.kind !== 'hosts' : false;
-  const hints = showHints
-    ? fitHints(
-        [
-          HINTS.move,
-          ...(props.menu?.multiple ? [HINTS.toggle, HINTS.apply] : [HINTS.select]),
-          nested ? HINTS.back : HINTS.close,
-        ],
-        overlayContentWidth(width),
-      )
-    : [];
+  const hints = fitHints(props.hints, overlayContentWidth(width));
+  const bodyRows = overlayBodyRows(props.maxHeight, { hints: hints.length > 0 });
   const wide = width >= 64;
   const previewWidth = Math.max(18, Math.min(30, Math.floor(width * 0.32)));
-  const rightWidth = Math.max(12, overlayContentWidth(width) - previewWidth - (wide ? 1 : 0));
+  const rightWidth = Math.max(
+    12,
+    overlayContentWidth(width) - (wide ? previewWidth + SPACING.xs : 0),
+  );
 
   return (
     <OverlayFrame
-      title={props.title ?? 'Hosts'}
-      subtitle={props.hint}
-      counter={
-        props.menu ? { index: props.menu.index, total: props.menu.items.length } : undefined
-      }
+      title={props.title}
       width={width}
+      tone={props.tone}
       hints={hints}
       onMouseDown={(event) => event.stopPropagation()}
     >
@@ -214,11 +155,7 @@ export function HostsWorkspace(props: {
             height={bodyRows}
           />
         ) : null}
-        <box
-          flexDirection="column"
-          flexGrow={1}
-          alignItems={showHints ? undefined : 'center'}
-        >
+        <box flexDirection="column" flexGrow={1}>
           {props.right({ width: rightWidth, height: bodyRows })}
         </box>
       </box>

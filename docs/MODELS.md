@@ -25,7 +25,7 @@ The catalog is fetched from [models.dev](https://models.dev), cached for five mi
 
 Choosing a provider whose key is missing opens a hidden input for the API key. The key is saved to `~/.local/share/opsh/auth.json` with mode `0600`, then every model from that provider is available. Environment variables named by `apiKeyEnv` take precedence over stored keys. Providers backed by an environment key do not offer the update row; edit that variable in the shell that starts `opsh` instead.
 
-The same menu has **Set/update API key…** for providers with a stored or missing key, so a rotated key can be replaced without editing files. A provider with a stored key also offers **Disconnect provider…**, which removes the key from `auth.json` and removes that provider's models from `/models`. The **Providers** section has **Disconnect a provider…** as a direct shortcut. Environment-backed keys cannot be disconnected from the TUI; unset the variable in the shell that starts `opsh`.
+The same menu has **Set API key…** for providers with a stored or missing key, so a rotated key can be replaced without editing files. A provider with a stored key also offers **Disconnect provider…**, which removes the key from `auth.json` and removes that provider's models from `/models`. The **Providers** section has **Disconnect a provider…** as a direct shortcut. Environment-backed keys cannot be disconnected from the TUI; unset the variable in the shell that starts `opsh`.
 
 Configured entries can be removed without leaving `/models`: choose **Remove configured model…** under **Custom**, then pick the entry. The TUI deletes it from `llm.models` in `config.yaml` while keeping the rest of the file and its comments. Project-local entries are reported instead, because `opsh.yaml` owns the array when it defines one.
 
@@ -223,7 +223,7 @@ opsh config validate
 
 In the TUI, run `/models` and choose a configured model or a provider preset. The selection is stored in `~/.local/share/opsh/state.json` (mode `0600`) and overrides `llm.active` at startup. The file also stores the last reasoning effort for each model plus UI preferences such as the color theme and sidebar layout. Restart the TUI after adding or editing model entries; selection itself can change at runtime.
 
-Stored API keys live separately in `~/.local/share/opsh/auth.json` (mode `0600`). Use **Disconnect provider…** in `/models` to remove a stored key and stop listing that provider's models, or use **Set/update API key…** to replace it. Environment variables are managed by the shell.
+Stored API keys live separately in `~/.local/share/opsh/auth.json` (mode `0600`). Use **Disconnect provider…** in `/models` to remove a stored key and stop listing that provider's models, or use **Set API key…** to replace it. Environment variables are managed by the shell.
 
 Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, `llm.baseURL`) are accepted when `llm.models` is empty and appear as a model with id `default`.
 

@@ -2,7 +2,7 @@ import type { ApprovalMode } from '../config/types.js';
 import type { EffortSetting } from '../llm/effort.js';
 import type { HostView } from '../core/types.js';
 import type { Tone } from './format.js';
-import type { PaletteView } from './help.js';
+import type { GroupActionId, HostActionId } from './hostActions.js';
 import { DEFAULT_THEME_ID } from './theme.js';
 import type { Interaction, TranscriptItem } from './types.js';
 
@@ -27,7 +27,9 @@ export interface AgentTurnState {
   retry?: AgentTurnRetryState;
 }
 
-export type CommandMenuKind =
+export type MenuKind =
+  | 'palette'
+  | 'theme'
   | 'model'
   | 'remove-model'
   | 'provider'
@@ -36,32 +38,20 @@ export type CommandMenuKind =
   | 'effort'
   | 'policy'
   | 'target'
-  | 'connect'
-  | 'disconnect'
-  | 'reconnect'
   | 'run'
   | 'hosts'
   | 'host-pick'
   | 'group-pick'
-  | 'group-target';
+  | 'group-target'
+  | 'host-actions'
+  | 'groups'
+  | 'group-actions'
+  | 'sidebar-actions';
 
-export type HostsMenuAction =
-  | 'add'
-  | 'edit-host'
-  | 'delete-host'
-  | 'connect'
-  | 'disconnect'
-  | 'reconnect'
-  | 'create-group'
-  | 'rename-group'
-  | 'delete-group'
-  | 'move-host'
-  | 'move-group-up'
-  | 'move-group-down';
-
-export interface CommandMenuItem {
+export interface MenuItem {
   id: string;
   label: string;
+  /** Only for rows whose label is not enough on its own. */
   description?: string;
   /** Host status shown as a colored glyph in host pickers. */
   status?: HostView['status'];
@@ -73,37 +63,50 @@ export interface CommandMenuItem {
   section?: string;
 }
 
-export interface CommandMenuInput {
+export interface MenuInput {
   label: string;
   value: string;
   placeholder: string;
 }
 
-/** A command parameter picker. Commands never take inline arguments. */
-export interface CommandMenuState {
-  kind: CommandMenuKind;
+/** What a menu step was opened for, so it can be rebuilt when stepping back. */
+export interface MenuArgs {
+  /** Follow-up host/group action chosen from /hosts. */
+  action?: HostActionId | GroupActionId;
+  host?: string;
+  group?: string;
+  /** Catalog provider whose models are shown. */
+  provider?: string;
+  /** Selected tab in a tabbed menu. */
+  tab?: string;
+}
+
+/** Every menu, picker, palette, and context menu. */
+export interface MenuState {
+  kind: MenuKind;
   title: string;
-  hint: string;
-  items: CommandMenuItem[];
+  /** Shown under the title. Never a description of the menu. */
+  warning?: string;
+  items: MenuItem[];
   index: number;
   multiple: boolean;
   /** Checked item ids for multi-select menus. */
   selected: string[];
   /** Optional free-form field, used by /run and /target expressions. */
-  input?: CommandMenuInput;
+  input?: MenuInput;
   inputFocused?: boolean;
   /** True when `input` filters rows instead of applying a command parameter. */
   search?: boolean;
   /** Input-only menus render the field without a list or empty-state row. */
   listHidden?: boolean;
   /** Unfiltered rows for search menus, so typing can rebuild `items`. */
-  allItems?: CommandMenuItem[];
-  /** Follow-up host/group action chosen from /hosts. */
-  action?: HostsMenuAction;
-  /** Host waiting for a target group in the move-to-group picker. */
-  host?: string;
-  /** Catalog provider whose models are shown by the provider-model picker. */
-  provider?: string;
+  allItems?: MenuItem[];
+  tabs?: Array<{ id: string; label: string }>;
+  args?: MenuArgs;
+  /** The step this menu was opened from; Esc returns to it. */
+  parent?: MenuState;
+  /** Screen position of a context menu. Menus without one are centered. */
+  anchor?: { x: number; y: number };
 }
 
 export interface UIState {
@@ -132,16 +135,12 @@ export interface UIState {
   /** Most recent agent turn; Ctrl+O and summary-line clicks target it. */
   activeTurnId?: string;
   interaction?: Interaction;
-  palette: boolean;
-  paletteView: PaletteView;
-  paletteIndex: number;
-  /** Command picker opened by a slash command. */
-  commandMenu?: CommandMenuState;
+  /** The open menu. Nested steps link to the menu they came from. */
+  menu?: MenuState;
   /** Confirmed color theme. Preview selections do not change it until applied. */
   themeId: string;
   /** Theme under the cursor in the /themes menu; applied live but not persisted. */
   themePreview?: string;
-  themeMenu?: { index: number };
   taskRunning: boolean;
   /** First Esc on a running task arms cancellation; the second cancels. */
   cancelArmed: boolean;
@@ -187,9 +186,6 @@ export function initialUIState(): UIState {
     showWelcome: true,
     transcript: [],
     turns: {},
-    palette: false,
-    paletteView: 'commands',
-    paletteIndex: 0,
     themeId: DEFAULT_THEME_ID,
     taskRunning: false,
     cancelArmed: false,
