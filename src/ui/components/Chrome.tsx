@@ -62,6 +62,50 @@ export const Header = React.memo(function Header(props: {
   );
 });
 
+/** Popup on the transcript's last row, just above the prompt's top rule. */
+export function JumpToBottom(props: {
+  /** Row of the transcript pane to cover. */
+  top: number;
+  width: number;
+  opacity?: number;
+  onJump: () => void;
+}): React.ReactNode {
+  const theme = useTheme();
+  const [hovered, setHovered] = React.useState(false);
+  const full = `Jump to bottom (${KEY_LABELS.ctrlEnd}) ${GLYPHS.moreDown}`;
+  const compact = `${KEY_LABELS.ctrlEnd} ${GLYPHS.moreDown}`;
+  const label = full.length + 2 * SPACING.xs <= props.width ? full : compact;
+  const left = Math.max(0, Math.floor((props.width - label.length - 2 * SPACING.xs) / 2));
+  return (
+    <box
+      position="absolute"
+      top={props.top}
+      left={left}
+      height={1}
+      zIndex={1}
+      paddingX={SPACING.xs}
+      backgroundColor={hovered ? theme.background.raised.high : theme.background.raised.base}
+      opacity={props.opacity}
+      onMouseOver={() => setHovered(true)}
+      onMouseOut={() => setHovered(false)}
+      onMouseDown={(event) => {
+        if (event.button !== 0) return;
+        event.stopPropagation();
+        props.onJump();
+      }}
+    >
+      <text
+        selectable={false}
+        fg={hovered ? theme.text.base : theme.text.muted}
+        wrapMode="none"
+        truncate
+      >
+        {label}
+      </text>
+    </box>
+  );
+}
+
 export function InputBar(props: {
   width: number;
   editor: React.ReactNode;
@@ -73,7 +117,6 @@ export function InputBar(props: {
   effort: string;
   approvalMode: ApprovalMode;
   approvalLocked: boolean;
-  scrollBack: number;
   suggestions: Suggestion[];
   suggestionIndex: number;
   maxSuggestionRows?: number;
@@ -137,9 +180,6 @@ export function InputBar(props: {
         : '';
     status = `${KEY_LABELS.tab} complete${counter}`;
     compactStatus = `${KEY_LABELS.tab}${counter}`;
-  } else if (props.scrollBack > 0) {
-    status = `scrolled ↑ ${props.scrollBack} line(s) · ${KEY_LABELS.ctrlEnd} to follow`;
-    compactStatus = `↑ ${props.scrollBack} lines · ${KEY_LABELS.ctrlEnd}`;
   } else if (props.totalInputLines > props.inputRows) {
     status = `input · ${props.inputRows}/${props.totalInputLines} lines · ${KEY_LABELS.upDown} move`;
     compactStatus = `input ${props.inputRows}/${props.totalInputLines}`;

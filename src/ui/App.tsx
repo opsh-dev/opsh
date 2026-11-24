@@ -12,7 +12,7 @@ import { useRenderer, useSelectionHandler, useTerminalDimensions } from '@opentu
 import { AppController } from './AppController.js';
 import { createOpshClipboard } from './clipboard.js';
 import { PALETTE_COMMANDS } from './palette.js';
-import { Header, InputBar } from './components/Chrome.js';
+import { Header, InputBar, JumpToBottom } from './components/Chrome.js';
 import { Sidebar } from './components/Sidebar.js';
 import { Transcript, TranscriptViewState } from './components/Transcript.js';
 import { Modal } from './components/Modal.js';
@@ -527,6 +527,14 @@ export function App(props: { controller: AppController; onExit: () => void }): R
               </scrollbox>
             )}
           </box>
+          {!promptHidden && state.scrollBack > 0 ? (
+            <JumpToBottom
+              top={visibleBodyHeight - 1}
+              width={transcriptWidth}
+              opacity={dimOpacity}
+              onJump={() => scrollTranscriptTo('bottom')}
+            />
+          ) : null}
           {promptHidden ? null : (
             <box
               position="absolute"
@@ -569,7 +577,6 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 effort={state.effort}
                 approvalMode={state.approvalMode}
                 approvalLocked={state.approvalLocked}
-                scrollBack={state.scrollBack}
                 suggestions={suggestions}
                 suggestionIndex={Math.min(slashIndex, Math.max(0, suggestions.length - 1))}
                 maxSuggestionRows={maxSuggestionRows}
