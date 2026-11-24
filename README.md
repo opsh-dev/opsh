@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/opsh-logo.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/opsh-logo-light.svg">
-    <img src="docs/assets/opsh-logo-light.svg" width="300" alt="opsh">
+    <img src="docs/assets/opsh-logo-light.svg" width="75" alt="opsh">
   </picture>
 </p>
 

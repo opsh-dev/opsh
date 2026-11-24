@@ -1,69 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 374 112" width="374" height="112" role="img" aria-labelledby="t">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-labelledby="t">
   <title id="t">opsh</title>
-  <rect width="112" height="112" rx="22" fill="#0a0a0a"/>
-  <g fill="#eeeeee" shape-rendering="crispEdges"><rect x="20" y="18" width="8" height="8"/><rect x="28" y="26" width="8" height="8"/><rect x="36" y="34" width="8" height="8"/><rect x="28" y="42" width="8" height="8"/><rect x="20" y="50" width="8" height="8"/></g>
-  <rect x="52" y="50" width="24" height="8" fill="#fab283" shape-rendering="crispEdges"/>
-  <g fill="#eeeeee" opacity="0.55" shape-rendering="crispEdges"><rect x="62" y="58" width="4" height="12"/><rect x="24" y="70" width="66" height="4"/><rect x="24" y="74" width="4" height="6"/><rect x="62" y="74" width="4" height="6"/><rect x="86" y="74" width="4" height="6"/></g>
-  <g fill="#eeeeee" shape-rendering="crispEdges"><rect x="19" y="80" width="14" height="14"/><rect x="57" y="80" width="14" height="14" opacity="0.7"/><rect x="81" y="80" width="14" height="14" opacity="0.35"/></g>
-  <g fill="#eeeeee" shape-rendering="crispEdges">
-    <rect x="144" y="31" width="10" height="10"/>
-    <rect x="154" y="31" width="10" height="10"/>
-    <rect x="164" y="31" width="10" height="10"/>
-    <rect x="174" y="31" width="10" height="10"/>
-    <rect x="144" y="41" width="10" height="10"/>
-    <rect x="174" y="41" width="10" height="10"/>
-    <rect x="144" y="51" width="10" height="10"/>
-    <rect x="174" y="51" width="10" height="10"/>
-    <rect x="144" y="61" width="10" height="10"/>
-    <rect x="174" y="61" width="10" height="10"/>
-    <rect x="144" y="71" width="10" height="10"/>
-    <rect x="154" y="71" width="10" height="10"/>
-    <rect x="164" y="71" width="10" height="10"/>
-    <rect x="174" y="71" width="10" height="10"/>
-    <rect x="194" y="31" width="10" height="10"/>
-    <rect x="204" y="31" width="10" height="10"/>
-    <rect x="214" y="31" width="10" height="10"/>
-    <rect x="224" y="31" width="10" height="10"/>
-    <rect x="194" y="41" width="10" height="10"/>
-    <rect x="224" y="41" width="10" height="10"/>
-    <rect x="194" y="51" width="10" height="10"/>
-    <rect x="224" y="51" width="10" height="10"/>
-    <rect x="194" y="61" width="10" height="10"/>
-    <rect x="224" y="61" width="10" height="10"/>
-    <rect x="194" y="71" width="10" height="10"/>
-    <rect x="204" y="71" width="10" height="10"/>
-    <rect x="214" y="71" width="10" height="10"/>
-    <rect x="224" y="71" width="10" height="10"/>
-    <rect x="194" y="81" width="10" height="10"/>
-    <rect x="194" y="91" width="10" height="10"/>
-    <rect x="244" y="31" width="10" height="10"/>
-    <rect x="254" y="31" width="10" height="10"/>
-    <rect x="264" y="31" width="10" height="10"/>
-    <rect x="274" y="31" width="10" height="10"/>
-    <rect x="244" y="41" width="10" height="10"/>
-    <rect x="244" y="51" width="10" height="10"/>
-    <rect x="254" y="51" width="10" height="10"/>
-    <rect x="264" y="51" width="10" height="10"/>
-    <rect x="274" y="51" width="10" height="10"/>
-    <rect x="274" y="61" width="10" height="10"/>
-    <rect x="244" y="71" width="10" height="10"/>
-    <rect x="254" y="71" width="10" height="10"/>
-    <rect x="264" y="71" width="10" height="10"/>
-    <rect x="274" y="71" width="10" height="10"/>
-    <rect x="294" y="11" width="10" height="10"/>
-    <rect x="294" y="21" width="10" height="10"/>
-    <rect x="294" y="31" width="10" height="10"/>
-    <rect x="304" y="31" width="10" height="10"/>
-    <rect x="314" y="31" width="10" height="10"/>
-    <rect x="324" y="31" width="10" height="10"/>
-    <rect x="294" y="41" width="10" height="10"/>
-    <rect x="324" y="41" width="10" height="10"/>
-    <rect x="294" y="51" width="10" height="10"/>
-    <rect x="324" y="51" width="10" height="10"/>
-    <rect x="294" y="61" width="10" height="10"/>
-    <rect x="324" y="61" width="10" height="10"/>
-    <rect x="294" y="71" width="10" height="10"/>
-    <rect x="324" y="71" width="10" height="10"/>
+  <rect width="512" height="512" rx="112" fill="#0C0C0C"/>
+  <g transform="translate(256 256) scale(1.2) translate(-256 -256)">
+    <polyline points="146,170 242,256 146,342" fill="none" stroke="#EEEEEE" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
+    <g fill="#FFAF87">
+      <circle cx="358" cy="170" r="26"/>
+      <circle cx="358" cy="256" r="26"/>
+      <circle cx="358" cy="342" r="26"/>
+    </g>
   </g>
-  <rect x="344" y="71" width="30" height="10" fill="#fab283" shape-rendering="crispEdges"/>
 </svg>
