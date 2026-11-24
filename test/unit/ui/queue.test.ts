@@ -184,4 +184,29 @@ describe('prompt queue', () => {
     await first;
     await flush();
   });
+
+  it('returns to the newest output when sending, but not when a queued run starts', async () => {
+    const harness = setup();
+    const first = harness.runtime.runPrompt('first');
+    await flush();
+    harness.store.update({ scrollBack: 12 });
+    await harness.runtime.runPrompt('second');
+    expect(harness.store.getSnapshot().scrollBack).toBe(0);
+    harness.store.update({ scrollBack: 12 });
+    await harness.runtime.runDirect('uptime');
+    expect(harness.store.getSnapshot().scrollBack).toBe(0);
+
+    harness.store.update({ scrollBack: 7 });
+    harness.releaseNext();
+    await flush();
+    expect(harness.calls).toHaveLength(2);
+    expect(harness.store.getSnapshot().scrollBack).toBe(7);
+    harness.releaseNext();
+    await flush();
+    expect(harness.calls).toHaveLength(3);
+    expect(harness.store.getSnapshot().scrollBack).toBe(7);
+    harness.releaseNext();
+    await first;
+    await flush();
+  });
 });

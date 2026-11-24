@@ -48,7 +48,7 @@ When one command emits several messages, the strongest tone wins, so a failure n
 - `Ctrl+Home` / `Ctrl+End`: top of the transcript / follow new output.
 - `Home` / `End` also scroll the transcript when the sidebar is focused.
 
-When you are scrolled up, a `Jump to bottom (Ctrl+End) ↓` popup appears centered above the prompt's top rule; click it or press `Ctrl+End` to return to the newest output. The native scrollbox keeps your position while new output arrives; at the bottom, it sticks to new output automatically.
+When you are scrolled up, a `Jump to bottom (Ctrl+End) ↓` popup appears centered above the prompt's top rule; click it or press `Ctrl+End` to return to the newest output. The native scrollbox keeps your position while new output arrives; at the bottom, it sticks to new output automatically. Sending a prompt or `/run` command returns to the newest output; a queued prompt that starts later does not move your position.
 
 Mouse reporting is enabled for the wheel and for selecting text:
 

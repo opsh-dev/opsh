@@ -190,6 +190,9 @@ export class AgentRuntime {
 
   private addRunItem(text: string, mode: ApprovalMode, queued: boolean): string {
     const id = this.deps.nextTranscriptId();
+    // Sending returns to the newest output. A queued run that starts later must
+    // not move what the operator is reading.
+    this.deps.update({ scrollBack: 0 });
     this.deps.addTranscript({
       id,
       kind: 'user',
@@ -244,7 +247,6 @@ export class AgentRuntime {
     this.deps.update({
       taskRunning: true,
       cancelArmed: false,
-      scrollBack: 0,
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
     });
     try {
@@ -282,7 +284,6 @@ export class AgentRuntime {
     this.deps.update({
       taskRunning: true,
       cancelArmed: false,
-      scrollBack: 0,
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
     });
     try {

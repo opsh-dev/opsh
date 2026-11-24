@@ -102,7 +102,7 @@ export class NavigationController {
     if (!input.trim()) return;
     this.inputHistory.push(input);
     this.historyIndex = -1;
-    this.deps.update({ input: '', scrollBack: 0 });
+    this.deps.update({ input: '' });
     this.deps.runPrompt(input);
   }
 

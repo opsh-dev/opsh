@@ -246,23 +246,32 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     );
   }, [renderer, controller, state.ready, allHostsTargeted, state.targetExpression, state.targetHosts]);
 
-  const syncScrollBack = React.useCallback((): void => {
+  const syncScrollBack = useStableCallback((): void => {
     const box = transcriptScroll.current;
     if (!box) return;
     const max = Math.max(0, Math.round(box.scrollHeight) - visibleBodyHeight);
     const scrollBack = Math.max(0, Math.min(max, max - Math.round(box.scrollTop)));
-    if (scrollBack !== state.scrollBack) controller.update({ scrollBack });
-  }, [controller, state.scrollBack, visibleBodyHeight]);
+    if (scrollBack !== controller.getSnapshot().scrollBack) controller.update({ scrollBack });
+  });
 
+  // Approval and credential dialogs replace the transcript pane, so closing one
+  // mounts a new scrollbox that needs its own listener.
   useEffect(() => {
     const box = transcriptScroll.current;
     if (!box) return;
     const bar = box.verticalScrollBar;
     bar.on('change', syncScrollBack);
+    box.afterLayout(syncScrollBack);
     return () => {
       bar.off('change', syncScrollBack);
     };
-  }, [syncScrollBack]);
+  }, [syncScrollBack, normalInteraction]);
+
+  // The controller asks to follow new output by resetting `scrollBack`.
+  useEffect(() => {
+    if (controller.getSnapshot().scrollBack > 0) return;
+    transcriptScroll.current?.scrollTo(Number.POSITIVE_INFINITY);
+  }, [controller, state.scrollBack]);
 
   const scrollTranscript = (delta: number): void => {
     transcriptScroll.current?.scrollBy(-delta);
