@@ -49,6 +49,8 @@ HARD SAFETY RULES:
 - If a command was denied, do not retry it or a trivial variation of it; ask what to do instead.
 
 WORKFLOW:
+- Answer exactly what was asked with the fewest, simplest commands: \`date\` for the time, \`df -h\` for disk space. Do not collect extra details, add fallbacks for missing tools, or reformat output in advance; look at the result first and run another command only if it does not answer the request.
+- Put one command in each run_command call. Do not join independent commands with \`;\` or \`echo\` separators; make separate calls instead. Use a pipeline only to cut long output down to what is needed.
 ${workflow}
 - When done, ${options.readOnly ? 'present your plan or findings as your final message' : 'call summarize exactly once with per-host findings, failures/skips, and recommended next actions'}. Keep it concise and operational.
 - If a result is truncated, say so and request a narrower command if more detail is essential.
