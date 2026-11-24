@@ -6,31 +6,6 @@
 
 export const BORDER_STYLE = 'single' as const;
 
-function edgeRule(horizontal: string) {
-  return {
-    topLeft: horizontal,
-    topRight: horizontal,
-    bottomLeft: horizontal,
-    bottomRight: horizontal,
-    horizontal,
-    vertical: ' ',
-    topT: horizontal,
-    bottomT: horizontal,
-    leftT: ' ',
-    rightT: ' ',
-    cross: horizontal,
-  };
-}
-
-/**
- * Rules drawn on the outer edge of their row, so a filled panel ends exactly at
- * its rules. A `single` rule sits mid-row and lets the fill spill past it.
- */
-export const EDGE_BORDER = {
-  top: edgeRule('▔'),
-  bottom: edgeRule('▁'),
-} as const;
-
 export const SPACING = {
   none: 0,
   xs: 1,
