@@ -77,6 +77,8 @@ describe('color themes', () => {
         theme.text.feedback.error.base,
         theme.text.feedback.info.base,
         theme.hue.accent[200],
+        policyColor(theme, 'plan'),
+        policyColor(theme, 'build'),
       ]) {
         expect(contrastRatio(color, theme.background.raised.base)).toBeGreaterThanOrEqual(4.5);
       }

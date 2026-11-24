@@ -1,7 +1,7 @@
 import React from 'react';
 import { OPSH_VERSION } from '../../config/defaults.js';
 import type { ApprovalMode } from '../../config/types.js';
-import { BREAKPOINTS, GLYPHS, KEY_LABELS, SPACING } from '../design.js';
+import { BREAKPOINTS, EDGE_BORDER, GLYPHS, KEY_LABELS, SPACING } from '../design.js';
 import { stableSuggestionWindow, type Suggestion } from '../input/slash.js';
 import { wheelScrollStart } from '../menu/listModel.js';
 import { wheelRows } from '../input/mouse.js';
@@ -125,6 +125,7 @@ export function InputBar(props: {
   // The input area is where the operator acts, so it carries the mode color.
   // Peach stays the brand/focus accent for the rest of the chrome.
   const modeColor = policyColor(theme, props.approvalMode);
+  const ruleColor = props.focused ? modeColor : theme.border.base;
   const maxSuggestionRows = props.maxSuggestionRows ?? 8;
   const suggestionSize = Math.max(1, Math.min(maxSuggestionRows, props.suggestions.length));
   const [suggestionScroll, setSuggestionScroll] = React.useState(0);
@@ -191,14 +192,15 @@ export function InputBar(props: {
   return (
     <box
       flexDirection="column"
-      border={['top', 'bottom']}
-      borderColor={props.focused ? modeColor : theme.border.base}
+      border={['top']}
+      customBorderChars={EDGE_BORDER.top}
+      borderColor={ruleColor}
+      backgroundColor={theme.background.raised.base}
       flexShrink={0}
     >
       {props.suggestions.length > 0 ? (
         <box
           flexDirection="column"
-          backgroundColor={theme.background.raised.base}
           marginBottom={SPACING.xs}
           flexShrink={0}
           onMouseDown={(event) => {
@@ -264,7 +266,14 @@ export function InputBar(props: {
           })}
         </box>
       ) : null}
-      <box flexDirection="column" paddingX={SPACING.xs} flexShrink={0}>
+      <box
+        flexDirection="column"
+        border={['bottom']}
+        customBorderChars={EDGE_BORDER.bottom}
+        borderColor={ruleColor}
+        paddingX={SPACING.xs}
+        flexShrink={0}
+      >
         <box flexDirection="row" height={props.inputRows} flexShrink={0} minWidth={0}>
           <box flexDirection="column" width={SPACING.sm} flexShrink={0}>
             {Array.from({ length: props.inputRows }, (_, index) => (
