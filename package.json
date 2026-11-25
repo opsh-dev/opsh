@@ -29,7 +29,7 @@
     "node": ">=26.4.0"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.13.0",
+    "@anthropic-ai/sdk": "^1.14.0",
     "@opentui/core": "^0.9.9",
     "@opentui/react": "^0.9.9",
     "diff": "^9.0.0",
@@ -39,12 +39,12 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^26.6.7",
-    "@types/react": "^19.3.1",
+    "@types/node": "^26.6.10",
+    "@types/react": "^19.3.3",
     "@types/ssh2": "^1.15.6",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "files": [
     "dist",
