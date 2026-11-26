@@ -13,6 +13,7 @@ import { AppController } from './AppController.js';
 import { createOpshClipboard } from './input/clipboard.js';
 import { PALETTE_COMMANDS } from './menu/palette.js';
 import { Header, InputBar, JumpToBottom } from './components/Chrome.js';
+import { SessionTabs } from './components/SessionTabs.js';
 import { Sidebar } from './components/Sidebar.js';
 import { Transcript } from './components/Transcript.js';
 import { TranscriptViewState } from './components/transcript/viewState.js';
@@ -159,8 +160,9 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   );
   const selectedSuggestion = suggestions[Math.min(slashIndex, suggestions.length - 1)];
 
-  // Header is a one-line bar with a rule underneath. InputBar has top and
-  // bottom rules, a prompt row, a spacer, and one status row; input lines and
+  // Header is a one-line bar with a rule underneath. The full-width session
+  // strip adds a tab row and its own rule below it. InputBar has top and bottom
+  // rules, a prompt row, a spacer, and one status row; input lines and
   // slash suggestions grow inside it. One terminal column is left unused on
   // each side: the right column avoids terminals that wrap when a frame writes
   // the final cell, and the left inset keeps the frame centered.
@@ -175,8 +177,15 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     contentHeight,
     bodyHeight,
     maxInputLines,
-  } = computeLayout(columns, rows, state.sidebarHidden, state.sidebarWidth);
+  } = computeLayout(
+    columns,
+    rows,
+    state.sidebarHidden,
+    state.sidebarWidth,
+    state.sessionTabs.length > 0 ? 2 : 0,
+  );
   const overlayLeft = sidebarWidth + paneGap;
+  const overlayTop = headerHeight;
   const totalInputLines = Math.max(1, wrappedLineCount(state.input, promptWidth));
   const inputRows = Math.max(1, Math.min(maxInputLines, totalInputLines));
   // The open menu adds a row of separation below itself, so it needs one more
@@ -460,6 +469,17 @@ export function App(props: { controller: AppController; onExit: () => void }): R
         total={state.hosts.length}
         opacity={dimOpacity}
       />
+      {state.sessionTabs.length > 0 ? (
+        <SessionTabs
+          tabs={state.sessionTabs}
+          activeId={state.sessionId}
+          width={appWidth}
+          disabled={state.taskRunning}
+          opacity={dimOpacity}
+          onSelect={(id) => controller.selectSessionTab(id)}
+          onNew={() => void controller.newSession()}
+        />
+      ) : null}
       <box flexDirection="row" flexGrow={1} flexShrink={1} minHeight={0}>
         {sidebarWidth > 0 ? (
           <Sidebar
@@ -647,7 +667,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
         />
       ) : null}
       {hostsWorkspace ? (
-        <FloatingPanel width={transcriptWidth} height={contentHeight} top={headerHeight} left={overlayLeft}>
+        <FloatingPanel width={transcriptWidth} height={contentHeight} top={overlayTop} left={overlayLeft}>
           <HostsWorkspace
             hosts={state.hosts}
             groups={state.groups}
@@ -685,7 +705,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           />
         </FloatingPanel>
       ) : menu && !menu.anchor && !state.interaction ? (
-        <FloatingPanel width={transcriptWidth} height={visibleBodyHeight} top={headerHeight} left={overlayLeft}>
+        <FloatingPanel width={transcriptWidth} height={visibleBodyHeight} top={overlayTop} left={overlayLeft}>
           <Menu
             menu={menu}
             width={transcriptWidth}

@@ -406,6 +406,25 @@ export class AppController implements Approver, SshSecretPrompts {
     return this.sessions.newSession();
   }
 
+  selectSessionTab(id: string): void {
+    if (id === this.state.sessionId) return;
+    void this.sessions.resume(id);
+  }
+
+  selectSessionTabByIndex(index: number): void {
+    const tab = this.state.sessionTabs[index];
+    if (tab) this.selectSessionTab(tab.id);
+  }
+
+  cycleSessionTab(delta: number): void {
+    const tabs = this.state.sessionTabs;
+    if (tabs.length < 2) return;
+    const current = tabs.findIndex((tab) => tab.id === this.state.sessionId);
+    const next = (current + delta + tabs.length) % tabs.length;
+    const tab = tabs[next];
+    if (tab) this.selectSessionTab(tab.id);
+  }
+
   private async openSessionsMenu(): Promise<void> {
     const choices = await this.sessions.refreshChoices();
     if (!choices) return;

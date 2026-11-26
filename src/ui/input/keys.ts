@@ -279,6 +279,16 @@ export function useKeyBindings(
       }
     }
 
+    if (key.ctrl && key.tab) {
+      consume();
+      controller.cycleSessionTab(key.shift ? -1 : 1);
+      return;
+    }
+    if (key.meta && /^[1-9]$/.test(input)) {
+      consume();
+      controller.selectSessionTabByIndex(Number(input) - 1);
+      return;
+    }
     if (key.ctrl && (input === 'p' || input === 'P')) {
       consume();
       controller.openMenu('palette');

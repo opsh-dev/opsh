@@ -31,6 +31,16 @@ describe('TUI layout', () => {
     expect(layout.bodyHeight).toBe(layout.contentHeight - 5);
   });
 
+  it('reports the session tab row inside the transcript pane', () => {
+    const base = computeLayout(100, 12);
+    const tabs = computeLayout(100, 12, false, undefined, 2);
+    expect(tabs.tabBarHeight).toBe(2);
+    expect(tabs.headerHeight).toBe(base.headerHeight + 2);
+    expect(tabs.contentHeight).toBe(base.contentHeight - 2);
+    expect(tabs.bodyHeight).toBe(base.bodyHeight - 2);
+    expect(tabs.maxInputLines).toBe(base.maxInputLines - 2);
+  });
+
   it('uses a requested sidebar width and clamps it', () => {
     expect(computeLayout(100, 30, false, 30).sidebarWidth).toBe(30);
     expect(computeLayout(100, 30, false, 5).sidebarWidth).toBe(18);

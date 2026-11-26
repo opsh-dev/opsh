@@ -5,6 +5,7 @@
 ## Layout
 
 - The flat header shows `❯ opsh`, the version, and `operator shell` on the left, and a connection dot with `N/M connected` on the right. A thin rule separates it from the body.
+- Below the header, a full-width session strip spans the sidebar and transcript. It has one tab row plus a rule matching the header separator, and shows every saved session plus the current one. The active tab uses the raised background; click a tab to switch, `+` starts a new session, and chevrons page through overflow. `Ctrl+Tab`/`Ctrl+Shift+Tab` cycle tabs and `Alt+1…9` jumps to a tab by position. Switching is disabled while a task or queued prompt is running. The strip costs two terminal rows, including at `80x24`.
 - While the TUI runs, the terminal tab/window title shows `opsh` plus the active target, for example `opsh · web-01,web-02`, `opsh · all hosts (3)`, or `opsh · tag:web`. It updates when the target changes and is cleared on exit. Set `ui.terminalTitle: false` to leave the terminal title alone.
 - Compact token usage lives in the info bar below the prompt, starting at `0 tok` and updating after each model response. `/status` carries the detailed cost.
 - The prompt status line below the input aligns with the prompt text and shows the mode, target, model, and, when set, the reasoning effort in parentheses after the model (for example `Build · target 2/5 · deepseek-vllm (high)`). The mode comes first because it is the safety state that determines what the next prompt can do. The prompt rules and `❯` use the same mode color while focused. A blank row separates the status line from the input so the text does not crowd the cursor.
@@ -86,6 +87,8 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Shift+Enter` | Insert a newline on terminals that report modified Enter |
 | `Alt+Enter` | Insert a newline on terminals that send `ESC` + Enter |
 | `Ctrl+P` | Open or close the command palette |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous session tab |
+| `Alt+1…9` | Jump to a session tab by position |
 | `Ctrl+O` | Collapse or expand the newest agent turn (thinking + tool trace) |
 | `Ctrl+D` | In `/sessions`, press twice to delete the highlighted saved session |
 | `Ctrl+B` | Show or hide the hosts sidebar |

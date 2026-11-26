@@ -47,6 +47,7 @@ src/
     hosts/        host and group actions, forms, sidebar model
     interaction/  approvals, secrets, confirmations, and form queue
     sessionController.ts  session load/save/new/resume and save scheduling
+    sessionTabs.ts        session tab labels and overflow window
     sessionHistory.ts  rebuild a transcript from a saved session context
     input/        keys, slash commands, prompt text, mouse, clipboard
 test/

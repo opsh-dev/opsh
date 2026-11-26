@@ -10,6 +10,7 @@ export interface AppLayout {
   transcriptWidth: number;
   promptWidth: number;
   headerHeight: number;
+  tabBarHeight: number;
   contentHeight: number;
   bodyHeight: number;
   /** Permanent status row below the prompt. */
@@ -22,6 +23,7 @@ export function computeLayout(
   rows: number,
   sidebarHidden = false,
   sidebarOverride?: number,
+  tabBarRows = 0,
 ): AppLayout {
   // Leave one column unused on each side. The right column avoids terminals
   // wrapping or scrolling when a frame writes the final cell; the matching
@@ -46,7 +48,8 @@ export function computeLayout(
   const paneGap = sidebarWidth > 0 ? 1 : 0;
   const transcriptWidth = Math.max(12, appWidth - sidebarWidth - paneGap);
   const promptWidth = promptTextWidth(transcriptWidth);
-  const headerHeight = 2;
+  const tabBarHeight = Math.max(0, Math.floor(tabBarRows));
+  const headerHeight = 2 + tabBarHeight;
   const infoBarHeight = 1;
   const contentHeight = Math.max(1, rows - headerHeight - infoBarHeight);
   // Input bar: top rule, prompt row, spacer, status row, bottom rule.
@@ -62,6 +65,7 @@ export function computeLayout(
     transcriptWidth,
     promptWidth,
     headerHeight,
+    tabBarHeight,
     contentHeight,
     bodyHeight,
     infoBarHeight,

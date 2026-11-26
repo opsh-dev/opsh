@@ -114,6 +114,26 @@ describe('session controller', () => {
     expect(notices.some((text) => text.startsWith('Resumed "Saved session"'))).toBe(true);
   });
 
+  it('shows every saved session plus the current session as tabs', async () => {
+    const first = await savedSession();
+    const second = store.create('Second session');
+    second.context.turns.push(turn('second task'));
+    await store.save(second);
+    const session = new SessionController(deps);
+
+    await session.initialize(first.meta.id);
+
+    expect(state.sessionId).toBe(first.meta.id);
+    expect(state.sessionTabs.map((tab) => tab.title)).toEqual(['Second session', 'Saved session']);
+
+    await session.newSession();
+    expect(state.sessionTabs[0]?.title).toBe('New session');
+    expect(state.sessionTabs.some((tab) => tab.id === first.meta.id)).toBe(true);
+
+    session.maybeTitle('check disk');
+    expect(state.sessionTabs[0]?.title).toBe('check disk');
+  });
+
   it('saves the context and UI metadata', async () => {
     const session = new SessionController(deps);
     await session.initialize();
@@ -182,6 +202,8 @@ describe('session controller', () => {
     expect(await store.load(file.meta.id)).toBeUndefined();
     expect(snapshot).toEqual({ summary: '', turns: [] });
     expect(state.transcript).toEqual([]);
+    expect(state.sessionId).toBe(file.meta.id);
+    expect(state.sessionTabs.find((tab) => tab.id === file.meta.id)?.title).toBe('New session');
   });
 
   it('removes another saved session and updates the picker list', async () => {
@@ -197,6 +219,7 @@ describe('session controller', () => {
     expect(await session.remove(second.meta.id, 'Second session')).toBe(true);
     expect(await store.load(second.meta.id)).toBeUndefined();
     expect(session.choices().map((entry) => entry.id)).not.toContain(second.meta.id);
+    expect(state.sessionTabs.some((tab) => tab.id === second.meta.id)).toBe(false);
     expect(notices).toContain('Deleted session "Second session".');
   });
 

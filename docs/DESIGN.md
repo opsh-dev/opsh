@@ -49,6 +49,7 @@ src/ui/
   navigationController.ts  focus, sidebar, prompt editing, scrolling
   preferences.ts           persisted theme, sidebar layout, model, and effort
   sessionController.ts     durable session load/save/new/resume and save scheduling
+  sessionTabs.ts           fixed-width session tab labels and windowing
   sessionHistory.ts        session context snapshot → restored transcript
   agentRuntime.ts          provider, active model, effort, prompt/direct runs
   reports.ts               /status, /context, /audit
@@ -130,7 +131,7 @@ Within a task, the agent resends the message/tool loop to the model on each iter
 
 `src/agent/session.ts` owns durable sessions. Each session is one JSON document under `~/.local/share/opsh/sessions/<id>.json` with a version, id, title, timestamps, a `ConversationContext` snapshot, and UI metadata (target expression, target hosts, approval mode, model id, and effort). Writes are atomic and mode `0600`; invalid files and oversized documents are skipped. The context snapshot contains only already-redacted prompts, plans, summaries, and bounded action outcomes; raw host output stays in the task files.
 
-`AgentEngine` exposes `contextSnapshot()` and `restoreContext()`; `AgentRuntime` keeps a pending snapshot until the lazy agent is created. `AppController` saves on task completion, target/mode/model changes, session switches, and shutdown. A resumed session restores the model-facing context, rebuilds the visible transcript from the retained turns (`src/ui/sessionHistory.ts`), and restores the target and mode when they still resolve. `/clear` removes the current session file; `/new` saves the current session and starts another; `/sessions` deletes another saved session after a double `Ctrl+D` confirmation. The CLI exposes `opsh sessions list|export|remove`, `opsh --continue`, and `opsh --session <id>`. Two opsh processes that open the same session can race; the last save wins.
+A fixed-width session strip below the header, spanning the sidebar and transcript, lists every saved session plus the current one; the active tab is highlighted, chevrons page through overflow, and clicking a tab saves the current session before loading the selected one. `AgentEngine` exposes `contextSnapshot()` and `restoreContext()`; `AgentRuntime` keeps a pending snapshot until the lazy agent is created. `AppController` saves on task completion, target/mode/model changes, session switches, and shutdown. A resumed session restores the model-facing context, rebuilds the visible transcript from the retained turns (`src/ui/sessionHistory.ts`), and restores the target and mode when they still resolve. `/clear` removes the current session file; `/new` saves the current session and starts another; `/sessions` deletes another saved session after a double `Ctrl+D` confirmation. The CLI exposes `opsh sessions list|export|remove`, `opsh --continue`, and `opsh --session <id>`. Two opsh processes that open the same session can race; the last save wins.
 
 ### Targets
 

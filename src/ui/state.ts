@@ -7,6 +7,11 @@ import type { MenuState } from './menu/types.js';
 import { DEFAULT_THEME_ID } from './theme.js';
 import type { AgentTurnState, TranscriptItem } from './transcript/types.js';
 
+export interface SessionTabState {
+  id: string;
+  title: string;
+}
+
 export interface UIState {
   ready: boolean;
   startupError?: string;
@@ -24,6 +29,10 @@ export interface UIState {
   input: string;
   modelId: string;
   modelLabel: string;
+  /** Active durable session id, when one exists. */
+  sessionId?: string;
+  /** Every saved session plus the current one, in tab order. */
+  sessionTabs: SessionTabState[];
   effort: EffortSetting;
   /** Launch welcome panel; dismissed only by /clear. */
   showWelcome: boolean;
@@ -80,6 +89,7 @@ export function initialUIState(): UIState {
     input: '',
     modelId: '',
     modelLabel: '(no model configured)',
+    sessionTabs: [],
     effort: 'default',
     showWelcome: true,
     transcript: [],

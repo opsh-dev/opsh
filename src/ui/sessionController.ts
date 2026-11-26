@@ -13,7 +13,7 @@ import { resolveTarget, targetCountLabel } from '../core/target.js';
 import type { Redactor } from '../safety/redaction.js';
 import type { Tone } from './format.js';
 import { buildSessionHistory } from './sessionHistory.js';
-import type { UIState } from './state.js';
+import type { SessionTabState, UIState } from './state.js';
 
 export interface SessionRuntime {
   readonly model?: { id: string };
@@ -49,6 +49,7 @@ export class SessionController {
   private sessionChoices: SessionSummary[] = [];
   private saveTimer?: ReturnType<typeof setTimeout>;
   private saveWarningShown = false;
+  private switching = false;
 
   constructor(private readonly deps: SessionControllerDeps) {
     this.store = deps.store ?? new SessionStore();
@@ -65,6 +66,7 @@ export class SessionController {
   async initialize(resume?: string): Promise<void> {
     if (!resume) {
       this.session = this.store.create();
+      await this.syncTabs();
       return;
     }
     const file =
@@ -78,6 +80,7 @@ export class SessionController {
     }
     this.session = file;
     this.restore(file);
+    await this.syncTabs();
   }
 
   async save(): Promise<boolean> {
@@ -89,6 +92,7 @@ export class SessionController {
     try {
       await this.store.save(session);
       this.saveWarningShown = false;
+      await this.syncTabs();
       return true;
     } catch (error) {
       if (!this.saveWarningShown) {
@@ -117,56 +121,78 @@ export class SessionController {
 
   maybeTitle(prompt: string): void {
     if (!this.session || this.session.meta.title !== DEFAULT_SESSION_TITLE) return;
-    this.session.meta.title = titleFromPrompt(this.deps.redactor().redact(prompt));
+    const title = titleFromPrompt(this.deps.redactor().redact(prompt));
+    this.session.meta.title = title;
+    const id = this.session.meta.id;
+    const tabs = this.deps.getState().sessionTabs.map((tab) =>
+      tab.id === id ? { ...tab, title } : tab,
+    );
+    if (!tabs.some((tab) => tab.id === id)) tabs.unshift({ id, title });
+    this.deps.update({ sessionId: id, sessionTabs: tabs });
   }
 
   async newSession(): Promise<void> {
-    const runtime = this.deps.runtime();
-    if (runtime.isBusy()) {
-      this.deps.error('Cannot start a new session while a task is running. Stop it first.');
-      return;
+    if (this.switching) return;
+    this.switching = true;
+    try {
+      const runtime = this.deps.runtime();
+      if (runtime.isBusy()) {
+        this.deps.error('Cannot start a new session while a task is running. Stop it first.');
+        return;
+      }
+      if (!(await this.save())) return;
+      if (runtime.isBusy()) {
+        this.deps.error('Cannot start a new session while a task is running. Stop it first.');
+        return;
+      }
+      runtime.clearContext();
+      this.session = this.store.create();
+      this.deps.update({ sessionId: this.session.meta.id });
+      await this.syncTabs();
+      this.deps.resetStreaming();
+      this.deps.update({
+        transcript: [],
+        turns: {},
+        activeTurnId: undefined,
+        scrollBack: 0,
+        showWelcome: false,
+        usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+      });
+      this.deps.notice('Started a new session.', 'info');
+    } finally {
+      this.switching = false;
     }
-    if (!(await this.save())) return;
-    if (runtime.isBusy()) {
-      this.deps.error('Cannot start a new session while a task is running. Stop it first.');
-      return;
-    }
-    runtime.clearContext();
-    this.session = this.store.create();
-    this.deps.resetStreaming();
-    this.deps.update({
-      transcript: [],
-      turns: {},
-      activeTurnId: undefined,
-      scrollBack: 0,
-      showWelcome: false,
-      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
-    });
-    this.deps.notice('Started a new session.', 'info');
   }
 
   async resume(id: string): Promise<void> {
-    const runtime = this.deps.runtime();
-    if (runtime.isBusy()) {
-      this.deps.error('Cannot switch sessions while a task is running. Stop it first.');
-      return;
+    if (this.switching) return;
+    this.switching = true;
+    try {
+      const runtime = this.deps.runtime();
+      if (runtime.isBusy()) {
+        this.deps.error('Cannot switch sessions while a task is running. Stop it first.');
+        return;
+      }
+      if (this.session?.meta.id === id) {
+        this.deps.notice('That session is already open.', 'info');
+        return;
+      }
+      const file = await this.store.load(id);
+      if (!file) {
+        this.deps.error(`Session "${id}" was not found.`);
+        return;
+      }
+      if (!(await this.save())) return;
+      if (runtime.isBusy()) {
+        this.deps.error('Cannot switch sessions while a task is running. Stop it first.');
+        return;
+      }
+      this.session = file;
+      this.restore(file);
+      await this.syncTabs();
+    } finally {
+      this.switching = false;
     }
-    if (this.session?.meta.id === id) {
-      this.deps.notice('That session is already open.', 'info');
-      return;
-    }
-    const file = await this.store.load(id);
-    if (!file) {
-      this.deps.error(`Session "${id}" was not found.`);
-      return;
-    }
-    if (!(await this.save())) return;
-    if (runtime.isBusy()) {
-      this.deps.error('Cannot switch sessions while a task is running. Stop it first.');
-      return;
-    }
-    this.session = file;
-    this.restore(file);
   }
 
   /** Load the saved list and include the current session if it is not on disk yet. */
@@ -195,6 +221,10 @@ export class SessionController {
       sessions.unshift(current);
     }
     this.sessionChoices = sessions;
+    this.deps.update({
+      sessionId: this.session?.meta.id,
+      sessionTabs: this.mergeTabs(sessions),
+    });
     return this.sessionChoices;
   }
 
@@ -211,6 +241,15 @@ export class SessionController {
       this.session.context = { summary: '', turns: [] };
       this.session.meta.title = DEFAULT_SESSION_TITLE;
       this.session.ui = this.sessionUi();
+    }
+    if (this.session) {
+      const id = this.session.meta.id;
+      const title = DEFAULT_SESSION_TITLE;
+      const tabs = this.deps.getState().sessionTabs.map((tab) =>
+        tab.id === id ? { ...tab, title } : tab,
+      );
+      if (!tabs.some((tab) => tab.id === id)) tabs.unshift({ id, title });
+      this.deps.update({ sessionId: id, sessionTabs: tabs });
     }
     this.deps.update({
       transcript: [],
@@ -233,6 +272,7 @@ export class SessionController {
       return false;
     }
     this.sessionChoices = this.sessionChoices.filter((session) => session.id !== id);
+    await this.syncTabs();
     this.deps.notice(`Deleted session "${title || id}".`, 'success');
     return true;
   }
@@ -244,6 +284,40 @@ export class SessionController {
     }
     await this.save();
     await this.store.flush();
+  }
+
+  private async syncTabs(): Promise<void> {
+    let sessions: SessionSummary[];
+    try {
+      sessions = await this.store.list();
+    } catch {
+      sessions = [];
+    }
+    this.deps.update({
+      sessionId: this.session?.meta.id,
+      sessionTabs: this.mergeTabs(sessions),
+    });
+  }
+
+  /** Preserve the visible tab order while refreshing titles and membership. */
+  private mergeTabs(saved: readonly SessionSummary[]): SessionTabState[] {
+    const existing = this.deps.getState().sessionTabs;
+    const current = this.session
+      ? { id: this.session.meta.id, title: this.session.meta.title }
+      : undefined;
+    const savedById = new Map(saved.map((session) => [session.id, session]));
+    const ordered: SessionTabState[] = [];
+    for (const tab of existing) {
+      const next = savedById.get(tab.id);
+      if (next) ordered.push({ id: next.id, title: next.title });
+      else if (current?.id === tab.id) ordered.push(current);
+    }
+    const additions = saved
+      .filter((session) => !ordered.some((tab) => tab.id === session.id))
+      .map((session) => ({ id: session.id, title: session.title }));
+    const merged = [...additions, ...ordered];
+    if (current && !merged.some((tab) => tab.id === current.id)) merged.unshift(current);
+    return merged.map((tab) => (current?.id === tab.id ? current : tab));
   }
 
   private currentSummary(): SessionSummary | undefined {
@@ -265,6 +339,7 @@ export class SessionController {
   }
 
   private restore(file: SessionFile): void {
+    this.deps.update({ sessionId: file.meta.id });
     const runtime = this.deps.runtime();
     runtime.restoreContext(file.context);
     this.deps.resetStreaming();
