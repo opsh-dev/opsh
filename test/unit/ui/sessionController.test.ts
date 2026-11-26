@@ -174,6 +174,11 @@ describe('session controller', () => {
     expect(session.currentId()).toBe(first.meta.id);
     expect(hidden.has(second.meta.id)).toBe(true);
     expect(await store.load(second.meta.id)).toBeDefined();
+    expect(state.sessionTabTransition).toMatchObject({
+      kind: 'close',
+      tab: { id: second.meta.id },
+      active: true,
+    });
     expect(state.sessionTabs.map((tab) => tab.id)).toEqual([first.meta.id]);
     expect(state.focus).toBe('input');
   });
@@ -191,6 +196,11 @@ describe('session controller', () => {
     expect(session.currentId()).toBe(first.meta.id);
     expect(await store.load(blank)).toBeUndefined();
     expect(hidden.has(blank)).toBe(false);
+    expect(state.sessionTabTransition).toMatchObject({
+      kind: 'close',
+      tab: { id: blank },
+      active: true,
+    });
     expect(state.sessionTabs.map((tab) => tab.id)).toEqual([first.meta.id]);
   });
 
@@ -206,6 +216,11 @@ describe('session controller', () => {
 
     expect(await store.load(blank.meta.id)).toBeUndefined();
     expect(hidden.has(blank.meta.id)).toBe(false);
+    expect(state.sessionTabTransition).toMatchObject({
+      kind: 'close',
+      tab: { id: blank.meta.id },
+      active: false,
+    });
     expect(state.sessionTabs.some((tab) => tab.id === blank.meta.id)).toBe(false);
   });
 

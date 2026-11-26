@@ -13,13 +13,27 @@ export interface SessionTabState {
 }
 
 /** One-shot tab animation emitted when a blank scratch tab is replaced. */
-export interface SessionTabTransition {
+export interface SessionTabReplacement {
   seq: number;
+  kind: 'replace';
   /** `close` slides the old tab out before the new one; `new` shows the new one first. */
   action: 'close' | 'new';
   from: SessionTabState;
   to: SessionTabState;
 }
+
+/** One-shot slide-out for any tab being closed. */
+export interface SessionTabClose {
+  seq: number;
+  kind: 'close';
+  tab: SessionTabState;
+  /** Position in the tab row before removal. */
+  index: number;
+  /** The closed tab was the active one. */
+  active: boolean;
+}
+
+export type SessionTabTransition = SessionTabReplacement | SessionTabClose;
 
 export interface UIState {
   ready: boolean;

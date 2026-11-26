@@ -13,7 +13,7 @@ import { resolveTarget, targetCountLabel } from '../core/target.js';
 import type { Redactor } from '../safety/redaction.js';
 import type { Tone } from './format.js';
 import { buildSessionHistory } from './sessionHistory.js';
-import type { SessionTabState, UIState } from './state.js';
+import type { SessionTabState, SessionTabTransition, UIState } from './state.js';
 
 export interface SessionRuntime {
   readonly model?: { id: string };
@@ -198,6 +198,21 @@ export class SessionController {
     }
   }
 
+  /** Build a one-shot close animation for a tab that is leaving. */
+  private closeTransition(
+    tab: SessionTabState,
+    index: number,
+    active: boolean,
+  ): SessionTabTransition {
+    return {
+      seq: (this.deps.getState().sessionTabTransition?.seq ?? 0) + 1,
+      kind: 'close',
+      tab,
+      index,
+      active,
+    };
+  }
+
   /** Delete the current blank scratch session and open a fresh one. */
   private async replaceBlankSession(action: 'close' | 'new'): Promise<boolean> {
     const old = this.session;
@@ -229,6 +244,7 @@ export class SessionController {
         ? {
             sessionTabTransition: {
               seq: (this.deps.getState().sessionTabTransition?.seq ?? 0) + 1,
+              kind: 'replace',
               action: transition.action,
               from: transition.from,
               to,
@@ -370,23 +386,28 @@ export class SessionController {
   async hide(id: string): Promise<boolean> {
     if (this.switching) return false;
     if (id === this.session?.meta.id) return this.hideCurrent();
+    const tabs = this.deps.getState().sessionTabs;
+    const index = tabs.findIndex((tab) => tab.id === id);
+    const closing = index >= 0 ? tabs[index] : undefined;
+    const transition = closing ? this.closeTransition(closing, index, false) : undefined;
+    const remaining = tabs.filter((tab) => tab.id !== id);
     const file = await this.store.load(id);
     if (!file || !hasSessionContent(file)) {
       await this.store.remove(id);
       this.sessionChoices = this.sessionChoices.filter((session) => session.id !== id);
       this.deps.setSessionHidden(id, false);
       this.deps.update({
-        sessionTabs: this.deps.getState().sessionTabs.filter((tab) => tab.id !== id),
+        sessionTabs: remaining,
         focus: 'input',
+        ...(transition ? { sessionTabTransition: transition } : {}),
       });
       return true;
     }
     this.deps.setSessionHidden(id, true);
     this.deps.update({
-      sessionTabs: this.deps
-        .getState()
-        .sessionTabs.filter((tab) => tab.id !== id),
+      sessionTabs: remaining,
       focus: 'input',
+      ...(transition ? { sessionTabTransition: transition } : {}),
     });
     return true;
   }
@@ -404,6 +425,8 @@ export class SessionController {
       if (!(await this.save())) return false;
       const tabs = this.deps.getState().sessionTabs;
       const index = tabs.findIndex((tab) => tab.id === old.meta.id);
+      const closing = index >= 0 ? tabs[index] : undefined;
+      const transition = closing ? this.closeTransition(closing, index, true) : undefined;
       const candidates = [
         ...tabs.slice(index + 1),
         ...tabs.slice(0, Math.max(0, index)).reverse(),
@@ -436,7 +459,7 @@ export class SessionController {
       } else {
         await this.startScratchSession();
       }
-      await this.syncTabs();
+      await this.syncTabs(transition);
       return true;
     } finally {
       this.switching = false;
@@ -541,7 +564,7 @@ export class SessionController {
     await this.store.flush();
   }
 
-  private async syncTabs(): Promise<void> {
+  private async syncTabs(transition?: SessionTabTransition): Promise<void> {
     let sessions: SessionSummary[];
     try {
       sessions = await this.store.list();
@@ -551,6 +574,7 @@ export class SessionController {
     this.deps.update({
       sessionId: this.session?.meta.id,
       sessionTabs: this.mergeTabs(sessions),
+      ...(transition ? { sessionTabTransition: transition } : {}),
     });
   }
 

@@ -71,9 +71,11 @@ export function SessionTabs(props: {
     setTransition(event);
     setTransitionStep(0);
     let step = 0;
+    const totalTicks =
+      event.kind === 'close' ? TAB_TRANSITION_FIRST_END : TAB_TRANSITION_TICKS;
     const timer = setInterval(() => {
       step += 1;
-      if (step > TAB_TRANSITION_TICKS) {
+      if (step > totalTicks) {
         clearInterval(timer);
         setTransition(undefined);
         return;
@@ -100,7 +102,8 @@ export function SessionTabs(props: {
   const canNew = props.width >= SESSION_TAB_WIDTH + SESSION_TAB_NEW_WIDTH + SPACING.xs * 2;
   let oldWidth = 0;
   let newWidth = 0;
-  if (transition) {
+  let ghostWidth = 0;
+  if (transition?.kind === 'replace') {
     const firstPhase = transitionStep <= TAB_TRANSITION_FIRST_END;
     const closeWidth =
       TAB_WIDTH_STEPS[Math.min(transitionStep, TAB_TRANSITION_FIRST_END)] ?? 0;
@@ -115,6 +118,8 @@ export function SessionTabs(props: {
       oldWidth = lateWidth;
       newWidth = SESSION_TAB_WIDTH;
     }
+  } else if (transition?.kind === 'close') {
+    ghostWidth = TAB_WIDTH_STEPS[Math.min(transitionStep, TAB_TRANSITION_FIRST_END)] ?? 0;
   }
 
   const animatedTab = (tab: SessionTabState, width: number): React.ReactNode => {
@@ -141,7 +146,7 @@ export function SessionTabs(props: {
     );
   };
 
-  if (transition) {
+  if (transition?.kind === 'replace') {
     return (
       <box
         flexDirection="row"
@@ -168,6 +173,18 @@ export function SessionTabs(props: {
   }
 
   const window = sessionTabWindow(props.tabs, start, available);
+  const closing = transition?.kind === 'close' ? transition : undefined;
+  let visible = window.visible;
+  if (closing && ghostWidth > 0) {
+    const position = closing.index - window.start;
+    if (position >= 0 && position <= visible.length) {
+      visible = [
+        ...visible.slice(0, position),
+        { ...closing.tab, label: sessionTabLabel(closing.tab.title) },
+        ...visible.slice(position),
+      ];
+    }
+  }
   const page = (delta: number): void => {
     const maxStart = Math.max(0, props.tabs.length - maxVisible);
     setStart(Math.max(0, Math.min(maxStart, window.start + delta)));
@@ -200,32 +217,44 @@ export function SessionTabs(props: {
           </text>
         </box>
       ) : null}
-      {window.visible.map((tab) => {
+      {visible.map((tab) => {
+        const ghost = closing !== undefined && tab.id === closing.tab.id;
         const active = tab.id === props.activeId;
-        const closeable = !props.disabled && hoveredId === tab.id;
-        const label = closeable ? sessionTabLabel(tab.title, SESSION_TAB_WIDTH - 3) : tab.label;
+        const styledActive = active || (ghost && closing?.active === true);
+        const closeable = !ghost && !props.disabled && hoveredId === tab.id;
+        const label = ghost
+          ? tab.label
+          : closeable
+            ? sessionTabLabel(tab.title, SESSION_TAB_WIDTH - 3)
+            : tab.label;
+        const width = ghost ? ghostWidth : SESSION_TAB_WIDTH;
         return (
           <box
             key={tab.id}
-            width={SESSION_TAB_WIDTH}
+            width={width}
             height={1}
             flexShrink={0}
             flexDirection="row"
-            backgroundColor={active ? theme.background.raised.high : undefined}
-            onMouseOver={() => showHover(tab.id)}
-            onMouseOut={() => hideHover(tab.id)}
+            backgroundColor={styledActive ? theme.background.raised.high : undefined}
+            onMouseOver={() => {
+              if (!ghost) showHover(tab.id);
+            }}
+            onMouseOut={() => {
+              if (!ghost) hideHover(tab.id);
+            }}
             onMouseDown={(event) => {
+              if (ghost) return;
               event.stopPropagation();
               if (!props.disabled && !active) props.onSelect(tab.id);
             }}
           >
-            <box width={closeable ? SESSION_TAB_WIDTH - 2 : SESSION_TAB_WIDTH} height={1} flexShrink={0}>
+            <box width={closeable ? width - 2 : width} height={1} flexShrink={0}>
               <text
                 selectable={false}
                 wrapMode="none"
                 truncate
-                attributes={textAttributes({ bold: active })}
-                fg={active ? theme.text.base : theme.text.muted}
+                attributes={textAttributes({ bold: styledActive })}
+                fg={styledActive ? theme.text.base : theme.text.muted}
               >
                 {label}
               </text>
