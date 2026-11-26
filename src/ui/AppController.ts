@@ -439,9 +439,7 @@ export class AppController implements Approver, SshSecretPrompts {
     }
     this.sessionDeleteArmed = undefined;
     const menu = this.state.menu;
-    if (menu?.danger || menu?.warning) {
-      this.update({ menu: { ...menu, danger: undefined, warning: undefined } });
-    }
+    if (menu?.danger) this.update({ menu: { ...menu, danger: undefined } });
   }
 
   sessionDeleteShortcut(): void {
@@ -472,16 +470,16 @@ export class AppController implements Approver, SshSecretPrompts {
     this.update({
       menu: {
         ...menu,
-        danger: id,
-        warning: `Press Ctrl+D again to delete "${item.label}".`,
+        // SearchableList matches item ids, which include the `session:` prefix.
+        danger: item.id,
       },
     });
     this.sessionDeleteArmTimer = setTimeout(() => {
       this.sessionDeleteArmTimer = undefined;
       this.sessionDeleteArmed = undefined;
       const current = this.state.menu;
-      if (current?.kind === 'sessions' && current.danger === id) {
-        this.update({ menu: { ...current, danger: undefined, warning: undefined } });
+      if (current?.kind === 'sessions' && current.danger === item.id) {
+        this.update({ menu: { ...current, danger: undefined } });
       }
     }, 2000);
     this.sessionDeleteArmTimer.unref?.();
