@@ -27,8 +27,8 @@ describe('conversation context', () => {
     context.record(
       task({
         activity: [
-          { kind: 'thinking', text: 'Because the disk filled up.' },
-          { kind: 'thinking', text: 'Confirmed the filesystem.' },
+          { kind: 'thinking', text: 'Because the disk filled up.', durationMs: 1500 },
+          { kind: 'thinking', text: 'Confirmed the filesystem.', durationMs: 700 },
           { kind: 'tool', callId: 'call-1', label: 'read-only: df -h' },
         ],
         plan: { text: '1. Run df -h on web-01.', status: 'approved' },
@@ -67,8 +67,8 @@ describe('conversation context', () => {
     expect(context.snapshot().turns[0]?.mode).toBe('plan');
     expect(context.snapshot().turns[0]?.actions[0]?.label).toBe('read-only: df -h');
     expect(context.snapshot().turns[0]?.steps).toEqual([
-      { kind: 'thinking', text: 'Because the disk filled up.' },
-      { kind: 'thinking', text: 'Confirmed the filesystem.' },
+      { kind: 'thinking', text: 'Because the disk filled up.', durationMs: 1500 },
+      { kind: 'thinking', text: 'Confirmed the filesystem.', durationMs: 700 },
       { kind: 'tool', action: 0 },
     ]);
   });

@@ -53,7 +53,7 @@ export interface ContextAction {
 }
 
 export type ContextStep =
-  | { kind: 'thinking'; text: string }
+  | { kind: 'thinking'; text: string; durationMs?: number }
   | { kind: 'assistant'; text: string }
   | { kind: 'tool'; action: number };
 
@@ -263,7 +263,15 @@ export class ConversationContext {
     for (const step of task.activity ?? []) {
       if (step.kind === 'thinking' || step.kind === 'assistant') {
         const text = redactor.redact(step.text).trim();
-        if (text) steps.push({ kind: step.kind, text: clip(text, 2_000) });
+        if (text) {
+          steps.push({
+            kind: step.kind,
+            text: clip(text, 2_000),
+            ...(step.kind === 'thinking' && step.durationMs !== undefined
+              ? { durationMs: step.durationMs }
+              : {}),
+          });
+        }
         continue;
       }
       const index = actions.findIndex((action) => action.id === step.callId);

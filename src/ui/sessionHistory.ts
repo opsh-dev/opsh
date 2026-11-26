@@ -231,6 +231,7 @@ export function buildSessionHistory(
             text: step.text,
             at,
             turnId,
+            ...(step.durationMs !== undefined ? { durationMs: step.durationMs } : {}),
           });
           state.thoughts += 1;
         } else if (step.kind === 'assistant') {

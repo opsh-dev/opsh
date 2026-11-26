@@ -42,7 +42,11 @@ export interface SessionSummary extends SessionMeta {
 }
 
 const stepSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('thinking'), text: z.string().max(20_000) }),
+  z.object({
+    kind: z.literal('thinking'),
+    text: z.string().max(20_000),
+    durationMs: z.number().nonnegative().optional(),
+  }),
   z.object({ kind: z.literal('assistant'), text: z.string().max(20_000) }),
   z.object({ kind: z.literal('tool'), action: z.number().int().nonnegative() }),
 ]);

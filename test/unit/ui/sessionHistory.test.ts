@@ -16,8 +16,8 @@ describe('session history', () => {
           prompt: 'check disk',
           mode: 'plan',
           steps: [
-            { kind: 'thinking', text: 'Checked the disk first.' },
-            { kind: 'thinking', text: 'Confirmed the usage.' },
+            { kind: 'thinking', text: 'Checked the disk first.', durationMs: 800 },
+            { kind: 'thinking', text: 'Confirmed the usage.', durationMs: 1200 },
             { kind: 'tool', action: 0 },
             { kind: 'assistant', text: 'Disk usage needs attention.' },
           ],
@@ -74,8 +74,16 @@ describe('session history', () => {
     ]);
     expect(items[0]).toMatchObject({ kind: 'report', title: 'Earlier context' });
     expect(items[1]).toMatchObject({ kind: 'user', text: 'check disk', mode: 'plan' });
-    expect(items[2]).toMatchObject({ kind: 'thinking', text: 'Checked the disk first.' });
-    expect(items[3]).toMatchObject({ kind: 'thinking', text: 'Confirmed the usage.' });
+    expect(items[2]).toMatchObject({
+      kind: 'thinking',
+      text: 'Checked the disk first.',
+      durationMs: 800,
+    });
+    expect(items[3]).toMatchObject({
+      kind: 'thinking',
+      text: 'Confirmed the usage.',
+      durationMs: 1200,
+    });
     expect(items[4]).toMatchObject({ kind: 'plan', status: 'approved' });
     expect(items[5]).toMatchObject({
       kind: 'tool',

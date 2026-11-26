@@ -72,6 +72,8 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
   const activity: TaskActivity[] = [];
   task.activity = activity;
   let thinkingBuffer = '';
+  let thinkingStartedAt: number | undefined;
+  let thinkingDuration: number | undefined;
   let assistantBuffer = '';
   options.approvals.resetTask(task.id);
   runtime.readOnly = options.approvals.getMode() === 'plan';
@@ -326,11 +328,22 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
                 streamedOutput = true;
                 if (streamEvent.type === 'text-delta') {
                   const safeText = options.redactor.redact(streamEvent.text);
+                  if (
+                    thinkingBuffer &&
+                    thinkingDuration === undefined &&
+                    thinkingStartedAt !== undefined
+                  ) {
+                    thinkingDuration = Math.max(0, Date.now() - thinkingStartedAt);
+                  }
                   lastText += safeText;
                   assistantBuffer += safeText;
                   runtime.emit({ type: 'assistant-text', text: safeText });
                 } else if (streamEvent.type === 'thinking-delta') {
                   const safeThinking = options.redactor.redact(streamEvent.text);
+                  if (!thinkingBuffer.trim()) {
+                    thinkingStartedAt = Date.now();
+                    thinkingDuration = undefined;
+                  }
                   thinkingBuffer += safeThinking;
                   runtime.emit({
                     type: 'thinking-text',
@@ -415,14 +428,27 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
       });
       messages.push({ role: 'assistant', content: safeAssistantContent });
       const toolUses = response.content.filter((block): block is LLMToolUseBlock => block.type === 'tool_use');
-      const addActivity = (kind: 'thinking' | 'assistant', text: string): void => {
+      const addActivity = (kind: 'thinking' | 'assistant', text: string, durationMs?: number): void => {
         const clean = text.trim();
         if (!clean || activity.length >= MAX_ACTIVITY_STEPS) return;
-        activity.push({ kind, text: clean.slice(0, MAX_ACTIVITY_TEXT) });
+        activity.push({
+          kind,
+          text: clean.slice(0, MAX_ACTIVITY_TEXT),
+          ...(kind === 'thinking' && durationMs !== undefined ? { durationMs } : {}),
+        });
       };
-      if (thinkingBuffer.trim()) addActivity('thinking', thinkingBuffer);
+      if (thinkingBuffer.trim()) {
+        const duration =
+          thinkingDuration ??
+          (thinkingStartedAt !== undefined
+            ? Math.max(0, Date.now() - thinkingStartedAt)
+            : undefined);
+        addActivity('thinking', thinkingBuffer, duration);
+      }
       if (toolUses.length > 0 && assistantBuffer.trim()) addActivity('assistant', assistantBuffer);
       thinkingBuffer = '';
+      thinkingStartedAt = undefined;
+      thinkingDuration = undefined;
       assistantBuffer = '';
       if (toolUses.length > 0) {
         for (const toolUse of toolUses) {
