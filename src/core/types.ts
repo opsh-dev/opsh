@@ -117,6 +117,11 @@ export interface TaskRetryRecord {
   message: string;
 }
 
+export type TaskActivity =
+  | { kind: 'thinking'; text: string }
+  | { kind: 'assistant'; text: string }
+  | { kind: 'tool'; callId: string; label?: string };
+
 export interface TaskRecord {
   id: string;
   prompt: string;
@@ -129,6 +134,8 @@ export interface TaskRecord {
   toolCalls: ToolCallRecord[];
   /** Visible retry attempts, persisted in the task history. */
   retries?: TaskRetryRecord[];
+  /** Chronological reasoning, narrative, and tool-call markers. */
+  activity?: TaskActivity[];
   summary?: string;
   iterations: number;
   usage: {

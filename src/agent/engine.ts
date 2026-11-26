@@ -148,6 +148,12 @@ export class AgentEngine implements AgentRuntime {
   }
 
   private toolEvent(event: ToolStreamEvent): void {
+    if (event.type === 'tool-start' && this.currentTask?.activity) {
+      const marker = this.currentTask.activity.find(
+        (step) => step.kind === 'tool' && step.label === undefined,
+      );
+      if (marker?.kind === 'tool') marker.label = event.summary;
+    }
     this.emit({ type: 'tool-event', event });
     if (event.type === 'plan') this.emit({ type: 'plan', plan: event.plan });
   }

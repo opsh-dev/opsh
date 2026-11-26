@@ -26,6 +26,11 @@ describe('conversation context', () => {
     const context = new ConversationContext();
     context.record(
       task({
+        activity: [
+          { kind: 'thinking', text: 'Because the disk filled up.' },
+          { kind: 'thinking', text: 'Confirmed the filesystem.' },
+          { kind: 'tool', callId: 'call-1', label: 'read-only: df -h' },
+        ],
         plan: { text: '1. Run df -h on web-01.', status: 'approved' },
         toolCalls: [
           {
@@ -60,6 +65,12 @@ describe('conversation context', () => {
     expect(text).toContain('/dev/sda1 80% /');
     expect(text).toContain('web-01: ok exit 0');
     expect(context.snapshot().turns[0]?.mode).toBe('plan');
+    expect(context.snapshot().turns[0]?.actions[0]?.label).toBe('read-only: df -h');
+    expect(context.snapshot().turns[0]?.steps).toEqual([
+      { kind: 'thinking', text: 'Because the disk filled up.' },
+      { kind: 'thinking', text: 'Confirmed the filesystem.' },
+      { kind: 'tool', action: 0 },
+    ]);
   });
 
   it('uses commandResults when a direct task has no tool calls', () => {

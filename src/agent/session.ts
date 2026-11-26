@@ -41,9 +41,17 @@ export interface SessionSummary extends SessionMeta {
   turns: number;
 }
 
+const stepSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('thinking'), text: z.string().max(20_000) }),
+  z.object({ kind: z.literal('assistant'), text: z.string().max(20_000) }),
+  z.object({ kind: z.literal('tool'), action: z.number().int().nonnegative() }),
+]);
+
 const turnSchema = z.object({
   prompt: z.string().max(200_000),
   mode: z.enum(['plan', 'build']).optional(),
+  steps: z.array(stepSchema).max(200).optional(),
+  thinking: z.string().max(20_000).optional(),
   plan: z.string().max(200_000).optional(),
   planStatus: z.string().max(40).optional(),
   summary: z.string().max(200_000),
@@ -51,13 +59,32 @@ const turnSchema = z.object({
   actions: z
     .array(
       z.object({
+        id: z.string().max(200).optional(),
         tool: z.string().max(200),
         summary: z.string().max(200_000),
+        label: z.string().max(2_000).optional(),
+        command: z.string().max(2_000).optional(),
         outcomes: z.array(z.string().max(20_000)).max(200),
         output: z.string().max(200_000).optional(),
+        results: z
+          .array(
+            z.object({
+              host: z.string().max(200),
+              status: z.string().max(40),
+              exitCode: z.number().int().nullable(),
+              durationMs: z.number().nonnegative(),
+              stdout: z.string().max(20_000).optional(),
+              stderr: z.string().max(20_000).optional(),
+              skippedReason: z.string().max(20_000).optional(),
+              error: z.string().max(20_000).optional(),
+            }),
+          )
+          .max(200)
+          .optional(),
       }),
     )
     .max(200),
+  startedAt: z.string().max(64).optional(),
   at: z.string().max(64),
 });
 

@@ -8,13 +8,19 @@ function nextIds(): () => string {
 }
 
 describe('session history', () => {
-  it('replays prompts, plans, actions, and summaries in order', () => {
+  it('replays prompts, plans, tools, reasoning, and summaries in order', () => {
     const context: ConversationContextSnapshot = {
       summary: 'Older work was condensed.',
       turns: [
         {
           prompt: 'check disk',
           mode: 'plan',
+          steps: [
+            { kind: 'thinking', text: 'Checked the disk first.' },
+            { kind: 'thinking', text: 'Confirmed the usage.' },
+            { kind: 'tool', action: 0 },
+            { kind: 'assistant', text: 'Disk usage needs attention.' },
+          ],
           plan: '1. Run df -h.',
           planStatus: 'approved',
           summary: 'Disk is 80% full.',
@@ -22,10 +28,22 @@ describe('session history', () => {
           actions: [
             {
               tool: 'run_command',
-              summary: 'read-only: df -h',
+              summary: '1 host(s): 1 ok, 0 failed, 0 skipped',
+              command: 'df -h',
               outcomes: ['web-01: ok exit 0'],
+              output: '[web-01]\n/dev/sda1 80% /',
+              results: [
+                {
+                  host: 'web-01',
+                  status: 'ok',
+                  exitCode: 0,
+                  durationMs: 120,
+                  stdout: '/dev/sda1 80% /',
+                },
+              ],
             },
           ],
+          startedAt: '2026-11-26T09:59:52.000Z',
           at: '2026-11-26T10:00:00.000Z',
         },
         {
@@ -39,35 +57,152 @@ describe('session history', () => {
       ],
     };
 
-    const items = buildSessionHistory(context, nextIds());
+    const { items, turns } = buildSessionHistory(context, nextIds());
 
     expect(items.map((item) => item.kind)).toEqual([
       'report',
       'user',
+      'thinking',
+      'thinking',
       'plan',
-      'notice',
+      'tool',
+      'host-output',
+      'assistant',
       'summary',
       'user',
       'summary',
     ]);
     expect(items[0]).toMatchObject({ kind: 'report', title: 'Earlier context' });
     expect(items[1]).toMatchObject({ kind: 'user', text: 'check disk', mode: 'plan' });
-    expect(items[2]).toMatchObject({ kind: 'plan', status: 'approved' });
-    expect(items[3]).toMatchObject({
-      kind: 'notice',
-      text: 'run_command: read-only: df -h\nweb-01: ok exit 0',
+    expect(items[2]).toMatchObject({ kind: 'thinking', text: 'Checked the disk first.' });
+    expect(items[3]).toMatchObject({ kind: 'thinking', text: 'Confirmed the usage.' });
+    expect(items[4]).toMatchObject({ kind: 'plan', status: 'approved' });
+    expect(items[5]).toMatchObject({
+      kind: 'tool',
+      tool: 'run_command',
+      text: 'df -h',
+      hosts: ['web-01'],
     });
-    expect(items[5]).toMatchObject({ kind: 'user', text: 'check memory', mode: 'build' });
-    expect(items[6]).toMatchObject({ kind: 'summary', status: 'cancelled' });
+    expect(items[6]).toMatchObject({
+      kind: 'host-output',
+      host: 'web-01',
+      command: 'df -h',
+      status: 'ok',
+      exitCode: 0,
+      durationMs: 120,
+      stdout: '/dev/sda1 80% /',
+    });
+    expect(items[7]).toMatchObject({ kind: 'assistant', text: 'Disk usage needs attention.' });
+    expect(items[9]).toMatchObject({ kind: 'user', text: 'check memory', mode: 'build' });
+    expect(items[10]).toMatchObject({ kind: 'summary', status: 'cancelled' });
     expect(new Set(items.map((item) => item.id)).size).toBe(items.length);
+
+    const firstTurnId = items[1]!.id;
+    expect(turns[firstTurnId]).toMatchObject({
+      expanded: false,
+      startedAt: Date.parse('2026-11-26T09:59:52.000Z'),
+      finishedAt: Date.parse('2026-11-26T10:00:00.000Z'),
+      thoughts: 2,
+      commands: 1,
+      edits: 0,
+      reads: 0,
+    });
+    expect(Object.keys(turns)).toHaveLength(2);
+  });
+
+  it('restores shell, read, and edit details with their output', () => {
+    const context: ConversationContextSnapshot = {
+      summary: '',
+      turns: [
+        {
+          prompt: 'inspect and edit',
+          steps: [
+            { kind: 'tool', action: 0 },
+            { kind: 'tool', action: 1 },
+            { kind: 'tool', action: 2 },
+          ],
+          summary: 'Done.',
+          status: 'completed',
+          actions: [
+            {
+              tool: 'run_command',
+              summary: '1 host(s): 1 ok, 0 failed, 0 skipped',
+              label: 'read-only: df -h',
+              command: 'df -h',
+              outcomes: ['web-01: ok exit 0'],
+              results: [
+                {
+                  host: 'web-01',
+                  status: 'ok',
+                  exitCode: 0,
+                  durationMs: 12,
+                  stdout: 'Filesystem 80%',
+                },
+              ],
+            },
+            {
+              tool: 'read_file',
+              summary: 'Read /etc/hosts on 1/1 hosts',
+              label: 'read /etc/hosts',
+              outcomes: ['web-01: ok exit 0'],
+              results: [
+                {
+                  host: 'web-01',
+                  status: 'ok',
+                  exitCode: 0,
+                  durationMs: 4,
+                  stdout: '127.0.0.1 localhost',
+                },
+              ],
+            },
+            {
+              tool: 'write_file',
+              summary: 'Wrote /tmp/file.txt on 1/1 hosts',
+              label: 'write /tmp/file.txt',
+              outcomes: ['web-01: ok exit 0'],
+              results: [
+                {
+                  host: 'web-01',
+                  status: 'ok',
+                  exitCode: 0,
+                  durationMs: 8,
+                  stdout: 'Wrote 340 bytes to /tmp/file.txt',
+                },
+              ],
+            },
+          ],
+          startedAt: '2026-11-26T09:00:00.000Z',
+          at: '2026-11-26T09:00:02.000Z',
+        },
+      ],
+    };
+
+    const { items } = buildSessionHistory(context, nextIds());
+    const tools = items.filter((item) => item.kind === 'tool');
+    const outputs = items.filter((item) => item.kind === 'host-output');
+
+    expect(tools.map((item) => item.text)).toEqual([
+      'read-only: df -h',
+      'read /etc/hosts',
+      'write /tmp/file.txt',
+    ]);
+    expect(outputs.map((item) => item.stdout)).toEqual([
+      'Filesystem 80%',
+      '127.0.0.1 localhost',
+      'Wrote 340 bytes to /tmp/file.txt',
+    ]);
+    expect(outputs.every((item) => item.collapsed === false)).toBe(true);
   });
 
   it('returns an empty transcript for an empty context', () => {
-    expect(buildSessionHistory({ summary: '', turns: [] }, nextIds())).toEqual([]);
+    expect(buildSessionHistory({ summary: '', turns: [] }, nextIds())).toEqual({
+      items: [],
+      turns: {},
+    });
   });
 
   it('keeps a synthetic timestamp for malformed turn times', () => {
-    const items = buildSessionHistory(
+    const { items } = buildSessionHistory(
       {
         summary: '',
         turns: [

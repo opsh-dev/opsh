@@ -18,6 +18,7 @@ interface ToolResultLike {
     host: string;
     status: string;
     exitCode: number | null;
+    durationMs?: number;
     stdout?: string;
     stderr?: string;
     skippedReason?: string;
@@ -25,22 +26,52 @@ interface ToolResultLike {
   }>;
 }
 
+export interface ContextHostResult {
+  host: string;
+  status: string;
+  exitCode: number | null;
+  durationMs: number;
+  stdout?: string;
+  stderr?: string;
+  skippedReason?: string;
+  error?: string;
+}
+
 export interface ContextAction {
+  /** Tool-call id when the action came from a model tool call. */
+  id?: string;
   tool: string;
   summary: string;
+  /** Tool-start summary from the live transcript, for exact restoration. */
+  label?: string;
+  /** Actual shell command, when the action is a command. */
+  command?: string;
   outcomes: string[];
   output?: string;
+  /** Structured per-host results for exact transcript restoration. */
+  results?: ContextHostResult[];
 }
+
+export type ContextStep =
+  | { kind: 'thinking'; text: string }
+  | { kind: 'assistant'; text: string }
+  | { kind: 'tool'; action: number };
 
 export interface ContextTurn {
   prompt: string;
   /** Approval mode active when the prompt was sent. */
   mode?: ApprovalMode;
+  /** Chronological reasoning, narrative, and tool steps. */
+  steps?: ContextStep[];
+  /** Legacy single reasoning block from earlier session files. */
+  thinking?: string;
   plan?: string;
   planStatus?: string;
   summary: string;
   status: TaskRecord['status'];
   actions: ContextAction[];
+  /** Task start time, used to restore the turn duration. */
+  startedAt?: string;
   at: string;
 }
 
@@ -80,15 +111,33 @@ function resultOutput(result: ToolResultLike): string | undefined {
 
 function actionFromToolCall(call: TaskRecord['toolCalls'][number]): ContextAction {
   const result = call.result as ToolResultLike | undefined;
+  const input = call.input as { command?: unknown } | undefined;
+  const command =
+    call.name === 'run_command' && typeof input?.command === 'string'
+      ? clip(input.command.trim(), 500)
+      : undefined;
   if (!result || typeof result !== 'object') {
     const fallback = call.error ? clip(call.error, ACTION_OUTPUT_CHARS) : 'No result recorded.';
     return { tool: call.name, summary: fallback, outcomes: [] };
   }
+  const results = (result.results ?? []).map((entry) => ({
+    host: entry.host,
+    status: entry.status,
+    exitCode: entry.exitCode,
+    durationMs: entry.durationMs ?? 0,
+    ...(entry.stdout ? { stdout: clip(entry.stdout, 500) } : {}),
+    ...(entry.stderr ? { stderr: clip(entry.stderr, 300) } : {}),
+    ...(entry.skippedReason ? { skippedReason: entry.skippedReason } : {}),
+    ...(entry.error ? { error: entry.error } : {}),
+  }));
   return {
+    ...(call.id ? { id: call.id } : {}),
     tool: result.tool ?? call.name,
     summary: result.summary ?? (result.ok === false ? 'Tool failed.' : 'Tool completed.'),
+    ...(command ? { command } : {}),
     outcomes: (result.results ?? []).map(outcomeOf),
     ...(resultOutput(result) ? { output: resultOutput(result) } : {}),
+    ...(results.length > 0 ? { results } : {}),
   };
 }
 
@@ -104,8 +153,27 @@ function actionFromCommand(result: CommandResult): ContextAction {
   return {
     tool: 'run_command',
     summary: result.command,
+    command: clip(result.command, 500),
     outcomes: [outcome],
     ...(output.trim() ? { output: clip(`[${result.host}]\n${output}`, ACTION_OUTPUT_CHARS) } : {}),
+    results: [
+      {
+        host: result.host,
+        status: result.skipped
+          ? 'skipped'
+          : result.timedOut
+            ? 'timeout'
+            : result.exitCode === 0
+              ? 'ok'
+              : 'failed',
+        exitCode: result.exitCode,
+        durationMs: result.durationMs,
+        ...(result.stdout ? { stdout: clip(result.stdout, 500) } : {}),
+        ...(result.stderr ? { stderr: clip(result.stderr, 300) } : {}),
+        ...(result.skipReason ? { skippedReason: result.skipReason } : {}),
+        ...(result.error ? { error: result.error } : {}),
+      },
+    ],
   };
 }
 
@@ -179,9 +247,38 @@ export class ConversationContext {
   private summary = '';
 
   record(task: TaskRecord, redactor: Redactor, mode?: ApprovalMode): void {
+    const labels = new Map<string, string>();
+    for (const step of task.activity ?? []) {
+      if (step.kind === 'tool' && step.label) labels.set(step.callId, step.label);
+    }
+    const actions = buildActions(task).map((action) => ({
+      ...action,
+      ...(action.id && labels.get(action.id) ? { label: labels.get(action.id) } : {}),
+      summary: redactor.redact(action.summary),
+      outcomes: action.outcomes.map((outcome) => redactor.redact(outcome)),
+      ...(action.output ? { output: redactor.redact(action.output) } : {}),
+    }));
+    const used = new Set<number>();
+    const steps: ContextStep[] = [];
+    for (const step of task.activity ?? []) {
+      if (step.kind === 'thinking' || step.kind === 'assistant') {
+        const text = redactor.redact(step.text).trim();
+        if (text) steps.push({ kind: step.kind, text: clip(text, 2_000) });
+        continue;
+      }
+      const index = actions.findIndex((action) => action.id === step.callId);
+      if (index >= 0 && !used.has(index)) {
+        steps.push({ kind: 'tool', action: index });
+        used.add(index);
+      }
+    }
+    for (let index = 0; index < actions.length; index++) {
+      if (!used.has(index)) steps.push({ kind: 'tool', action: index });
+    }
     const turn: ContextTurn = {
       prompt: redactor.redact(task.prompt),
       ...(mode ? { mode } : {}),
+      ...(steps.length > 0 ? { steps } : {}),
       ...(task.plan
         ? {
             plan: redactor.redact(task.plan.text),
@@ -190,12 +287,8 @@ export class ConversationContext {
         : {}),
       summary: redactor.redact(task.summary ?? `Task ended with status ${task.status}.`),
       status: task.status,
-      actions: buildActions(task).map((action) => ({
-        ...action,
-        summary: redactor.redact(action.summary),
-        outcomes: action.outcomes.map((outcome) => redactor.redact(outcome)),
-        ...(action.output ? { output: redactor.redact(action.output) } : {}),
-      })),
+      actions,
+      startedAt: task.startedAt,
       at: task.endedAt ?? new Date().toISOString(),
     };
     this.turns.push(turn);

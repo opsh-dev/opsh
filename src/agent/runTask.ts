@@ -10,7 +10,7 @@ import {
 } from '../tools/executor.js';
 import { newTaskId } from './taskId.js';
 import { UserError } from '../util/errors.js';
-import type { TaskPlan, TaskRecord } from '../core/types.js';
+import type { TaskActivity, TaskPlan, TaskRecord } from '../core/types.js';
 import {
   checkpointText,
   compactMessages,
@@ -34,6 +34,9 @@ import type { RunTaskOptions } from './types.js';
 
 /** A single context overflow may need one compaction; allow a second for a poor estimate. */
 const MAX_OVERFLOW_RECOVERIES = 2;
+/** Bound reasoning/narrative kept for the restored transcript. */
+const MAX_ACTIVITY_TEXT = 2_000;
+const MAX_ACTIVITY_STEPS = 50;
 
 function textFrom(content: LLMContentBlock[]): string {
   return content
@@ -66,6 +69,10 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
   };
   runtime.currentTask = task;
   runtime.currentOnEvent = onEvent;
+  const activity: TaskActivity[] = [];
+  task.activity = activity;
+  let thinkingBuffer = '';
+  let assistantBuffer = '';
   options.approvals.resetTask(task.id);
   runtime.readOnly = options.approvals.getMode() === 'plan';
   runtime.emit({ type: 'task-start', task });
@@ -320,11 +327,14 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
                 if (streamEvent.type === 'text-delta') {
                   const safeText = options.redactor.redact(streamEvent.text);
                   lastText += safeText;
+                  assistantBuffer += safeText;
                   runtime.emit({ type: 'assistant-text', text: safeText });
                 } else if (streamEvent.type === 'thinking-delta') {
+                  const safeThinking = options.redactor.redact(streamEvent.text);
+                  thinkingBuffer += safeThinking;
                   runtime.emit({
                     type: 'thinking-text',
-                    text: options.redactor.redact(streamEvent.text),
+                    text: safeThinking,
                   });
                 }
               },
@@ -405,6 +415,21 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
       });
       messages.push({ role: 'assistant', content: safeAssistantContent });
       const toolUses = response.content.filter((block): block is LLMToolUseBlock => block.type === 'tool_use');
+      const addActivity = (kind: 'thinking' | 'assistant', text: string): void => {
+        const clean = text.trim();
+        if (!clean || activity.length >= MAX_ACTIVITY_STEPS) return;
+        activity.push({ kind, text: clean.slice(0, MAX_ACTIVITY_TEXT) });
+      };
+      if (thinkingBuffer.trim()) addActivity('thinking', thinkingBuffer);
+      if (toolUses.length > 0 && assistantBuffer.trim()) addActivity('assistant', assistantBuffer);
+      thinkingBuffer = '';
+      assistantBuffer = '';
+      if (toolUses.length > 0) {
+        for (const toolUse of toolUses) {
+          if (activity.length >= MAX_ACTIVITY_STEPS) break;
+          activity.push({ kind: 'tool', callId: toolUse.id });
+        }
+      }
       if (toolUses.length === 0) {
         finalSummary = assistantText || lastText || 'Task complete.';
         break;

@@ -227,8 +227,8 @@ export class SessionController {
     const effort =
       ui?.effort !== undefined && ui.modelId === currentModelId ? ui.effort : state.effort;
     return {
-      transcript: history,
-      turns: {},
+      transcript: history.items,
+      turns: history.turns,
       activeTurnId: undefined,
       taskRunning: false,
       cancelArmed: false,
@@ -237,7 +237,7 @@ export class SessionController {
       targetHosts,
       targetLabel: targetCountLabel(targetExpression, targetHosts.length, hosts.length),
       approvalMode: mode,
-      showWelcome: history.length === 0,
+      showWelcome: history.items.length === 0,
       scrollBack: 0,
       modelId: state.modelId,
       modelLabel: state.modelLabel,
