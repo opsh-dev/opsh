@@ -33,6 +33,7 @@ describe('session controller', () => {
   let resetStreaming: ReturnType<typeof vi.fn>;
   let nextId: number;
   let runtime: SessionRuntime;
+  let hidden: Set<string>;
   let deps: SessionControllerDeps;
 
   beforeEach(async () => {
@@ -44,6 +45,7 @@ describe('session controller', () => {
     notices = [];
     errors = [];
     resetStreaming = vi.fn();
+    hidden = new Set();
     nextId = 0;
     runtime = {
       model: { id: 'mock' },
@@ -75,6 +77,11 @@ describe('session controller', () => {
       redactor: () => new Redactor(),
       runtime: () => runtime,
       hostConfigs: () => hosts,
+      hiddenSessionIds: () => [...hidden],
+      setSessionHidden: (id, value) => {
+        if (value) hidden.add(id);
+        else hidden.delete(id);
+      },
       store,
     };
   });
@@ -129,6 +136,77 @@ describe('session controller', () => {
     expect(state.targetHosts).toEqual(['db-01']);
   });
 
+  it('hides a tab without deleting its session and reopens it from the picker', async () => {
+    const first = await savedSession();
+    const second = store.create('Second session');
+    second.context.turns.push(turn('second task'));
+    await store.save(second);
+    const session = new SessionController(deps);
+    await session.initialize(first.meta.id);
+    await session.refreshChoices();
+
+    expect(await session.hide(second.meta.id)).toBe(true);
+    expect(state.sessionTabs.some((tab) => tab.id === second.meta.id)).toBe(false);
+    expect(hidden.has(second.meta.id)).toBe(true);
+    expect(await store.load(second.meta.id)).toBeDefined();
+
+    await session.resume(second.meta.id);
+
+    expect(hidden.has(second.meta.id)).toBe(false);
+    expect(state.sessionTabs.some((tab) => tab.id === second.meta.id)).toBe(true);
+    expect(session.currentId()).toBe(second.meta.id);
+  });
+
+  it('closes the current tab by moving to another open tab', async () => {
+    const first = await savedSession();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const second = store.create('Second session');
+    second.context.turns.push(turn('second task'));
+    await store.save(second);
+    const session = new SessionController(deps);
+    await session.initialize();
+    expect(session.currentId()).toBe(second.meta.id);
+
+    expect(await session.hide(second.meta.id)).toBe(true);
+
+    expect(session.currentId()).toBe(first.meta.id);
+    expect(hidden.has(second.meta.id)).toBe(true);
+    expect(await store.load(second.meta.id)).toBeDefined();
+    expect(state.sessionTabs.map((tab) => tab.id)).toEqual([first.meta.id]);
+    expect(state.focus).toBe('input');
+  });
+
+  it('closes the last tab by starting a fresh session', async () => {
+    const file = await savedSession();
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+
+    expect(await session.hide(file.meta.id)).toBe(true);
+    const fresh = session.currentId()!;
+
+    expect(fresh).not.toBe(file.meta.id);
+    expect(hidden.has(file.meta.id)).toBe(true);
+    expect(await store.load(file.meta.id)).toBeDefined();
+    expect(await store.load(fresh)).toBeDefined();
+    expect(state.sessionTabs.map((tab) => tab.id)).toEqual([fresh]);
+    expect(state.focus).toBe('input');
+  });
+
+  it('skips closed tabs when choosing the latest session at launch', async () => {
+    const first = await savedSession();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const second = store.create('Second session');
+    second.context.turns.push(turn('second task'));
+    await store.save(second);
+    hidden.add(second.meta.id);
+
+    const session = new SessionController(deps);
+    await session.initialize();
+
+    expect(session.currentId()).toBe(first.meta.id);
+    expect(state.sessionTabs.map((tab) => tab.id)).toEqual([first.meta.id]);
+  });
+
   it('persists the first scratch session and keeps it when adding a tab', async () => {
     const session = new SessionController(deps);
     await session.initialize();
@@ -137,8 +215,10 @@ describe('session controller', () => {
     expect(await store.load(first)).toBeDefined();
     expect(await store.list()).toHaveLength(1);
 
+    state = { ...state, focus: 'sidebar' };
     await session.newSession();
     const second = session.currentId()!;
+    expect(state.focus).toBe('input');
     expect(state.sessionTabs).toHaveLength(2);
     expect(await store.load(second)).toBeDefined();
     expect(await store.list()).toHaveLength(2);

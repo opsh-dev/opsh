@@ -73,7 +73,7 @@ Inside the TUI, use `/models`, `/target`, `/run`, `/themes`, `/sessions`, and `/
 - Records every executed command in an append-only JSONL audit log.
 - Works with Anthropic, OpenAI (Chat Completions and Responses), Gemini, and OpenAI-compatible endpoints such as OpenRouter, DeepSeek, Groq, Ollama, LM Studio, llama.cpp, and vLLM. `/models` uses a live, searchable models.dev catalog with cached offline fallback; provider presets fill in base URLs and key variables.
 - Keeps long tasks inside the model window: token-aware compaction writes a checkpoint and keeps the newest turn, and a provider context-overflow rejection triggers compaction and a retry.
-- Saves durable sessions and shows every one in a tab strip under the header. Launch opens the most recent saved session; use `/new` for a fresh one. Use `/sessions` to resume or delete one (`Ctrl+D` twice), `opsh --continue` or `opsh --session <id>` to resume explicitly, and `opsh sessions list|export|remove` without the TUI.
+- Saves durable sessions and shows open ones in a tab strip under the header; hover a tab to close it from the strip without deleting it. Launch opens the most recent saved session; use `/new` for a fresh one. Use `/sessions` to resume or delete one (`Ctrl+D` twice), `opsh --continue` or `opsh --session <id>` to resume explicitly, and `opsh sessions list|export|remove` without the TUI.
 - Provides a full-screen TUI on OpenTUI's native cell renderer, with mouse selection, line-based transcript scrolling, optional model-reasoning display, and direct `/run` commands when no model is needed.
 
 ## Documentation

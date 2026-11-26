@@ -54,6 +54,14 @@ describe('persisted UI state', () => {
     ).toEqual({ sidebarHidden: false });
   });
 
+  it('keeps only valid closed session ids', () => {
+    expect(
+      parseState({
+        hiddenSessions: ['ses_abc_123', 'not-a-session', 42, 'ses_def_456'],
+      }).hiddenSessions,
+    ).toEqual(['ses_abc_123', 'ses_def_456']);
+  });
+
   it('round-trips through state.json', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-state-'));
     const previous = process.env.XDG_DATA_HOME;

@@ -6,7 +6,7 @@ const SAVE_DELAY_MS = 100;
 
 /**
  * Owns the persisted UI/session preferences in state.json: theme, sidebar
- * layout, active model, and per-model reasoning effort. Writes are serialized
+ * layout, active model, per-model reasoning effort, and closed session tabs. Writes are serialized
  * and coalesced so dragging the sidebar cannot queue hundreds of file writes.
  */
 export class UiPreferences {
@@ -36,6 +36,20 @@ export class UiPreferences {
 
   get sidebarHidden(): boolean {
     return this.state.sidebarHidden ?? false;
+  }
+
+  get hiddenSessionIds(): string[] {
+    return [...(this.state.hiddenSessions ?? [])];
+  }
+
+  setSessionHidden(id: string, hidden: boolean): void {
+    const current = new Set(this.state.hiddenSessions ?? []);
+    const had = current.has(id);
+    if (hidden) current.add(id);
+    else current.delete(id);
+    if (had === hidden) return;
+    this.state = { ...this.state, hiddenSessions: [...current] };
+    this.scheduleSave();
   }
 
   get activeModel(): string | undefined {

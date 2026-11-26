@@ -143,6 +143,8 @@ export class AppController implements Approver, SshSecretPrompts {
     redactor: () => this.redactor,
     runtime: () => this.runtime,
     hostConfigs: () => this.hostConfigs,
+    hiddenSessionIds: () => this.preferences.hiddenSessionIds,
+    setSessionHidden: (id, hidden) => this.preferences.setSessionHidden(id, hidden),
   });
   private models = new ModelController({
     getState: () => this.state,
@@ -403,6 +405,10 @@ export class AppController implements Approver, SshSecretPrompts {
 
   newSession(): Promise<void> {
     return this.sessions.newSession();
+  }
+
+  hideSessionTab(id: string): void {
+    void this.sessions.hide(id);
   }
 
   selectSessionTab(id: string): void {

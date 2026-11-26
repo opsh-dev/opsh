@@ -5,6 +5,7 @@ import {
   SESSION_TAB_ARROWS_WIDTH,
   SESSION_TAB_NEW_WIDTH,
   SESSION_TAB_WIDTH,
+  sessionTabLabel,
   sessionTabWindow,
 } from '../sessionTabs.js';
 import { textAttributes } from './style.js';
@@ -22,15 +23,33 @@ export function SessionTabs(props: {
   opacity?: number;
   onSelect: (id: string) => void;
   onNew: () => void;
+  onHide: (id: string) => void;
 }): React.ReactNode {
   const theme = useTheme();
   const [start, setStart] = React.useState(0);
+  const [hoveredId, setHoveredId] = React.useState<string | undefined>();
+  const hoverTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const available = Math.max(
     SESSION_TAB_WIDTH,
     props.width - SPACING.xs * 2 - SESSION_TAB_NEW_WIDTH - SESSION_TAB_ARROWS_WIDTH,
   );
   const maxVisible = Math.max(1, Math.floor(available / SESSION_TAB_WIDTH));
   const activeIndex = props.tabs.findIndex((tab) => tab.id === props.activeId);
+  const showHover = (id: string): void => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    setHoveredId(id);
+  };
+  const hideHover = (id: string): void => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    const timer = setTimeout(() => {
+      setHoveredId((current) => (current === id ? undefined : current));
+    }, 80);
+    timer.unref?.();
+    hoverTimer.current = timer;
+  };
+  React.useEffect(() => () => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+  }, []);
 
   React.useEffect(() => {
     setStart((current) => {
@@ -81,26 +100,51 @@ export function SessionTabs(props: {
       ) : null}
       {window.visible.map((tab) => {
         const active = tab.id === props.activeId;
+        const closeable = !props.disabled && hoveredId === tab.id;
+        const label = closeable ? sessionTabLabel(tab.title, SESSION_TAB_WIDTH - 3) : tab.label;
         return (
           <box
             key={tab.id}
             width={SESSION_TAB_WIDTH}
             height={1}
             flexShrink={0}
+            flexDirection="row"
             backgroundColor={active ? theme.background.raised.high : undefined}
+            onMouseOver={() => showHover(tab.id)}
+            onMouseOut={() => hideHover(tab.id)}
             onMouseDown={(event) => {
               event.stopPropagation();
               if (!props.disabled && !active) props.onSelect(tab.id);
             }}
           >
-            <text
-              wrapMode="none"
-              truncate
-              attributes={textAttributes({ bold: active })}
-              fg={active ? theme.text.base : theme.text.muted}
-            >
-              {tab.label}
-            </text>
+            <box width={closeable ? SESSION_TAB_WIDTH - 2 : SESSION_TAB_WIDTH} height={1} flexShrink={0}>
+              <text
+                wrapMode="none"
+                truncate
+                attributes={textAttributes({ bold: active })}
+                fg={active ? theme.text.base : theme.text.muted}
+              >
+                {label}
+              </text>
+            </box>
+            {closeable ? (
+              <box
+                width={2}
+                height={1}
+                flexShrink={0}
+                onMouseOver={() => showHover(tab.id)}
+                onMouseOut={() => hideHover(tab.id)}
+                onMouseDown={(event) => {
+                  event.stopPropagation();
+                  setHoveredId(undefined);
+                  props.onHide(tab.id);
+                }}
+              >
+                <text fg={theme.text.feedback.error.base} wrapMode="none">
+                  {GLYPHS.close}
+                </text>
+              </box>
+            ) : null}
           </box>
         );
       })}

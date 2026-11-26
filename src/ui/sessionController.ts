@@ -35,6 +35,8 @@ export interface SessionControllerDeps {
   redactor: () => Redactor;
   runtime: () => SessionRuntime;
   hostConfigs: () => HostConfig[];
+  hiddenSessionIds: () => readonly string[];
+  setSessionHidden: (id: string, hidden: boolean) => void;
   /** Injection point for tests; defaults to the real sessions directory. */
   store?: SessionStore;
 }
@@ -67,9 +69,18 @@ export class SessionController {
 
   async initialize(resume?: string): Promise<void> {
     if (!resume) {
-      // Opening the latest saved session keeps the tab count at the number of
-      // saved sessions; the first launch still gets one scratch "New session".
-      const latest = await this.store.latest();
+      // Open the latest saved session that is not closed in the tab strip.
+      const hidden = new Set(this.deps.hiddenSessionIds());
+      let latest: SessionFile | undefined;
+      try {
+        for (const summary of await this.store.list()) {
+          if (hidden.has(summary.id)) continue;
+          latest = await this.store.load(summary.id);
+          if (latest) break;
+        }
+      } catch {
+        latest = undefined;
+      }
       if (latest) {
         this.session = latest;
         this.restore(latest);
@@ -192,6 +203,7 @@ export class SessionController {
         activeTurnId: undefined,
         scrollBack: 0,
         showWelcome: false,
+        focus: 'input',
         usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
       });
       this.deps.notice('Started a new session.', 'info');
@@ -295,8 +307,83 @@ export class SessionController {
       activeTurnId: undefined,
       scrollBack: 0,
       showWelcome: false,
+      focus: 'input',
     });
     return true;
+  }
+
+  /** Close a tab without deleting the saved session. */
+  async hide(id: string): Promise<boolean> {
+    if (this.switching) return false;
+    if (id === this.session?.meta.id) return this.hideCurrent();
+    this.deps.setSessionHidden(id, true);
+    this.deps.update({
+      sessionTabs: this.deps
+        .getState()
+        .sessionTabs.filter((tab) => tab.id !== id),
+      focus: 'input',
+    });
+    return true;
+  }
+
+  private async hideCurrent(): Promise<boolean> {
+    if (this.switching) return false;
+    this.switching = true;
+    try {
+      const runtime = this.deps.runtime();
+      if (runtime.isBusy()) {
+        this.deps.error('Cannot close the current tab while a task is running. Stop it first.');
+        return false;
+      }
+      const old = this.session!;
+      if (!(await this.save())) return false;
+      const tabs = this.deps.getState().sessionTabs;
+      const index = tabs.findIndex((tab) => tab.id === old.meta.id);
+      const candidates = [
+        ...tabs.slice(index + 1),
+        ...tabs.slice(0, Math.max(0, index)).reverse(),
+      ].filter((tab) => tab.id !== old.meta.id);
+      let next: SessionFile | undefined;
+      for (const tab of candidates) {
+        const file = await this.store.load(tab.id);
+        if (file) {
+          next = file;
+          break;
+        }
+      }
+
+      this.deps.setSessionHidden(old.meta.id, true);
+      if (next) {
+        this.session = next;
+        this.restore(next);
+        await this.touchCurrent();
+      } else {
+        runtime.clearContext();
+        this.session = this.store.create();
+        this.discardEmpty = false;
+        this.deps.update({ sessionId: this.session.meta.id });
+        this.session.ui = this.sessionUi();
+        try {
+          await this.store.save(this.session);
+        } catch (error) {
+          this.deps.notice(`Could not save new session: ${(error as Error).message}`, 'warn');
+        }
+        this.deps.resetStreaming();
+        this.deps.update({
+          transcript: [],
+          turns: {},
+          activeTurnId: undefined,
+          scrollBack: 0,
+          showWelcome: false,
+          focus: 'input',
+          usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+        });
+      }
+      await this.syncTabs();
+      return true;
+    } finally {
+      this.switching = false;
+    }
   }
 
   async remove(id: string, title?: string): Promise<boolean> {
@@ -314,6 +401,7 @@ export class SessionController {
       return false;
     }
     this.sessionChoices = this.sessionChoices.filter((session) => session.id !== id);
+    this.deps.setSessionHidden(id, false);
     await this.syncTabs();
     this.deps.notice(`Deleted session "${title || id}".`, 'success');
     return true;
@@ -364,10 +452,12 @@ export class SessionController {
           activeTurnId: undefined,
           scrollBack: 0,
           showWelcome: false,
+          focus: 'input',
           usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
         });
       }
       this.sessionChoices = this.sessionChoices.filter((session) => session.id !== old.meta.id);
+      this.deps.setSessionHidden(old.meta.id, false);
       await this.syncTabs();
       this.deps.notice(`Deleted session "${title || old.meta.title}".`, 'success');
       return true;
@@ -427,7 +517,10 @@ export class SessionController {
       .map((session) => ({ id: session.id, title: session.title }));
     const merged = [...additions, ...ordered];
     if (current && !merged.some((tab) => tab.id === current.id)) merged.unshift(current);
-    return merged.map((tab) => (current?.id === tab.id ? current : tab));
+    const hidden = new Set(this.deps.hiddenSessionIds());
+    return merged
+      .filter((tab) => tab.id === current?.id || !hidden.has(tab.id))
+      .map((tab) => (current?.id === tab.id ? current : tab));
   }
 
   private currentSummary(): SessionSummary | undefined {
@@ -450,6 +543,7 @@ export class SessionController {
 
   private restore(file: SessionFile): void {
     this.discardEmpty = false;
+    this.deps.setSessionHidden(file.meta.id, false);
     this.deps.update({ sessionId: file.meta.id });
     const runtime = this.deps.runtime();
     runtime.restoreContext(file.context);
@@ -489,6 +583,7 @@ export class SessionController {
       activeTurnId: undefined,
       scrollBack: 0,
       showWelcome: history.length === 0,
+      focus: 'input',
       targetExpression,
       targetHosts,
       targetLabel: targetCountLabel(targetExpression, targetHosts.length, hosts.length),

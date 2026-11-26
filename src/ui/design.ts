@@ -86,6 +86,7 @@ export const GLYPHS = {
   reconnecting: '◌',
   idle: '○',
   failed: '✗',
+  close: '×',
   blocked: '■',
   timeout: '!',
   expand: '▾',

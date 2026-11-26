@@ -13,6 +13,8 @@ export interface OpshState {
   sidebarWidth?: number;
   /** Persisted sidebar visibility. */
   sidebarHidden?: boolean;
+  /** Saved session ids whose tabs are closed but whose files remain. */
+  hiddenSessions?: string[];
 }
 
 /** Validate persisted state without trusting arbitrary JSON. */
@@ -23,7 +25,11 @@ export function parseState(raw: unknown): OpshState {
   const theme = (raw as { theme?: unknown }).theme;
   const sidebarWidth = (raw as { sidebarWidth?: unknown }).sidebarWidth;
   const sidebarHidden = (raw as { sidebarHidden?: unknown }).sidebarHidden;
+  const hiddenRaw = (raw as { hiddenSessions?: unknown }).hiddenSessions;
   const effortByModel: Record<string, EffortSetting> = {};
+  const hiddenSessions = Array.isArray(hiddenRaw)
+    ? hiddenRaw.filter((value): value is string => typeof value === 'string' && /^ses_[A-Za-z0-9_-]+$/.test(value)).slice(0, 1_000)
+    : [];
 
   if (effortRaw && typeof effortRaw === 'object' && !Array.isArray(effortRaw)) {
     for (const [id, value] of Object.entries(effortRaw)) {
@@ -41,6 +47,7 @@ export function parseState(raw: unknown): OpshState {
       ? { sidebarWidth: Math.round(sidebarWidth) }
       : {}),
     ...(typeof sidebarHidden === 'boolean' ? { sidebarHidden } : {}),
+    ...(hiddenSessions.length > 0 ? { hiddenSessions } : {}),
   };
 }
 

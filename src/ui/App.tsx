@@ -478,6 +478,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           opacity={dimOpacity}
           onSelect={(id) => controller.selectSessionTab(id)}
           onNew={() => void controller.newSession()}
+          onHide={(id) => controller.hideSessionTab(id)}
         />
       ) : null}
       <box flexDirection="row" flexGrow={1} flexShrink={1} minHeight={0}>
