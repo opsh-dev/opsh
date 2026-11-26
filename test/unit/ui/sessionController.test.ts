@@ -393,7 +393,7 @@ describe('session controller', () => {
     expect(await store.load(second.meta.id)).toBeUndefined();
     expect(session.choices().map((entry) => entry.id)).not.toContain(second.meta.id);
     expect(state.sessionTabs.some((tab) => tab.id === second.meta.id)).toBe(false);
-    expect(notices).toContain('Deleted session "Second session".');
+    expect(notices.some((text) => text.startsWith('Deleted session'))).toBe(false);
   });
 
   it('deletes the current session by switching to another tab', async () => {
@@ -413,7 +413,7 @@ describe('session controller', () => {
     expect(state.sessionTabs.some((tab) => tab.id === first.meta.id)).toBe(false);
     expect(state.sessionTabs.some((tab) => tab.id === second.meta.id)).toBe(true);
     expect(state.transcript.map((item) => item.kind)).toContain('user');
-    expect(notices).toContain('Deleted session "Saved session".');
+    expect(notices.some((text) => text.startsWith('Deleted session'))).toBe(false);
   });
 
   it('deletes the last session by starting a fresh one', async () => {
@@ -430,7 +430,7 @@ describe('session controller', () => {
     expect(state.sessionId).toBe(fresh);
     expect(state.sessionTabs.map((tab) => tab.id)).toEqual([fresh]);
     expect(state.transcript.some((item) => item.kind === 'user')).toBe(false);
-    expect(notices).toContain('Deleted session "Saved session".');
+    expect(notices.some((text) => text.startsWith('Deleted session'))).toBe(false);
   });
 
   it('reports a missing session and blocks current deletion while busy', async () => {

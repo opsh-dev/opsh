@@ -393,7 +393,7 @@ export class SessionController {
         this.deps.error('Cannot delete the current session while a task is running. Stop it first.');
         return false;
       }
-      return this.removeCurrent(title);
+      return this.removeCurrent();
     }
     const removed = await this.store.remove(id);
     if (!removed) {
@@ -403,11 +403,10 @@ export class SessionController {
     this.sessionChoices = this.sessionChoices.filter((session) => session.id !== id);
     this.deps.setSessionHidden(id, false);
     await this.syncTabs();
-    this.deps.notice(`Deleted session "${title || id}".`, 'success');
     return true;
   }
 
-  private async removeCurrent(title?: string): Promise<boolean> {
+  private async removeCurrent(): Promise<boolean> {
     if (this.switching) return false;
     this.switching = true;
     try {
@@ -459,7 +458,6 @@ export class SessionController {
       this.sessionChoices = this.sessionChoices.filter((session) => session.id !== old.meta.id);
       this.deps.setSessionHidden(old.meta.id, false);
       await this.syncTabs();
-      this.deps.notice(`Deleted session "${title || old.meta.title}".`, 'success');
       return true;
     } finally {
       this.switching = false;

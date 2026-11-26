@@ -466,7 +466,9 @@ export class AppController implements Approver, SshSecretPrompts {
     ) {
       this.clearSessionDeleteArm();
       void this.sessions.remove(id, item.label).then((removed) => {
-        if (removed) this.closeMenu();
+        // Keep the picker open so several sessions can be deleted in a row;
+        // refresh drops the removed row and keeps the cursor on a live one.
+        if (removed) this.menu.refresh();
         else this.showToast('Could not delete the session.', 'error', 3000);
       });
       return;
