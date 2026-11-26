@@ -1,5 +1,6 @@
 import type { HostConfig } from '../config/types.js';
 import type { ConversationContextSnapshot } from '../agent/context.js';
+import type { LlmModelConfig } from '../llm/config.js';
 import {
   DEFAULT_SESSION_TITLE,
   SessionStore,
@@ -10,30 +11,45 @@ import {
   type SessionUi,
 } from '../agent/session.js';
 import { resolveTarget, targetCountLabel } from '../core/target.js';
+import { modelDisplay } from '../llm/registry.js';
 import type { Redactor } from '../safety/redaction.js';
 import type { Tone } from './format.js';
 import { buildSessionHistory } from './sessionHistory.js';
+import { TabViewStore, type TabViewBridge, type TabViewState } from './tabView.js';
 import type { SessionTabState, SessionTabTransition, UIState } from './state.js';
+import type { TranscriptStream } from './transcript/transcriptStream.js';
+import type { TranscriptItem } from './transcript/types.js';
 
 export interface SessionRuntime {
-  readonly model?: { id: string };
+  readonly model?: LlmModelConfig;
   isBusy(): boolean;
   contextSnapshot(): ConversationContextSnapshot;
   restoreContext(snapshot: ConversationContextSnapshot): void;
   clearContext(): void;
   requestApprovalMode(mode: string): void;
   setEffort(value: string): void;
+  cancel?(): void;
+}
+
+export interface TabRuntimeBundle {
+  runtime: SessionRuntime;
+  stream: TranscriptStream;
 }
 
 export interface SessionControllerDeps {
   getState: () => UIState;
   update: (patch: Partial<UIState>) => void;
+  addTranscript: (item: TranscriptItem) => void;
+  nextTranscriptId: () => string;
   notice: (text: string, tone?: Tone) => void;
   error: (text: string) => void;
-  nextTranscriptId: () => string;
   resetStreaming: () => void;
   redactor: () => Redactor;
   runtime: () => SessionRuntime;
+  /** Build an isolated runtime and transcript stream for one tab. */
+  createTab?: (id: string, view: TabViewStore, file: SessionFile) => TabRuntimeBundle;
+  /** Point the application at the active tab's runtime and stream. */
+  setActiveRuntime?: (runtime: SessionRuntime, stream: TranscriptStream) => void;
   hostConfigs: () => HostConfig[];
   hiddenSessionIds: () => readonly string[];
   setSessionHidden: (id: string, hidden: boolean) => void;
@@ -41,12 +57,21 @@ export interface SessionControllerDeps {
   store?: SessionStore;
 }
 
+interface OpenTab extends TabRuntimeBundle {
+  id: string;
+  file: SessionFile;
+  view: TabViewStore;
+}
+
+
 /**
  * Owns the current session, its on-disk representation, save scheduling, and
  * resume/new/clear transitions. AppController wires it to the UI and runtime.
  */
 export class SessionController {
   private readonly store: SessionStore;
+  private tabs = new Map<string, OpenTab>();
+  private activeTab?: OpenTab;
   private session?: SessionFile;
   private sessionChoices: SessionSummary[] = [];
   private saveTimer?: ReturnType<typeof setTimeout>;
@@ -54,9 +79,155 @@ export class SessionController {
   private switching = false;
   /** /clear removed the current file; do not recreate it from an empty snapshot. */
   private discardEmpty = false;
+  /** Used by unit tests that wire one shared runtime instead of per-tab bundles. */
+  private readonly fallbackStream = {
+    resetStreaming: () => this.deps.resetStreaming(),
+  } as unknown as TranscriptStream;
 
   constructor(private readonly deps: SessionControllerDeps) {
     this.store = deps.store ?? new SessionStore();
+  }
+
+  /** Mirror direct UI changes into the active tab's own state. */
+  updateActiveView(patch: Partial<UIState>): void {
+    this.activeTab?.view.capturePatch(patch);
+  }
+
+  /** The active tab id, including while its task runs in the background. */
+  activeId(): string | undefined {
+    return this.activeTab?.id;
+  }
+
+  activeRuntime(): SessionRuntime | undefined {
+    return this.activeTab?.runtime;
+  }
+
+  activeStream(): TranscriptStream | undefined {
+    return this.activeTab?.stream;
+  }
+
+  /**
+   * Request focus for a background tab, for example when it needs approval.
+   * Returns false when the tab cannot be activated.
+   */
+  focusTab(id: string): boolean {
+    const tab = this.tabs.get(id);
+    if (!tab) return false;
+    this.deps.setSessionHidden(id, false);
+    this.activate(tab);
+    void this.syncTabs();
+    return true;
+  }
+
+  private bridge(id: string): TabViewBridge {
+    return {
+      getGlobalState: () => this.deps.getState(),
+      updateGlobal: (patch) => this.deps.update(patch),
+      addGlobalTranscript: (item) => this.deps.addTranscript(item),
+      nextTranscriptId: () => this.deps.nextTranscriptId(),
+      isActive: () => this.activeTab?.id === id,
+      onTaskRunningChange: (running) => this.tabRunningChanged(id, running),
+    };
+  }
+
+  private tabRunningChanged(id: string, running: boolean): void {
+    const tabs = this.deps.getState().sessionTabs;
+    if (!tabs.some((tab) => tab.id === id)) return;
+    this.deps.update({
+      sessionTabs: tabs.map((tab) => (tab.id === id ? { ...tab, running } : tab)),
+    });
+  }
+
+  private createTab(file: SessionFile, view?: TabViewState): OpenTab {
+    const existing = this.tabs.get(file.meta.id);
+    if (existing) return existing;
+    const id = file.meta.id;
+    const viewStore = new TabViewStore(id, view ?? this.viewForFile(file), this.bridge(id));
+    const bundle = this.deps.createTab?.(id, viewStore, file) ?? {
+      runtime: this.deps.runtime(),
+      stream: this.fallbackStream,
+    };
+    if (!this.deps.createTab) bundle.runtime.restoreContext(file.context);
+    const tab: OpenTab = { id, ...bundle, file, view: viewStore };
+    this.tabs.set(id, tab);
+    const model = tab.runtime.model;
+    const effort =
+      file.ui?.effort !== undefined && file.ui.modelId === model?.id
+        ? file.ui.effort
+        : this.deps.getState().effort;
+    tab.view.update({
+      modelId: model?.id ?? this.deps.getState().modelId,
+      modelLabel: model ? modelDisplay(model) : this.deps.getState().modelLabel,
+      effort,
+    });
+    return tab;
+  }
+
+  private activate(tab: OpenTab, transition?: SessionTabTransition): void {
+    if (this.activeTab?.id === tab.id && !transition) return;
+    if (this.activeTab) this.activeTab.view.captureFrom(this.deps.getState());
+    if (!this.deps.createTab) tab.runtime.restoreContext(tab.file.context);
+    this.activeTab = tab;
+    this.session = tab.file;
+    this.deps.setActiveRuntime?.(tab.runtime, tab.stream);
+    this.deps.update({
+      ...tab.view.snapshot(),
+      sessionId: tab.id,
+      focus: 'input',
+      ...(transition ? { sessionTabTransition: transition } : {}),
+    });
+  }
+
+  private viewForFile(file: SessionFile): TabViewState {
+    const state = this.deps.getState();
+    const hosts = this.deps.hostConfigs();
+    const ui = file.ui;
+    const savedHosts = ui?.targetHosts ? new Set(ui.targetHosts) : undefined;
+    let targetExpression = 'all';
+    let targetHosts = hosts.map((host) => host.name);
+    if (ui?.targetExpression === 'manual' && savedHosts) {
+      const names = targetHosts.filter((name) => savedHosts.has(name));
+      if (names.length > 0) {
+        targetExpression = 'manual';
+        targetHosts = names;
+      }
+    } else if (ui?.targetExpression) {
+      try {
+        const resolved = resolveTarget(ui.targetExpression, hosts);
+        if (resolved.hosts.length > 0) {
+          targetExpression = resolved.expression;
+          targetHosts = resolved.hosts.map((host) => host.name);
+        }
+      } catch {
+        // Removed or malformed target expression; fall back to all hosts.
+      }
+    }
+    const history = buildSessionHistory(file.context, () => this.deps.nextTranscriptId());
+    const currentModelId =
+      this.activeTab?.runtime.model?.id ?? this.deps.runtime()?.model?.id ?? state.modelId;
+    const mode =
+      state.approvalLocked
+        ? state.approvalMode
+        : ui?.approvalMode ?? state.approvalMode;
+    const effort =
+      ui?.effort !== undefined && ui.modelId === currentModelId ? ui.effort : state.effort;
+    return {
+      transcript: history,
+      turns: {},
+      activeTurnId: undefined,
+      taskRunning: false,
+      cancelArmed: false,
+      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+      targetExpression,
+      targetHosts,
+      targetLabel: targetCountLabel(targetExpression, targetHosts.length, hosts.length),
+      approvalMode: mode,
+      showWelcome: history.length === 0,
+      scrollBack: 0,
+      modelId: state.modelId,
+      modelLabel: state.modelLabel,
+      effort,
+    };
   }
 
   currentId(): string | undefined {
@@ -68,75 +239,75 @@ export class SessionController {
   }
 
   async initialize(resume?: string): Promise<void> {
-    if (!resume) {
+    let file: SessionFile | undefined;
+    if (resume && resume !== 'latest') {
+      file = await this.store.load(resume);
+      if (!file) throw new Error(`opsh: session "${resume}" was not found.`);
+    } else if (resume === 'latest') {
+      file = await this.store.latest();
+    } else {
       // Open the latest saved session that is not closed in the tab strip.
       const hidden = new Set(this.deps.hiddenSessionIds());
-      let latest: SessionFile | undefined;
       try {
         for (const summary of await this.store.list()) {
           if (hidden.has(summary.id)) continue;
-          latest = await this.store.load(summary.id);
-          if (latest) break;
+          file = await this.store.load(summary.id);
+          if (file) break;
         }
       } catch {
-        latest = undefined;
+        file = undefined;
       }
-      if (latest) {
-        this.session = latest;
-        this.restore(latest);
-        await this.touchCurrent();
-        await this.syncTabs();
-        return;
-      }
-      this.session = this.store.create();
-      this.discardEmpty = false;
-      this.session.ui = this.sessionUi();
+    }
+    if (!file) {
+      file = this.store.create();
+      const view = this.viewForFile(file);
+      file.ui = this.sessionUiFor(view);
       try {
-        await this.store.save(this.session);
+        await this.store.save(file);
       } catch (error) {
         this.deps.notice(`Could not save new session: ${(error as Error).message}`, 'warn');
       }
-      await this.syncTabs();
-      return;
     }
-    const file =
-      resume === 'latest' ? await this.store.latest() : await this.store.load(resume);
-    if (!file) {
-      if (resume === 'latest') {
-        this.session = this.store.create();
-        this.session.ui = this.sessionUi();
-        try {
-          await this.store.save(this.session);
-        } catch (error) {
-          this.deps.notice(`Could not save new session: ${(error as Error).message}`, 'warn');
-        }
-        await this.syncTabs();
-        return;
-      }
-      throw new Error(`opsh: session "${resume}" was not found.`);
+    const tab = this.createTab(file);
+    this.deps.setSessionHidden(file.meta.id, false);
+    this.activate(tab);
+    await this.touchTab(tab);
+    if (tab.view.snapshot().transcript.length > 0) {
+      const turns = tab.file.context.turns.length;
+      const older = tab.file.context.summary.trim() ? ' plus earlier context' : '';
+      this.deps.notice(
+        `Resumed "${tab.file.meta.title}"${turns > 0 ? ` (${turns} earlier turn${turns === 1 ? '' : 's'}${older})` : older ? ' (earlier context)' : ''}.`,
+        'info',
+      );
     }
-    this.session = file;
-    this.restore(file);
-    await this.touchCurrent();
     await this.syncTabs();
   }
 
   async save(): Promise<boolean> {
-    const session = this.session;
-    if (!session) return true;
-    if (this.discardEmpty && !hasSessionContent(session)) return true;
-    session.context = this.deps.runtime().contextSnapshot();
-    session.ui = this.sessionUi();
+    return this.activeTab ? this.saveTab(this.activeTab) : true;
+  }
+
+  private async saveTab(tab: OpenTab, quiet = false): Promise<boolean> {
+    if (this.discardEmpty && tab.id === this.activeTab?.id && !hasSessionContent(tab.file)) {
+      return true;
+    }
+    if (tab.id === this.activeTab?.id) tab.view.captureFrom(this.deps.getState());
+    tab.file.context = tab.runtime.contextSnapshot();
+    tab.file.ui = this.sessionUiFor(tab.view.snapshot());
     try {
-      await this.store.save(session);
-      this.discardEmpty = false;
-      this.saveWarningShown = false;
+      await this.store.save(tab.file);
+      if (tab.id === this.activeTab?.id) {
+        this.discardEmpty = false;
+        this.saveWarningShown = false;
+      }
       await this.syncTabs();
       return true;
     } catch (error) {
-      if (!this.saveWarningShown) {
+      if (!quiet && !this.saveWarningShown) {
         this.saveWarningShown = true;
-        this.deps.notice(`Could not save session: ${(error as Error).message}`, 'warn');
+        const text = `Could not save session: ${(error as Error).message}`;
+        if (tab.id === this.activeTab?.id) this.deps.notice(text, 'warn');
+        else tab.view.notice(text, 'warn');
       }
       return false;
     }
@@ -144,14 +315,12 @@ export class SessionController {
 
   scheduleSave(): void {
     if (!this.deps.getState().ready) return;
-    const id = this.session?.meta.id;
+    const id = this.activeTab?.id;
     if (!id) return;
     if (this.saveTimer) clearTimeout(this.saveTimer);
     const timer = setTimeout(() => {
       this.saveTimer = undefined;
-      // A switch may have happened while the timer was pending; never save the
-      // new session with the previous one's schedule.
-      if (this.session?.meta.id !== id) return;
+      if (this.activeTab?.id !== id) return;
       void this.save();
     }, 400);
     timer.unref?.();
@@ -159,14 +328,15 @@ export class SessionController {
   }
 
   maybeTitle(prompt: string): void {
-    if (!this.session || this.session.meta.title !== DEFAULT_SESSION_TITLE) return;
+    const tab = this.activeTab;
+    if (!tab || tab.file.meta.title !== DEFAULT_SESSION_TITLE) return;
     const title = titleFromPrompt(this.deps.redactor().redact(prompt));
-    this.session.meta.title = title;
-    const id = this.session.meta.id;
-    const tabs = this.deps.getState().sessionTabs.map((tab) =>
-      tab.id === id ? { ...tab, title } : tab,
+    tab.file.meta.title = title;
+    const id = tab.id;
+    const tabs = this.deps.getState().sessionTabs.map((entry) =>
+      entry.id === id ? { ...entry, title } : entry,
     );
-    if (!tabs.some((tab) => tab.id === id)) tabs.push({ id, title });
+    if (!tabs.some((entry) => entry.id === id)) tabs.push({ id, title });
     this.deps.update({ sessionId: id, sessionTabs: tabs });
   }
 
@@ -174,22 +344,12 @@ export class SessionController {
     if (this.switching) return;
     this.switching = true;
     try {
-      const runtime = this.deps.runtime();
-      if (runtime.isBusy()) {
-        this.deps.error('Cannot start a new session while a task is running. Stop it first.');
-        return;
-      }
-      if (!(await this.save())) return;
-      if (runtime.isBusy()) {
-        this.deps.error('Cannot start a new session while a task is running. Stop it first.');
-        return;
-      }
-      // Pressing + on a blank scratch tab swaps it for a fresh one rather than
-      // leaving duplicate empty sessions behind.
-      if (!this.session || !hasSessionContent(this.session)) {
+      const previous = this.activeTab;
+      if (previous && !previous.runtime.isBusy() && !hasSessionContent(previous.file)) {
         await this.replaceBlankSession('new');
         return;
       }
+      if (previous) await this.saveTab(previous, true);
       const to = await this.startScratchSession();
       await this.syncTabs(this.openTransition(to));
       this.deps.notice('Started a new session.', 'info');
@@ -223,19 +383,35 @@ export class SessionController {
     };
   }
 
+  private sessionTab(tab: OpenTab): SessionTabState {
+    return {
+      id: tab.id,
+      title: tab.file.meta.title,
+      ...(tab.view.snapshot().taskRunning ? { running: true } : {}),
+    };
+  }
+
   /** Delete the current blank scratch session and open a fresh one. */
   private async replaceBlankSession(action: 'close' | 'new'): Promise<boolean> {
-    const old = this.session;
+    const old = this.activeTab;
     if (!old) return false;
-    const from = { id: old.meta.id, title: old.meta.title };
-    // The closed-tab slide only has a slot to work with when it is the only tab.
+    const from = { id: old.id, title: old.file.meta.title };
     const single = this.deps.getState().sessionTabs.length <= 1;
-    await this.store.remove(old.meta.id);
-    this.deps.setSessionHidden(old.meta.id, false);
-    this.sessionChoices = this.sessionChoices.filter((session) => session.id !== old.meta.id);
+    await this.deleteTab(old, true);
     const to = await this.startScratchSession(single ? { action, from } : undefined);
     await this.syncTabs(single ? undefined : this.openTransition(to));
     return true;
+  }
+
+  private async deleteTab(tab: OpenTab, removeFile: boolean): Promise<void> {
+    if (this.activeTab?.id === tab.id) {
+      this.activeTab = undefined;
+      this.session = undefined;
+    }
+    this.tabs.delete(tab.id);
+    this.sessionChoices = this.sessionChoices.filter((session) => session.id !== tab.id);
+    this.deps.setSessionHidden(tab.id, false);
+    if (removeFile) await this.store.remove(tab.id);
   }
 
   /** Switch to a fresh scratch session and reset the visible UI state. */
@@ -243,87 +419,91 @@ export class SessionController {
     action: 'close' | 'new';
     from: SessionTabState;
   }): Promise<SessionTabState> {
-    const runtime = this.deps.runtime();
-    runtime.clearContext();
-    this.session = this.store.create();
-    const to = { id: this.session.meta.id, title: this.session.meta.title };
+    const view = this.scratchView();
+    const file = this.store.create();
+    file.ui = this.sessionUiFor(view);
+    const tab = this.createTab(file, view);
+    const to = { id: tab.id, title: file.meta.title };
+    const replacement = transition
+      ? {
+          seq: (this.deps.getState().sessionTabTransition?.seq ?? 0) + 1,
+          kind: 'replace' as const,
+          action: transition.action,
+          from: transition.from,
+          to,
+        }
+      : undefined;
+    this.activate(tab, replacement);
     this.discardEmpty = false;
-    this.deps.update({
-      sessionId: to.id,
-      ...(transition
-        ? {
-            sessionTabTransition: {
-              seq: (this.deps.getState().sessionTabTransition?.seq ?? 0) + 1,
-              kind: 'replace',
-              action: transition.action,
-              from: transition.from,
-              to,
-            },
-          }
-        : {}),
-    });
-    this.session.ui = this.sessionUi();
     try {
       // A tab created with + is durable even before its first prompt.
-      await this.store.save(this.session);
+      await this.store.save(file);
     } catch (error) {
       this.deps.notice(`Could not save new session: ${(error as Error).message}`, 'warn');
     }
-    this.deps.resetStreaming();
-    this.deps.update({
+    return to;
+  }
+
+  private scratchView(): TabViewState {
+    const current = this.activeTab?.view.snapshot();
+    const state = this.deps.getState();
+    return {
       transcript: [],
       turns: {},
       activeTurnId: undefined,
-      scrollBack: 0,
-      showWelcome: false,
-      focus: 'input',
+      taskRunning: false,
+      cancelArmed: false,
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
-    });
-    return to;
+      targetExpression: current?.targetExpression ?? state.targetExpression,
+      targetHosts: current ? [...current.targetHosts] : [...state.targetHosts],
+      targetLabel: current?.targetLabel ?? state.targetLabel,
+      approvalMode: current?.approvalMode ?? state.approvalMode,
+      showWelcome: false,
+      scrollBack: 0,
+      modelId: current?.modelId ?? state.modelId,
+      modelLabel: current?.modelLabel ?? state.modelLabel,
+      effort: current?.effort ?? state.effort,
+    };
   }
 
   async resume(id: string): Promise<void> {
     if (this.switching) return;
     this.switching = true;
     try {
-      const runtime = this.deps.runtime();
-      if (runtime.isBusy()) {
-        this.deps.error('Cannot switch sessions while a task is running. Stop it first.');
-        return;
-      }
-      if (this.session?.meta.id === id) {
+      if (this.activeTab?.id === id) {
         this.deps.notice('That session is already open.', 'info');
         return;
       }
-      const file = await this.store.load(id);
+      const wasOpen = this.deps.getState().sessionTabs.some((tab) => tab.id === id);
+      const existing = this.tabs.get(id);
+      const opened = existing === undefined;
+      const file = existing?.file ?? (await this.store.load(id));
       if (!file) {
         this.deps.error(`Session "${id}" was not found.`);
         return;
       }
-      const previous = this.session;
-      const discardBlank = previous !== undefined && !hasSessionContent(previous);
-      const wasOpen = this.deps.getState().sessionTabs.some((tab) => tab.id === id);
-      if (!discardBlank && !(await this.save())) return;
-      if (runtime.isBusy()) {
-        this.deps.error('Cannot switch sessions while a task is running. Stop it first.');
-        return;
+      const previous = this.activeTab;
+      if (previous && previous.id !== id) {
+        if (!previous.runtime.isBusy() && !hasSessionContent(previous.file)) {
+          await this.deleteTab(previous, true);
+        } else {
+          await this.saveTab(previous, true);
+        }
       }
-      if (previous && discardBlank) {
-        // The blank scratch tab has nothing to resume; replace it with the
-        // selected session instead of leaving both tabs open.
-        await this.store.remove(previous.meta.id);
-        this.sessionChoices = this.sessionChoices.filter(
-          (session) => session.id !== previous.meta.id,
+      const target = this.tabs.get(id) ?? this.createTab(file);
+      this.deps.setSessionHidden(id, false);
+      this.activate(target);
+      await this.touchTab(target);
+      if (opened && target.view.snapshot().transcript.length > 0) {
+        const turns = target.file.context.turns.length;
+        const older = target.file.context.summary.trim() ? ' plus earlier context' : '';
+        this.deps.notice(
+          `Resumed "${target.file.meta.title}"${turns > 0 ? ` (${turns} earlier turn${turns === 1 ? '' : 's'}${older})` : older ? ' (earlier context)' : ''}.`,
+          'info',
         );
-        this.deps.setSessionHidden(previous.meta.id, false);
       }
-      this.session = file;
-      this.restore(file);
-      await this.touchCurrent();
       await this.syncTabs(
-        wasOpen
-          ? undefined
-          : this.openTransition({ id: file.meta.id, title: file.meta.title }),
+        wasOpen ? undefined : this.openTransition(this.sessionTab(target)),
       );
     } finally {
       this.switching = false;
@@ -332,24 +512,12 @@ export class SessionController {
 
   /** Load the saved list and include the current session if it is not on disk yet. */
   async refreshChoices(): Promise<readonly SessionSummary[] | undefined> {
-    const runtime = this.deps.runtime();
-    if (runtime.isBusy()) {
-      this.deps.error('Cannot switch sessions while a task is running. Stop it first.');
-      return undefined;
-    }
-    if (this.session) {
-      this.session.context = runtime.contextSnapshot();
-      await this.save();
-    }
+    if (this.activeTab) await this.saveTab(this.activeTab, true);
     let sessions: SessionSummary[];
     try {
       sessions = await this.store.list();
     } catch {
       sessions = [];
-    }
-    if (runtime.isBusy()) {
-      this.deps.error('Cannot switch sessions while a task is running. Stop it first.');
-      return undefined;
     }
     const current = this.currentSummary();
     if (current && !sessions.some((session) => session.id === current.id)) {
@@ -357,69 +525,81 @@ export class SessionController {
     }
     this.sessionChoices = sessions;
     this.deps.update({
-      sessionId: this.session?.meta.id,
+      sessionId: this.activeTab?.id,
       sessionTabs: this.mergeTabs(sessions),
     });
     return this.sessionChoices;
   }
 
   clear(): boolean {
-    const runtime = this.deps.runtime();
-    if (runtime.isBusy()) {
+    const tab = this.activeTab;
+    if (!tab) {
+      this.deps.resetStreaming();
+      this.deps.update({
+        transcript: [],
+        turns: {},
+        activeTurnId: undefined,
+        scrollBack: 0,
+        showWelcome: false,
+        focus: 'input',
+      });
+      return true;
+    }
+    if (tab.runtime.isBusy()) {
       this.deps.error('Cannot clear while a task is running. Stop it with /stop or Esc twice.');
       return false;
     }
-    runtime.clearContext();
-    this.deps.resetStreaming();
-    if (this.session) {
-      void this.store.remove(this.session.meta.id);
-      this.discardEmpty = true;
-      this.session.context = { summary: '', turns: [] };
-      this.session.meta.title = DEFAULT_SESSION_TITLE;
-      this.session.ui = this.sessionUi();
-    }
-    if (this.session) {
-      const id = this.session.meta.id;
-      const title = DEFAULT_SESSION_TITLE;
-      const tabs = this.deps.getState().sessionTabs.map((tab) =>
-        tab.id === id ? { ...tab, title } : tab,
-      );
-      if (!tabs.some((tab) => tab.id === id)) tabs.push({ id, title });
-      this.deps.update({ sessionId: id, sessionTabs: tabs });
-    }
-    this.deps.update({
+    tab.runtime.clearContext();
+    tab.stream.resetStreaming();
+    void this.store.remove(tab.id);
+    this.discardEmpty = true;
+    tab.file.context = { summary: '', turns: [] };
+    tab.file.meta.title = DEFAULT_SESSION_TITLE;
+    tab.file.ui = this.sessionUiFor(tab.view.snapshot());
+    const id = tab.id;
+    const title = DEFAULT_SESSION_TITLE;
+    const tabs = this.deps.getState().sessionTabs.map((entry) =>
+      entry.id === id ? { ...entry, title } : entry,
+    );
+    if (!tabs.some((entry) => entry.id === id)) tabs.push({ id, title });
+    tab.view.update({
       transcript: [],
       turns: {},
       activeTurnId: undefined,
-      scrollBack: 0,
+      taskRunning: false,
+      cancelArmed: false,
+      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
       showWelcome: false,
-      focus: 'input',
+      scrollBack: 0,
     });
+    this.deps.update({ sessionId: id, sessionTabs: tabs, focus: 'input' });
     return true;
   }
 
   /** Close a tab. Sessions with content are hidden; blank ones are deleted. */
   async hide(id: string): Promise<boolean> {
     if (this.switching) return false;
-    if (id === this.session?.meta.id) return this.hideCurrent();
+    if (this.activeTab?.id === id) return this.hideCurrent();
     const tabs = this.deps.getState().sessionTabs;
     const index = tabs.findIndex((tab) => tab.id === id);
     const closing = index >= 0 ? tabs[index] : undefined;
     const transition = closing ? this.closeTransition(closing, index, false) : undefined;
     const remaining = tabs.filter((tab) => tab.id !== id);
-    const file = await this.store.load(id);
-    if (!file || !hasSessionContent(file)) {
+    const open = this.tabs.get(id);
+    const file = open?.file ?? (await this.store.load(id));
+    const running = open?.runtime.isBusy() === true || open?.view.snapshot().taskRunning === true;
+    if (!running && (!file || !hasSessionContent(file))) {
       await this.store.remove(id);
+      if (open) this.tabs.delete(id);
       this.sessionChoices = this.sessionChoices.filter((session) => session.id !== id);
       this.deps.setSessionHidden(id, false);
-      this.deps.update({
-        sessionTabs: remaining,
-        focus: 'input',
-        ...(transition ? { sessionTabTransition: transition } : {}),
-      });
-      return true;
+    } else {
+      this.deps.setSessionHidden(id, true);
+      if (open) {
+        await this.saveTab(open, true);
+        if (!running) this.tabs.delete(id);
+      }
     }
-    this.deps.setSessionHidden(id, true);
     this.deps.update({
       sessionTabs: remaining,
       focus: 'input',
@@ -428,56 +608,56 @@ export class SessionController {
     return true;
   }
 
+  private async nextFile(excludeId: string): Promise<SessionFile | undefined> {
+    const tabs = this.deps.getState().sessionTabs;
+    const index = tabs.findIndex((tab) => tab.id === excludeId);
+    const candidates = [
+      ...tabs.slice(index + 1),
+      ...tabs.slice(0, Math.max(0, index)).reverse(),
+    ].filter((tab) => tab.id !== excludeId);
+    for (const tab of candidates) {
+      const open = this.tabs.get(tab.id);
+      if (open) return open.file;
+      const file = await this.store.load(tab.id);
+      if (file) return file;
+    }
+    return undefined;
+  }
+
   private async hideCurrent(): Promise<boolean> {
     if (this.switching) return false;
     this.switching = true;
     try {
-      const runtime = this.deps.runtime();
-      if (runtime.isBusy()) {
-        this.deps.error('Cannot close the current tab while a task is running. Stop it first.');
-        return false;
-      }
-      const old = this.session!;
-      if (!(await this.save())) return false;
+      const old = this.activeTab;
+      if (!old) return false;
       const tabs = this.deps.getState().sessionTabs;
-      const index = tabs.findIndex((tab) => tab.id === old.meta.id);
+      const index = tabs.findIndex((tab) => tab.id === old.id);
       const closing = index >= 0 ? tabs[index] : undefined;
-      let transition = closing ? this.closeTransition(closing, index, true) : undefined;
-      const candidates = [
-        ...tabs.slice(index + 1),
-        ...tabs.slice(0, Math.max(0, index)).reverse(),
-      ].filter((tab) => tab.id !== old.meta.id);
-      let next: SessionFile | undefined;
-      for (const tab of candidates) {
-        const file = await this.store.load(tab.id);
-        if (file) {
-          next = file;
-          break;
-        }
-      }
+      const transition = closing ? this.closeTransition(closing, index, true) : undefined;
+      const running = old.runtime.isBusy();
+      const blank = !running && !hasSessionContent(old.file);
+      const next = await this.nextFile(old.id);
 
-      // Closing a lone blank tab swaps it for a fresh scratch tab.
-      const blank = !hasSessionContent(old);
-      if (!next && blank) return this.replaceBlankSession('close');
+      if (blank && !next) return this.replaceBlankSession('close');
 
       if (blank) {
-        // Nothing to resume: drop the file instead of accumulating hidden blanks.
-        await this.store.remove(old.meta.id);
-        this.sessionChoices = this.sessionChoices.filter((session) => session.id !== old.meta.id);
-        this.deps.setSessionHidden(old.meta.id, false);
+        await this.deleteTab(old, true);
       } else {
-        this.deps.setSessionHidden(old.meta.id, true);
+        await this.saveTab(old, true);
+        this.deps.setSessionHidden(old.id, true);
+        if (!running) this.tabs.delete(old.id);
       }
+
       if (next) {
-        this.session = next;
-        this.restore(next);
-        await this.touchCurrent();
+        const target = this.tabs.get(next.meta.id) ?? this.createTab(next);
+        this.activate(target);
+        await this.touchTab(target);
+        await this.syncTabs(transition);
       } else {
-        const from = closing ?? { id: old.meta.id, title: old.meta.title };
+        const from = closing ?? { id: old.id, title: old.file.meta.title };
         await this.startScratchSession({ action: 'close', from });
-        transition = undefined;
+        await this.syncTabs();
       }
-      await this.syncTabs(transition);
       return true;
     } finally {
       this.switching = false;
@@ -486,18 +666,18 @@ export class SessionController {
 
   async remove(id: string, title?: string): Promise<boolean> {
     if (this.switching) return false;
-    if (id === this.session?.meta.id) {
-      if (this.deps.runtime().isBusy()) {
-        this.deps.error('Cannot delete the current session while a task is running. Stop it first.');
-        return false;
-      }
-      return this.removeCurrent();
+    if (this.activeTab?.id === id) return this.removeCurrent();
+    const open = this.tabs.get(id);
+    if (open?.runtime.isBusy()) {
+      this.deps.error('Cannot delete a session while its task is running. Stop it first.');
+      return false;
     }
     const removed = await this.store.remove(id);
     if (!removed) {
       this.deps.error(`Session "${title || id}" was not found.`);
       return false;
     }
+    if (open) this.tabs.delete(id);
     this.sessionChoices = this.sessionChoices.filter((session) => session.id !== id);
     this.deps.setSessionHidden(id, false);
     await this.syncTabs();
@@ -505,69 +685,38 @@ export class SessionController {
   }
 
   private async removeCurrent(): Promise<boolean> {
-    if (this.switching) return false;
-    this.switching = true;
-    try {
-      const runtime = this.deps.runtime();
-      const old = this.session!;
-      const tabs = this.deps.getState().sessionTabs;
-      const index = tabs.findIndex((tab) => tab.id === old.meta.id);
-      const candidates = [
-        ...tabs.slice(index + 1),
-        ...tabs.slice(0, Math.max(0, index)).reverse(),
-      ].filter((tab) => tab.id !== old.meta.id);
-      let next: SessionFile | undefined;
-      for (const tab of candidates) {
-        const file = await this.store.load(tab.id);
-        if (file) {
-          next = file;
-          break;
-        }
-      }
-
-      // Delete the current file even if it was already gone; the tab is going away.
-      await this.store.remove(old.meta.id);
-      if (next) {
-        this.session = next;
-        this.restore(next);
-        await this.touchCurrent();
-      } else {
-        runtime.clearContext();
-        this.session = this.store.create();
-        this.discardEmpty = false;
-        this.deps.update({ sessionId: this.session.meta.id });
-        this.session.ui = this.sessionUi();
-        try {
-          await this.store.save(this.session);
-        } catch (error) {
-          this.deps.notice(`Could not save new session: ${(error as Error).message}`, 'warn');
-        }
-        this.deps.resetStreaming();
-        this.deps.update({
-          transcript: [],
-          turns: {},
-          activeTurnId: undefined,
-          scrollBack: 0,
-          showWelcome: false,
-          focus: 'input',
-          usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
-        });
-      }
-      this.sessionChoices = this.sessionChoices.filter((session) => session.id !== old.meta.id);
-      this.deps.setSessionHidden(old.meta.id, false);
-      await this.syncTabs();
-      return true;
-    } finally {
-      this.switching = false;
+    const old = this.activeTab;
+    if (!old) return false;
+    if (old.runtime.isBusy()) {
+      this.deps.error('Cannot delete the current session while a task is running. Stop it first.');
+      return false;
     }
+    const next = await this.nextFile(old.id);
+    await this.store.remove(old.id);
+    this.tabs.delete(old.id);
+    this.sessionChoices = this.sessionChoices.filter((session) => session.id !== old.id);
+    this.deps.setSessionHidden(old.id, false);
+    if (next) {
+      const target = this.tabs.get(next.meta.id) ?? this.createTab(next);
+      this.activate(target);
+      await this.touchTab(target);
+      await this.syncTabs();
+    } else {
+      this.activeTab = undefined;
+      this.session = undefined;
+      const to = await this.startScratchSession();
+      await this.syncTabs(this.openTransition(to));
+    }
+    return true;
   }
 
-  /** Mark the current session as the most recently used without changing its content. */
-  private async touchCurrent(): Promise<void> {
-    if (!this.session) return;
-    this.session.ui = this.sessionUi();
+  /** Mark a tab as the most recently used without changing its content. */
+  private async touchTab(tab: OpenTab): Promise<void> {
+    if (tab.id === this.activeTab?.id) tab.view.captureFrom(this.deps.getState());
+    if (!tab.runtime.isBusy()) tab.file.context = tab.runtime.contextSnapshot();
+    tab.file.ui = this.sessionUiFor(tab.view.snapshot());
     try {
-      await this.store.save(this.session);
+      await this.store.save(tab.file);
     } catch {
       // Best effort: switching still works even if the timestamp cannot be updated.
     }
@@ -578,8 +727,16 @@ export class SessionController {
       clearTimeout(this.saveTimer);
       this.saveTimer = undefined;
     }
-    await this.save();
+    for (const tab of this.tabs.values()) tab.runtime.cancel?.();
+    await Promise.all([...this.tabs.values()].map((tab) => this.saveTab(tab, true)));
     await this.store.flush();
+  }
+
+  /** Save a background tab when its task finishes. */
+  async handleTaskEnd(id: string): Promise<void> {
+    const tab = this.tabs.get(id);
+    if (!tab) return;
+    await this.saveTab(tab, true);
   }
 
   private async syncTabs(transition?: SessionTabTransition): Promise<void> {
@@ -589,9 +746,13 @@ export class SessionController {
     } catch {
       sessions = [];
     }
+    const tabs = this.mergeTabs(sessions).map((tab) => {
+      const open = this.tabs.get(tab.id);
+      return open?.view.snapshot().taskRunning === true ? { ...tab, running: true } : tab;
+    });
     this.deps.update({
-      sessionId: this.session?.meta.id,
-      sessionTabs: this.mergeTabs(sessions),
+      sessionId: this.activeTab?.id,
+      sessionTabs: tabs,
       ...(transition ? { sessionTabTransition: transition } : {}),
     });
   }
@@ -599,9 +760,7 @@ export class SessionController {
   /** Preserve the visible tab order while refreshing titles and membership. */
   private mergeTabs(saved: readonly SessionSummary[]): SessionTabState[] {
     const existing = this.deps.getState().sessionTabs;
-    const current = this.session
-      ? { id: this.session.meta.id, title: this.session.meta.title }
-      : undefined;
+    const current = this.activeTab ? this.sessionTab(this.activeTab) : undefined;
     const savedById = new Map(saved.map((session) => [session.id, session]));
     const ordered: SessionTabState[] = [];
     for (const tab of existing) {
@@ -621,86 +780,18 @@ export class SessionController {
   }
 
   private currentSummary(): SessionSummary | undefined {
-    const session = this.session;
-    if (!session || !hasSessionContent(session)) return undefined;
-    return { ...session.meta, turns: session.context.turns.length };
+    const tab = this.activeTab;
+    if (!tab || !hasSessionContent(tab.file)) return undefined;
+    return { ...tab.file.meta, turns: tab.file.context.turns.length };
   }
 
-  private sessionUi(): SessionUi {
-    const state = this.deps.getState();
-    const model = this.deps.runtime().model;
+  private sessionUiFor(view: TabViewState): SessionUi {
     return {
-      targetExpression: state.targetExpression,
-      targetHosts: [...state.targetHosts],
-      approvalMode: state.approvalMode,
-      ...(model?.id ? { modelId: model.id } : {}),
-      ...(state.effort ? { effort: state.effort } : {}),
+      targetExpression: view.targetExpression,
+      targetHosts: [...view.targetHosts],
+      approvalMode: view.approvalMode,
+      ...(view.modelId ? { modelId: view.modelId } : {}),
+      ...(view.effort ? { effort: view.effort } : {}),
     };
-  }
-
-  private restore(file: SessionFile): void {
-    this.discardEmpty = false;
-    this.deps.setSessionHidden(file.meta.id, false);
-    this.deps.update({ sessionId: file.meta.id });
-    const runtime = this.deps.runtime();
-    runtime.restoreContext(file.context);
-    this.deps.resetStreaming();
-    const history = buildSessionHistory(file.context, () => this.deps.nextTranscriptId());
-    const ui = file.ui;
-    const hosts = this.deps.hostConfigs();
-    let targetExpression = 'all';
-    let targetHosts = hosts.map((host) => host.name);
-    const savedHosts = ui?.targetHosts ? new Set(ui.targetHosts) : undefined;
-    if (ui?.targetExpression === 'manual' && savedHosts) {
-      const names = targetHosts.filter((name) => savedHosts.has(name));
-      if (names.length > 0) {
-        targetExpression = 'manual';
-        targetHosts = names;
-      }
-    } else if (ui?.targetExpression) {
-      try {
-        const resolved = resolveTarget(ui.targetExpression, hosts);
-        if (resolved.hosts.length > 0) {
-          targetExpression = resolved.expression;
-          targetHosts = resolved.hosts.map((host) => host.name);
-        }
-      } catch {
-        // Removed or malformed target expression; fall back to all hosts.
-      }
-    }
-    const mode = ui?.approvalMode;
-    const applyMode = mode !== undefined && !this.deps.getState().approvalLocked;
-    if (mode !== undefined && applyMode) runtime.requestApprovalMode(mode);
-    const restoreEffort =
-      ui?.effort !== undefined && ui.modelId !== undefined && ui.modelId === runtime.model?.id;
-    if (restoreEffort && ui?.effort) runtime.setEffort(ui.effort);
-    this.deps.update({
-      transcript: history,
-      turns: {},
-      activeTurnId: undefined,
-      scrollBack: 0,
-      showWelcome: history.length === 0,
-      focus: 'input',
-      targetExpression,
-      targetHosts,
-      targetLabel: targetCountLabel(targetExpression, targetHosts.length, hosts.length),
-      ...(mode !== undefined && applyMode ? { approvalMode: mode } : {}),
-      ...(restoreEffort && ui?.effort ? { effort: ui.effort } : {}),
-      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
-    });
-    if (history.length > 0) {
-      const turns = file.context.turns.length;
-      const older = file.context.summary.trim() ? ' plus earlier context' : '';
-      this.deps.notice(
-        `Resumed "${file.meta.title}"${turns > 0 ? ` (${turns} earlier turn${turns === 1 ? '' : 's'}${older})` : older ? ' (earlier context)' : ''}.`,
-        'info',
-      );
-    }
-    if (ui?.modelId && runtime.model?.id && ui.modelId !== runtime.model.id) {
-      this.deps.notice(
-        `Session used "${ui.modelId}"; the current model is "${runtime.model.id}".`,
-        'info',
-      );
-    }
   }
 }

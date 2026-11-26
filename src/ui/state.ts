@@ -10,6 +10,8 @@ import type { AgentTurnState, TranscriptItem } from './transcript/types.js';
 export interface SessionTabState {
   id: string;
   title: string;
+  /** A task is running in this session, including while it is not active. */
+  running?: boolean;
 }
 
 /** One-shot tab animation emitted when a blank scratch tab is replaced. */

@@ -474,7 +474,6 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           tabs={state.sessionTabs}
           activeId={state.sessionId}
           width={appWidth}
-          disabled={state.taskRunning}
           opacity={dimOpacity}
           transition={state.sessionTabTransition}
           onSelect={(id) => controller.selectSessionTab(id)}

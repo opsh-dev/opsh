@@ -1,5 +1,5 @@
 import React from 'react';
-import { GLYPHS, SPACING } from '../design.js';
+import { GLYPHS, SPACING, SPINNER_FRAMES } from '../design.js';
 import type { SessionTabState, SessionTabTransition } from '../state.js';
 import {
   SESSION_TAB_ARROWS_WIDTH,
@@ -38,8 +38,17 @@ export function SessionTabs(props: {
   const [hoveredId, setHoveredId] = React.useState<string | undefined>();
   const [transition, setTransition] = React.useState<SessionTabTransition | undefined>();
   const [transitionStep, setTransitionStep] = React.useState(0);
+  const [spinnerTick, setSpinnerTick] = React.useState(0);
   const lastTransitionSeq = React.useRef<number | undefined>(undefined);
   const hoverTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const anyRunning = props.tabs.some((tab) => tab.running === true);
+  React.useEffect(() => {
+    if (!anyRunning) return;
+    const timer = setInterval(() => setSpinnerTick((value) => value + 1), 120);
+    timer.unref?.();
+    return () => clearInterval(timer);
+  }, [anyRunning]);
+  const spinner = SPINNER_FRAMES[spinnerTick % SPINNER_FRAMES.length] ?? SPINNER_FRAMES[0];
   const available = Math.max(
     SESSION_TAB_WIDTH,
     props.width - SPACING.xs * 2 - SESSION_TAB_NEW_WIDTH - SESSION_TAB_ARROWS_WIDTH,
@@ -230,12 +239,18 @@ export function SessionTabs(props: {
         if (openingTab && openWidth <= 0) return null;
         const active = tab.id === props.activeId;
         const styledActive = active || (ghost && closing?.active === true) || openingTab;
+        const running = tab.running === true;
         const closeable = !ghost && !openingTab && !props.disabled && hoveredId === tab.id;
         const label = ghost
           ? tab.label
           : closeable
-            ? sessionTabLabel(tab.title, SESSION_TAB_WIDTH - 3)
-            : tab.label;
+            ? sessionTabLabel(
+                running ? `${spinner} ${tab.title}` : tab.title,
+                SESSION_TAB_WIDTH - 3,
+              )
+            : running
+              ? sessionTabLabel(`${spinner} ${tab.title}`)
+              : tab.label;
         const width = ghost ? ghostWidth : openingTab ? openWidth : SESSION_TAB_WIDTH;
         return (
           <box

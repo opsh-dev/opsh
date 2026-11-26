@@ -336,7 +336,6 @@ describe('session controller', () => {
     expect(state.targetHosts).toEqual(['web-01']);
     expect(state.approvalMode).toBe('plan');
     expect(state.effort).toBe('high');
-    expect(resetStreaming).toHaveBeenCalled();
     expect(notices.some((text) => text.startsWith('Resumed "Saved session"'))).toBe(true);
   });
 
@@ -402,7 +401,6 @@ describe('session controller', () => {
       tab: { id: session.currentId() },
       active: true,
     });
-    expect(resetStreaming).toHaveBeenCalledTimes(2);
     expect(notices).toContain('Started a new session.');
   });
 
@@ -532,17 +530,19 @@ describe('session controller', () => {
     expect(errors).toHaveLength(2);
   });
 
-  it('refuses to switch or clear while a task is running', async () => {
+  it('allows switching tabs while a task is running but blocks clear', async () => {
     const file = await savedSession();
     const session = new SessionController(deps);
     await session.initialize(file.meta.id);
     busy = true;
 
     await session.newSession();
+    expect(session.currentId()).not.toBe(file.meta.id);
+    expect(errors).toHaveLength(0);
+
     await session.resume('ses_other_12345678');
     expect(session.clear()).toBe(false);
-    expect(errors).toHaveLength(3);
-    expect(session.currentId()).toBe(file.meta.id);
+    expect(errors).toHaveLength(2);
   });
 
   it('titles an untitled session from the first prompt', async () => {

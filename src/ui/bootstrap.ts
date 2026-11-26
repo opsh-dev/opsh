@@ -48,6 +48,8 @@ export interface Services {
   approvals: ApprovalManager;
   sudo: InMemorySudo;
   executor: ToolExecutor;
+  /** A fresh executor with isolated task events and approval state, for one tab. */
+  createExecutor: (approvals: ApprovalManager) => ToolExecutor;
   savedState: OpshState;
   catalogStatus: CatalogLoadResult;
 }
@@ -107,22 +109,24 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     ssh: config.ssh,
     prompts: options.prompts,
   });
-  const executor = new ToolExecutor({
-    sessions: manager,
-    classifier,
-    approvals,
-    audit,
-    redactor,
-    sudo,
-    config: {
-      concurrency: config.app.concurrency,
-      maxOutputBytes: config.app.maxOutputBytes,
-      maxCaptureBytes: config.app.maxCaptureBytes,
-      commandTimeoutMs: config.app.commandTimeoutMs,
-      failFast: config.app.failFast,
-    },
-    hosts: hostConfigs,
-  });
+  const createExecutor = (tabApprovals: ApprovalManager): ToolExecutor =>
+    new ToolExecutor({
+      sessions: manager,
+      classifier,
+      approvals: tabApprovals,
+      audit,
+      redactor,
+      sudo,
+      config: {
+        concurrency: config.app.concurrency,
+        maxOutputBytes: config.app.maxOutputBytes,
+        maxCaptureBytes: config.app.maxCaptureBytes,
+        commandTimeoutMs: config.app.commandTimeoutMs,
+        failFast: config.app.failFast,
+      },
+      hosts: hostConfigs,
+    });
+  const executor = createExecutor(approvals);
   const savedState = await loadState();
 
   return {
@@ -139,6 +143,7 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     approvals,
     sudo,
     executor,
+    createExecutor,
     savedState,
     catalogStatus,
   };

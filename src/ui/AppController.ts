@@ -9,7 +9,9 @@ import { ToolExecutor } from '../tools/executor.js';
 import { modelApiKeyEnv, modelDisplay, modelKeySource } from '../llm/registry.js';
 import { refreshModelCatalogIfStale } from '../llm/catalogSource.js';
 import { resolveTarget, targetCountLabel } from '../core/target.js';
-import { SessionController } from './sessionController.js';
+import { SessionController, type TabRuntimeBundle } from './sessionController.js';
+import type { TabViewStore } from './tabView.js';
+import type { SessionFile } from '../agent/session.js';
 import { type Tone } from './format.js';
 import type { MenuArgs, MenuKind } from './menu/types.js';
 import type { UIState } from './state.js';
@@ -113,6 +115,7 @@ export class AppController implements Approver, SshSecretPrompts {
     notice: (text, tone) => this.notice(text, tone),
     error: (text) => this.error(text),
   });
+  /** Placeholder until the first tab is created; replaced by the active tab. */
   private runtime = new AgentRuntime({
     getState: () => this.state,
     update: (patch) => this.update(patch),
@@ -129,19 +132,23 @@ export class AppController implements Approver, SshSecretPrompts {
     stream: () => this.stream,
     enqueueInteraction: (interaction) => this.dialogs.enqueueInteraction(interaction),
     preferences: () => this.preferences,
-    onTaskEvent: (event) => {
-      if (event.type === 'task-end') void this.sessions.save();
-    },
   });
+  private createExecutor!: (approvals: ApprovalManager) => ToolExecutor;
   private sessions = new SessionController({
     getState: () => this.state,
     update: (patch) => this.update(patch),
+    addTranscript: (item) => this.addTranscript(item),
     notice: (text, tone) => this.notice(text, tone),
     error: (text) => this.error(text),
     nextTranscriptId: () => this.nextTranscriptId(),
-    resetStreaming: () => this.stream.resetStreaming(),
+    resetStreaming: () => this.stream?.resetStreaming(),
     redactor: () => this.redactor,
     runtime: () => this.runtime,
+    createTab: (id, view, file) => this.createTabRuntime(id, view, file),
+    setActiveRuntime: (runtime, stream) => {
+      this.runtime = runtime as AgentRuntime;
+      this.stream = stream;
+    },
     hostConfigs: () => this.hostConfigs,
     hiddenSessionIds: () => this.preferences.hiddenSessionIds,
     setSessionHidden: (id, hidden) => this.preferences.setSessionHidden(id, hidden),
@@ -237,10 +244,63 @@ export class AppController implements Approver, SshSecretPrompts {
 
   update(patch: Partial<UIState>): void {
     this.store.update(patch);
+    this.sessions?.updateActiveView?.(patch);
   }
 
   private nextTranscriptId(): string {
     return this.store.nextTranscriptId();
+  }
+
+  /** Build one tab's isolated agent, transcript stream, approvals, and executor. */
+  private createTabRuntime(id: string, view: TabViewStore, file: SessionFile): TabRuntimeBundle {
+    const approver: Approver = {
+      requestApproval: (request, signal) => {
+        this.sessions.focusTab(id);
+        return this.dialogs.requestApproval(request, signal);
+      },
+    };
+    const approvals = new ApprovalManager({
+      config: this.config.approval,
+      redactor: this.redactor,
+      approver,
+    });
+    const executor = this.createExecutor(approvals);
+    const stream = new TranscriptStream({
+      getState: () => view.runtimeState(),
+      update: (patch) => view.update(patch),
+      addTranscript: (item) => view.addTranscript(item),
+      nextTranscriptId: () => this.nextTranscriptId(),
+      notice: (text, tone) => view.notice(text, tone),
+      error: (text) => view.error(text),
+    });
+    const runtime = new AgentRuntime({
+      getState: () => view.runtimeState(),
+      update: (patch) => view.update(patch),
+      addTranscript: (item) => view.addTranscript(item),
+      nextTranscriptId: () => this.nextTranscriptId(),
+      notice: (text, tone) => view.notice(text, tone),
+      error: (text) => view.error(text),
+      config: () => this.config,
+      hosts: () => this.hostConfigs,
+      manager: () => this.manager,
+      executor: () => executor,
+      approvals: () => approvals,
+      redactor: () => this.redactor,
+      stream: () => stream,
+      enqueueInteraction: (interaction) => {
+        this.sessions.focusTab(id);
+        this.dialogs.enqueueInteraction(interaction);
+      },
+      preferences: () => this.preferences,
+      onTaskEvent: (event) => {
+        if (event.type === 'task-end') void this.sessions.handleTaskEnd(id);
+      },
+    });
+    runtime.restore();
+    if (file.context.turns.length > 0 || file.context.summary.trim()) {
+      runtime.restoreContext(file.context);
+    }
+    return { runtime, stream };
   }
 
   private addTranscript(item: TranscriptItem): void {
@@ -292,6 +352,7 @@ export class AppController implements Approver, SshSecretPrompts {
       this.sudo = services.sudo;
       this.manager = services.manager;
       this.executor = services.executor;
+      this.createExecutor = services.createExecutor;
       this.preferences = new UiPreferences(services.savedState, (message) =>
         this.notice(message, 'warn'),
       );
@@ -307,16 +368,12 @@ export class AppController implements Approver, SshSecretPrompts {
         }
       });
       this.manager.on('hosts', () => this.syncHosts());
-      this.runtime.restore();
 
       const target = resolveTarget('all', this.hostConfigs);
       this.update({
         ready: true,
         hosts: this.orderedHosts(),
         groups: this.groups,
-        modelId: this.runtime.model?.id ?? '',
-        modelLabel: modelDisplay(this.runtime.model),
-        effort: this.runtime.modelEffort,
         themeId: this.preferences.theme,
         sidebarWidth: this.preferences.sidebarWidth,
         sidebarHidden: this.preferences.sidebarHidden,
@@ -328,6 +385,11 @@ export class AppController implements Approver, SshSecretPrompts {
         lastAuditPath: this.config.audit.path,
       });
       await this.sessions.initialize(options.resume);
+      this.update({
+        modelId: this.runtime.model?.id ?? '',
+        modelLabel: modelDisplay(this.runtime.model),
+        effort: this.runtime.modelEffort,
+      });
       if (this.warnings.length) for (const warning of this.warnings) this.notice(warning, 'warn');
       this.models.warnAboutCatalog(services.catalogStatus);
       const keyStatus = modelKeySource(this.runtime.model);
