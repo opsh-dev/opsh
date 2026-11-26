@@ -42,9 +42,6 @@ export class AppController implements Approver, SshSecretPrompts {
   private store = new UIStore();
   private preferences = new UiPreferences();
   private clipboard?: (text: string) => Promise<void>;
-  private sessionMenuGeneration = 0;
-  private sessionDeleteArmed?: { id: string; generation: number; at: number };
-  private sessionDeleteArmTimer?: ReturnType<typeof setTimeout>;
   private nav = new NavigationController({
     getState: () => this.state,
     update: (patch) => this.update(patch),
@@ -502,19 +499,7 @@ export class AppController implements Approver, SshSecretPrompts {
   private async openSessionsMenu(): Promise<void> {
     const choices = await this.sessions.refreshChoices();
     if (!choices) return;
-    this.clearSessionDeleteArm();
-    this.sessionMenuGeneration++;
     this.menu.open('sessions');
-  }
-
-  private clearSessionDeleteArm(): void {
-    if (this.sessionDeleteArmTimer) {
-      clearTimeout(this.sessionDeleteArmTimer);
-      this.sessionDeleteArmTimer = undefined;
-    }
-    this.sessionDeleteArmed = undefined;
-    const menu = this.state.menu;
-    if (menu?.danger) this.update({ menu: { ...menu, danger: undefined } });
   }
 
   sessionDeleteShortcut(): void {
@@ -522,44 +507,30 @@ export class AppController implements Approver, SshSecretPrompts {
     if (!menu || menu.kind !== 'sessions') return;
     const item = menu.items[menu.index];
     if (!item || !item.id.startsWith('session:')) {
-      this.clearSessionDeleteArm();
       this.showToast('Select a saved session to delete.', 'warn', 2000);
       return;
     }
     const id = item.id.slice('session:'.length);
-    const now = Date.now();
-    if (
-      this.sessionDeleteArmed?.id === id &&
-      this.sessionDeleteArmed.generation === this.sessionMenuGeneration &&
-      now - this.sessionDeleteArmed.at <= 2000
-    ) {
-      this.clearSessionDeleteArm();
-      void this.sessions.remove(id, item.label).then((removed) => {
-        // Keep the picker open so several sessions can be deleted in a row;
-        // refresh drops the removed row and keeps the cursor on a live one.
-        if (removed) this.menu.refresh();
-        else this.showToast('Could not delete the session.', 'error', 3000);
-      });
+    void this.sessions.remove(id, item.label).then((removed) => {
+      // Keep the picker open so several sessions can be deleted in a row.
+      if (removed) this.menu.refresh();
+      else this.showToast('Could not delete the session.', 'error', 3000);
+    });
+  }
+
+  sessionRenameShortcut(): void {
+    const menu = this.state.menu;
+    if (!menu || menu.kind !== 'sessions') return;
+    const item = menu.items[menu.index];
+    if (!item || !item.id.startsWith('session:')) {
+      this.showToast('Select a saved session to rename.', 'warn', 2000);
       return;
     }
-    if (this.sessionDeleteArmTimer) clearTimeout(this.sessionDeleteArmTimer);
-    this.sessionDeleteArmed = { id, generation: this.sessionMenuGeneration, at: now };
-    this.update({
-      menu: {
-        ...menu,
-        // SearchableList matches item ids, which include the `session:` prefix.
-        danger: item.id,
-      },
+    this.menu.push('rename-session', {
+      sessionId: item.id.slice('session:'.length),
+      sessionTitle: item.label,
+      returnToParent: true,
     });
-    this.sessionDeleteArmTimer = setTimeout(() => {
-      this.sessionDeleteArmTimer = undefined;
-      this.sessionDeleteArmed = undefined;
-      const current = this.state.menu;
-      if (current?.kind === 'sessions' && current.danger === item.id) {
-        this.update({ menu: { ...current, danger: undefined } });
-      }
-    }, 2000);
-    this.sessionDeleteArmTimer.unref?.();
   }
 
   showStatus(): void {

@@ -361,15 +361,16 @@ export function menuDefinitions(
     'rename-session': {
       build: (args) => buildRenameSessionMenu(args.sessionTitle ?? ''),
       submit: (value, menu) => {
-        const id = menu.args?.sessionId;
-        if (!id) return;
         const title = value.trim();
         if (!title) {
           deps.notice('Session name cannot be empty.', 'warn');
           return;
         }
-        nav.close();
+        const id = menu.args?.sessionId;
+        if (!id) return;
         deps.renameSession(id, title);
+        if (menu.args?.returnToParent) nav.back();
+        else nav.close();
       },
     },
     target: {

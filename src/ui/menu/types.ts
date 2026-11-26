@@ -59,6 +59,8 @@ export interface MenuArgs {
   /** Session tab targeted by a tab context menu. */
   sessionId?: string;
   sessionTitle?: string;
+  /** Return to the parent menu after a successful rename instead of closing. */
+  returnToParent?: boolean;
 }
 
 /** Every menu, picker, palette, and context menu. */

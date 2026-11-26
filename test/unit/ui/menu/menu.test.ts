@@ -89,7 +89,7 @@ describe('minimal menu chrome', () => {
     expect(menu.items[0]?.selected).toBe(false);
     expect(menu.items[1]?.selected).toBe(true);
     expect(menu.items.some((item) => item.id === 'new')).toBe(false);
-    expect(menuHints(menu).map((hint) => hint.label)).toEqual(['delete twice']);
+    expect(menuHints(menu).map((hint) => hint.label)).toEqual(['rename', 'delete']);
   });
 
   it('offers tab context actions in order', () => {
@@ -112,7 +112,8 @@ describe('minimal menu chrome', () => {
       turns: 1,
     };
     expect(menuHints(buildSessionsMenu([current], current.id))).toEqual([
-      expect.objectContaining({ label: 'delete twice' }),
+      expect.objectContaining({ label: 'rename' }),
+      expect.objectContaining({ label: 'delete' }),
     ]);
     expect(menuHints(buildSessionsMenu([], undefined))).toEqual([]);
     expect(
@@ -122,7 +123,7 @@ describe('minimal menu chrome', () => {
           current.id,
         ),
       ).map((hint) => hint.label),
-    ).toEqual(['delete twice']);
+    ).toEqual(['rename', 'delete']);
   });
 
   it('describes policy rows but not self-explanatory ones', () => {

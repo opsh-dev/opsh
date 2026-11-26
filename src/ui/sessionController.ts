@@ -702,6 +702,9 @@ export class SessionController {
   async rename(id: string, title: string): Promise<boolean> {
     const name = titleFromPrompt(this.deps.redactor().redact(title));
     if (!name) return false;
+    this.sessionChoices = this.sessionChoices.map((session) =>
+      session.id === id ? { ...session, title: name } : session,
+    );
     const tab = this.tabs.get(id);
     if (tab) {
       tab.file.meta.title = name;

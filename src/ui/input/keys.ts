@@ -95,6 +95,9 @@ export function useKeyBindings(
       } else if (menu.kind === 'sessions' && key.ctrl && (input === 'd' || input === 'D')) {
         consume();
         controller.sessionDeleteShortcut();
+      } else if (menu.kind === 'sessions' && key.ctrl && (input === 'r' || input === 'R')) {
+        consume();
+        controller.sessionRenameShortcut();
       } else if (isEnter(key, input)) {
         consume();
         controller.chooseMenuItem();

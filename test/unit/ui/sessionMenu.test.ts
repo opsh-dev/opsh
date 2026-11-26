@@ -29,7 +29,7 @@ function stubSessions(controller: AppController, summaries: SessionSummary[]) {
 }
 
 describe('session delete shortcut', () => {
-  it('keeps the sessions menu open and refreshes it after deleting', async () => {
+  it('deletes the selected session on one press and keeps the menu open', async () => {
     const controller = new AppController();
     const { remove, summaries } = stubSessions(controller, [
       summary('ses_aaaaaaaa_1', 'Fix nginx'),
@@ -39,7 +39,6 @@ describe('session delete shortcut', () => {
 
     expect(controller.getSnapshot().menu?.items).toHaveLength(2);
     controller.sessionDeleteShortcut();
-    controller.sessionDeleteShortcut();
     await Promise.resolve();
 
     expect(remove).toHaveBeenCalledWith('ses_aaaaaaaa_1', 'Fix nginx');
@@ -47,5 +46,18 @@ describe('session delete shortcut', () => {
     const menu = controller.getSnapshot().menu;
     expect(menu?.kind).toBe('sessions');
     expect(menu?.items.map((item) => item.id)).toEqual(['session:ses_bbbbbbbb_2']);
+  });
+
+  it('opens the rename field for the selected session', () => {
+    const controller = new AppController();
+    stubSessions(controller, [summary('ses_aaaaaaaa_1', 'Fix nginx')]);
+    (controller as unknown as { menu: { open: (kind: string) => void } }).menu.open('sessions');
+
+    controller.sessionRenameShortcut();
+
+    const menu = controller.getSnapshot().menu;
+    expect(menu?.kind).toBe('rename-session');
+    expect(menu?.input?.value).toBe('Fix nginx');
+    expect(menu?.args?.sessionId).toBe('ses_aaaaaaaa_1');
   });
 });
