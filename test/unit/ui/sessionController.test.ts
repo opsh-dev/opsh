@@ -104,7 +104,7 @@ describe('session controller', () => {
     return file;
   }
 
-  it('keeps targets per session, including empty sessions', async () => {
+  it('keeps targets per session', async () => {
     const session = new SessionController(deps);
     await session.initialize();
     const first = session.currentId()!;
@@ -125,6 +125,7 @@ describe('session controller', () => {
       targetExpression: 'manual',
       targetHosts: ['db-01'],
     };
+    snapshot = { summary: '', turns: [turn('second task')] };
     await session.save();
     expect((await store.load(second))?.ui?.targetHosts).toEqual(['db-01']);
 
@@ -175,6 +176,37 @@ describe('session controller', () => {
     expect(await store.load(second.meta.id)).toBeDefined();
     expect(state.sessionTabs.map((tab) => tab.id)).toEqual([first.meta.id]);
     expect(state.focus).toBe('input');
+  });
+
+  it('deletes a blank current tab instead of hiding it', async () => {
+    const first = await savedSession();
+    const session = new SessionController(deps);
+    await session.initialize(first.meta.id);
+    await session.newSession();
+    const blank = session.currentId()!;
+    expect(blank).not.toBe(first.meta.id);
+
+    expect(await session.hide(blank)).toBe(true);
+
+    expect(session.currentId()).toBe(first.meta.id);
+    expect(await store.load(blank)).toBeUndefined();
+    expect(hidden.has(blank)).toBe(false);
+    expect(state.sessionTabs.map((tab) => tab.id)).toEqual([first.meta.id]);
+  });
+
+  it('deletes a blank inactive tab instead of hiding it', async () => {
+    const first = await savedSession();
+    const blank = store.create('Blank');
+    await store.save(blank);
+    const session = new SessionController(deps);
+    await session.initialize(first.meta.id);
+
+    expect(state.sessionTabs.some((tab) => tab.id === blank.meta.id)).toBe(true);
+    expect(await session.hide(blank.meta.id)).toBe(true);
+
+    expect(await store.load(blank.meta.id)).toBeUndefined();
+    expect(hidden.has(blank.meta.id)).toBe(false);
+    expect(state.sessionTabs.some((tab) => tab.id === blank.meta.id)).toBe(false);
   });
 
   it('closes the last tab by starting a fresh session', async () => {
@@ -343,7 +375,7 @@ describe('session controller', () => {
     expect(notices).toContain('Started a new session.');
   });
 
-  it('keeps a new empty tab after switching back to a saved session', async () => {
+  it('discards a new empty tab when switching back to a saved session', async () => {
     const saved = await savedSession();
     const session = new SessionController(deps);
     await session.initialize(saved.meta.id);
@@ -359,10 +391,12 @@ describe('session controller', () => {
     await session.resume(saved.meta.id);
 
     expect(session.currentId()).toBe(saved.meta.id);
-    expect(state.sessionTabs.map((tab) => tab.id)).toContain(fresh);
+    expect(await store.load(fresh)).toBeUndefined();
+    expect(hidden.has(fresh)).toBe(false);
+    expect(state.sessionTabs.map((tab) => tab.id)).toEqual([saved.meta.id]);
   });
 
-  it('switches to a saved session and keeps the current one', async () => {
+  it('switches to a saved session and discards the blank scratch tab', async () => {
     const file = await savedSession();
     const session = new SessionController(deps);
     await session.initialize();
@@ -374,7 +408,8 @@ describe('session controller', () => {
     await session.resume(file.meta.id);
 
     expect(session.currentId()).toBe(file.meta.id);
-    expect(await store.load(fresh)).toBeDefined();
+    expect(await store.load(fresh)).toBeUndefined();
+    expect(state.sessionTabs.map((tab) => tab.id)).toEqual([file.meta.id]);
     expect(snapshot).toEqual({ summary: '', turns: [turn('first task')] });
     expect(state.transcript.map((item) => item.kind)).toContain('user');
 

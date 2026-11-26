@@ -273,10 +273,21 @@ export class SessionController {
         this.deps.error(`Session "${id}" was not found.`);
         return;
       }
-      if (!(await this.save())) return;
+      const previous = this.session;
+      const discardBlank = previous !== undefined && !hasSessionContent(previous);
+      if (!discardBlank && !(await this.save())) return;
       if (runtime.isBusy()) {
         this.deps.error('Cannot switch sessions while a task is running. Stop it first.');
         return;
+      }
+      if (previous && discardBlank) {
+        // The blank scratch tab has nothing to resume; replace it with the
+        // selected session instead of leaving both tabs open.
+        await this.store.remove(previous.meta.id);
+        this.sessionChoices = this.sessionChoices.filter(
+          (session) => session.id !== previous.meta.id,
+        );
+        this.deps.setSessionHidden(previous.meta.id, false);
       }
       this.session = file;
       this.restore(file);
@@ -355,10 +366,21 @@ export class SessionController {
     return true;
   }
 
-  /** Close a tab without deleting the saved session. */
+  /** Close a tab. Sessions with content are hidden; blank ones are deleted. */
   async hide(id: string): Promise<boolean> {
     if (this.switching) return false;
     if (id === this.session?.meta.id) return this.hideCurrent();
+    const file = await this.store.load(id);
+    if (!file || !hasSessionContent(file)) {
+      await this.store.remove(id);
+      this.sessionChoices = this.sessionChoices.filter((session) => session.id !== id);
+      this.deps.setSessionHidden(id, false);
+      this.deps.update({
+        sessionTabs: this.deps.getState().sessionTabs.filter((tab) => tab.id !== id),
+        focus: 'input',
+      });
+      return true;
+    }
     this.deps.setSessionHidden(id, true);
     this.deps.update({
       sessionTabs: this.deps
@@ -396,9 +418,17 @@ export class SessionController {
       }
 
       // Closing a lone blank tab swaps it for a fresh scratch tab.
-      if (!next && !hasSessionContent(old)) return this.replaceBlankSession('close');
+      const blank = !hasSessionContent(old);
+      if (!next && blank) return this.replaceBlankSession('close');
 
-      this.deps.setSessionHidden(old.meta.id, true);
+      if (blank) {
+        // Nothing to resume: drop the file instead of accumulating hidden blanks.
+        await this.store.remove(old.meta.id);
+        this.sessionChoices = this.sessionChoices.filter((session) => session.id !== old.meta.id);
+        this.deps.setSessionHidden(old.meta.id, false);
+      } else {
+        this.deps.setSessionHidden(old.meta.id, true);
+      }
       if (next) {
         this.session = next;
         this.restore(next);
