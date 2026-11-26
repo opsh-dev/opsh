@@ -368,6 +368,25 @@ export function buildSessionsMenu(
   );
 }
 
+/** Right-click menu for one session tab. */
+export function buildTabActionsMenu(title: string): MenuState {
+  return buildMenu('tab-actions', title || 'Session', [
+    { id: 'new-session', label: 'New session' },
+    { id: 'rename-session', label: 'Rename' },
+    { id: 'copy-session-id', label: 'Copy session ID' },
+    { id: 'delete-session', label: 'Delete session' },
+    { id: 'close-session', label: 'Close' },
+  ]);
+}
+
+export function buildRenameSessionMenu(title: string): MenuState {
+  return buildMenu('rename-session', 'Rename session', [], {
+    listHidden: true,
+    input: { label: 'Name', value: title, placeholder: 'session name' },
+    inputFocused: true,
+  });
+}
+
 export function buildTargetMenu(
   expression: string,
   targetHosts: readonly string[],

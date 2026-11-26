@@ -14,6 +14,8 @@ export type MenuKind =
   | 'target'
   | 'sessions'
   | 'run'
+  | 'tab-actions'
+  | 'rename-session'
   | 'hosts'
   | 'host-pick'
   | 'group-pick'
@@ -54,6 +56,9 @@ export interface MenuArgs {
   provider?: string;
   /** Selected tab in a tabbed menu. */
   tab?: string;
+  /** Session tab targeted by a tab context menu. */
+  sessionId?: string;
+  sessionTitle?: string;
 }
 
 /** Every menu, picker, palette, and context menu. */

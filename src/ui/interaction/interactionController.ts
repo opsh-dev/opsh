@@ -16,6 +16,7 @@ export interface InteractionDeps {
   notice: (text: string, tone?: Tone) => void;
   error: (text: string) => void;
   deleteHost: (name: string) => Promise<void>;
+  deleteSession: (id: string, title: string) => Promise<boolean> | void;
   createGroup: (name: string) => void;
   renameGroup: (oldName: string, name: string) => void;
   deleteGroup: (name: string) => void;
@@ -217,6 +218,9 @@ export class InteractionController {
     }
     if (approved && interaction.action === 'delete-group') {
       this.deps.deleteGroup(interaction.group);
+    }
+    if (approved && interaction.action === 'delete-session') {
+      void this.deps.deleteSession(interaction.sessionId, interaction.sessionTitle);
     }
     this.finishInteraction({ approved });
   }

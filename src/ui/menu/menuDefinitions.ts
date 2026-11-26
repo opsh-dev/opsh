@@ -19,7 +19,9 @@ import {
   buildRemoveConfiguredModelMenu,
   buildRunMenu,
   buildSessionsMenu,
+  buildRenameSessionMenu,
   buildSidebarActionsMenu,
+  buildTabActionsMenu,
   buildTargetMenu,
   buildThemeMenu,
   DISCONNECT_MENU_ITEM,
@@ -44,6 +46,11 @@ export interface MenuDeps {
   removableModels: () => ModelChoice[];
   sessions: () => SessionSummary[];
   currentSessionId: () => string | undefined;
+  newSession: () => void;
+  renameSession: (id: string, title: string) => void;
+  copySessionId: (id: string) => void;
+  requestDeleteSession: (id: string, title: string) => void;
+  closeSessionTab: (id: string) => void;
   resumeSession: (id: string) => Promise<void>;
   providers: () => ProviderChoice[];
   applyTarget: (expression: string) => void;
@@ -319,6 +326,50 @@ export function menuDefinitions(
         if (item.id.startsWith('session:')) {
           void deps.resumeSession(item.id.slice('session:'.length));
         }
+      },
+    },
+    'tab-actions': {
+      build: (args) =>
+        args.sessionId ? buildTabActionsMenu(args.sessionTitle ?? 'Session') : undefined,
+      choose: (item, menu) => {
+        const id = menu.args?.sessionId;
+        if (!id) return;
+        const title = menu.args?.sessionTitle ?? 'Session';
+        switch (item.id) {
+          case 'new-session':
+            nav.close();
+            deps.newSession();
+            return;
+          case 'rename-session':
+            nav.push('rename-session', { ...menu.args });
+            return;
+          case 'copy-session-id':
+            nav.close();
+            deps.copySessionId(id);
+            return;
+          case 'delete-session':
+            nav.close();
+            deps.requestDeleteSession(id, title);
+            return;
+          case 'close-session':
+            nav.close();
+            deps.closeSessionTab(id);
+            return;
+        }
+      },
+    },
+    'rename-session': {
+      build: (args) => buildRenameSessionMenu(args.sessionTitle ?? ''),
+      submit: (value, menu) => {
+        const id = menu.args?.sessionId;
+        if (!id) return;
+        const title = value.trim();
+        if (!title) {
+          deps.notice('Session name cannot be empty.', 'warn');
+          return;
+        }
+        nav.close();
+        deps.renameSession(id, title);
       },
     },
     target: {

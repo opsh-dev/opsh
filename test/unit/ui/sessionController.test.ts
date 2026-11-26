@@ -215,7 +215,7 @@ describe('session controller', () => {
     expect(state.sessionTabs.map((tab) => tab.id)).toEqual([first.meta.id]);
   });
 
-  it('deletes a blank inactive tab instead of hiding it', async () => {
+  it('hides a persisted empty session instead of deleting it', async () => {
     const first = await savedSession();
     const blank = store.create('Blank');
     await store.save(blank);
@@ -225,7 +225,7 @@ describe('session controller', () => {
     expect(state.sessionTabs.some((tab) => tab.id === blank.meta.id)).toBe(true);
     expect(await session.hide(blank.meta.id)).toBe(true);
 
-    expect(await store.load(blank.meta.id)).toBeUndefined();
+    expect(await store.load(blank.meta.id)).toBeDefined();
     expect(openIds?.includes(blank.meta.id)).toBe(false);
     expect(state.sessionTabTransition).toMatchObject({
       kind: 'close',
@@ -296,6 +296,25 @@ describe('session controller', () => {
     expect(state.sessionTabs.map((tab) => tab.id)).toEqual([second]);
     expect(await store.list()).toHaveLength(0);
     expect(openIds).toEqual([]);
+  });
+
+  it('keeps a renamed empty tab as a persistent session', async () => {
+    const session = new SessionController(deps);
+    await session.initialize();
+    const renamed = session.currentId()!;
+
+    expect(await session.rename(renamed, 'Named scratch')).toBe(true);
+    expect(await store.load(renamed)).toBeDefined();
+    expect(openIds).toContain(renamed);
+
+    await session.newSession();
+    expect(session.currentId()).not.toBe(renamed);
+    expect(state.sessionTabs.some((tab) => tab.id === renamed)).toBe(true);
+    expect(state.sessionTabs.find((tab) => tab.id === renamed)?.title).toBe('Named scratch');
+
+    expect(await session.hide(renamed)).toBe(true);
+    expect(await store.load(renamed)).toBeDefined();
+    expect(openIds?.includes(renamed)).toBe(false);
   });
 
   it('replaces the only blank tab when closing it', async () => {
@@ -370,6 +389,19 @@ describe('session controller', () => {
 
     session.maybeTitle('check disk');
     expect(state.sessionTabs.at(-1)?.title).toBe('check disk');
+  });
+
+  it('renames a saved session and refreshes its tab title', async () => {
+    const file = await savedSession();
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+
+    expect(await session.rename(file.meta.id, '  Renamed session  ')).toBe(true);
+
+    expect((await store.load(file.meta.id))?.meta.title).toBe('Renamed session');
+    expect(state.sessionTabs.find((tab) => tab.id === file.meta.id)?.title).toBe(
+      'Renamed session',
+    );
   });
 
   it('saves the context and UI metadata', async () => {

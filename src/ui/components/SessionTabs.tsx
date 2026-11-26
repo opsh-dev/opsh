@@ -32,6 +32,7 @@ export function SessionTabs(props: {
   onSelect: (id: string) => void;
   onNew: () => void;
   onHide: (id: string) => void;
+  onMenu?: (id: string, x: number, y: number) => void;
 }): React.ReactNode {
   const theme = useTheme();
   const [start, setStart] = React.useState(0);
@@ -269,6 +270,10 @@ export function SessionTabs(props: {
             onMouseDown={(event) => {
               if (ghost) return;
               event.stopPropagation();
+              if (event.button === 2) {
+                props.onMenu?.(tab.id, event.x, event.y);
+                return;
+              }
               if (!props.disabled && !active) props.onSelect(tab.id);
             }}
           >
@@ -292,6 +297,10 @@ export function SessionTabs(props: {
                 onMouseOut={() => hideHover(tab.id)}
                 onMouseDown={(event) => {
                   event.stopPropagation();
+                  if (event.button === 2) {
+                    props.onMenu?.(tab.id, event.x, event.y);
+                    return;
+                  }
                   setHoveredId(undefined);
                   props.onHide(tab.id);
                 }}

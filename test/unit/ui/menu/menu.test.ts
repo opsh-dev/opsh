@@ -12,6 +12,8 @@ import {
   buildProviderModelMenu,
   buildRunMenu,
   buildSessionsMenu,
+  buildRenameSessionMenu,
+  buildTabActionsMenu,
   buildTargetMenu,
   DISCONNECT_PROVIDER_MENU_ITEM,
   filterMenuItems,
@@ -88,6 +90,17 @@ describe('minimal menu chrome', () => {
     expect(menu.items[1]?.selected).toBe(true);
     expect(menu.items.some((item) => item.id === 'new')).toBe(false);
     expect(menuHints(menu).map((hint) => hint.label)).toEqual(['delete twice']);
+  });
+
+  it('offers tab context actions in order', () => {
+    expect(buildTabActionsMenu('Fix nginx').items.map((item) => item.label)).toEqual([
+      'New session',
+      'Rename',
+      'Copy session ID',
+      'Delete session',
+      'Close',
+    ]);
+    expect(buildRenameSessionMenu('Fix nginx').input?.value).toBe('Fix nginx');
   });
 
   it('hints deletion when any session is listed', () => {
@@ -368,6 +381,11 @@ function makeController(
   const updateProviderKey = vi.fn(async () => true);
   const disconnectProvider = vi.fn(async () => true);
   const removeConfiguredModel = vi.fn(async () => true);
+  const newSession = vi.fn();
+  const renameSession = vi.fn();
+  const copySessionId = vi.fn();
+  const requestDeleteSession = vi.fn();
+  const closeSessionTab = vi.fn();
   const controller = new MenuController({
     getState: () => store.getSnapshot(),
     update: (patch) => store.update(patch),
@@ -376,6 +394,14 @@ function makeController(
     models: () => options.models ?? [],
     removableModels: () => options.removableModels ?? [],
     providers: () => options.providers ?? [],
+    sessions: () => [],
+    currentSessionId: () => undefined,
+    newSession,
+    renameSession,
+    copySessionId,
+    requestDeleteSession,
+    closeSessionTab,
+    resumeSession: async () => {},
     applyTarget,
     selectModel,
     ensureProviderKey,
@@ -422,6 +448,11 @@ function makeController(
     updateProviderKey,
     disconnectProvider,
     removeConfiguredModel,
+    newSession,
+    renameSession,
+    copySessionId,
+    requestDeleteSession,
+    closeSessionTab,
   };
 }
 
@@ -478,6 +509,57 @@ describe('command menu interaction', () => {
     controller.choose();
     expect(runDirect).toHaveBeenCalledWith('df -P -h');
     expect(store.getSnapshot().menu).toBeUndefined();
+  });
+
+  it('opens the tab context menu and routes its actions', () => {
+    const {
+      store,
+      controller,
+      newSession,
+      renameSession,
+      copySessionId,
+      requestDeleteSession,
+      closeSessionTab,
+    } = makeController();
+    const open = (): void =>
+      controller.open('tab-actions', { sessionId: 'ses_test_12345678', sessionTitle: 'Fix' });
+
+    open();
+    expect(store.getSnapshot().menu?.items.map((item) => item.label)).toEqual([
+      'New session',
+      'Rename',
+      'Copy session ID',
+      'Delete session',
+      'Close',
+    ]);
+
+    controller.setIndex(1);
+    controller.choose();
+    expect(store.getSnapshot().menu?.kind).toBe('rename-session');
+    expect(store.getSnapshot().menu?.input?.value).toBe('Fix');
+    controller.setInput('Renamed');
+    controller.choose();
+    expect(renameSession).toHaveBeenCalledWith('ses_test_12345678', 'Renamed');
+    expect(store.getSnapshot().menu).toBeUndefined();
+
+    open();
+    controller.choose();
+    expect(newSession).toHaveBeenCalled();
+
+    open();
+    controller.setIndex(2);
+    controller.choose();
+    expect(copySessionId).toHaveBeenCalledWith('ses_test_12345678');
+
+    open();
+    controller.setIndex(3);
+    controller.choose();
+    expect(requestDeleteSession).toHaveBeenCalledWith('ses_test_12345678', 'Fix');
+
+    open();
+    controller.setIndex(4);
+    controller.choose();
+    expect(closeSessionTab).toHaveBeenCalledWith('ses_test_12345678');
   });
 
   it('applies a typed target expression instead of the checkboxes', () => {

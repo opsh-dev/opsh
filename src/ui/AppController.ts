@@ -84,6 +84,7 @@ export class AppController implements Approver, SshSecretPrompts {
     notice: (text, tone) => this.notice(text, tone),
     error: (text) => this.error(text),
     deleteHost: (name) => this.hostsUi.deleteHost(name),
+    deleteSession: (id, title) => this.sessions.remove(id, title),
     createGroup: (name) => this.hostsUi.createGroup(name),
     renameGroup: (oldName, name) => this.hostsUi.renameGroup(oldName, name),
     deleteGroup: (name) => this.hostsUi.deleteGroup(name),
@@ -198,6 +199,11 @@ export class AppController implements Approver, SshSecretPrompts {
     requestDeleteHost: (name, hosts) => this.requestDeleteHost(name, hosts),
     openGroupPrompt: (mode, originalName, hosts) => this.openGroupPrompt(mode, originalName, hosts),
     requestDeleteGroup: (name, hosts) => this.requestDeleteGroup(name, hosts),
+    newSession: () => void this.newSession(),
+    renameSession: (id, title) => void this.sessions.rename(id, title),
+    copySessionId: (id) => this.copySelection(id),
+    requestDeleteSession: (id, title) => this.requestDeleteSession(id, title),
+    closeSessionTab: (id) => this.hideSessionTab(id),
     moveHostToGroup: (hostName, groupName) => this.moveHostToGroup(hostName, groupName),
     shiftGroup: (source, delta) => this.shiftGroup(source, delta),
   });
@@ -899,6 +905,18 @@ export class AppController implements Approver, SshSecretPrompts {
 
   requestDeleteHost(name?: string, hosts = false): void {
     this.hostsUi.requestDeleteHost(name, hosts);
+  }
+
+  requestDeleteSession(id: string, title: string): void {
+    const label = title.trim() || 'session';
+    this.dialogs.enqueueInteraction({
+      type: 'confirm',
+      title: `Delete "${label}"?`,
+      detail: 'This permanently deletes the saved session and its transcript.',
+      action: 'delete-session',
+      sessionId: id,
+      sessionTitle: label,
+    });
   }
 
   openGroupPrompt(mode: 'create' | 'rename', originalName?: string, hosts = false): void {

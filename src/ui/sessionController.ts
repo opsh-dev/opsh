@@ -178,6 +178,10 @@ export class SessionController {
     this.deps.setOpenSessionIds?.(ids);
   }
 
+  private isBlankScratch(tab: OpenTab | undefined): boolean {
+    return tab?.transient === true && !hasSessionContent(tab.file);
+  }
+
   private activate(tab: OpenTab, transition?: SessionTabTransition): void {
     if (this.activeTab?.id === tab.id && !transition) return;
     if (this.activeTab) this.activeTab.view.captureFrom(this.deps.getState());
@@ -237,7 +241,7 @@ export class SessionController {
       targetHosts,
       targetLabel: targetCountLabel(targetExpression, targetHosts.length, hosts.length),
       approvalMode: mode,
-      showWelcome: history.items.length === 0,
+      showWelcome: history.items.length === 0 && file.meta.title === DEFAULT_SESSION_TITLE,
       scrollBack: 0,
       modelId: state.modelId,
       modelLabel: state.modelLabel,
@@ -389,7 +393,7 @@ export class SessionController {
     this.switching = true;
     try {
       const previous = this.activeTab;
-      if (previous && !previous.runtime.isBusy() && !hasSessionContent(previous.file)) {
+      if (previous && !previous.runtime.isBusy() && this.isBlankScratch(previous)) {
         await this.replaceBlankSession('new');
         return;
       }
@@ -530,7 +534,7 @@ export class SessionController {
       }
       const previous = this.activeTab;
       if (previous && previous.id !== id) {
-        if (!previous.runtime.isBusy() && !hasSessionContent(previous.file)) {
+        if (!previous.runtime.isBusy() && this.isBlankScratch(previous)) {
           await this.deleteTab(previous, true);
         } else {
           await this.saveTab(previous, true);
@@ -625,8 +629,9 @@ export class SessionController {
     const open = this.tabs.get(id);
     const file = open?.file ?? (await this.store.load(id));
     const running = open?.runtime.isBusy() === true || open?.view.snapshot().taskRunning === true;
+    const blank = open ? this.isBlankScratch(open) : !file;
     this.order = this.order.filter((tabId) => tabId !== id);
-    if (!running && (!file || !hasSessionContent(file))) {
+    if (!running && blank) {
       await this.store.remove(id);
       if (open) this.tabs.delete(id);
       this.sessionChoices = this.sessionChoices.filter((session) => session.id !== id);
@@ -665,7 +670,7 @@ export class SessionController {
       const closing = index >= 0 ? tabs[index] : undefined;
       const transition = closing ? this.closeTransition(closing, index, true) : undefined;
       const running = old.runtime.isBusy();
-      const blank = !running && !hasSessionContent(old.file);
+      const blank = !running && this.isBlankScratch(old);
       const next = await this.nextFile(old.id);
 
       if (blank && !next) return this.replaceBlankSession('close');
@@ -692,6 +697,30 @@ export class SessionController {
     } finally {
       this.switching = false;
     }
+  }
+
+  async rename(id: string, title: string): Promise<boolean> {
+    const name = titleFromPrompt(this.deps.redactor().redact(title));
+    if (!name) return false;
+    const tab = this.tabs.get(id);
+    if (tab) {
+      tab.file.meta.title = name;
+      // An explicit rename is intent to keep the session even when the tab was
+      // an otherwise transient scratch tab.
+      tab.transient = false;
+      tab.view.update({ showWelcome: false });
+      return this.saveTab(tab, true);
+    }
+    const file = await this.store.load(id);
+    if (!file) return false;
+    file.meta.title = name;
+    try {
+      await this.store.save(file);
+    } catch {
+      return false;
+    }
+    await this.syncTabs();
+    return true;
   }
 
   async remove(id: string, title?: string): Promise<boolean> {

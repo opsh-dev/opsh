@@ -245,6 +245,13 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   }, [state.input]);
 
   useEffect(() => {
+    if (menu || state.interaction) return;
+    // Anchored menus can mount a native input without hiding the prompt. When
+    // the menu closes, that input unmounts and the prompt must take focus back.
+    if (state.focus === 'input') inputEditor.current?.focus();
+  }, [menu, state.interaction, state.focus]);
+
+  useEffect(() => {
     if (state.exitRequested) onExit();
   }, [state.exitRequested, onExit]);
 
@@ -399,6 +406,12 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     controller.setFocus('sidebar');
     controller.openMenu('sidebar-actions', {}, { x, y });
   });
+  const handleSessionTabMenu = useStableCallback((id: string, x: number, y: number): void => {
+    if (overlayOpen) return;
+    const tab = state.sessionTabs.find((entry) => entry.id === id);
+    if (!tab) return;
+    controller.openMenu('tab-actions', { sessionId: id, sessionTitle: tab.title }, { x, y });
+  });
   const handleMoveHost = useStableCallback((host: string, group: string | null): void => {
     if (overlayOpen) return;
     controller.moveHostToGroup(host, group);
@@ -479,6 +492,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           onSelect={(id) => controller.selectSessionTab(id)}
           onNew={() => void controller.newSession()}
           onHide={(id) => controller.hideSessionTab(id)}
+          onMenu={handleSessionTabMenu}
         />
       ) : null}
       <box flexDirection="row" flexGrow={1} flexShrink={1} minHeight={0}>
