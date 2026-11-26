@@ -23,7 +23,7 @@ Out of scope:
 
 ### Target containment
 
-The resolved target set is copied into every tool execution context. `run_command`, `read_file`, and `write_file` reject the entire call if any requested host is outside that set or unknown. This is enforced in the engine (`src/tools/executor.ts`), not only in the prompt. The model cannot expand the target set; only the operator can use `/target` or the sidebar.
+The resolved target set is copied into every tool execution context. `run_command`, `read_file`, `write_file`, and `edit_file` reject the entire call if any requested host is outside that set or unknown. This is enforced in the engine (`src/tools/executor.ts`), not only in the prompt. The model cannot expand the target set; only the operator can use `/target` or the sidebar.
 
 ### Risk classification and approvals
 
@@ -33,14 +33,14 @@ A command line is `read-only` only when opsh can prove it. `src/safety/shell.ts`
 
 That proof overrides built-in `modifying` patterns, which match text anywhere in the command, and the built-in `shutdown` and `disk-wipe` patterns. All other destructive patterns always apply. Rules you add or edit always apply as well. A custom `read-only` rule covers the whole command line when no stricter rule matches, so anchor it at both ends. Calls that set `sudo: true` are at least `modifying`.
 
-| Mode | Read-only | Modifying / destructive | `write_file` | Multi-host confirmation |
+| Mode | Read-only | Modifying / destructive | `write_file` / `edit_file` | Multi-host confirmation |
 | --- | --- | --- | --- | --- |
 | `plan` | auto | block | block | off |
 | `build` (default) | auto | ask | ask | on |
 
-`build` asks before every modifying or destructive command and every write. `write_file` shows a diff and requires approval; changes too large to diff inline get a bounded preview and an explicit warning. Targets above `confirmThreshold` require confirmation. A denied command is remembered in memory for the session, so an identical retry is blocked.
+`build` asks before every modifying or destructive command and every write. `write_file` and `edit_file` show a diff and require approval; changes too large to diff inline get a bounded preview and an explicit warning. Writes preserve an existing file's mode and ownership unless `mode` is explicitly provided, refuse to overwrite when the old content was truncated or unreadable, write through a same-directory temporary file, keep a `.opsh.bak` copy, and verify the file still matches the approved snapshot before replacing it. Symlinks are refused. `edit_file` requires `old_text` to match exactly once. Targets above `confirmThreshold` require confirmation. A denied command is remembered in memory for the session, so an identical retry is blocked.
 
-The operator can switch between `plan` and `build` at runtime with `/policy`; the change is session-only and is never available to the model. Changing the mode during a task affects the next task only: the running task keeps the mode it started with. `plan` is a hard ceiling: `write_file` is withheld from the model and `ApprovalManager` rejects writes and modifying/destructive commands even if the model attempts them; the system prompt also tells the model not to modify anything. A `plan` configured profile is a hard lock that `/policy` cannot override. Otherwise, changing the configured default requires editing configuration and restarting.
+The operator can switch between `plan` and `build` at runtime with `/policy`; the change is session-only and is never available to the model. Changing the mode during a task affects the next task only: the running task keeps the mode it started with. `plan` is a hard ceiling: `write_file` and `edit_file` are withheld from the model and `ApprovalManager` rejects writes and modifying/destructive commands even if the model attempts them; the system prompt also tells the model not to modify anything. A `plan` configured profile is a hard lock that `/policy` cannot override. Otherwise, changing the configured default requires editing configuration and restarting.
 
 ### Sudo and SSH secrets
 

@@ -1,7 +1,8 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
+import { createHash, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import type { Client as SshClient, ClientChannel, ConnectConfig } from 'ssh2';
+import type { Client as SshClient, ClientChannel, ConnectConfig, SFTPWrapper, Stats } from 'ssh2';
 import type { HostConfig, SshConfig } from '../config/types.js';
 import { expandHome } from '../util/paths.js';
 import type { ExecOptions, ExecResult } from '../core/types.js';
@@ -35,6 +36,13 @@ interface ProxyTarget {
 function isEncryptedKeyError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /passphrase|encrypted/i.test(message);
+}
+
+function isMissingFileError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | undefined)?.code;
+  if (code === 2 || code === 'ENOENT' || code === 'NO_SUCH_FILE') return true;
+  const message = error instanceof Error ? error.message : String(error);
+  return /no such file|not found/i.test(message);
 }
 
 type Ssh2 = typeof import('ssh2');
@@ -377,7 +385,15 @@ export class SshConnection {
     });
   }
 
-  async readFile(path: string, maxBytes: number, timeoutMs = 30_000): Promise<{ content: string; truncated: boolean; size: number }> {
+  async readFile(path: string, maxBytes: number, timeoutMs = 30_000): Promise<{
+    content: string;
+    truncated: boolean;
+    size: number;
+    mode?: number;
+    uid?: number;
+    gid?: number;
+    mtimeMs?: number;
+  }> {
     if (!this.client || !this.connected) throw new Error(`opsh: ${this.host.name} is not connected`);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error(`opsh: read_file timed out on ${this.host.name}`)), timeoutMs);
@@ -407,7 +423,15 @@ export class SshConnection {
             const done = (content: string): void => {
               clearTimeout(timer);
               sftp.close(handle, () => sftp.end());
-              resolve({ content, truncated: size > length, size });
+              resolve({
+                content,
+                truncated: size > length,
+                size,
+                mode: Number(stats.mode) & 0o777,
+                uid: Number(stats.uid),
+                gid: Number(stats.gid),
+                mtimeMs: Number(stats.mtime) * 1000,
+              });
             };
             if (length === 0) return done('');
             sftp.read(handle, buffer, 0, length, 0, (readError, bytesRead) => {
@@ -452,6 +476,208 @@ export class SshConnection {
         });
       });
     });
+  }
+
+  /**
+   * Replace a file atomically after verifying it still matches the snapshot
+   * the operator approved. The temporary file lives beside the target so the
+   * final rename is same-filesystem. Existing metadata is preserved, and a
+   * `.opsh.bak` copy is written before replacement.
+   */
+  async writeFileAtomic(
+    path: string,
+    content: string,
+    options: {
+      mode: number;
+      expected: {
+        exists: boolean;
+        size: number;
+        mode: number;
+        uid?: number;
+        gid?: number;
+        mtimeMs?: number;
+        hash: string;
+      };
+      backup: boolean;
+      timeoutMs?: number;
+    },
+  ): Promise<{ backupPath?: string }> {
+    if (!this.client || !this.connected) throw new Error(`opsh: ${this.host.name} is not connected`);
+    const timeoutMs = options.timeoutMs ?? 30_000;
+    const sftp = await new Promise<SFTPWrapper>((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error(`opsh: write_file timed out on ${this.host.name}`)),
+        timeoutMs,
+      );
+      this.client!.sftp((error, session) => {
+        clearTimeout(timer);
+        if (error) reject(error);
+        else resolve(session);
+      });
+    });
+
+    const token = `${process.pid}.${randomBytes(4).toString('hex')}`;
+    const tempPath = `${path}.opsh.${token}.tmp`;
+    const backupPath = `${path}.opsh.bak`;
+    let renamed = false;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const callVoid = (run: (done: (error?: Error | null) => void) => void): Promise<void> =>
+      new Promise((resolve, reject) => run((error) => (error ? reject(error) : resolve())));
+    const lstat = (target: string): Promise<Stats> =>
+      new Promise((resolve, reject) =>
+        sftp.lstat(target, (error, stats) => (error ? reject(error) : resolve(stats))),
+      );
+    const stat = (target: string): Promise<Stats> =>
+      new Promise((resolve, reject) =>
+        sftp.stat(target, (error, stats) => (error ? reject(error) : resolve(stats))),
+      );
+    const write = (target: string, data: Buffer, mode: number): Promise<void> =>
+      callVoid((done) => sftp.writeFile(target, data, { mode }, done));
+    const chmod = (target: string, mode: number): Promise<void> =>
+      callVoid((done) => sftp.chmod(target, mode, done));
+    const chown = (target: string, uid: number, gid: number): Promise<void> =>
+      callVoid((done) => sftp.chown(target, uid, gid, done));
+    const unlink = (target: string): Promise<void> =>
+      callVoid((done) => sftp.unlink(target, done));
+    const rename = (from: string, to: string): Promise<void> =>
+      callVoid((done) => sftp.rename(from, to, done));
+    const posixRename = (from: string, to: string): Promise<void> =>
+      callVoid((done) => sftp.ext_openssh_rename(from, to, done));
+    const fsync = async (target: string): Promise<void> => {
+      const handle = await new Promise<Buffer>((resolve, reject) =>
+        sftp.open(target, 'r', (error, value) => (error ? reject(error) : resolve(value))),
+      );
+      try {
+        await new Promise<void>((resolve) => {
+          sftp.ext_openssh_fsync(handle, () => resolve());
+        });
+      } finally {
+        await callVoid((done) => sftp.close(handle, done)).catch(() => {});
+      }
+    };
+    const matchesApproved = async (): Promise<void> => {
+      const current = await this.readFile(path, options.expected.size + 1, timeoutMs);
+      if (current.truncated || current.size !== options.expected.size) {
+        throw new Error(`opsh: ${path} changed on ${this.host.name} during approval`);
+      }
+      if (createHash('sha256').update(current.content, 'utf8').digest('hex') !== options.expected.hash) {
+        throw new Error(`opsh: ${path} changed on ${this.host.name} during approval`);
+      }
+      if (((current.mode ?? options.expected.mode) & 0o777) !== (options.expected.mode & 0o777)) {
+        throw new Error(`opsh: ${path} mode changed on ${this.host.name} during approval`);
+      }
+      if (
+        options.expected.uid !== undefined &&
+        options.expected.gid !== undefined &&
+        current.uid !== undefined &&
+        current.gid !== undefined &&
+        (current.uid !== options.expected.uid || current.gid !== options.expected.gid)
+      ) {
+        throw new Error(`opsh: ${path} ownership changed on ${this.host.name} during approval`);
+      }
+    };
+    const preserveMetadata = async (target: string, mode: number): Promise<void> => {
+      await chmod(target, mode);
+      const current = await stat(target);
+      if (
+        options.expected.uid !== undefined &&
+        options.expected.gid !== undefined &&
+        (Number(current.uid) !== options.expected.uid || Number(current.gid) !== options.expected.gid)
+      ) {
+        await chown(target, options.expected.uid, options.expected.gid);
+      }
+    };
+
+    const work = (async (): Promise<{ backupPath?: string }> => {
+      let previous: Stats | undefined;
+      try {
+        previous = await lstat(path);
+      } catch (error) {
+        if (!isMissingFileError(error)) throw error;
+      }
+      if (previous?.isSymbolicLink()) {
+        throw new Error(`opsh: refusing to replace symbolic link ${path} on ${this.host.name}`);
+      }
+      if (previous && !previous.isFile()) {
+        throw new Error(`opsh: ${path} on ${this.host.name} is not a regular file`);
+      }
+      if (Boolean(previous) !== options.expected.exists) {
+        throw new Error(`opsh: ${path} changed on ${this.host.name} during approval`);
+      }
+      if (previous) await matchesApproved();
+
+      if (previous && options.backup) {
+        // The backup is complete before the target is touched, and retains the
+        // original mode and ownership.
+        let backupPrevious: Stats | undefined;
+        try {
+          backupPrevious = await lstat(backupPath);
+        } catch (error) {
+          if (!isMissingFileError(error)) throw error;
+        }
+        if (backupPrevious && (backupPrevious.isSymbolicLink() || !backupPrevious.isFile())) {
+          throw new Error(`opsh: refusing to replace non-regular backup ${backupPath}`);
+        }
+        const previousContent = await this.readFile(
+          path,
+          options.expected.size + 1,
+          timeoutMs,
+        );
+        await write(backupPath, Buffer.from(previousContent.content, 'utf8'), options.expected.mode);
+        await preserveMetadata(backupPath, options.expected.mode);
+      }
+
+      await write(tempPath, Buffer.from(content, 'utf8'), options.mode);
+      await chmod(tempPath, options.mode);
+      await preserveMetadata(tempPath, options.mode);
+      await fsync(tempPath).catch(() => {});
+      if (previous) await matchesApproved();
+      if (cancelled) throw new Error(`opsh: write_file timed out on ${this.host.name}`);
+
+      if (previous) {
+        try {
+          await posixRename(tempPath, path);
+        } catch (error) {
+          // Older servers may not expose OpenSSH's atomic overwrite rename.
+          // Move the current file aside, install the new one, then remove the
+          // displaced copy; restore it if the install fails.
+          const displaced = `${path}.opsh.${token}.old`;
+          try {
+            await rename(path, displaced);
+            try {
+              await rename(tempPath, path);
+              await unlink(displaced).catch(() => {});
+            } catch (installError) {
+              await rename(displaced, path).catch(() => {});
+              throw installError;
+            }
+          } catch {
+            throw error;
+          }
+        }
+      } else {
+        await rename(tempPath, path);
+      }
+      renamed = true;
+      return previous && options.backup ? { backupPath } : {};
+    })();
+    work.catch(() => {});
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        cancelled = true;
+        sftp.end();
+        reject(new Error(`opsh: write_file timed out on ${this.host.name}`));
+      }, timeoutMs);
+    });
+    try {
+      return await Promise.race([work, timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (!renamed) await unlink(tempPath).catch(() => {});
+      sftp.end();
+    }
   }
 
   async close(): Promise<void> {

@@ -165,13 +165,13 @@ Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, and op
 
 The mode is the single source of truth. There are no separate switches for command approval, multi-host confirmation, or planning.
 
-| Mode | Read-only commands | Modifying / destructive | `write_file` | Multi-host confirmation | Plan before multi-host run/write |
+| Mode | Read-only commands | Modifying / destructive | `write_file` / `edit_file` | Multi-host confirmation | Plan before multi-host run/write |
 | --- | --- | --- | --- | --- | --- |
 | `plan` | auto | block | block | off | off |
 | `build` | auto | ask | ask | on | on |
 
 - `build` is the default. It asks before modifying or destructive commands, file writes, and multi-host targets.
-- `plan` is a hard read-only ceiling. The model is told not to modify anything, `write_file` and `propose_plan` are removed from the offered tools, and `ApprovalManager` rejects every write and modifying/destructive command even if the model still attempts them. Read-only diagnostics run normally. Plans are informational in this mode: the model writes the plan as its normal reply, and opsh does not ask the operator to approve it, because nothing can execute.
+- `plan` is a hard read-only ceiling. The model is told not to modify anything, `write_file`, `edit_file`, and `propose_plan` are removed from the offered tools, and `ApprovalManager` rejects every write and modifying/destructive command even if the model still attempts them. Read-only diagnostics run normally. Plans are informational in this mode: the model writes the plan as its normal reply, and opsh does not ask the operator to approve it, because nothing can execute.
 - Plans are retained in agent context, so switching to `build` and asking to execute the plan works without repeating the investigation.
 
 In the TUI, `/policy` switches between `plan` and `build`. The prompt box shows the mode for the next prompt, so it can differ from the mode of a running task. Mode changes are operator-only and saved with the session; a fresh launch uses the configured profile.

@@ -48,6 +48,9 @@ class FakeSessions {
     return { content: '', truncated: false, size: 0 };
   }
   async writeFile(): Promise<void> {}
+  async writeFileAtomic(): Promise<{ backupPath?: string }> {
+    return {};
+  }
 }
 
 class RecordingApprover implements Approver {
@@ -1025,6 +1028,7 @@ describe('agent loop', () => {
     expect(request.system).toContain('MODE: PLAN');
     expect(request.system).toContain('your reply is the plan');
     expect(request.tools.map((tool) => tool.name)).not.toContain('write_file');
+    expect(request.tools.map((tool) => tool.name)).not.toContain('edit_file');
     expect(request.tools.map((tool) => tool.name)).not.toContain('propose_plan');
     expect(request.tools.map((tool) => tool.name)).toContain('run_command');
     expect(request.tools.map((tool) => tool.name)).toContain('read_file');

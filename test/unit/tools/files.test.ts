@@ -1,0 +1,202 @@
+import { createHash } from 'node:crypto';
+import { describe, expect, it, vi } from 'vitest';
+import { Redactor } from '../../../src/safety/redaction.js';
+import { ToolExecutor } from '../../../src/tools/executor.js';
+import type { ToolContext } from '../../../src/tools/executor/types.js';
+import { host } from '../../support/fixtures.js';
+
+function context(): ToolContext {
+  return {
+    taskId: 'task-1',
+    prompt: 'edit a file',
+    targetExpression: 'web-01',
+    targetHosts: ['web-01'],
+    targetSet: new Set(['web-01']),
+    signal: new AbortController().signal,
+  };
+}
+
+function setup(readFile: ReturnType<typeof vi.fn>) {
+  const approveWrite = vi.fn(async () => ({ approved: true, source: 'user' as const }));
+  const writeFileAtomic = vi.fn(async () => ({}));
+  const append = vi.fn(async () => {});
+  const sessions = {
+    status: () => 'connected' as const,
+    exec: vi.fn(),
+    readFile,
+    writeFile: vi.fn(),
+    writeFileAtomic,
+  };
+  const executor = new ToolExecutor({
+    sessions,
+    classifier: {} as never,
+    approvals: { approveWrite } as never,
+    audit: { append } as never,
+    redactor: new Redactor(),
+    sudo: {} as never,
+    config: {
+      concurrency: 1,
+      maxOutputBytes: 1_000_000,
+      maxCaptureBytes: 1_000_000,
+      commandTimeoutMs: 30_000,
+      failFast: false,
+    },
+    hosts: [host('web-01')],
+  });
+  return { executor, approveWrite, writeFileAtomic, append };
+}
+
+const hash = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
+
+describe('remote file writes', () => {
+  it('preserves the existing mode and sends the approved snapshot', async () => {
+    const readFile = vi.fn(async () => ({
+      content: 'old',
+      truncated: false,
+      size: 3,
+      mode: 0o600,
+      uid: 1000,
+      gid: 1000,
+      mtimeMs: 1234,
+    }));
+    const { executor, writeFileAtomic } = setup(readFile);
+
+    const result = await executor.writeFile(
+      { hosts: ['web-01'], path: '/etc/secret', content: 'new' },
+      context(),
+    );
+
+    expect(result.ok).toBe(true);
+    expect(writeFileAtomic).toHaveBeenCalledWith(
+      'web-01',
+      '/etc/secret',
+      'new',
+      expect.objectContaining({
+        mode: 0o600,
+        backup: true,
+        expected: expect.objectContaining({
+          exists: true,
+          size: 3,
+          mode: 0o600,
+          uid: 1000,
+          gid: 1000,
+          hash: hash('old'),
+        }),
+      }),
+    );
+  });
+
+  it('fails instead of treating an unreadable file as new', async () => {
+    const readFile = vi.fn(async () => {
+      throw Object.assign(new Error('permission denied'), { code: 3 });
+    });
+    const { executor, approveWrite, writeFileAtomic } = setup(readFile);
+
+    const result = await executor.writeFile(
+      { hosts: ['web-01'], path: '/etc/secret', content: 'new' },
+      context(),
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.results[0]?.error).toContain('permission denied');
+    expect(approveWrite).not.toHaveBeenCalled();
+    expect(writeFileAtomic).not.toHaveBeenCalled();
+  });
+
+  it('refuses to overwrite a file whose content was truncated', async () => {
+    const readFile = vi.fn(async () => ({
+      content: 'partial',
+      truncated: true,
+      size: 2 * 1024 * 1024,
+      mode: 0o600,
+    }));
+    const { executor, approveWrite, writeFileAtomic } = setup(readFile);
+
+    const result = await executor.writeFile(
+      { hosts: ['web-01'], path: '/var/log/big', content: 'new' },
+      context(),
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.results[0]?.error).toContain('refusing to overwrite truncated content');
+    expect(approveWrite).not.toHaveBeenCalled();
+    expect(writeFileAtomic).not.toHaveBeenCalled();
+  });
+
+  it('treats only a missing file as a new file', async () => {
+    const readFile = vi.fn(async () => {
+      throw Object.assign(new Error('no such file'), { code: 2 });
+    });
+    const { executor, writeFileAtomic } = setup(readFile);
+
+    const result = await executor.writeFile(
+      { hosts: ['web-01'], path: '/tmp/new', content: 'new' },
+      context(),
+    );
+
+    expect(result.ok).toBe(true);
+    expect(writeFileAtomic).toHaveBeenCalledWith(
+      'web-01',
+      '/tmp/new',
+      'new',
+      expect.objectContaining({
+        mode: 0o644,
+        backup: false,
+        expected: expect.objectContaining({ exists: false }),
+      }),
+    );
+  });
+
+  it('edits one exact match and preserves the mode', async () => {
+    const readFile = vi.fn(async () => ({
+      content: 'a=1\nb=2\n',
+      truncated: false,
+      size: 8,
+      mode: 0o640,
+      uid: 1000,
+      gid: 1000,
+    }));
+    const { executor, approveWrite, writeFileAtomic } = setup(readFile);
+
+    const result = await executor.editFile(
+      { hosts: ['web-01'], path: '/etc/app.conf', old_text: 'a=1', new_text: 'a=3' },
+      context(),
+    );
+
+    expect(result.ok).toBe(true);
+    expect(approveWrite).toHaveBeenCalledWith(
+      'web-01',
+      '/etc/app.conf',
+      expect.stringContaining('-a=1'),
+      expect.anything(),
+    );
+    expect(writeFileAtomic).toHaveBeenCalledWith(
+      'web-01',
+      '/etc/app.conf',
+      'a=3\nb=2\n',
+      expect.objectContaining({ mode: 0o640, backup: true }),
+    );
+    expect(result.results[0]?.diff).toContain('-a=1');
+    expect(result.results[0]?.diff).toContain('+a=3');
+  });
+
+  it('refuses an edit whose old_text is not unique', async () => {
+    const readFile = vi.fn(async () => ({
+      content: 'x\nx\n',
+      truncated: false,
+      size: 4,
+      mode: 0o600,
+    }));
+    const { executor, approveWrite, writeFileAtomic } = setup(readFile);
+
+    const result = await executor.editFile(
+      { hosts: ['web-01'], path: '/etc/app.conf', old_text: 'x', new_text: 'y' },
+      context(),
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.results[0]?.error).toContain('found 2 matches');
+    expect(approveWrite).not.toHaveBeenCalled();
+    expect(writeFileAtomic).not.toHaveBeenCalled();
+  });
+});

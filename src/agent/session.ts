@@ -83,6 +83,7 @@ const turnSchema = z.object({
               stderr: z.string().max(20_000).optional(),
               skippedReason: z.string().max(20_000).optional(),
               error: z.string().max(20_000).optional(),
+              diff: z.string().max(20_000).optional(),
             }),
           )
           .max(200)

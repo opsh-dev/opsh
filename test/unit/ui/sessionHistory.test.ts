@@ -175,6 +175,7 @@ describe('session history', () => {
                   exitCode: 0,
                   durationMs: 8,
                   stdout: 'Wrote 340 bytes to /tmp/file.txt',
+                  diff: '--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new',
                 },
               ],
             },
@@ -200,6 +201,7 @@ describe('session history', () => {
       'Wrote 340 bytes to /tmp/file.txt',
     ]);
     expect(outputs.every((item) => item.collapsed === false)).toBe(true);
+    expect(outputs[2]?.diff).toContain('+new');
   });
 
   it('returns an empty transcript for an empty context', () => {

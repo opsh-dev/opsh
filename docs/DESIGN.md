@@ -145,14 +145,14 @@ The target set is resolved once per task from an expression and copied into the 
 
 The operator can switch the session between `plan` and `build` with `/policy`. The mode is the single source of truth for approval risk, writes, target confirmation, and plan-first behavior; configuration does not carry separate switches. Mode selection is operator-only and saved with the session.
 
-Each task captures its mode when it is submitted. Changing `/policy` during a running task updates the prompt box for future work without changing the running task; queued prompts keep the mode that was selected when they were sent and apply it when their turn starts. `plan` is a hard ceiling: the system prompt and tool list are rebuilt for the next task, `write_file` and `propose_plan` are withheld, and `ApprovalManager` rejects writes and non-read-only commands even if the model attempts them. A failed write is therefore a policy denial, not an approvals prompt. A configured `plan` profile is a hard lock that `/policy` cannot override. `build` keeps the normal approval gates for modifying commands, writes, multi-host targets, sudo, and SSH credentials.
+Each task captures its mode when it is submitted. Changing `/policy` during a running task updates the prompt box for future work without changing the running task; queued prompts keep the mode that was selected when they were sent and apply it when their turn starts. `plan` is a hard ceiling: the system prompt and tool list are rebuilt for the next task, `write_file`, `edit_file`, and `propose_plan` are withheld, and `ApprovalManager` rejects writes and non-read-only commands even if the model attempts them. A failed write is therefore a policy denial, not an approvals prompt. A configured `plan` profile is a hard lock that `/policy` cannot override. `build` keeps the normal approval gates for modifying commands, writes, multi-host targets, sudo, and SSH credentials.
 
 ## Agent protocol
 
 1. Confirm the target set if it exceeds the configured threshold.
 2. Send the model the fixed target list, host metadata, safety rules, and conversation.
 3. Stream text and structured tool calls.
-4. In build mode, refuse `run_command`/`write_file` on multi-host targets until `propose_plan` is approved. The operator can edit the plan inline; edits become the approved plan. In plan mode, `propose_plan` is not offered: the plan is the assistant's normal final answer, with no approval dialog, because nothing can execute.
+4. In build mode, refuse `run_command`/`write_file`/`edit_file` on multi-host targets until `propose_plan` is approved. The operator can edit the plan inline; edits become the approved plan. In plan mode, `propose_plan` is not offered: the plan is the assistant's normal final answer, with no approval dialog, because nothing can execute.
 5. Execute one tool call at a time; a call may fan out across hosts in parallel (`app.concurrency`, default 10).
 6. Send truncated tool results with omission notes back to the model. Full redacted results stay in `TaskRecord`.
 7. End on `summarize` or a plain final assistant message.
@@ -199,7 +199,7 @@ Defaults live in code. `config.yaml` and `./opsh.yaml` are deep-merged, then val
 - Disconnected hosts: skipped, never silently executed elsewhere.
 - Denied commands: blocked for the session.
 - Project config can override user config, but redaction patterns can only be extended.
-- `read_file` and `write_file` are target-checked; writes always require approval, except that `plan` blocks them entirely.
+- `read_file`, `write_file`, and `edit_file` are target-checked; writes always require approval, except that `plan` blocks them entirely. Writes preserve an existing file's mode and ownership, refuse truncated or unreadable old content, replace through a same-directory temporary file, keep a `.opsh.bak`, and verify the approved snapshot immediately before rename. `edit_file` replaces one exact unique text block.
 
 ## TUI rendering
 

@@ -91,7 +91,7 @@ function actionItems(
   };
   items.push(tool);
   if (action.tool === 'run_command' || action.tool === undefined) state.commands += 1;
-  else if (action.tool === 'write_file') state.edits += 1;
+  else if (action.tool === 'write_file' || action.tool === 'edit_file') state.edits += 1;
   else if (action.tool === 'read_file') state.reads += 1;
 
   if (results.length > 0) {
@@ -112,6 +112,7 @@ function actionItems(
         turnId,
         ...(result.skippedReason ? { skippedReason: result.skippedReason } : {}),
         ...(result.error ? { error: result.error } : {}),
+        ...(result.diff ? { diff: result.diff } : {}),
       });
     }
     return items;

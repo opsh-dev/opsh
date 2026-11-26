@@ -104,6 +104,8 @@ export type TranscriptItem =
       toolId?: string;
       skippedReason?: string;
       error?: string;
+      /** Unified diff for an approved write/edit. */
+      diff?: string;
       turnId?: string;
     }
   | { id: string; kind: 'summary'; text: string; at: number; status: string; turnId?: string }

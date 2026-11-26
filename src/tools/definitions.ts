@@ -58,16 +58,35 @@ const TOOL_DEFINITIONS: LLMToolDefinition[] = [
   {
     name: 'write_file',
     description:
-      'Write a remote file. A diff preview is always shown and the user must approve every write. Hosts must be in the target set. Prefer minimal changes.',
+      'Write a remote file. A diff preview is always shown and the user must approve every write. Existing files keep their current mode and ownership unless mode is provided. Hosts must be in the target set. Prefer edit_file for small changes.',
     input_schema: {
       type: 'object',
       properties: {
         hosts: { type: 'array', items: { type: 'string' } },
         path: { type: 'string' },
         content: { type: 'string' },
-        mode: { type: 'number', description: 'Unix mode, e.g. 420 for 0644.' },
+        mode: { type: 'number', description: 'Optional Unix mode, e.g. 420 for 0644. Omit to preserve an existing file mode.' },
       },
       required: ['hosts', 'path', 'content'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'edit_file',
+    description:
+      'Edit a remote text file by replacing one exact, unique old_text block with new_text. Prefer this over write_file for small changes: it shows a precise diff and preserves the existing file mode. Hosts must be in the target set.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        hosts: { type: 'array', items: { type: 'string' } },
+        path: { type: 'string' },
+        old_text: {
+          type: 'string',
+          description: 'Exact existing text to replace. It must occur exactly once in the file.',
+        },
+        new_text: { type: 'string', description: 'Replacement text. Use an empty string to delete.' },
+      },
+      required: ['hosts', 'path', 'old_text', 'new_text'],
       additionalProperties: false,
     },
   },
@@ -105,6 +124,11 @@ const TOOL_DEFINITIONS: LLMToolDefinition[] = [
  */
 export function toolsForMode(readOnly: boolean): LLMToolDefinition[] {
   return readOnly
-    ? TOOL_DEFINITIONS.filter((tool) => tool.name !== 'write_file' && tool.name !== 'propose_plan')
+    ? TOOL_DEFINITIONS.filter(
+        (tool) =>
+          tool.name !== 'write_file' &&
+          tool.name !== 'edit_file' &&
+          tool.name !== 'propose_plan',
+      )
     : TOOL_DEFINITIONS;
 }

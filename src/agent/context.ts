@@ -23,6 +23,7 @@ interface ToolResultLike {
     stderr?: string;
     skippedReason?: string;
     error?: string;
+    diff?: string;
   }>;
 }
 
@@ -35,6 +36,7 @@ export interface ContextHostResult {
   stderr?: string;
   skippedReason?: string;
   error?: string;
+  diff?: string;
 }
 
 export interface ContextAction {
@@ -129,6 +131,7 @@ function actionFromToolCall(call: TaskRecord['toolCalls'][number]): ContextActio
     ...(entry.stderr ? { stderr: clip(entry.stderr, 300) } : {}),
     ...(entry.skippedReason ? { skippedReason: entry.skippedReason } : {}),
     ...(entry.error ? { error: entry.error } : {}),
+    ...(entry.diff ? { diff: clip(entry.diff, 6_000) } : {}),
   }));
   return {
     ...(call.id ? { id: call.id } : {}),

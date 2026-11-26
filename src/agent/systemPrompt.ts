@@ -23,14 +23,14 @@ export function buildSystemPrompt(options: {
   const mode = options.readOnly
     ? `
 MODE: PLAN
-This session is read-only. The engine rejects write_file and every modifying or destructive command.
+This session is read-only. The engine rejects write_file, edit_file, and every modifying or destructive command.
 `
     : '';
   const workflow = options.readOnly
     ? `- Investigate with read-only commands and read_file. Do not call propose_plan: in plan mode your reply is the plan, not an approval flow.
 - Finish with a concise answer written for the operator. If the task calls for a change, present a numbered plan: the proposed change, which hosts it affects, and how each step will be verified. If it is diagnostic only, report the findings.
 - Do not execute changes. The operator reviews the plan and switches to build mode to run it.`
-    : `- For multi-host tasks or anything requiring several steps, call propose_plan first with a short numbered plan. The user can edit, approve, or reject it. If the target set has multiple hosts, the engine will refuse run_command/write_file until a plan is approved.${options.planFirst ? '' : ' (planning is currently optional)'}
+    : `- For multi-host tasks or anything requiring several steps, call propose_plan first with a short numbered plan. The user can edit, approve, or reject it. If the target set has multiple hosts, the engine will refuse run_command/write_file/edit_file until a plan is approved.${options.planFirst ? '' : ' (planning is currently optional)'}
 - Execute approved steps in order, using results from one step to inform the next.`;
   return `You are opsh, an expert Linux systems operator assistant running in a terminal. You help a human operator run commands on real remote servers over SSH.
 

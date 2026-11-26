@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
@@ -156,5 +157,68 @@ describe.skipIf(!sshdAvailable)('real OpenSSH integration', () => {
     expect(read.truncated).toBe(false);
     await manager.shutdown();
     await fs.unlink(remote).catch(() => undefined);
+  });
+
+  it('atomically replaces a file and preserves its mode', async () => {
+    const manager = managerFor([target.hostConfig()], target.knownHostsFile);
+    await manager.connect('local');
+    const remote = path.join(os.tmpdir(), `opsh-atomic-${process.pid}-${Date.now()}`);
+    try {
+      await manager.writeFile('local', remote, 'before\n', 0o600);
+      const before = await manager.readFile('local', remote, 1024);
+      const written = await manager.writeFileAtomic('local', remote, 'after\n', {
+        mode: before.mode ?? 0o600,
+        expected: {
+          exists: true,
+          size: before.size,
+          mode: before.mode ?? 0o600,
+          ...(before.uid !== undefined ? { uid: before.uid } : {}),
+          ...(before.gid !== undefined ? { gid: before.gid } : {}),
+          ...(before.mtimeMs !== undefined ? { mtimeMs: before.mtimeMs } : {}),
+          hash: createHash('sha256').update(before.content, 'utf8').digest('hex'),
+        },
+        backup: true,
+      });
+      const after = await manager.readFile('local', remote, 1024);
+      expect(after.content).toBe('after\n');
+      expect(after.mode).toBe(0o600);
+      expect(written.backupPath).toBe(`${remote}.opsh.bak`);
+      await expect(fs.readFile(`${remote}.opsh.bak`, 'utf8')).resolves.toBe('before\n');
+    } finally {
+      await manager.shutdown();
+      await fs.unlink(remote).catch(() => undefined);
+      await fs.unlink(`${remote}.opsh.bak`).catch(() => undefined);
+    }
+  });
+
+  it('refuses an atomic write when the file changed after approval', async () => {
+    const manager = managerFor([target.hostConfig()], target.knownHostsFile);
+    await manager.connect('local');
+    const remote = path.join(os.tmpdir(), `opsh-stale-${process.pid}-${Date.now()}`);
+    try {
+      await manager.writeFile('local', remote, 'approved\n', 0o600);
+      const before = await manager.readFile('local', remote, 1024);
+      await manager.writeFile('local', remote, 'changed\n', 0o600);
+      await expect(
+        manager.writeFileAtomic('local', remote, 'after\n', {
+          mode: before.mode ?? 0o600,
+          expected: {
+            exists: true,
+            size: before.size,
+            mode: before.mode ?? 0o600,
+            ...(before.uid !== undefined ? { uid: before.uid } : {}),
+            ...(before.gid !== undefined ? { gid: before.gid } : {}),
+            ...(before.mtimeMs !== undefined ? { mtimeMs: before.mtimeMs } : {}),
+            hash: createHash('sha256').update(before.content, 'utf8').digest('hex'),
+          },
+          backup: true,
+        }),
+      ).rejects.toThrow(/changed/);
+      await expect(fs.readFile(remote, 'utf8')).resolves.toBe('changed\n');
+    } finally {
+      await manager.shutdown();
+      await fs.unlink(remote).catch(() => undefined);
+      await fs.unlink(`${remote}.opsh.bak`).catch(() => undefined);
+    }
   });
 });

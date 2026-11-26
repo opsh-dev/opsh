@@ -37,6 +37,16 @@ export function executeTool(
         };
       }
       return executor.writeFile(toolUse.input, context);
+    case 'edit_file':
+      if (runtime.readOnly) {
+        return {
+          tool: 'edit_file',
+          ok: false,
+          summary: 'BLOCKED: this session is in plan mode. Switch to build mode to edit files.',
+          results: [],
+        };
+      }
+      return executor.editFile(toolUse.input, context);
     case 'ask_user':
       return executor.askUser(toolUse.input, context);
     case 'propose_plan':

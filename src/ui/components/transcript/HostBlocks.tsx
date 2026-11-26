@@ -19,6 +19,30 @@ import { hostSurface, Rail, railColor } from './primitives.js';
 import { UserPrompt } from './UserPrompt.js';
 import { useExpanded } from './viewState.js';
 
+function DiffBlock(props: { diff: string }): React.ReactNode {
+  const theme = useTheme();
+  return (
+    <box paddingLeft={SPACING.sm} width="100%">
+      <diff
+        diff={props.diff}
+        wrapMode="word"
+        width="100%"
+        fg={theme.text.base}
+        addedBg={theme.diff.background.added}
+        removedBg={theme.diff.background.removed}
+        contextBg={theme.diff.background.context}
+        addedContentBg={theme.diff.background.added}
+        removedContentBg={theme.diff.background.removed}
+        contextContentBg={theme.diff.background.context}
+        addedSignColor={theme.diff.text.added}
+        removedSignColor={theme.diff.text.removed}
+        lineNumberFg={theme.text.faint}
+        lineNumberBg={theme.diff.lineNumber.background.added}
+      />
+    </box>
+  );
+}
+
 export const HostSection = React.memo(function HostSection(props: {
   item: HostOutputItem;
   compact?: boolean;
@@ -56,13 +80,19 @@ export const HostSection = React.memo(function HostSection(props: {
             </text>
           ) : null}
           {item.error ? <text wrapMode="word" fg={theme.text.feedback.error.base}>{item.error}</text> : null}
-          {tail && tail.earlier > 0 ? (
-            <text fg={theme.text.faint}>({countLabel(tail.earlier, 'earlier line')})</text>
-          ) : null}
-          {tail?.text ? <text wrapMode="word" fg={theme.text.base}>{tail.text}</text> : null}
-          {!tail?.text && item.status !== 'running' && !item.skippedReason && !item.error ? (
-            <text fg={theme.text.faint}>(no output)</text>
-          ) : null}
+          {item.diff ? (
+            <DiffBlock diff={item.diff} />
+          ) : (
+            <>
+              {tail && tail.earlier > 0 ? (
+                <text fg={theme.text.faint}>({countLabel(tail.earlier, 'earlier line')})</text>
+              ) : null}
+              {tail?.text ? <text wrapMode="word" fg={theme.text.base}>{tail.text}</text> : null}
+              {!tail?.text && item.status !== 'running' && !item.skippedReason && !item.error ? (
+                <text fg={theme.text.faint}>(no output)</text>
+              ) : null}
+            </>
+          )}
         </>
       ) : (
         <>
@@ -74,11 +104,12 @@ export const HostSection = React.memo(function HostSection(props: {
             </text>
           ) : null}
           {item.error ? <text wrapMode="word" fg={theme.text.feedback.error.base}>{item.error}</text> : null}
-          {both ? <text fg={theme.text.faint}>stdout</text> : null}
-          {stdout ? <text wrapMode="word" fg={theme.text.base}>{stdout}</text> : null}
-          {both ? <text fg={theme.text.feedback.error.base}>stderr</text> : null}
-          {stderr ? <text wrapMode="word" fg={theme.text.feedback.error.base}>{stderr}</text> : null}
-          {!stdout && !stderr && item.status !== 'running' && !item.skippedReason && !item.error ? (
+          {item.diff ? <DiffBlock diff={item.diff} /> : null}
+          {both && !item.diff ? <text fg={theme.text.faint}>stdout</text> : null}
+          {stdout && !item.diff ? <text wrapMode="word" fg={theme.text.base}>{stdout}</text> : null}
+          {both && !item.diff ? <text fg={theme.text.feedback.error.base}>stderr</text> : null}
+          {stderr && !item.diff ? <text wrapMode="word" fg={theme.text.feedback.error.base}>{stderr}</text> : null}
+          {!stdout && !stderr && !item.diff && item.status !== 'running' && !item.skippedReason && !item.error ? (
             <text fg={theme.text.faint}>(no output)</text>
           ) : null}
         </>
@@ -185,10 +216,11 @@ export const StandaloneHost = React.memo(function StandaloneHost(props: {
           {item.status === 'running' ? <text fg={runningColor(theme)}>{GLYPHS.ellipsis} streaming</text> : null}
           {item.skippedReason ? <text wrapMode="word" fg={theme.text.faint}>{item.skippedReason}</text> : null}
           {item.error ? <text wrapMode="word" fg={theme.text.feedback.error.base}>{item.error}</text> : null}
-          {both ? <text fg={theme.text.faint}>stdout</text> : null}
-          {stdout ? <text wrapMode="word" fg={theme.text.base}>{stdout}</text> : null}
-          {both ? <text fg={theme.text.feedback.error.base}>stderr</text> : null}
-          {stderr ? <text wrapMode="word" fg={theme.text.feedback.error.base}>{stderr}</text> : null}
+          {item.diff ? <DiffBlock diff={item.diff} /> : null}
+          {both && !item.diff ? <text fg={theme.text.faint}>stdout</text> : null}
+          {stdout && !item.diff ? <text wrapMode="word" fg={theme.text.base}>{stdout}</text> : null}
+          {both && !item.diff ? <text fg={theme.text.feedback.error.base}>stderr</text> : null}
+          {stderr && !item.diff ? <text wrapMode="word" fg={theme.text.feedback.error.base}>{stderr}</text> : null}
         </box>
       )}
     </box>

@@ -5,11 +5,51 @@ import type { AuditLog } from '../../safety/audit.js';
 import type { Redactor } from '../../safety/redaction.js';
 import type { RiskClassifier } from '../../safety/risk.js';
 
+export interface RemoteFileInfo {
+  content: string;
+  truncated: boolean;
+  size: number;
+  /** Permission bits when the server reports them. */
+  mode?: number;
+  uid?: number;
+  gid?: number;
+  mtimeMs?: number;
+}
+
+export interface RemoteFileSnapshot {
+  exists: boolean;
+  size: number;
+  mode: number;
+  uid?: number;
+  gid?: number;
+  mtimeMs?: number;
+  /** SHA-256 of the full content that was approved. */
+  hash: string;
+}
+
+export interface AtomicWriteOptions {
+  mode: number;
+  expected: RemoteFileSnapshot;
+  /** Keep a `.opsh.bak` copy of the previous file. */
+  backup: boolean;
+  timeoutMs?: number;
+}
+
+export interface AtomicWriteResult {
+  backupPath?: string;
+}
+
 interface RemoteSessions {
   status(host: string): ConnectionStatus;
   exec(host: string, command: string, options: ExecOptions): Promise<ExecResult>;
-  readFile(host: string, path: string, maxBytes: number, timeoutMs?: number): Promise<{ content: string; truncated: boolean; size: number }>;
+  readFile(host: string, path: string, maxBytes: number, timeoutMs?: number): Promise<RemoteFileInfo>;
   writeFile(host: string, path: string, content: string, mode?: number, timeoutMs?: number): Promise<void>;
+  writeFileAtomic(
+    host: string,
+    path: string,
+    content: string,
+    options: AtomicWriteOptions,
+  ): Promise<AtomicWriteResult>;
 }
 
 interface ToolExecutorConfig {
@@ -52,6 +92,8 @@ export interface ToolHostResult {
   originalBytes?: number;
   skippedReason?: string;
   error?: string;
+  /** Unified diff shown for an approved write/edit. */
+  diff?: string;
 }
 
 export interface ToolResult {

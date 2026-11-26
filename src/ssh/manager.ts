@@ -334,7 +334,15 @@ export class ConnectionManager extends EventEmitter {
     return connection.exec(command, options);
   }
 
-  async readFile(name: string, path: string, maxBytes: number, timeoutMs?: number): Promise<{ content: string; truncated: boolean; size: number }> {
+  async readFile(name: string, path: string, maxBytes: number, timeoutMs?: number): Promise<{
+    content: string;
+    truncated: boolean;
+    size: number;
+    mode?: number;
+    uid?: number;
+    gid?: number;
+    mtimeMs?: number;
+  }> {
     const connection = this.connection(name);
     if (!connection) throw new Error(`opsh: ${name} is not connected (${this.status(name)})`);
     return connection.readFile(path, maxBytes, timeoutMs);
@@ -344,6 +352,30 @@ export class ConnectionManager extends EventEmitter {
     const connection = this.connection(name);
     if (!connection) throw new Error(`opsh: ${name} is not connected (${this.status(name)})`);
     return connection.writeFile(path, content, mode, timeoutMs);
+  }
+
+  async writeFileAtomic(
+    name: string,
+    path: string,
+    content: string,
+    options: {
+      mode: number;
+      expected: {
+        exists: boolean;
+        size: number;
+        mode: number;
+        uid?: number;
+        gid?: number;
+        mtimeMs?: number;
+        hash: string;
+      };
+      backup: boolean;
+      timeoutMs?: number;
+    },
+  ): Promise<{ backupPath?: string }> {
+    const connection = this.connection(name);
+    if (!connection) throw new Error(`opsh: ${name} is not connected (${this.status(name)})`);
+    return connection.writeFileAtomic(path, content, options);
   }
 
   async shutdown(): Promise<void> {

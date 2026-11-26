@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createTwoFilesPatch } from 'diff';
 import { mapLimit } from '../../util/mapLimit.js';
 import type { ToolRuntime } from './runtime.js';
@@ -8,6 +9,19 @@ export const MAX_DIFF_INPUT_CHARS = 200_000;
 const DIFF_TIMEOUT_MS = 500;
 const MAX_DIFF_EDIT_LENGTH = 20_000;
 const LARGE_WRITE_PREVIEW_CHARS = 6_000;
+const WRITE_LIMIT_BYTES = 1024 * 1024;
+const TRANSCRIPT_DIFF_CHARS = 12_000;
+
+interface FileSnapshot {
+  exists: boolean;
+  content: string;
+  size: number;
+  mode: number;
+  uid?: number;
+  gid?: number;
+  mtimeMs?: number;
+  hash: string;
+}
 
 function lineCount(text: string): number {
   if (!text) return 0;
@@ -23,6 +37,17 @@ function previewText(text: string): string {
   const headSize = Math.floor(LARGE_WRITE_PREVIEW_CHARS * 0.75);
   const tailSize = LARGE_WRITE_PREVIEW_CHARS - headSize;
   return `${text.slice(0, headSize)}\n… [preview truncated: ${text.length - LARGE_WRITE_PREVIEW_CHARS} characters not shown] …\n${text.slice(-tailSize)}`;
+}
+
+function contentHash(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+function isMissingFileError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | undefined)?.code;
+  if (code === 2 || code === 'ENOENT' || code === 'NO_SUCH_FILE') return true;
+  const message = error instanceof Error ? error.message : String(error);
+  return /no such file|not found/i.test(message);
 }
 
 /**
@@ -71,6 +96,163 @@ export function buildWritePreview(
   return { diff: summary, abbreviated: true };
 }
 
+async function readSnapshot(
+  runtime: ToolRuntime,
+  host: string,
+  path: string,
+): Promise<FileSnapshot> {
+  try {
+    const file = await runtime.options.sessions.readFile(
+      host,
+      path,
+      WRITE_LIMIT_BYTES,
+      runtime.options.config.commandTimeoutMs,
+    );
+    if (file.truncated) {
+      throw new Error(
+        `existing file is larger than the ${WRITE_LIMIT_BYTES}-byte write limit; refusing to overwrite truncated content`,
+      );
+    }
+    return {
+      exists: true,
+      content: file.content,
+      size: file.size,
+      mode: (file.mode ?? 0o644) & 0o777,
+      ...(file.uid !== undefined ? { uid: file.uid } : {}),
+      ...(file.gid !== undefined ? { gid: file.gid } : {}),
+      ...(file.mtimeMs !== undefined ? { mtimeMs: file.mtimeMs } : {}),
+      hash: contentHash(file.content),
+    };
+  } catch (error) {
+    if (isMissingFileError(error)) {
+      const empty = '';
+      return {
+        exists: false,
+        content: empty,
+        size: 0,
+        mode: 0o644,
+        hash: contentHash(empty),
+      };
+    }
+    throw error;
+  }
+}
+
+function skipped(host: string): ToolHostResult {
+  return {
+    host,
+    status: 'skipped',
+    exitCode: null,
+    durationMs: 0,
+    stdout: '',
+    stderr: '',
+    skippedReason: 'Host is not connected',
+  };
+}
+
+function failed(host: string, started: number, error: unknown): ToolHostResult {
+  return {
+    host,
+    status: 'failed',
+    exitCode: null,
+    durationMs: Date.now() - started,
+    stdout: '',
+    stderr: '',
+    error: (error as Error).message,
+  };
+}
+
+function countOccurrences(text: string, needle: string): number {
+  let count = 0;
+  let index = 0;
+  for (;;) {
+    const found = text.indexOf(needle, index);
+    if (found < 0) return count;
+    count += 1;
+    index = found + needle.length;
+  }
+}
+
+async function performWrite(
+  runtime: ToolRuntime,
+  args: {
+    tool: 'write_file' | 'edit_file';
+    host: string;
+    path: string;
+    content: string;
+    mode: number;
+    previous: FileSnapshot;
+    started: number;
+    context: ToolContext;
+  },
+): Promise<ToolHostResult> {
+  const { options } = runtime;
+  const { tool, host, path, content, mode, previous, started, context } = args;
+  const preview = buildWritePreview(previous.content, content, host, path);
+  const approval = await options.approvals.approveWrite(host, path, preview.diff, context.signal);
+  if (!approval.approved) {
+    runtime.emit({ type: 'blocked', name: tool, reason: approval.reason ?? 'Write denied', hosts: [host] });
+    return {
+      host,
+      status: 'blocked',
+      exitCode: null,
+      durationMs: Date.now() - started,
+      stdout: '',
+      stderr: '',
+      skippedReason: approval.reason ?? 'Write denied',
+    };
+  }
+  const bytes = Buffer.byteLength(content, 'utf8');
+  try {
+    const written = await options.sessions.writeFileAtomic(host, path, content, {
+      mode,
+      expected: {
+        exists: previous.exists,
+        size: previous.size,
+        mode: previous.mode,
+        ...(previous.uid !== undefined ? { uid: previous.uid } : {}),
+        ...(previous.gid !== undefined ? { gid: previous.gid } : {}),
+        ...(previous.mtimeMs !== undefined ? { mtimeMs: previous.mtimeMs } : {}),
+        hash: previous.hash,
+      },
+      backup: previous.exists,
+      timeoutMs: options.config.commandTimeoutMs,
+    });
+    const backup = written.backupPath ? `, backup ${written.backupPath}` : '';
+    await runtime.writeAudit({
+      ts: new Date().toISOString(),
+      taskId: context.taskId,
+      host,
+      command: options.redactor.redact(
+        `${tool} ${path} (${bytes} bytes, mode ${mode.toString(8)}${backup})`,
+      ),
+      risk: 'modifying',
+      approvalSource: approval.source,
+      exitCode: 0,
+      durationMs: Date.now() - started,
+      timedOut: false,
+      userPrompt: options.redactor.redact(context.prompt),
+      cwd: process.cwd(),
+    });
+    return {
+      host,
+      status: 'ok',
+      exitCode: 0,
+      durationMs: Date.now() - started,
+      stdout:
+        tool === 'edit_file'
+          ? `Edited ${path} (${bytes} bytes)`
+          : `Wrote ${bytes} bytes to ${path}`,
+      stderr: '',
+      ...(!preview.abbreviated && preview.diff.length <= TRANSCRIPT_DIFF_CHARS
+        ? { diff: preview.diff }
+        : {}),
+    };
+  } catch (error) {
+    return failed(host, started, error);
+  }
+}
+
 export async function readFile(
   runtime: ToolRuntime,
   input: Record<string, unknown>,
@@ -96,17 +278,7 @@ export async function readFile(
   runtime.emit({ type: 'tool-start', name: 'read_file', summary: `read ${options.redactor.redact(path)}`, hosts: validation.hosts });
 
   const results = await mapLimit(validation.hosts, options.config.concurrency, async (host): Promise<ToolHostResult> => {
-    if (options.sessions.status(host) !== 'connected') {
-      return {
-        host,
-        status: 'skipped',
-        exitCode: null,
-        durationMs: 0,
-        stdout: '',
-        stderr: '',
-        skippedReason: 'Host is not connected',
-      };
-    }
+    if (options.sessions.status(host) !== 'connected') return skipped(host);
     runtime.emit({ type: 'host-start', name: 'read_file', host });
     const started = Date.now();
     try {
@@ -165,84 +337,35 @@ export async function writeFile(
   const content = typeof input.content === 'string' ? input.content : undefined;
   if (!path) return runtime.blockedResult('write_file', validation.hosts, 'path must be a non-empty string');
   if (content === undefined) return runtime.blockedResult('write_file', validation.hosts, 'content must be a string');
-  if (Buffer.byteLength(content, 'utf8') > 1024 * 1024) {
+  if (Buffer.byteLength(content, 'utf8') > WRITE_LIMIT_BYTES) {
     return runtime.blockedResult('write_file', validation.hosts, 'content exceeds the 1 MiB write limit');
   }
-  const mode = typeof input.mode === 'number' ? input.mode : 0o644;
-  if (!Number.isInteger(mode) || mode < 0 || mode > 0o777) {
+  const explicitMode = typeof input.mode === 'number' ? input.mode : undefined;
+  if (explicitMode !== undefined && (!Number.isInteger(explicitMode) || explicitMode < 0 || explicitMode > 0o777)) {
     return runtime.blockedResult('write_file', validation.hosts, 'mode must be an integer between 0 and 0777');
   }
   runtime.emit({ type: 'tool-start', name: 'write_file', summary: `write ${options.redactor.redact(path)}`, hosts: validation.hosts });
 
   const results = await mapLimit(validation.hosts, options.config.concurrency, async (host): Promise<ToolHostResult> => {
-    if (options.sessions.status(host) !== 'connected') {
-      return {
-        host,
-        status: 'skipped',
-        exitCode: null,
-        durationMs: 0,
-        stdout: '',
-        stderr: '',
-        skippedReason: 'Host is not connected',
-      };
-    }
+    if (options.sessions.status(host) !== 'connected') return skipped(host);
     const started = Date.now();
     runtime.emit({ type: 'host-start', name: 'write_file', host, command: `write ${options.redactor.redact(path)}` });
-    let old = '';
+    let previous: FileSnapshot;
     try {
-      const existing = await options.sessions.readFile(host, path, 1024 * 1024);
-      old = existing.content;
-    } catch {
-      old = '';
-    }
-    const preview = buildWritePreview(old, content, host, path);
-    const approval = await options.approvals.approveWrite(host, path, preview.diff, context.signal);
-    if (!approval.approved) {
-      runtime.emit({ type: 'blocked', name: 'write_file', reason: approval.reason ?? 'Write denied', hosts: [host] });
-      return {
-        host,
-        status: 'blocked',
-        exitCode: null,
-        durationMs: Date.now() - started,
-        stdout: '',
-        stderr: '',
-        skippedReason: approval.reason ?? 'Write denied',
-      };
-    }
-    try {
-      await options.sessions.writeFile(host, path, content, mode, options.config.commandTimeoutMs);
-      await runtime.writeAudit({
-        ts: new Date().toISOString(),
-        taskId: context.taskId,
-        host,
-        command: options.redactor.redact(`write_file ${path} (${Buffer.byteLength(content, 'utf8')} bytes, mode ${mode.toString(8)})`),
-        risk: 'modifying',
-        approvalSource: approval.source,
-        exitCode: 0,
-        durationMs: Date.now() - started,
-        timedOut: false,
-        userPrompt: options.redactor.redact(context.prompt),
-        cwd: process.cwd(),
-      });
-      return {
-        host,
-        status: 'ok',
-        exitCode: 0,
-        durationMs: Date.now() - started,
-        stdout: `Wrote ${Buffer.byteLength(content, 'utf8')} bytes to ${path}`,
-        stderr: '',
-      };
+      previous = await readSnapshot(runtime, host, path);
     } catch (error) {
-      return {
-        host,
-        status: 'failed',
-        exitCode: null,
-        durationMs: Date.now() - started,
-        stdout: '',
-        stderr: '',
-        error: options.redactor.redact((error as Error).message),
-      };
+      return failed(host, started, error);
     }
+    return performWrite(runtime, {
+      tool: 'write_file',
+      host,
+      path,
+      content,
+      mode: explicitMode ?? previous.mode,
+      previous,
+      started,
+      context,
+    });
   });
   const result: ToolResult = {
     tool: 'write_file',
@@ -251,5 +374,100 @@ export async function writeFile(
     results,
   };
   runtime.emit({ type: 'tool-result', name: 'write_file', result });
+  return result;
+}
+
+export async function editFile(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolResult> {
+  const { options } = runtime;
+  const validation = runtime.validateHosts(input.hosts, context);
+  if (validation.blocked) {
+    return runtime.blockedResult(
+      'edit_file',
+      validation.blocked,
+      validation.blocked[0]?.startsWith('hosts must')
+        ? validation.blocked[0]!
+        : `BLOCKED: attempted to edit outside the current target set: ${validation.blocked.join(', ')}`,
+    );
+  }
+  const path = typeof input.path === 'string' ? input.path.trim() : '';
+  const oldText = typeof input.old_text === 'string' ? input.old_text : undefined;
+  const newText = typeof input.new_text === 'string' ? input.new_text : undefined;
+  if (!path) return runtime.blockedResult('edit_file', validation.hosts, 'path must be a non-empty string');
+  if (oldText === undefined || oldText.length === 0) {
+    return runtime.blockedResult('edit_file', validation.hosts, 'old_text must be a non-empty string');
+  }
+  if (newText === undefined) {
+    return runtime.blockedResult('edit_file', validation.hosts, 'new_text must be a string');
+  }
+  runtime.emit({ type: 'tool-start', name: 'edit_file', summary: `edit ${options.redactor.redact(path)}`, hosts: validation.hosts });
+
+  const results = await mapLimit(validation.hosts, options.config.concurrency, async (host): Promise<ToolHostResult> => {
+    if (options.sessions.status(host) !== 'connected') return skipped(host);
+    const started = Date.now();
+    runtime.emit({ type: 'host-start', name: 'edit_file', host, command: `edit ${options.redactor.redact(path)}` });
+    let previous: FileSnapshot;
+    try {
+      previous = await readSnapshot(runtime, host, path);
+    } catch (error) {
+      return failed(host, started, error);
+    }
+    if (!previous.exists) {
+      return {
+        host,
+        status: 'failed',
+        exitCode: null,
+        durationMs: Date.now() - started,
+        stdout: '',
+        stderr: '',
+        error: `file ${path} does not exist`,
+      };
+    }
+    const matches = countOccurrences(previous.content, oldText);
+    if (matches !== 1) {
+      return {
+        host,
+        status: 'failed',
+        exitCode: null,
+        durationMs: Date.now() - started,
+        stdout: '',
+        stderr: '',
+        error: `old_text must match exactly once; found ${matches} matches`,
+      };
+    }
+    const index = previous.content.indexOf(oldText);
+    const nextContent = `${previous.content.slice(0, index)}${newText}${previous.content.slice(index + oldText.length)}`;
+    if (Buffer.byteLength(nextContent, 'utf8') > WRITE_LIMIT_BYTES) {
+      return {
+        host,
+        status: 'failed',
+        exitCode: null,
+        durationMs: Date.now() - started,
+        stdout: '',
+        stderr: '',
+        error: 'edited content exceeds the 1 MiB write limit',
+      };
+    }
+    return performWrite(runtime, {
+      tool: 'edit_file',
+      host,
+      path,
+      content: nextContent,
+      mode: previous.mode,
+      previous,
+      started,
+      context,
+    });
+  });
+  const result: ToolResult = {
+    tool: 'edit_file',
+    ok: results.every((entry) => entry.status === 'ok' || entry.status === 'skipped'),
+    summary: `Edited ${options.redactor.redact(path)} on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts`,
+    results,
+  };
+  runtime.emit({ type: 'tool-result', name: 'edit_file', result });
   return result;
 }

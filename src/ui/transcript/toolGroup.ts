@@ -6,12 +6,14 @@ const TOOL_LABELS: Record<string, string> = {
   run_command: 'shell',
   read_file: 'read',
   write_file: 'write',
+  edit_file: 'edit',
 };
 
 const TOOL_ICONS: Record<string, string> = {
   run_command: GLYPHS.collapse,
   read_file: GLYPHS.read,
   write_file: GLYPHS.write,
+  edit_file: GLYPHS.write,
 };
 
 /** Human-facing labels and the summary parsed out of a tool-start event. */
@@ -26,11 +28,11 @@ export function toolParts(tool: ToolItem): {
   const match = /^(read-only|modifying|destructive):\s*([\s\S]*)$/.exec(tool.text);
   const name = tool.tool ?? 'tool';
   const risk =
-    tool.risk ?? match?.[1] ?? (name === 'write_file' ? 'modifying' : undefined);
+    tool.risk ?? match?.[1] ?? (name === 'write_file' || name === 'edit_file' ? 'modifying' : undefined);
   const rawSummary = match?.[2] ?? tool.text;
   const summary =
-    name === 'read_file' || name === 'write_file'
-      ? rawSummary.replace(/^(read|write)\s+/, '')
+    name === 'read_file' || name === 'write_file' || name === 'edit_file'
+      ? rawSummary.replace(/^(read|write|edit)\s+/, '')
       : rawSummary;
   return {
     name,
@@ -73,7 +75,9 @@ export function toolStepLine(group: ToolGroup): string {
   const totalHosts = Math.max(group.tool.hosts?.length ?? 0, group.outputs.length);
   const hosts = totalHosts > 0 ? ` · ${countLabel(totalHosts, 'host')}` : '';
   if (parts.isCommand) return `${icon} shell · $ ${parts.summary}${hosts}`;
-  if (parts.name === 'write_file') return `${GLYPHS.write} Edit ${parts.summary}`;
+  if (parts.name === 'write_file' || parts.name === 'edit_file') {
+    return `${GLYPHS.write} Edit ${parts.summary}`;
+  }
   if (parts.name === 'read_file') return `${GLYPHS.read} Read ${parts.summary}`;
   return `${icon} ${parts.label}${parts.summary ? ` · ${parts.summary}` : ''}${hosts}`;
 }

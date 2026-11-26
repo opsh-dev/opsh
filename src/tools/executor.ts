@@ -4,7 +4,7 @@ import type { Redactor } from '../safety/redaction.js';
 import { truncateMiddle } from '../util/text.js';
 import { askUser, proposePlan, summarize } from './executor/agentTools.js';
 import { runCommand as runCommandTool } from './executor/commands.js';
-import { readFile as readFileTool, writeFile as writeFileTool } from './executor/files.js';
+import { editFile as editFileTool, readFile as readFileTool, writeFile as writeFileTool } from './executor/files.js';
 import { isStringArray, type ToolRuntime } from './executor/runtime.js';
 import type {
   ToolContext,
@@ -196,6 +196,10 @@ export class ToolExecutor implements ToolRuntime {
 
   writeFile(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
     return writeFileTool(this, input, context);
+  }
+
+  editFile(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    return editFileTool(this, input, context);
   }
 
   askUser(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {

@@ -229,13 +229,14 @@ export function compactMessages(
   if (total > maxChars) {
     for (const ref of collectToolUses(out)) {
       if (total <= maxChars) break;
-      if (ref.block.name !== 'write_file') continue;
+      if (ref.block.name !== 'write_file' && ref.block.name !== 'edit_file') continue;
       // Never touch the newest exchange; its body is still the model's working state.
       if (ref.messageIndex >= out.length - 2) continue;
-      const content = ref.block.input.content;
+      const key = ref.block.name === 'write_file' ? 'content' : 'new_text';
+      const content = ref.block.input[key];
       if (typeof content !== 'string' || content.length === 0) continue;
       const before = estimateContentChars(ref.block);
-      ref.block.input = { ...ref.block.input, content: writeOmitted(content.length) };
+      ref.block.input = { ...ref.block.input, [key]: writeOmitted(content.length) };
       total -= before - estimateContentChars(ref.block);
     }
   }

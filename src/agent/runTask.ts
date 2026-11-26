@@ -480,7 +480,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
           options.planFirst &&
           run.targetHosts.length > 1 &&
           !planApproved &&
-          (toolUse.name === 'run_command' || toolUse.name === 'write_file')
+          (toolUse.name === 'run_command' || toolUse.name === 'write_file' || toolUse.name === 'edit_file')
         ) {
           toolResults.push({
             type: 'tool_result',

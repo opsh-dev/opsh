@@ -370,7 +370,7 @@ export class TranscriptStream {
         const count =
           event.name === 'run_command'
             ? 'commands'
-            : event.name === 'write_file'
+            : event.name === 'write_file' || event.name === 'edit_file'
               ? 'edits'
               : event.name === 'read_file'
                 ? 'reads'
@@ -582,6 +582,7 @@ export class TranscriptStream {
             stderr: capHostOutput(hostResult.stderr || item.stderr),
             ...(hostResult.skippedReason ? { skippedReason: hostResult.skippedReason } : {}),
             ...(hostResult.error ? { error: hostResult.error } : {}),
+            ...(hostResult.diff ? { diff: hostResult.diff } : {}),
           };
           matched = true;
           changed = true;
@@ -604,6 +605,7 @@ export class TranscriptStream {
           toolId,
           ...(hostResult.skippedReason ? { skippedReason: hostResult.skippedReason } : {}),
           ...(hostResult.error ? { error: hostResult.error } : {}),
+          ...(hostResult.diff ? { diff: hostResult.diff } : {}),
           ...(this.turnId() ? { turnId: this.turnId() } : {}),
         });
         changed = true;

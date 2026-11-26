@@ -10,7 +10,7 @@ export function countTurnSteps(steps: readonly TranscriptBlock[]): TurnCounts {
   const addTool = (tool: ToolItem): void => {
     const name = toolParts(tool).name;
     if (name === 'run_command' || tool.tool === undefined) counts.commands += 1;
-    else if (name === 'write_file') counts.edits += 1;
+    else if (name === 'write_file' || name === 'edit_file') counts.edits += 1;
     else if (name === 'read_file') counts.reads += 1;
   };
   for (const step of steps) {
