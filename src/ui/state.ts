@@ -12,6 +12,15 @@ export interface SessionTabState {
   title: string;
 }
 
+/** One-shot tab animation emitted when a blank scratch tab is replaced. */
+export interface SessionTabTransition {
+  seq: number;
+  /** `close` slides the old tab out before the new one; `new` shows the new one first. */
+  action: 'close' | 'new';
+  from: SessionTabState;
+  to: SessionTabState;
+}
+
 export interface UIState {
   ready: boolean;
   startupError?: string;
@@ -33,6 +42,8 @@ export interface UIState {
   sessionId?: string;
   /** Every saved session plus the current one, in tab order. */
   sessionTabs: SessionTabState[];
+  /** Transient slide animation for a replaced blank tab. */
+  sessionTabTransition?: SessionTabTransition;
   effort: EffortSetting;
   /** Launch welcome panel; dismissed only by /clear. */
   showWelcome: boolean;

@@ -114,6 +114,7 @@ describe('session controller', () => {
       targetExpression: 'manual',
       targetHosts: ['web-01'],
     };
+    snapshot = { summary: '', turns: [turn('first task')] };
     await session.save();
     expect((await store.load(first))?.ui?.targetHosts).toEqual(['web-01']);
 
@@ -207,24 +208,45 @@ describe('session controller', () => {
     expect(state.sessionTabs.map((tab) => tab.id)).toEqual([first.meta.id]);
   });
 
-  it('persists the first scratch session and keeps it when adding a tab', async () => {
+  it('replaces a lone scratch tab instead of stacking another', async () => {
     const session = new SessionController(deps);
     await session.initialize();
     const first = session.currentId()!;
     expect(state.sessionTabs).toHaveLength(1);
-    expect(await store.load(first)).toBeDefined();
-    expect(await store.list()).toHaveLength(1);
 
-    state = { ...state, focus: 'sidebar' };
     await session.newSession();
     const second = session.currentId()!;
-    expect(state.focus).toBe('input');
-    expect(state.sessionTabs).toHaveLength(2);
-    expect(await store.load(second)).toBeDefined();
-    expect(await store.list()).toHaveLength(2);
 
-    await session.resume(first);
-    expect(state.sessionTabs.map((tab) => tab.id)).toEqual([second, first]);
+    expect(second).not.toBe(first);
+    expect(await store.load(first)).toBeUndefined();
+    expect(await store.load(second)).toBeDefined();
+    expect(state.sessionTabTransition).toMatchObject({
+      action: 'new',
+      from: { id: first },
+      to: { id: second },
+    });
+    expect(state.sessionTabs.map((tab) => tab.id)).toEqual([second]);
+    expect(await store.list()).toHaveLength(1);
+  });
+
+  it('replaces the only blank tab when closing it', async () => {
+    const session = new SessionController(deps);
+    await session.initialize();
+    const first = session.currentId()!;
+
+    expect(await session.hide(first)).toBe(true);
+    const second = session.currentId()!;
+
+    expect(second).not.toBe(first);
+    expect(hidden.has(first)).toBe(false);
+    expect(await store.load(first)).toBeUndefined();
+    expect(await store.load(second)).toBeDefined();
+    expect(state.sessionTabTransition).toMatchObject({
+      action: 'close',
+      from: { id: first },
+      to: { id: second },
+    });
+    expect(state.sessionTabs.map((tab) => tab.id)).toEqual([second]);
   });
 
   it('opens the most recent saved session by default', async () => {

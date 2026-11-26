@@ -1,6 +1,6 @@
 import React from 'react';
 import { GLYPHS, SPACING } from '../design.js';
-import type { SessionTabState } from '../state.js';
+import type { SessionTabState, SessionTabTransition } from '../state.js';
 import {
   SESSION_TAB_ARROWS_WIDTH,
   SESSION_TAB_NEW_WIDTH,
@@ -10,6 +10,12 @@ import {
 } from '../sessionTabs.js';
 import { textAttributes } from './style.js';
 import { useTheme } from './ThemeProvider.js';
+
+/** Right-to-left close widths, then the reverse for the incoming tab. */
+const TAB_WIDTH_STEPS = [SESSION_TAB_WIDTH, 15, 12, 9, 6, 3, 0] as const;
+const TAB_FRAME_MS = 35;
+const TAB_TRANSITION_FIRST_END = TAB_WIDTH_STEPS.length - 1;
+const TAB_TRANSITION_TICKS = TAB_WIDTH_STEPS.length * 2 - 2;
 
 /**
  * One row of every saved session plus the current one. The window follows the
@@ -21,6 +27,8 @@ export function SessionTabs(props: {
   width: number;
   disabled?: boolean;
   opacity?: number;
+  /** Slide a replaced blank tab out and the new one in. */
+  transition?: SessionTabTransition;
   onSelect: (id: string) => void;
   onNew: () => void;
   onHide: (id: string) => void;
@@ -28,6 +36,9 @@ export function SessionTabs(props: {
   const theme = useTheme();
   const [start, setStart] = React.useState(0);
   const [hoveredId, setHoveredId] = React.useState<string | undefined>();
+  const [transition, setTransition] = React.useState<SessionTabTransition | undefined>();
+  const [transitionStep, setTransitionStep] = React.useState(0);
+  const lastTransitionSeq = React.useRef<number | undefined>(undefined);
   const hoverTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const available = Math.max(
     SESSION_TAB_WIDTH,
@@ -51,6 +62,28 @@ export function SessionTabs(props: {
     if (hoverTimer.current) clearTimeout(hoverTimer.current);
   }, []);
 
+  // A blank scratch tab is replaced in place: slide the old tab out, then the
+  // incoming tab in. `new` reverses the order so + shows the new tab first.
+  React.useEffect(() => {
+    const event = props.transition;
+    if (!event || event.seq === lastTransitionSeq.current) return;
+    lastTransitionSeq.current = event.seq;
+    setTransition(event);
+    setTransitionStep(0);
+    let step = 0;
+    const timer = setInterval(() => {
+      step += 1;
+      if (step > TAB_TRANSITION_TICKS) {
+        clearInterval(timer);
+        setTransition(undefined);
+        return;
+      }
+      setTransitionStep(step);
+    }, TAB_FRAME_MS);
+    timer.unref?.();
+    return () => clearInterval(timer);
+  }, [props.transition]);
+
   React.useEffect(() => {
     setStart((current) => {
       const maxStart = Math.max(0, props.tabs.length - maxVisible);
@@ -64,8 +97,76 @@ export function SessionTabs(props: {
     });
   }, [activeIndex, maxVisible, props.tabs.length]);
 
-  const window = sessionTabWindow(props.tabs, start, available);
   const canNew = props.width >= SESSION_TAB_WIDTH + SESSION_TAB_NEW_WIDTH + SPACING.xs * 2;
+  let oldWidth = 0;
+  let newWidth = 0;
+  if (transition) {
+    const firstPhase = transitionStep <= TAB_TRANSITION_FIRST_END;
+    const closeWidth =
+      TAB_WIDTH_STEPS[Math.min(transitionStep, TAB_TRANSITION_FIRST_END)] ?? 0;
+    const lateWidth = TAB_WIDTH_STEPS[Math.max(0, transitionStep - TAB_TRANSITION_FIRST_END)] ?? 0;
+    if (transition.action === 'close') {
+      if (firstPhase) oldWidth = closeWidth;
+      else newWidth = SESSION_TAB_WIDTH - lateWidth;
+    } else if (firstPhase) {
+      oldWidth = SESSION_TAB_WIDTH;
+      newWidth = SESSION_TAB_WIDTH - closeWidth;
+    } else {
+      oldWidth = lateWidth;
+      newWidth = SESSION_TAB_WIDTH;
+    }
+  }
+
+  const animatedTab = (tab: SessionTabState, width: number): React.ReactNode => {
+    if (width <= 0) return null;
+    return (
+      <box
+        key={tab.id}
+        width={width}
+        height={1}
+        flexShrink={0}
+        overflow="hidden"
+        backgroundColor={theme.background.raised.high}
+      >
+        <text
+          wrapMode="none"
+          truncate
+          attributes={textAttributes({ bold: true })}
+          fg={theme.text.base}
+        >
+          {sessionTabLabel(tab.title)}
+        </text>
+      </box>
+    );
+  };
+
+  if (transition) {
+    return (
+      <box
+        flexDirection="row"
+        width={props.width}
+        height={2}
+        flexShrink={0}
+        paddingX={SPACING.xs}
+        overflow="hidden"
+        opacity={props.disabled ? Math.min(props.opacity ?? 1, 0.6) : props.opacity}
+        border={['bottom']}
+        borderColor={theme.border.base}
+      >
+        {animatedTab(transition.from, oldWidth)}
+        {animatedTab(transition.to, newWidth)}
+        {canNew ? (
+          <box width={SESSION_TAB_NEW_WIDTH} height={1} flexShrink={0}>
+            <text fg={theme.text.muted} wrapMode="none">
+              {` ${GLYPHS.plus} `}
+            </text>
+          </box>
+        ) : null}
+      </box>
+    );
+  }
+
+  const window = sessionTabWindow(props.tabs, start, available);
   const page = (delta: number): void => {
     const maxStart = Math.max(0, props.tabs.length - maxVisible);
     setStart(Math.max(0, Math.min(maxStart, window.start + delta)));

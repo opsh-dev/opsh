@@ -184,32 +184,75 @@ export class SessionController {
         this.deps.error('Cannot start a new session while a task is running. Stop it first.');
         return;
       }
-      runtime.clearContext();
-      this.session = this.store.create();
-      this.discardEmpty = false;
-      this.deps.update({ sessionId: this.session.meta.id });
-      this.session.ui = this.sessionUi();
-      try {
-        // A tab created with + is durable even before its first prompt.
-        await this.store.save(this.session);
-      } catch (error) {
-        this.deps.notice(`Could not save new session: ${(error as Error).message}`, 'warn');
+      // Pressing + on a blank scratch tab swaps it for a fresh one rather than
+      // leaving duplicate empty sessions behind.
+      if (!this.session || !hasSessionContent(this.session)) {
+        await this.replaceBlankSession('new');
+        return;
       }
+      await this.startScratchSession();
       await this.syncTabs();
-      this.deps.resetStreaming();
-      this.deps.update({
-        transcript: [],
-        turns: {},
-        activeTurnId: undefined,
-        scrollBack: 0,
-        showWelcome: false,
-        focus: 'input',
-        usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
-      });
       this.deps.notice('Started a new session.', 'info');
     } finally {
       this.switching = false;
     }
+  }
+
+  /** Delete the current blank scratch session and open a fresh one. */
+  private async replaceBlankSession(action: 'close' | 'new'): Promise<boolean> {
+    const old = this.session;
+    if (!old) return false;
+    const from = { id: old.meta.id, title: old.meta.title };
+    // The closed-tab slide only has a slot to work with when it is the only tab.
+    const single = this.deps.getState().sessionTabs.length <= 1;
+    await this.store.remove(old.meta.id);
+    this.deps.setSessionHidden(old.meta.id, false);
+    this.sessionChoices = this.sessionChoices.filter((session) => session.id !== old.meta.id);
+    await this.startScratchSession(single ? { action, from } : undefined);
+    await this.syncTabs();
+    return true;
+  }
+
+  /** Switch to a fresh scratch session and reset the visible UI state. */
+  private async startScratchSession(transition?: {
+    action: 'close' | 'new';
+    from: SessionTabState;
+  }): Promise<void> {
+    const runtime = this.deps.runtime();
+    runtime.clearContext();
+    this.session = this.store.create();
+    const to = { id: this.session.meta.id, title: this.session.meta.title };
+    this.discardEmpty = false;
+    this.deps.update({
+      sessionId: to.id,
+      ...(transition
+        ? {
+            sessionTabTransition: {
+              seq: (this.deps.getState().sessionTabTransition?.seq ?? 0) + 1,
+              action: transition.action,
+              from: transition.from,
+              to,
+            },
+          }
+        : {}),
+    });
+    this.session.ui = this.sessionUi();
+    try {
+      // A tab created with + is durable even before its first prompt.
+      await this.store.save(this.session);
+    } catch (error) {
+      this.deps.notice(`Could not save new session: ${(error as Error).message}`, 'warn');
+    }
+    this.deps.resetStreaming();
+    this.deps.update({
+      transcript: [],
+      turns: {},
+      activeTurnId: undefined,
+      scrollBack: 0,
+      showWelcome: false,
+      focus: 'input',
+      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+    });
   }
 
   async resume(id: string): Promise<void> {
@@ -352,32 +395,16 @@ export class SessionController {
         }
       }
 
+      // Closing a lone blank tab swaps it for a fresh scratch tab.
+      if (!next && !hasSessionContent(old)) return this.replaceBlankSession('close');
+
       this.deps.setSessionHidden(old.meta.id, true);
       if (next) {
         this.session = next;
         this.restore(next);
         await this.touchCurrent();
       } else {
-        runtime.clearContext();
-        this.session = this.store.create();
-        this.discardEmpty = false;
-        this.deps.update({ sessionId: this.session.meta.id });
-        this.session.ui = this.sessionUi();
-        try {
-          await this.store.save(this.session);
-        } catch (error) {
-          this.deps.notice(`Could not save new session: ${(error as Error).message}`, 'warn');
-        }
-        this.deps.resetStreaming();
-        this.deps.update({
-          transcript: [],
-          turns: {},
-          activeTurnId: undefined,
-          scrollBack: 0,
-          showWelcome: false,
-          focus: 'input',
-          usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
-        });
+        await this.startScratchSession();
       }
       await this.syncTabs();
       return true;
