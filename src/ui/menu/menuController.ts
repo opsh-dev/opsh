@@ -64,7 +64,11 @@ export class MenuController implements MenuNavigation {
     const fresh = this.rebuild(menu);
     if (!fresh) return;
     // Keep an armed destructive row highlighted across a resize/refresh.
-    this.show({ ...fresh, ...(menu.danger ? { danger: menu.danger } : {}) });
+    this.show({
+      ...fresh,
+      ...(menu.danger ? { danger: menu.danger } : {}),
+      ...(menu.warning ? { warning: menu.warning } : {}),
+    });
   }
 
   finish(): void {

@@ -45,7 +45,6 @@ export interface MenuDeps {
   sessions: () => SessionSummary[];
   currentSessionId: () => string | undefined;
   resumeSession: (id: string) => Promise<void>;
-  newSession: () => void | Promise<void>;
   providers: () => ProviderChoice[];
   applyTarget: (expression: string) => void;
   selectModel: (id: string) => Promise<void>;
@@ -317,10 +316,6 @@ export function menuDefinitions(
       build: () => buildSessionsMenu(deps.sessions(), deps.currentSessionId()),
       choose: (item) => {
         nav.close();
-        if (item.id === 'new') {
-          void deps.newSession();
-          return;
-        }
         if (item.id.startsWith('session:')) {
           void deps.resumeSession(item.id.slice('session:'.length));
         }

@@ -162,7 +162,7 @@ Report commands use the same shape: a `You` prompt box followed by a neutral res
 | `/audit` | Show recent audit entries |
 | `/stop` | Cancel the running task, in-flight commands, and queued prompts |
 | `/context` | Show the retained agent context |
-| `/sessions` | Resume or start a session; press `Ctrl+D` twice to delete one |
+| `/sessions` | Resume or delete a saved session; press `Ctrl+D` twice to delete one |
 | `/new` | Start a new session, keeping the current one saved |
 | `/clear` | Clear the current session and remove its saved file |
 | `/help` | Open the command palette and keys reference |
@@ -176,7 +176,7 @@ Within a task, the agent sends the message/tool loop to the model on each iterat
 
 - `/context` shows the summary and recent turns that will be sent with the next task, plus the approximate token size.
 - `/clear` clears the current transcript, context, and saved session. Use `/new` to keep the current session and start a fresh one.
-- `/sessions` saves and lists sessions; the current one is marked with `●`. Each session keeps its own target selection and approval mode; resuming replays the retained turns and restores them. Highlight a session and press `Ctrl+D` twice within two seconds to delete it. The first press turns the row red; the second removes it. Deleting the current session switches to the next tab, or starts a fresh one when it was the last session.
+- `/sessions` lists saved sessions only; use `/new` or the tab strip's `+` for a new one. The current session is marked with `●`. Each session keeps its own target selection and approval mode; resuming replays the retained turns and restores them. Highlight a session and press `Ctrl+D` twice within two seconds to delete it. The first press turns the row red; the second removes it. Deleting the current session switches to the next tab, or starts a fresh one when it was the last session.
 - `/status` shows the current context size.
 
 ## Mode

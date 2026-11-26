@@ -80,13 +80,13 @@ describe('minimal menu chrome', () => {
       'ses_bbbbbbbb_2',
     );
 
-    expect(menu.items[0]?.id).toBe('new');
-    expect(menu.index).toBe(0);
-    expect(menu.items[1]?.label).toBe('Fix nginx');
-    expect(menu.items[1]?.description).toContain('3 turns');
-    expect(menu.items[1]?.selected).toBe(false);
-    expect(menu.items[2]?.selected).toBe(true);
-    expect(menu.items[3]).toBeUndefined();
+    expect(menu.items[0]?.label).toBe('Fix nginx');
+    expect(menu.index).toBe(1);
+    expect(menu.items[1]?.label).toBe('Rotate keys');
+    expect(menu.items[0]?.description).toContain('3 turns');
+    expect(menu.items[0]?.selected).toBe(false);
+    expect(menu.items[1]?.selected).toBe(true);
+    expect(menu.items.some((item) => item.id === 'new')).toBe(false);
     expect(menuHints(menu).map((hint) => hint.label)).toEqual(['delete twice']);
   });
 

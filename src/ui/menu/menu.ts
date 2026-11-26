@@ -119,6 +119,8 @@ export function menuEmptyMessage(menu: Pick<MenuState, 'kind'>): string {
     case 'provider':
     case 'provider-disconnect':
       return 'No providers available';
+    case 'sessions':
+      return 'No saved sessions';
     case 'host-pick':
       return 'No hosts available';
     case 'group-pick':
@@ -357,17 +359,12 @@ export function buildSessionsMenu(
   return buildMenu(
     'sessions',
     'Sessions',
-    [
-      { id: 'new', label: 'New session' },
-      ...sessions.map((session) => ({
-        id: `session:${session.id}`,
-        label: session.title || 'Untitled session',
-        description: sessionDescription(session),
-        selected: session.id === currentId,
-      })),
-    ],
-    // Keep the cursor on "New session"; the current session is marked with a dot.
-    { index: 0 },
+    sessions.map((session) => ({
+      id: `session:${session.id}`,
+      label: session.title || 'Untitled session',
+      description: sessionDescription(session),
+      selected: session.id === currentId,
+    })),
   );
 }
 

@@ -165,7 +165,6 @@ export class AppController implements Approver, SshSecretPrompts {
     sessions: () => [...this.sessions.choices()],
     currentSessionId: () => this.sessions.currentId(),
     resumeSession: (id) => this.sessions.resume(id),
-    newSession: () => this.sessions.newSession(),
     applyTarget: (expression) => this.applyTarget(expression),
     selectModel: (id) => this.selectModel(id),
     ensureProviderKey: (providerId) => this.models.ensureProviderKey(providerId),
@@ -440,7 +439,9 @@ export class AppController implements Approver, SshSecretPrompts {
     }
     this.sessionDeleteArmed = undefined;
     const menu = this.state.menu;
-    if (menu?.danger) this.update({ menu: { ...menu, danger: undefined } });
+    if (menu?.danger || menu?.warning) {
+      this.update({ menu: { ...menu, danger: undefined, warning: undefined } });
+    }
   }
 
   sessionDeleteShortcut(): void {
@@ -468,13 +469,19 @@ export class AppController implements Approver, SshSecretPrompts {
     }
     if (this.sessionDeleteArmTimer) clearTimeout(this.sessionDeleteArmTimer);
     this.sessionDeleteArmed = { id, generation: this.sessionMenuGeneration, at: now };
-    this.update({ menu: { ...menu, danger: id } });
+    this.update({
+      menu: {
+        ...menu,
+        danger: id,
+        warning: `Press Ctrl+D again to delete "${item.label}".`,
+      },
+    });
     this.sessionDeleteArmTimer = setTimeout(() => {
       this.sessionDeleteArmTimer = undefined;
       this.sessionDeleteArmed = undefined;
       const current = this.state.menu;
       if (current?.kind === 'sessions' && current.danger === id) {
-        this.update({ menu: { ...current, danger: undefined } });
+        this.update({ menu: { ...current, danger: undefined, warning: undefined } });
       }
     }, 2000);
     this.sessionDeleteArmTimer.unref?.();
