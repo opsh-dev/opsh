@@ -20,7 +20,7 @@
 
 ## Transcript
 
-- On launch the transcript opens with a compact `Welcome to opsh` panel listing `/target`, `/hosts`, `/run`, `/models`, `/help`, and the `Ctrl+P` palette shortcut. It stays at the top of the transcript until `/clear`, so changing modes or running commands does not dismiss it. It is ordinary transcript content, so the native scrollbox and mouse selection behave the same way.
+- On a new session the transcript opens with a compact `Welcome to opsh` panel listing `/target`, `/hosts`, `/run`, `/models`, `/sessions`, `/help`, and the `Ctrl+P` palette shortcut. It stays at the top of the transcript until `/clear` or `/new`, so changing modes or running commands does not dismiss it. Resuming a saved session hides it. It is ordinary transcript content, so the native scrollbox and mouse selection behave the same way.
 - Prompts and replies are stacked as separate blocks with an indented body, so wrapped text stays visually attached to its label. Tool calls and their host results form one block. Top-level blocks are separated by one blank line; consecutive notices stay compact as a log run.
 - Assistant replies, plans, summaries, and reports use OpenTUI's native Markdown renderable: headings, lists, blockquotes, rules, inline code, emphasis, links, fenced code blocks, and GFM tables are parsed and wrapped by OpenTUI. Raw prompts are shown verbatim.
 - Tool calls render as a block header with a friendly label (`shell`, `read`, `write`), a colored risk badge (`read-only`, `modifying`, `destructive`), the command or path once, and a host count. Each host result is a nested section inside the same block.
@@ -87,6 +87,7 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Alt+Enter` | Insert a newline on terminals that send `ESC` + Enter |
 | `Ctrl+P` | Open or close the command palette |
 | `Ctrl+O` | Collapse or expand the newest agent turn (thinking + tool trace) |
+| `Ctrl+D` | In `/sessions`, press twice to delete the highlighted saved session |
 | `Ctrl+B` | Show or hide the hosts sidebar |
 | `PgUp` / `PgDn` | Scroll the transcript or a long approval/plan by a page; move several rows in any menu |
 | `Ctrl+Home` / `Ctrl+End` | Transcript top / follow new output |
@@ -115,9 +116,9 @@ Typing `/` at the start of the prompt shows matching commands. The menu renders 
 
 Commands never take inline arguments. A command either performs an immediate action, prints a report, or opens a picker:
 
-- **Pickers**: `/target`, `/run`, `/models`, `/themes`, `/effort`, `/policy`, and `/hosts`.
+- **Pickers**: `/target`, `/run`, `/models`, `/themes`, `/effort`, `/policy`, `/hosts`, and `/sessions`.
 - **Reports**: `/status`, `/audit`, and `/context`.
-- **Immediate actions**: `/sidebar`, `/stop`, `/clear`, `/help`, `/quit`, and `/exit`.
+- **Immediate actions**: `/sidebar`, `/stop`, `/new`, `/clear`, `/help`, `/quit`, and `/exit`.
 
 Every menu — pickers, the command palette, themes, right-click menus, and `/hosts` steps — is the same component with the same keys:
 
@@ -142,7 +143,7 @@ The `/hosts` picker is a persistent workspace. On wide terminals, its left side 
 
 Themes are v2 documents with hue scales (`accent`, `interactive`, `neutral`, plus categorical hues), semantic groups (`text`, `background`, `border`, `scrollbar`, `diff`, `syntax`, `markdown`), stateful action colors, and dialog surfaces. Every panel, dialog, transcript block, native control, and Markdown style reads the same resolved model, so switching themes updates mounted views without a restart. Custom themes are loaded from `~/.config/opsh/themes/*.json` and `<project>/.opsh/themes/*.json`; the project directory overrides a global theme with the same filename. Invalid files are skipped with a warning instead of blocking startup.
 
-Report commands use the same shape: a `You` prompt box followed by a neutral result rail. `/status` groups the active policy, model, effort, target, host count, and token usage; `/audit` shows time, host, risk, approval source, exit status, duration, and command. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines. The `/hosts` dialog shows host status directly, so it needs no separate list action. Immediate actions leave no transcript block; their effect appears in the status line, sidebar, or screen.
+Report commands use the same shape: a `You` prompt box followed by a neutral result rail. `/status` groups the active policy, model, effort, target, host count, and token usage; `/audit` shows time, host, risk, approval source, exit status, duration, and command. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines. The `/hosts` dialog shows host status directly, so it needs no separate list action. Immediate actions mostly change state without a result block; `/new` adds a one-line confirmation. Their effect appears in the status line, sidebar, or screen.
 
 | Command | Purpose |
 | --- | --- |
@@ -157,8 +158,10 @@ Report commands use the same shape: a `You` prompt box followed by a neutral res
 | `/hosts` | Manage hosts and groups with a live status preview |
 | `/audit` | Show recent audit entries |
 | `/stop` | Cancel the running task, in-flight commands, and queued prompts |
-| `/context` | Show the in-memory agent context |
-| `/clear` | Clear the transcript and the agent context |
+| `/context` | Show the retained agent context |
+| `/sessions` | Resume or start a session; press `Ctrl+D` twice to delete one |
+| `/new` | Start a new session, keeping the current one saved |
+| `/clear` | Clear the current session and remove its saved file |
 | `/help` | Open the command palette and keys reference |
 | `/quit`, `/exit` | Exit opsh |
 
@@ -166,10 +169,11 @@ Report commands use the same shape: a `You` prompt box followed by a neutral res
 
 ## Context
 
-Within a task, the agent sends the message/tool loop to the model on each iteration. Before a request, the history is kept inside the model's context window: when `contextWindow` is known opsh summarizes older turns into a checkpoint and keeps the newest turn verbatim; otherwise it uses `app.maxContextChars` and shortens or omits older output. A provider context-overflow rejection triggers up to two aggressive compactions and retries. Each tool result is also capped at `app.maxToolResultChars` across all hosts. Task history retains the redacted output up to `app.maxCaptureBytes` per stream; the transcript keeps a bounded preview with a truncation marker. Across tasks, opsh keeps structured in-memory turns: the prompt, plan, bounded per-host tool and command outcomes, and the final summary. Recent turns are kept raw; older turns are condensed into a rolling summary. Requests are assembled within an approximate 12k-token budget. The context is not persisted across restarts.
+Within a task, the agent sends the message/tool loop to the model on each iteration. Before a request, the history is kept inside the model's context window: when `contextWindow` is known opsh summarizes older turns into a checkpoint and keeps the newest turn verbatim; otherwise it uses `app.maxContextChars` and shortens or omits older output. A provider context-overflow rejection triggers up to two aggressive compactions and retries. Each tool result is also capped at `app.maxToolResultChars` across all hosts. Task history retains the redacted output up to `app.maxCaptureBytes` per stream; the transcript keeps a bounded preview with a truncation marker. Across tasks, opsh keeps structured turns: the prompt, plan, bounded per-host tool and command outcomes, and the final summary. Recent turns are kept raw; older turns are condensed into a rolling summary. Requests are assembled within an approximate 12k-token budget. The context and session metadata are saved under `~/.local/share/opsh/sessions/`; `/sessions` or `opsh --continue` resumes one.
 
 - `/context` shows the summary and recent turns that will be sent with the next task, plus the approximate token size.
-- `/clear` clears both the transcript and the agent context.
+- `/clear` clears the current transcript, context, and saved session. Use `/new` to keep the current session and start a fresh one.
+- `/sessions` saves and lists sessions; the current one is marked with `●`. Resuming replays the retained turns and restores the target and approval mode. Highlight another session and press `Ctrl+D` twice within two seconds to delete it. The first press turns the row red; the second removes it. The current session is never deleted.
 - `/status` shows the current context size.
 
 ## Mode
@@ -185,7 +189,7 @@ opsh uses a restrained default dark palette with a warm accent for interactive c
 
 The header is flat with a single rule underneath, and the hosts sidebar is unframed apart from its vertical divider. The prompt uses matching top and bottom rules instead of a full box. Every overlay uses the same `OverlayFrame`: one single-line border, a title row, an optional warning line, a scrollable body, and an optional key-hint footer. Titles truncate before the risk badge or tabs, and every overlay computes its body height from the same row budget. The border tone says what an overlay is about: neutral for pickers and menus, accent for operator editing (host and group forms, plans), info for read-only approvals, questions, and target-set confirmations, warning for modifying approvals and credential prompts, and danger for destructive approvals and irreversible confirmations. Every text field (command-menu inputs, host and group forms, answers, and secret prompts) uses the same row: a `›` focus marker, an aligned `Label:` column that turns accent when focused, and the value on the form-field surface. Inline choices under a field, such as SSH auth methods and discovered keys, bracket the current value. Approval dialogs, command pickers, the command palette, and the host form are centered, content-sized panels; the pickers and palette float over the transcript; nested data panels such as summaries, audit output, and approval details use `background.raised.high`. Long approval details scroll once the dialog reaches the available height.
 
-`plan` is a hard ceiling: the agent is told not to modify anything, `write_file` and `propose_plan` are not offered, and the engine rejects writes and every modifying or destructive command even if the model asks. Read-only diagnostics still run. Plan mode never asks you to approve a plan: since nothing can execute, the plan is written as the assistant's normal reply for review only. Use build to execute it; the plan is kept in agent context, so after switching to `build` with `/policy` you can say “execute the plan.” Each transcript prompt records the mode it was sent in: the label and its rail use the mode color, and the label reads `Plan` or `Build`. Prompts without a recorded mode, such as older transcripts and slash-command output, keep the `You` label. Mode changes are session-only and reset on restart. The prompt status line shows the mode the next prompt will use. `build` still asks for `write_file`, sudo passwords, SSH secrets, multi-host targets, and plan approval.
+`plan` is a hard ceiling: the agent is told not to modify anything, `write_file` and `propose_plan` are not offered, and the engine rejects writes and every modifying or destructive command even if the model asks. Read-only diagnostics still run. Plan mode never asks you to approve a plan: since nothing can execute, the plan is written as the assistant's normal reply for review only. Use build to execute it; the plan is kept in agent context, so after switching to `build` with `/policy` you can say “execute the plan.” Each transcript prompt records the mode it was sent in: the label and its rail use the mode color, and the label reads `Plan` or `Build`. Prompts without a recorded mode, such as older transcripts and slash-command output, keep the `You` label. Mode changes are saved with the session; `/new` keeps the current mode, and a fresh launch starts from the configured profile. The prompt status line shows the mode the next prompt will use. `build` still asks for `write_file`, sudo passwords, SSH secrets, multi-host targets, and plan approval.
 
 The mode can be changed while a task is running. The running task keeps the mode it started with; the prompt status line shows the mode that will be used for the next prompt. Prompts submitted during a task are queued: they appear in grey with a `Queued` label, keep the mode that was selected when they were sent, and start in order when the running task ends. Double `Esc` or `/stop` cancels the running task and clears the queue.
 

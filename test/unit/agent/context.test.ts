@@ -135,4 +135,34 @@ describe('conversation context', () => {
     expect(context.messages()).toEqual([]);
     expect(context.view().summary).toBe('');
   });
+
+  it('round-trips a snapshot without sharing mutable state', () => {
+    const context = new ConversationContext();
+    context.record(task(), new Redactor());
+    context.record(task({ id: 'task-2', prompt: 'check memory', summary: 'Memory is fine.' }), new Redactor());
+
+    const snapshot = context.snapshot();
+    const restored = new ConversationContext();
+    restored.restore(snapshot);
+    expect(restored.snapshot()).toEqual(snapshot);
+    expect(JSON.stringify(restored.messages())).toBe(JSON.stringify(context.messages()));
+
+    snapshot.turns[0]!.prompt = 'changed outside';
+    expect(restored.snapshot().turns[0]?.prompt).toBe('check disk');
+  });
+
+  it('caps restored turns and summary like live recording', () => {
+    const context = new ConversationContext();
+    context.record(task(), new Redactor());
+    const turn = context.snapshot().turns[0]!;
+    const restored = new ConversationContext();
+    restored.restore({
+      summary: 's'.repeat(20_000),
+      turns: Array.from({ length: 30 }, (_, index) => ({ ...turn, prompt: `prompt ${index}` })),
+    });
+
+    expect(restored.snapshot().turns).toHaveLength(20);
+    expect(restored.snapshot().turns[0]?.prompt).toBe('prompt 10');
+    expect(restored.snapshot().summary.length).toBeLessThanOrEqual(8_000);
+  });
 });

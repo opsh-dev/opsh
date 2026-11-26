@@ -1,0 +1,236 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import type { ApprovalMode, HostConfig } from '../../../src/config/types.js';
+import type { ContextTurn, ConversationContextSnapshot } from '../../../src/agent/context.js';
+import { SessionStore } from '../../../src/agent/session.js';
+import { Redactor } from '../../../src/safety/redaction.js';
+import { initialUIState, type UIState } from '../../../src/ui/state.js';
+import {
+  SessionController,
+  type SessionControllerDeps,
+  type SessionRuntime,
+} from '../../../src/ui/sessionController.js';
+import { host } from '../../support/fixtures.js';
+
+const turn = (prompt = 'check disk'): ContextTurn => ({
+  prompt,
+  summary: 'Disk is 80% full.',
+  status: 'completed',
+  actions: [],
+  at: '2026-11-26T10:00:00.000Z',
+});
+
+describe('session controller', () => {
+  let dir: string;
+  let store: SessionStore;
+  let state: UIState;
+  let snapshot: ConversationContextSnapshot;
+  let busy: boolean;
+  let notices: string[];
+  let errors: string[];
+  let resetStreaming: ReturnType<typeof vi.fn>;
+  let nextId: number;
+  let runtime: SessionRuntime;
+  let deps: SessionControllerDeps;
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-session-controller-'));
+    store = new SessionStore(dir);
+    state = { ...initialUIState(), ready: true };
+    snapshot = { summary: '', turns: [] };
+    busy = false;
+    notices = [];
+    errors = [];
+    resetStreaming = vi.fn();
+    nextId = 0;
+    runtime = {
+      model: { id: 'mock' },
+      isBusy: () => busy,
+      contextSnapshot: () => structuredClone(snapshot),
+      restoreContext: (value) => {
+        snapshot = structuredClone(value);
+      },
+      clearContext: () => {
+        snapshot = { summary: '', turns: [] };
+      },
+      requestApprovalMode: (mode) => {
+        state = { ...state, approvalMode: mode as ApprovalMode };
+      },
+      setEffort: (value) => {
+        state = { ...state, effort: value as UIState['effort'] };
+      },
+    };
+    const hosts: HostConfig[] = [host('web-01'), host('db-01')];
+    deps = {
+      getState: () => state,
+      update: (patch) => {
+        state = { ...state, ...patch };
+      },
+      notice: (text) => notices.push(text),
+      error: (text) => errors.push(text),
+      nextTranscriptId: () => `t${++nextId}`,
+      resetStreaming,
+      redactor: () => new Redactor(),
+      runtime: () => runtime,
+      hostConfigs: () => hosts,
+      store,
+    };
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  async function savedSession() {
+    const file = store.create('Saved session');
+    file.context.turns.push(turn());
+    file.ui = {
+      targetExpression: 'manual',
+      targetHosts: ['web-01'],
+      approvalMode: 'plan',
+      modelId: 'mock',
+      effort: 'high',
+    };
+    await store.save(file);
+    return file;
+  }
+
+  it('restores context, transcript, target, mode, and effort', async () => {
+    const file = await savedSession();
+    const session = new SessionController(deps);
+
+    await session.initialize(file.meta.id);
+
+    expect(session.currentId()).toBe(file.meta.id);
+    expect(snapshot).toEqual(file.context);
+    expect(state.transcript.map((item) => item.kind)).toContain('user');
+    expect(state.targetExpression).toBe('manual');
+    expect(state.targetHosts).toEqual(['web-01']);
+    expect(state.approvalMode).toBe('plan');
+    expect(state.effort).toBe('high');
+    expect(resetStreaming).toHaveBeenCalled();
+    expect(notices.some((text) => text.startsWith('Resumed "Saved session"'))).toBe(true);
+  });
+
+  it('saves the context and UI metadata', async () => {
+    const session = new SessionController(deps);
+    await session.initialize();
+    snapshot = { summary: '', turns: [turn()] };
+    state = {
+      ...state,
+      targetExpression: 'manual',
+      targetHosts: ['db-01'],
+      approvalMode: 'plan',
+      effort: 'low',
+    };
+
+    expect(await session.save()).toBe(true);
+    const loaded = await store.load(session.currentId()!);
+
+    expect(loaded?.context).toEqual(snapshot);
+    expect(loaded?.ui).toEqual({
+      targetExpression: 'manual',
+      targetHosts: ['db-01'],
+      approvalMode: 'plan',
+      modelId: 'mock',
+      effort: 'low',
+    });
+  });
+
+  it('starts a new session after saving the previous one', async () => {
+    const file = await savedSession();
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+    const old = session.currentId();
+
+    await session.newSession();
+
+    expect(session.currentId()).not.toBe(old);
+    expect(await store.load(old!)).toBeDefined();
+    expect(snapshot).toEqual({ summary: '', turns: [] });
+    expect(state.transcript).toEqual([]);
+    expect(resetStreaming).toHaveBeenCalledTimes(2);
+    expect(notices).toContain('Started a new session.');
+  });
+
+  it('switches to a saved session and keeps the current one', async () => {
+    const file = await savedSession();
+    const session = new SessionController(deps);
+    await session.initialize();
+    snapshot = { summary: '', turns: [turn('first task')] };
+    await session.save();
+    const first = session.currentId();
+
+    await session.resume(file.meta.id);
+
+    expect(session.currentId()).toBe(file.meta.id);
+    expect(await store.load(first!)).toBeDefined();
+    expect(snapshot).toEqual(file.context);
+    expect(state.transcript.map((item) => item.kind)).toContain('user');
+  });
+
+  it('clears the current session and removes its file', async () => {
+    const file = await savedSession();
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+
+    expect(session.clear()).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(await store.load(file.meta.id)).toBeUndefined();
+    expect(snapshot).toEqual({ summary: '', turns: [] });
+    expect(state.transcript).toEqual([]);
+  });
+
+  it('removes another saved session and updates the picker list', async () => {
+    const first = await savedSession();
+    const second = store.create('Second session');
+    second.context.turns.push(turn('second task'));
+    await store.save(second);
+    const session = new SessionController(deps);
+    await session.initialize(first.meta.id);
+    await session.refreshChoices();
+    expect(session.choices().map((entry) => entry.id)).toContain(second.meta.id);
+
+    expect(await session.remove(second.meta.id, 'Second session')).toBe(true);
+    expect(await store.load(second.meta.id)).toBeUndefined();
+    expect(session.choices().map((entry) => entry.id)).not.toContain(second.meta.id);
+    expect(notices).toContain('Deleted session "Second session".');
+  });
+
+  it('refuses to delete the current or a missing session', async () => {
+    const file = await savedSession();
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+
+    expect(await session.remove(file.meta.id)).toBe(false);
+    expect(await session.remove('ses_missing_1234')).toBe(false);
+    expect(errors).toHaveLength(2);
+  });
+
+  it('refuses to switch or clear while a task is running', async () => {
+    const file = await savedSession();
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+    busy = true;
+
+    await session.newSession();
+    await session.resume('ses_other_12345678');
+    expect(session.clear()).toBe(false);
+    expect(errors).toHaveLength(3);
+    expect(session.currentId()).toBe(file.meta.id);
+  });
+
+  it('titles an untitled session from the first prompt', async () => {
+    const session = new SessionController(deps);
+    await session.initialize();
+    session.maybeTitle('check   disk\nusage');
+    snapshot = { summary: '', turns: [turn()] };
+    await session.save();
+
+    const [summary] = await store.list();
+    expect(summary?.title).toBe('check disk usage');
+  });
+});

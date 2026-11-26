@@ -47,6 +47,11 @@ export function tasksDir(): string {
   return path.join(dataDir(), 'tasks');
 }
 
+/** Durable conversation sessions; one JSON file per session. */
+export function sessionsDir(): string {
+  return path.join(dataDir(), 'sessions');
+}
+
 export function statePath(): string {
   return path.join(dataDir(), 'state.json');
 }

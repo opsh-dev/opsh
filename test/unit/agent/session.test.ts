@@ -1,0 +1,123 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  DEFAULT_SESSION_TITLE,
+  SessionStore,
+  hasSessionContent,
+  isSessionId,
+  titleFromPrompt,
+} from '../../../src/agent/session.js';
+import type { SessionFile } from '../../../src/agent/session.js';
+import type { ContextTurn } from '../../../src/agent/context.js';
+
+const turn = (prompt: string): ContextTurn => ({
+  prompt,
+  summary: `${prompt} done`,
+  status: 'completed',
+  actions: [],
+  at: '2026-11-26T10:00:00.000Z',
+});
+
+describe('session store', () => {
+  let dir: string;
+  let store: SessionStore;
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-sessions-'));
+    store = new SessionStore(dir);
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  function session(prompt = 'check disk'): SessionFile {
+    const created = store.create();
+    created.context.turns.push(turn(prompt));
+    created.ui = {
+      targetExpression: 'web',
+      targetHosts: ['web-01'],
+      approvalMode: 'build',
+      modelId: 'mock',
+      effort: 'medium',
+    };
+    return created;
+  }
+
+  it('creates valid ids and titles', () => {
+    const created = store.create();
+    expect(isSessionId(created.meta.id)).toBe(true);
+    expect(created.meta.title).toBe(DEFAULT_SESSION_TITLE);
+    expect(titleFromPrompt('  check\n\tdisk  ', 20)).toBe('check disk');
+    expect(titleFromPrompt('x'.repeat(200), 20)).toHaveLength(20);
+    expect(titleFromPrompt('\u0000\u0001', 20)).toBe(DEFAULT_SESSION_TITLE);
+  });
+
+  it('round-trips context and UI with mode 0600', async () => {
+    const created = session();
+    await store.save(created);
+    const loaded = await store.load(created.meta.id);
+
+    expect(loaded).toEqual(created);
+    const stat = await fs.stat(store.pathFor(created.meta.id));
+    expect(stat.mode & 0o777).toBe(0o600);
+  });
+
+  it('lists newest first and loads the latest', async () => {
+    const first = session('first');
+    await store.save(first);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const second = session('second');
+    await store.save(second);
+
+    const list = await store.list();
+    expect(list.map((entry) => entry.id)).toEqual([second.meta.id, first.meta.id]);
+    expect(list[0]?.turns).toBe(1);
+    expect((await store.latest())?.meta.id).toBe(second.meta.id);
+  });
+
+  it('skips corrupt and foreign files', async () => {
+    const created = session();
+    await store.save(created);
+    await fs.writeFile(path.join(dir, 'broken.json'), '{not json');
+    await fs.writeFile(path.join(dir, 'notes.txt'), 'ignore me');
+    await fs.writeFile(path.join(dir, 'ses_other.json'), '{"version":1}');
+
+    const list = await store.list();
+    expect(list.map((entry) => entry.id)).toEqual([created.meta.id]);
+    expect(await store.load('ses_other')).toBeUndefined();
+  });
+
+  it('rejects invalid ids and path traversal', async () => {
+    expect(isSessionId('../config')).toBe(false);
+    expect(await store.load('../config')).toBeUndefined();
+    expect(await store.remove('../config')).toBe(false);
+    await expect(store.save({ ...session(), meta: { ...session().meta, id: '../escape' } })).rejects.toThrow();
+  });
+
+  it('removes a session and reports a missing one', async () => {
+    const created = session();
+    await store.save(created);
+    expect(await store.remove(created.meta.id)).toBe(true);
+    expect(await store.load(created.meta.id)).toBeUndefined();
+    expect(await store.remove(created.meta.id)).toBe(false);
+  });
+
+  it('serializes concurrent saves', async () => {
+    const created = session('first');
+    await store.save(created);
+    created.context.turns[0]!.prompt = 'second';
+    await Promise.all([store.save(created), store.save(created)]);
+    const loaded = await store.load(created.meta.id);
+    expect(loaded?.context.turns[0]?.prompt).toBe('second');
+  });
+
+  it('detects content', () => {
+    const empty = store.create();
+    expect(hasSessionContent(empty)).toBe(false);
+    empty.context.summary = 'earlier';
+    expect(hasSessionContent(empty)).toBe(true);
+  });
+});

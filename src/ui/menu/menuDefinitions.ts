@@ -18,6 +18,7 @@ import {
   buildProviderModelMenu,
   buildRemoveConfiguredModelMenu,
   buildRunMenu,
+  buildSessionsMenu,
   buildSidebarActionsMenu,
   buildTargetMenu,
   buildThemeMenu,
@@ -32,6 +33,7 @@ import {
 } from './menu.js';
 import type { MenuArgs, MenuItem, MenuKind, MenuState } from './types.js';
 import type { UIState } from '../state.js';
+import type { SessionSummary } from '../../agent/session.js';
 
 export interface MenuDeps {
   getState: () => UIState;
@@ -40,6 +42,10 @@ export interface MenuDeps {
   error: (text: string) => void;
   models: () => ModelChoice[];
   removableModels: () => ModelChoice[];
+  sessions: () => SessionSummary[];
+  currentSessionId: () => string | undefined;
+  resumeSession: (id: string) => Promise<void>;
+  newSession: () => void | Promise<void>;
   providers: () => ProviderChoice[];
   applyTarget: (expression: string) => void;
   selectModel: (id: string) => Promise<void>;
@@ -305,6 +311,19 @@ export function menuDefinitions(
       choose: (item) => {
         nav.close();
         deps.requestApprovalMode(item.id);
+      },
+    },
+    sessions: {
+      build: () => buildSessionsMenu(deps.sessions(), deps.currentSessionId()),
+      choose: (item) => {
+        nav.close();
+        if (item.id === 'new') {
+          void deps.newSession();
+          return;
+        }
+        if (item.id.startsWith('session:')) {
+          void deps.resumeSession(item.id.slice('session:'.length));
+        }
       },
     },
     target: {

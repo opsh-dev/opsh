@@ -65,6 +65,7 @@ export function MenuBody(props: {
           multiple={menu.multiple}
           selected={menu.selected}
           query={menu.search ? menu.input?.value ?? '' : ''}
+          dangerId={menu.danger}
           emptyMessage={menuEmptyMessage(menu)}
           onHover={handlers.onHover}
           onChoose={handlers.onChoose}

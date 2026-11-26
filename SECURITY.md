@@ -83,6 +83,10 @@ Commands run in a new remote session/process group and print their remote PID. O
 
 Every executed command is appended to `~/.local/share/opsh/audit.jsonl` as JSON Lines with the task id, host, redacted command, risk, approval source, exit code, duration, timeout flag, redacted prompt, and cwd. The file is created with mode `0600`. Task history files containing fuller output are also `0600`. Auditing cannot be disabled.
 
+### Sessions
+
+Conversation sessions are stored under `~/.local/share/opsh/sessions/` as JSON with mode `0600`. A session contains the redacted conversation context (prompts, plans, summaries, and bounded action outcomes), the target selection, approval mode, model id, and effort. Full command output remains in task history. `/clear` removes the current session file; `/sessions` deletes another saved session after a double `Ctrl+D` confirmation; `opsh sessions remove <id>` deletes one from the CLI. Two opsh processes that open the same session are not coordinated: the last save wins.
+
 ### Direct commands
 
 `/run` lets the operator execute a command without the LLM. It is not a bypass: target containment, multi-host confirmation, risk classification, approvals, sudo prompting, timeouts, remote kill, redaction, and audit all still apply. Only the model request and the plan gate are skipped.

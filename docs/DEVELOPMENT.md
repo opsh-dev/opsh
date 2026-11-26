@@ -35,7 +35,7 @@ src/
   ssh/            ssh2 connection manager, jump hosts, known hosts
   tools/          tool facade, target enforcement
     executor/     run_command, read/write file, ask/plan/summarize handlers
-  agent/          agent facade, task loop, direct commands, system prompt
+  agent/          agent facade, task loop, direct commands, system prompt, context, sessions
   ui/             OpenTUI components and controller facade
     theme.ts      facade for the v2 theme engine
     theme/        schema, resolver, registry, system palettes, JSON assets
@@ -46,6 +46,8 @@ src/
     models/       model and provider choices, stored keys
     hosts/        host and group actions, forms, sidebar model
     interaction/  approvals, secrets, confirmations, and form queue
+    sessionController.ts  session load/save/new/resume and save scheduling
+    sessionHistory.ts  rebuild a transcript from a saved session context
     input/        keys, slash commands, prompt text, mouse, clipboard
 test/
   support/        shared fixtures and the mock LLM provider

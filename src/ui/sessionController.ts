@@ -1,0 +1,328 @@
+import type { HostConfig } from '../config/types.js';
+import type { ConversationContextSnapshot } from '../agent/context.js';
+import {
+  DEFAULT_SESSION_TITLE,
+  SessionStore,
+  hasSessionContent,
+  titleFromPrompt,
+  type SessionFile,
+  type SessionSummary,
+  type SessionUi,
+} from '../agent/session.js';
+import { resolveTarget, targetCountLabel } from '../core/target.js';
+import type { Redactor } from '../safety/redaction.js';
+import type { Tone } from './format.js';
+import { buildSessionHistory } from './sessionHistory.js';
+import type { UIState } from './state.js';
+
+export interface SessionRuntime {
+  readonly model?: { id: string };
+  isBusy(): boolean;
+  contextSnapshot(): ConversationContextSnapshot;
+  restoreContext(snapshot: ConversationContextSnapshot): void;
+  clearContext(): void;
+  requestApprovalMode(mode: string): void;
+  setEffort(value: string): void;
+}
+
+export interface SessionControllerDeps {
+  getState: () => UIState;
+  update: (patch: Partial<UIState>) => void;
+  notice: (text: string, tone?: Tone) => void;
+  error: (text: string) => void;
+  nextTranscriptId: () => string;
+  resetStreaming: () => void;
+  redactor: () => Redactor;
+  runtime: () => SessionRuntime;
+  hostConfigs: () => HostConfig[];
+  /** Injection point for tests; defaults to the real sessions directory. */
+  store?: SessionStore;
+}
+
+/**
+ * Owns the current session, its on-disk representation, save scheduling, and
+ * resume/new/clear transitions. AppController wires it to the UI and runtime.
+ */
+export class SessionController {
+  private readonly store: SessionStore;
+  private session?: SessionFile;
+  private sessionChoices: SessionSummary[] = [];
+  private saveTimer?: ReturnType<typeof setTimeout>;
+  private saveWarningShown = false;
+
+  constructor(private readonly deps: SessionControllerDeps) {
+    this.store = deps.store ?? new SessionStore();
+  }
+
+  currentId(): string | undefined {
+    return this.session?.meta.id;
+  }
+
+  choices(): readonly SessionSummary[] {
+    return this.sessionChoices;
+  }
+
+  async initialize(resume?: string): Promise<void> {
+    if (!resume) {
+      this.session = this.store.create();
+      return;
+    }
+    const file =
+      resume === 'latest' ? await this.store.latest() : await this.store.load(resume);
+    if (!file) {
+      if (resume === 'latest') {
+        this.session = this.store.create();
+        return;
+      }
+      throw new Error(`opsh: session "${resume}" was not found.`);
+    }
+    this.session = file;
+    this.restore(file);
+  }
+
+  async save(): Promise<boolean> {
+    const session = this.session;
+    if (!session) return true;
+    session.context = this.deps.runtime().contextSnapshot();
+    session.ui = this.sessionUi();
+    if (!hasSessionContent(session)) return true;
+    try {
+      await this.store.save(session);
+      this.saveWarningShown = false;
+      return true;
+    } catch (error) {
+      if (!this.saveWarningShown) {
+        this.saveWarningShown = true;
+        this.deps.notice(`Could not save session: ${(error as Error).message}`, 'warn');
+      }
+      return false;
+    }
+  }
+
+  scheduleSave(): void {
+    if (!this.deps.getState().ready) return;
+    const id = this.session?.meta.id;
+    if (!id) return;
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    const timer = setTimeout(() => {
+      this.saveTimer = undefined;
+      // A switch may have happened while the timer was pending; never save the
+      // new session with the previous one's schedule.
+      if (this.session?.meta.id !== id) return;
+      void this.save();
+    }, 400);
+    timer.unref?.();
+    this.saveTimer = timer;
+  }
+
+  maybeTitle(prompt: string): void {
+    if (!this.session || this.session.meta.title !== DEFAULT_SESSION_TITLE) return;
+    this.session.meta.title = titleFromPrompt(this.deps.redactor().redact(prompt));
+  }
+
+  async newSession(): Promise<void> {
+    const runtime = this.deps.runtime();
+    if (runtime.isBusy()) {
+      this.deps.error('Cannot start a new session while a task is running. Stop it first.');
+      return;
+    }
+    if (!(await this.save())) return;
+    if (runtime.isBusy()) {
+      this.deps.error('Cannot start a new session while a task is running. Stop it first.');
+      return;
+    }
+    runtime.clearContext();
+    this.session = this.store.create();
+    this.deps.resetStreaming();
+    this.deps.update({
+      transcript: [],
+      turns: {},
+      activeTurnId: undefined,
+      scrollBack: 0,
+      showWelcome: false,
+      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+    });
+    this.deps.notice('Started a new session.', 'info');
+  }
+
+  async resume(id: string): Promise<void> {
+    const runtime = this.deps.runtime();
+    if (runtime.isBusy()) {
+      this.deps.error('Cannot switch sessions while a task is running. Stop it first.');
+      return;
+    }
+    if (this.session?.meta.id === id) {
+      this.deps.notice('That session is already open.', 'info');
+      return;
+    }
+    const file = await this.store.load(id);
+    if (!file) {
+      this.deps.error(`Session "${id}" was not found.`);
+      return;
+    }
+    if (!(await this.save())) return;
+    if (runtime.isBusy()) {
+      this.deps.error('Cannot switch sessions while a task is running. Stop it first.');
+      return;
+    }
+    this.session = file;
+    this.restore(file);
+  }
+
+  /** Load the saved list and include the current session if it is not on disk yet. */
+  async refreshChoices(): Promise<readonly SessionSummary[] | undefined> {
+    const runtime = this.deps.runtime();
+    if (runtime.isBusy()) {
+      this.deps.error('Cannot switch sessions while a task is running. Stop it first.');
+      return undefined;
+    }
+    if (this.session) {
+      this.session.context = runtime.contextSnapshot();
+      await this.save();
+    }
+    let sessions: SessionSummary[];
+    try {
+      sessions = await this.store.list();
+    } catch {
+      sessions = [];
+    }
+    if (runtime.isBusy()) {
+      this.deps.error('Cannot switch sessions while a task is running. Stop it first.');
+      return undefined;
+    }
+    const current = this.currentSummary();
+    if (current && !sessions.some((session) => session.id === current.id)) {
+      sessions.unshift(current);
+    }
+    this.sessionChoices = sessions;
+    return this.sessionChoices;
+  }
+
+  clear(): boolean {
+    const runtime = this.deps.runtime();
+    if (runtime.isBusy()) {
+      this.deps.error('Cannot clear while a task is running. Stop it with /stop or Esc twice.');
+      return false;
+    }
+    runtime.clearContext();
+    this.deps.resetStreaming();
+    if (this.session) {
+      void this.store.remove(this.session.meta.id);
+      this.session.context = { summary: '', turns: [] };
+      this.session.meta.title = DEFAULT_SESSION_TITLE;
+      this.session.ui = this.sessionUi();
+    }
+    this.deps.update({
+      transcript: [],
+      turns: {},
+      activeTurnId: undefined,
+      scrollBack: 0,
+      showWelcome: false,
+    });
+    return true;
+  }
+
+  async remove(id: string, title?: string): Promise<boolean> {
+    if (this.session?.meta.id === id) {
+      this.deps.error('Cannot delete the current session. Start a new session first.');
+      return false;
+    }
+    const removed = await this.store.remove(id);
+    if (!removed) {
+      this.deps.error(`Session "${title || id}" was not found.`);
+      return false;
+    }
+    this.sessionChoices = this.sessionChoices.filter((session) => session.id !== id);
+    this.deps.notice(`Deleted session "${title || id}".`, 'success');
+    return true;
+  }
+
+  async saveOnShutdown(): Promise<void> {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = undefined;
+    }
+    await this.save();
+    await this.store.flush();
+  }
+
+  private currentSummary(): SessionSummary | undefined {
+    const session = this.session;
+    if (!session || !hasSessionContent(session)) return undefined;
+    return { ...session.meta, turns: session.context.turns.length };
+  }
+
+  private sessionUi(): SessionUi {
+    const state = this.deps.getState();
+    const model = this.deps.runtime().model;
+    return {
+      targetExpression: state.targetExpression,
+      targetHosts: [...state.targetHosts],
+      approvalMode: state.approvalMode,
+      ...(model?.id ? { modelId: model.id } : {}),
+      ...(state.effort ? { effort: state.effort } : {}),
+    };
+  }
+
+  private restore(file: SessionFile): void {
+    const runtime = this.deps.runtime();
+    runtime.restoreContext(file.context);
+    this.deps.resetStreaming();
+    const history = buildSessionHistory(file.context, () => this.deps.nextTranscriptId());
+    const ui = file.ui;
+    const hosts = this.deps.hostConfigs();
+    let targetExpression = 'all';
+    let targetHosts = hosts.map((host) => host.name);
+    const savedHosts = ui?.targetHosts ? new Set(ui.targetHosts) : undefined;
+    if (ui?.targetExpression === 'manual' && savedHosts) {
+      const names = targetHosts.filter((name) => savedHosts.has(name));
+      if (names.length > 0) {
+        targetExpression = 'manual';
+        targetHosts = names;
+      }
+    } else if (ui?.targetExpression) {
+      try {
+        const resolved = resolveTarget(ui.targetExpression, hosts);
+        if (resolved.hosts.length > 0) {
+          targetExpression = resolved.expression;
+          targetHosts = resolved.hosts.map((host) => host.name);
+        }
+      } catch {
+        // Removed or malformed target expression; fall back to all hosts.
+      }
+    }
+    const mode = ui?.approvalMode;
+    const applyMode = mode !== undefined && !this.deps.getState().approvalLocked;
+    if (mode !== undefined && applyMode) runtime.requestApprovalMode(mode);
+    const restoreEffort =
+      ui?.effort !== undefined && ui.modelId !== undefined && ui.modelId === runtime.model?.id;
+    if (restoreEffort && ui?.effort) runtime.setEffort(ui.effort);
+    this.deps.update({
+      transcript: history,
+      turns: {},
+      activeTurnId: undefined,
+      scrollBack: 0,
+      showWelcome: false,
+      targetExpression,
+      targetHosts,
+      targetLabel: targetCountLabel(targetExpression, targetHosts.length, hosts.length),
+      ...(mode !== undefined && applyMode ? { approvalMode: mode } : {}),
+      ...(restoreEffort && ui?.effort ? { effort: ui.effort } : {}),
+      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+    });
+    if (history.length > 0) {
+      const turns = file.context.turns.length;
+      const older = file.context.summary.trim() ? ' plus earlier context' : '';
+      this.deps.notice(
+        `Resumed "${file.meta.title}"${turns > 0 ? ` (${turns} earlier turn${turns === 1 ? '' : 's'}${older})` : older ? ' (earlier context)' : ''}.`,
+        'info',
+      );
+    }
+    if (ui?.modelId && runtime.model?.id && ui.modelId !== runtime.model.id) {
+      this.deps.notice(
+        `Session used "${ui.modelId}"; the current model is "${runtime.model.id}".`,
+        'info',
+      );
+    }
+  }
+}

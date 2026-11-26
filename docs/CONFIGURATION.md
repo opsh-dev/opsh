@@ -174,7 +174,7 @@ The mode is the single source of truth. There are no separate switches for comma
 - `plan` is a hard read-only ceiling. The model is told not to modify anything, `write_file` and `propose_plan` are removed from the offered tools, and `ApprovalManager` rejects every write and modifying/destructive command even if the model still attempts them. Read-only diagnostics run normally. Plans are informational in this mode: the model writes the plan as its normal reply, and opsh does not ask the operator to approve it, because nothing can execute.
 - Plans are retained in agent context, so switching to `build` and asking to execute the plan works without repeating the investigation.
 
-In the TUI, `/policy` switches between `plan` and `build`. The prompt box shows the mode for the next prompt, so it can differ from the mode of a running task. Mode changes are operator-only, session-only, and reset on restart.
+In the TUI, `/policy` switches between `plan` and `build`. The prompt box shows the mode for the next prompt, so it can differ from the mode of a running task. Mode changes are operator-only and saved with the session; a fresh launch uses the configured profile.
 
 `approval.profile: plan` is a hard lock: `/policy` cannot leave it. Change the configuration and restart.
 
@@ -313,4 +313,4 @@ opsh models use <id>
 opsh models remove <id>
 ```
 
-Inside the TUI, `/models` opens a picker that switches the active model or connects a provider preset, and persists the selection to `~/.local/share/opsh/state.json` with mode `0600`. Provider and model lists are searchable and come from a models.dev catalog cached at `~/.local/share/opsh/models.json`. On a first run without network access, `/models` uses the bundled defaults and prints a warning; add models under `llm.models` for anything else. The state file stores the model id, the last reasoning effort for each model, the confirmed color theme, and the sidebar width/visibility. Approval policy remains session-only.
+Inside the TUI, `/models` opens a picker that switches the active model or connects a provider preset, and persists the selection to `~/.local/share/opsh/state.json` with mode `0600`. Provider and model lists are searchable and come from a models.dev catalog cached at `~/.local/share/opsh/models.json`. On a first run without network access, `/models` uses the bundled defaults and prints a warning; add models under `llm.models` for anything else. The state file stores the model id, the last reasoning effort for each model, the confirmed color theme, and the sidebar width/visibility. Approval policy is saved per session.

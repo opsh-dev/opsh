@@ -2,6 +2,7 @@ import type { HostConfig, OpshConfig } from '../config/types.js';
 import type { LlmModelConfig } from '../llm/config.js';
 import { tasksDir } from '../util/paths.js';
 import { AgentEngine, type AgentEvent } from '../agent/engine.js';
+import { ConversationContext, type ConversationContextSnapshot } from '../agent/context.js';
 import { isEffortSetting, toReasoningEffort, type EffortSetting } from '../llm/effort.js';
 import {
   createProvider,
@@ -45,6 +46,7 @@ export interface AgentRuntimeDeps {
   stream: () => TranscriptStream;
   enqueueInteraction: (interaction: Interaction) => void;
   preferences: () => UiPreferences;
+  onTaskEvent?: (event: AgentEvent) => void;
 }
 
 interface QueuedPromptRun {
@@ -80,6 +82,7 @@ export class AgentRuntime {
   private activeModel?: LlmModelConfig;
   private effortByModel: Record<string, EffortSetting> = {};
   private abortController?: AbortController;
+  private pendingContext?: ConversationContextSnapshot;
   private readonly queue: QueuedRun[] = [];
   private draining = false;
 
@@ -94,21 +97,41 @@ export class AgentRuntime {
   }
 
   contextMessages(): ReturnType<AgentEngine['contextMessages']> {
-    return this.agent?.contextMessages() ?? [];
+    if (this.agent) return this.agent.contextMessages();
+    if (this.pendingContext) {
+      const context = new ConversationContext();
+      context.restore(this.pendingContext);
+      return context.messages();
+    }
+    return [];
   }
 
   contextView(): ReturnType<AgentEngine['contextView']> {
-    return (
-      this.agent?.contextView() ?? {
-        summary: '',
-        turns: [],
-        messages: [],
-        estimatedTokens: 0,
-      }
-    );
+    if (this.agent) return this.agent.contextView();
+    if (this.pendingContext) {
+      const context = new ConversationContext();
+      context.restore(this.pendingContext);
+      return context.view();
+    }
+    return {
+      summary: '',
+      turns: [],
+      messages: [],
+      estimatedTokens: 0,
+    };
+  }
+
+  contextSnapshot(): ConversationContextSnapshot {
+    return this.agent?.contextSnapshot() ?? this.pendingContext ?? { summary: '', turns: [] };
+  }
+
+  restoreContext(snapshot: ConversationContextSnapshot): void {
+    if (this.agent) this.agent.restoreContext(snapshot);
+    else this.pendingContext = structuredClone(snapshot);
   }
 
   clearContext(): void {
+    this.pendingContext = undefined;
     this.agent?.clearContext();
   }
 
@@ -344,8 +367,13 @@ export class AgentRuntime {
     });
   }
 
+  isBusy(): boolean {
+    return this.deps.getState().taskRunning || this.draining || this.queue.length > 0;
+  }
+
   private handleEvent(event: AgentEvent): void {
     this.deps.stream().handleAgentEvent(event);
+    this.deps.onTaskEvent?.(event);
   }
 
   private approvalPolicy(mode: ApprovalMode): { confirmMultiHost: boolean; planFirst: boolean } {
@@ -409,6 +437,10 @@ export class AgentRuntime {
       tasksDir: tasksDir(),
       onEvent: (event) => this.handleEvent(event),
     });
+    if (this.pendingContext) {
+      this.agent.restoreContext(this.pendingContext);
+      this.pendingContext = undefined;
+    }
     return this.agent;
   }
 

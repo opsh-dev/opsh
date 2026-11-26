@@ -92,6 +92,9 @@ export function useKeyBindings(
       if (key.escape || (menu.kind === 'palette' && key.ctrl && input === 'p')) {
         consume();
         controller.backMenu();
+      } else if (menu.kind === 'sessions' && key.ctrl && (input === 'd' || input === 'D')) {
+        consume();
+        controller.sessionDeleteShortcut();
       } else if (isEnter(key, input)) {
         consume();
         controller.chooseMenuItem();

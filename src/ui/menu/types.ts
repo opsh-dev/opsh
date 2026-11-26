@@ -12,6 +12,7 @@ export type MenuKind =
   | 'effort'
   | 'policy'
   | 'target'
+  | 'sessions'
   | 'run'
   | 'hosts'
   | 'host-pick'
@@ -77,6 +78,8 @@ export interface MenuState {
   allItems?: MenuItem[];
   tabs?: Array<{ id: string; label: string }>;
   args?: MenuArgs;
+  /** Item id armed by a destructive shortcut; rendered with a danger background. */
+  danger?: string;
   /** The step this menu was opened from; Esc returns to it. */
   parent?: MenuState;
   /** Screen position of a context menu. Menus without one are centered. */

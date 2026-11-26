@@ -1,5 +1,6 @@
 import { groupOrder, hostGroup, UNGROUPED } from '../../core/group.js';
 import type { HostView } from '../../core/types.js';
+import type { SessionSummary } from '../../agent/session.js';
 import { EFFORT_SETTINGS, type EffortSetting } from '../../llm/effort.js';
 import { APPROVAL_MODE_ORDER, type ApprovalMode } from '../../safety/modes.js';
 import {
@@ -80,6 +81,12 @@ export function menuHints(menu: MenuState): KeyHint[] {
   if (menu.tabs) return [HINTS.switch];
   if (menu.search || menu.listHidden) return [];
   if (menu.input && menu.inputFocused) return [HINTS.focusList];
+  if (menu.kind === 'sessions') {
+    const deletable = menu.items.some(
+      (item) => item.id.startsWith('session:') && item.selected !== true,
+    );
+    return deletable ? [HINTS.deleteSession] : [];
+  }
   return [
     ...(menu.multiple ? [HINTS.toggle] : []),
     ...(menu.input ? [HINTS.focusInput] : []),
@@ -336,6 +343,33 @@ export function buildPolicyMenu(current: ApprovalMode, locked: boolean): MenuSta
       selected: mode === current,
     })),
     locked ? { warning: 'Locked by config; edit approval.profile' } : {},
+  );
+}
+
+function sessionDescription(session: SessionSummary): string {
+  const when = session.updatedAt.slice(0, 16).replace('T', ' ');
+  const turns = session.turns === 1 ? '1 turn' : `${session.turns} turns`;
+  return `${when}${GLYPHS.separator}${turns}`;
+}
+
+export function buildSessionsMenu(
+  sessions: readonly SessionSummary[],
+  currentId?: string,
+): MenuState {
+  return buildMenu(
+    'sessions',
+    'Sessions',
+    [
+      { id: 'new', label: 'New session' },
+      ...sessions.map((session) => ({
+        id: `session:${session.id}`,
+        label: session.title || 'Untitled session',
+        description: sessionDescription(session),
+        selected: session.id === currentId,
+      })),
+    ],
+    // Keep the cursor on "New session"; the current session is marked with a dot.
+    { index: 0 },
   );
 }
 

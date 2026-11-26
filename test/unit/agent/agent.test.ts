@@ -345,6 +345,36 @@ describe('agent loop', () => {
     expect(setupResult.agent.contextMessages()).toEqual([]);
   });
 
+  it('restores a conversation snapshot for a new task', async () => {
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [textResponse('Disk is 80% full.'), textResponse('Still 80%.')],
+    });
+
+    await setupResult.agent.runTask({
+      prompt: 'check disk',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+    const snapshot = setupResult.agent.contextSnapshot();
+    setupResult.agent.clearContext();
+    expect(setupResult.agent.contextMessages()).toEqual([]);
+
+    setupResult.agent.restoreContext(snapshot);
+    await setupResult.agent.runTask({
+      prompt: 'what did you find?',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+
+    const second = JSON.stringify(setupResult.provider.requests[1]?.messages);
+    expect(second).toContain('check disk');
+    expect(second).toContain('Disk is 80% full.');
+    expect(second).toContain('what did you find?');
+  });
+
   it('compacts older tool output in the live request without touching the task record', async () => {
     const sessions = new FakeSessions(['web-01']);
     const output = 'log line\n'.repeat(500);

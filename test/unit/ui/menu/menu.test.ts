@@ -11,6 +11,7 @@ import {
   buildProviderMenu,
   buildProviderModelMenu,
   buildRunMenu,
+  buildSessionsMenu,
   buildTargetMenu,
   DISCONNECT_PROVIDER_MENU_ITEM,
   filterMenuItems,
@@ -56,6 +57,57 @@ describe('minimal menu chrome', () => {
   it('only shows a warning when the policy is locked', () => {
     expect(buildPolicyMenu('build', false).warning).toBeUndefined();
     expect(buildPolicyMenu('plan', true).warning).toContain('Locked');
+  });
+
+  it('lists sessions with the new-session row first and the current one marked', () => {
+    const menu = buildSessionsMenu(
+      [
+        {
+          id: 'ses_aaaaaaaa_1',
+          title: 'Fix nginx',
+          createdAt: '2026-11-26T09:00:00.000Z',
+          updatedAt: '2026-11-26T10:00:00.000Z',
+          turns: 3,
+        },
+        {
+          id: 'ses_bbbbbbbb_2',
+          title: 'Rotate keys',
+          createdAt: '2026-11-25T09:00:00.000Z',
+          updatedAt: '2026-11-25T10:00:00.000Z',
+          turns: 1,
+        },
+      ],
+      'ses_bbbbbbbb_2',
+    );
+
+    expect(menu.items[0]?.id).toBe('new');
+    expect(menu.index).toBe(0);
+    expect(menu.items[1]?.label).toBe('Fix nginx');
+    expect(menu.items[1]?.description).toContain('3 turns');
+    expect(menu.items[1]?.selected).toBe(false);
+    expect(menu.items[2]?.selected).toBe(true);
+    expect(menu.items[3]).toBeUndefined();
+    expect(menuHints(menu).map((hint) => hint.label)).toEqual(['delete twice']);
+  });
+
+  it('hints deletion only when another session exists', () => {
+    const current = {
+      id: 'ses_current_1',
+      title: 'Current',
+      createdAt: '2026-11-26T09:00:00.000Z',
+      updatedAt: '2026-11-26T10:00:00.000Z',
+      turns: 1,
+    };
+    expect(menuHints(buildSessionsMenu([current], current.id))).toEqual([]);
+    expect(menuHints(buildSessionsMenu([], undefined))).toEqual([]);
+    expect(
+      menuHints(
+        buildSessionsMenu(
+          [current, { ...current, id: 'ses_other_2', title: 'Other' }],
+          current.id,
+        ),
+      ).map((hint) => hint.label),
+    ).toEqual(['delete twice']);
   });
 
   it('describes policy rows but not self-explanatory ones', () => {

@@ -13,6 +13,7 @@ export interface CommandsHost {
   showAudit: () => Promise<void>;
   cancelTask: () => void;
   clearSession: () => boolean;
+  newSession: () => void | Promise<void>;
   requestExit: () => void;
   openMenu: (kind: MenuKind) => void;
 }
@@ -63,6 +64,9 @@ export async function dispatchSlash(raw: string, host: CommandsHost): Promise<vo
         return;
       case '/clear':
         host.clearSession();
+        return;
+      case '/new':
+        await host.newSession();
         return;
       case '/quit':
       case '/exit':

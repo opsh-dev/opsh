@@ -62,7 +62,7 @@ llm:
       outputCostPerMTok: 0
 ```
 
-Inside the TUI, use `/models`, `/target`, `/run`, `/themes`, and `/help`. Commands that need a parameter open a picker instead of taking an inline argument. Press `Ctrl+P` for the command palette and key reference.
+Inside the TUI, use `/models`, `/target`, `/run`, `/themes`, `/sessions`, and `/help`. Commands that need a parameter open a picker instead of taking an inline argument. Press `Ctrl+P` for the command palette and key reference.
 
 ## What it does
 
@@ -73,6 +73,7 @@ Inside the TUI, use `/models`, `/target`, `/run`, `/themes`, and `/help`. Comman
 - Records every executed command in an append-only JSONL audit log.
 - Works with Anthropic, OpenAI (Chat Completions and Responses), Gemini, and OpenAI-compatible endpoints such as OpenRouter, DeepSeek, Groq, Ollama, LM Studio, llama.cpp, and vLLM. `/models` uses a live, searchable models.dev catalog with cached offline fallback; provider presets fill in base URLs and key variables.
 - Keeps long tasks inside the model window: token-aware compaction writes a checkpoint and keeps the newest turn, and a provider context-overflow rejection triggers compaction and a retry.
+- Saves durable sessions: use `/sessions` to resume or delete one (`Ctrl+D` twice), `opsh --continue` or `opsh --session <id>` to resume, and `opsh sessions list|export|remove` without the TUI.
 - Provides a full-screen TUI on OpenTUI's native cell renderer, with mouse selection, line-based transcript scrolling, optional model-reasoning display, and direct `/run` commands when no model is needed.
 
 ## Documentation

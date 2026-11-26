@@ -1,13 +1,18 @@
 #!/usr/bin/env node
 import process from 'node:process';
 import { OPSH_VERSION } from './config/defaults.js';
-import { configDir, auditPath } from './util/paths.js';
+import { configDir, auditPath, sessionsDir } from './util/paths.js';
 import { enableCodeCache, fail, lazyNativeBindings, saveCodeCacheWhenIdle } from './startup.js';
 
 const HELP = `opsh ${OPSH_VERSION} — Operator Shell
 
 Usage:
   opsh                         start the interactive TUI
+  opsh --continue              resume the most recent session
+  opsh --session <id>          resume a specific session
+  opsh sessions list           list saved sessions
+  opsh sessions export <id>    print a saved session as JSON
+  opsh sessions remove <id>    delete a saved session
   opsh hosts import [--update] import concrete hosts from ~/.ssh/config
   opsh hosts list              list configured hosts and status
   opsh hosts add [options]     add or replace a host in hosts.yaml
@@ -27,6 +32,7 @@ hosts add options:
 
 Config: ${configDir()}/config.yaml, hosts.yaml, rules/
 Audit:  ${auditPath()}
+Sessions: ${sessionsDir()}
 `;
 
 /**
@@ -48,7 +54,7 @@ function suppressFfiExperimentalWarning(): void {
   }) as typeof process.emitWarning;
 }
 
-async function startTui(): Promise<void> {
+async function startTui(options: { resume?: string } = {}): Promise<void> {
   // Bun builds embed their own runtime and use OpenTUI's Bun FFI backend, so the
   // Node version gate only applies to the Node build.
   const isBun = typeof (process.versions as Record<string, string | undefined>).bun === 'string';
@@ -76,7 +82,7 @@ async function startTui(): Promise<void> {
   restoreBindings();
   const controller = new AppController();
   try {
-    await controller.init();
+    await controller.init(options);
   } catch (error) {
     fail(`opsh: ${(error as Error).message}`);
   }
@@ -147,6 +153,16 @@ async function main(): Promise<void> {
     return;
   }
   const [command, ...rest] = args;
+  if (command === '--continue') {
+    await startTui({ resume: 'latest' });
+    return;
+  }
+  if (command === '--session') {
+    const id = rest[0];
+    if (!id) fail('opsh: --session requires a session id. Run "opsh sessions list".');
+    await startTui({ resume: id });
+    return;
+  }
   switch (command) {
     case '--help':
     case '-h':
@@ -186,6 +202,9 @@ async function main(): Promise<void> {
       return;
     case 'config':
       await (await import('./cliCommands.js')).cmdConfig(rest);
+      return;
+    case 'sessions':
+      await (await import('./cliCommands.js')).cmdSessions(rest);
       return;
     default:
       fail(`opsh: unknown command "${command}". See "opsh --help".`);

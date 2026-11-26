@@ -77,6 +77,8 @@ export function SearchableList<T extends SearchListItem>(props: {
   maxRows: number;
   multiple?: boolean;
   selected?: readonly string[];
+  /** Item id rendered with a danger background, such as an armed delete. */
+  dangerId?: string;
   query?: string;
   emptyMessage?: string;
   loading?: boolean;
@@ -186,6 +188,7 @@ export function SearchableList<T extends SearchListItem>(props: {
           : Boolean(item.selected);
         const previousSection = props.items[index - 1]?.section;
         const disabled = item.disabled === true;
+        const danger = item.id === props.dangerId;
         const meta = props.renderMeta?.(item, { cursor, checked });
         return (
           <React.Fragment key={`${item.id}:${index}`}>
@@ -203,7 +206,13 @@ export function SearchableList<T extends SearchListItem>(props: {
               height={1}
               flexShrink={0}
               paddingX={SPACING.xs}
-              backgroundColor={cursor ? theme.background.raised.high : undefined}
+              backgroundColor={
+                danger
+                  ? theme.background.action.destructive.base
+                  : cursor
+                    ? theme.background.raised.high
+                    : undefined
+              }
               onMouseMove={(event) => {
                 const last = lastPointer.current;
                 if (last && last.x === event.x && last.y === event.y) return;
@@ -221,7 +230,17 @@ export function SearchableList<T extends SearchListItem>(props: {
               }}
             >
               <text wrapMode="none" truncate>
-                <span fg={disabled ? theme.text.action.primary.disabled : cursor ? theme.hue.accent[200] : theme.text.faint}>
+                <span
+                  fg={
+                    danger
+                      ? theme.text.action.destructive.base
+                      : disabled
+                        ? theme.text.action.primary.disabled
+                        : cursor
+                          ? theme.hue.accent[200]
+                          : theme.text.faint
+                  }
+                >
                   {cursor ? `${GLYPHS.cursor} ` : '  '}
                 </span>
                 {props.multiple ? (
@@ -230,7 +249,7 @@ export function SearchableList<T extends SearchListItem>(props: {
                   </span>
                 ) : null}
                 {selectionColumn ? (
-                  <span fg={theme.text.feedback.success.base}>
+                  <span fg={danger ? theme.text.action.destructive.base : theme.text.feedback.success.base}>
                     {checked ? `${GLYPHS.current} ` : '  '}
                   </span>
                 ) : null}
@@ -243,16 +262,18 @@ export function SearchableList<T extends SearchListItem>(props: {
                     '  '
                   )
                 ) : null}
-                <span attributes={textAttributes({ bold: cursor })}>
+                <span attributes={textAttributes({ bold: cursor || danger })}>
                   {labelSpans(
                     item.label.padEnd(labelWidth),
                     props.query ?? '',
-                    disabled
-                      ? theme.text.action.primary.disabled
-                      : cursor
-                        ? theme.text.base
-                        : theme.text.muted,
-                    theme.hue.accent[200],
+                    danger
+                      ? theme.text.action.destructive.base
+                      : disabled
+                        ? theme.text.action.primary.disabled
+                        : cursor
+                          ? theme.text.base
+                          : theme.text.muted,
+                    danger ? theme.text.action.destructive.base : theme.hue.accent[200],
                   )}
                 </span>
                 {meta ? (
@@ -262,7 +283,10 @@ export function SearchableList<T extends SearchListItem>(props: {
                   </>
                 ) : null}
                 {item.description ? (
-                  <span fg={theme.text.faint}> {item.description}</span>
+                  <span fg={danger ? theme.text.action.destructive.base : theme.text.faint}>
+                    {' '}
+                    {item.description}
+                  </span>
                 ) : null}
               </text>
             </box>

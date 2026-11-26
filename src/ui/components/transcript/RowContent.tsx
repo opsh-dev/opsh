@@ -17,6 +17,7 @@ const WELCOME_COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ['/hosts', 'Manage hosts and groups'],
   ['/run', 'Run a command directly'],
   ['/models', 'Choose a model'],
+  ['/sessions', 'Resume a saved session'],
   ['/help', 'Browse commands and keys'],
 ];
 

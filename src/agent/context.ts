@@ -48,6 +48,11 @@ export interface ContextView {
   estimatedTokens: number;
 }
 
+export interface ConversationContextSnapshot {
+  summary: string;
+  turns: ContextTurn[];
+}
+
 function clip(text: string, limit: number): string {
   if (text.length <= limit) return text;
   return `${text.slice(0, Math.max(0, limit - 1))}…`;
@@ -248,6 +253,30 @@ export class ConversationContext {
       messages,
       estimatedTokens: Math.ceil(estimateChars(messages) / 4),
     };
+  }
+
+  /** A serializable copy for the session store. */
+  snapshot(): ConversationContextSnapshot {
+    return {
+      summary: this.summary,
+      turns: structuredClone(this.turns),
+    };
+  }
+
+  /**
+   * Restore a validated snapshot. Apply the same caps as live recording so a
+   * hand-edited or older session cannot bypass the context budget.
+   */
+  restore(snapshot: ConversationContextSnapshot): void {
+    this.turns = snapshot.turns.slice(-MAX_TURNS).map((turn) => ({
+      ...structuredClone(turn),
+      // A persisted in-progress turn was interrupted by the restart.
+      status: turn.status === 'running' ? 'cancelled' : turn.status,
+    }));
+    this.summary =
+      snapshot.summary.length > SUMMARY_CHAR_LIMIT
+        ? snapshot.summary.slice(-SUMMARY_CHAR_LIMIT)
+        : snapshot.summary;
   }
 
   clear(): void {

@@ -9,6 +9,7 @@ import { ToolExecutor } from '../tools/executor.js';
 import { modelApiKeyEnv, modelDisplay, modelKeySource } from '../llm/registry.js';
 import { refreshModelCatalogIfStale } from '../llm/catalogSource.js';
 import { resolveTarget, targetCountLabel } from '../core/target.js';
+import { SessionController } from './sessionController.js';
 import { type Tone } from './format.js';
 import type { MenuArgs, MenuKind } from './menu/types.js';
 import type { UIState } from './state.js';
@@ -39,6 +40,9 @@ export class AppController implements Approver, SshSecretPrompts {
   private store = new UIStore();
   private preferences = new UiPreferences();
   private clipboard?: (text: string) => Promise<void>;
+  private sessionMenuGeneration = 0;
+  private sessionDeleteArmed?: { id: string; generation: number; at: number };
+  private sessionDeleteArmTimer?: ReturnType<typeof setTimeout>;
   private nav = new NavigationController({
     getState: () => this.state,
     update: (patch) => this.update(patch),
@@ -125,6 +129,20 @@ export class AppController implements Approver, SshSecretPrompts {
     stream: () => this.stream,
     enqueueInteraction: (interaction) => this.dialogs.enqueueInteraction(interaction),
     preferences: () => this.preferences,
+    onTaskEvent: (event) => {
+      if (event.type === 'task-end') void this.sessions.save();
+    },
+  });
+  private sessions = new SessionController({
+    getState: () => this.state,
+    update: (patch) => this.update(patch),
+    notice: (text, tone) => this.notice(text, tone),
+    error: (text) => this.error(text),
+    nextTranscriptId: () => this.nextTranscriptId(),
+    resetStreaming: () => this.stream.resetStreaming(),
+    redactor: () => this.redactor,
+    runtime: () => this.runtime,
+    hostConfigs: () => this.hostConfigs,
   });
   private models = new ModelController({
     getState: () => this.state,
@@ -144,6 +162,10 @@ export class AppController implements Approver, SshSecretPrompts {
     models: () => this.models.choices(),
     removableModels: () => this.models.removable(),
     providers: () => this.models.providers(),
+    sessions: () => [...this.sessions.choices()],
+    currentSessionId: () => this.sessions.currentId(),
+    resumeSession: (id) => this.sessions.resume(id),
+    newSession: () => this.sessions.newSession(),
     applyTarget: (expression) => this.applyTarget(expression),
     selectModel: (id) => this.selectModel(id),
     ensureProviderKey: (providerId) => this.models.ensureProviderKey(providerId),
@@ -246,7 +268,7 @@ export class AppController implements Approver, SshSecretPrompts {
     this.store.error(text);
   }
 
-  async init(): Promise<void> {
+  async init(options: { resume?: string } = {}): Promise<void> {
     try {
       const services = await createServices({
         approver: this,
@@ -304,6 +326,7 @@ export class AppController implements Approver, SshSecretPrompts {
         approvalLocked: this.config.approval.profile === 'plan',
         lastAuditPath: this.config.audit.path,
       });
+      await this.sessions.initialize(options.resume);
       if (this.warnings.length) for (const warning of this.warnings) this.notice(warning, 'warn');
       this.models.warnAboutCatalog(services.catalogStatus);
       const keyStatus = modelKeySource(this.runtime.model);
@@ -362,10 +385,12 @@ export class AppController implements Approver, SshSecretPrompts {
       await this.handleSlash(prompt);
       return;
     }
+    this.sessions.maybeTitle(prompt);
     return this.runtime.runPrompt(raw);
   }
 
   async runDirect(raw: string): Promise<void> {
+    this.sessions.maybeTitle(`/run ${raw}`);
     return this.runtime.runDirect(raw);
   }
 
@@ -374,20 +399,71 @@ export class AppController implements Approver, SshSecretPrompts {
   }
 
   clearSession(): boolean {
-    if (this.state.taskRunning) {
-      this.error('Cannot clear while a task is running. Stop it with /stop or Esc twice.');
-      return false;
+    return this.sessions.clear();
+  }
+
+  newSession(): Promise<void> {
+    return this.sessions.newSession();
+  }
+
+  private async openSessionsMenu(): Promise<void> {
+    const choices = await this.sessions.refreshChoices();
+    if (!choices) return;
+    this.clearSessionDeleteArm();
+    this.sessionMenuGeneration++;
+    this.menu.open('sessions');
+  }
+
+  private clearSessionDeleteArm(): void {
+    if (this.sessionDeleteArmTimer) {
+      clearTimeout(this.sessionDeleteArmTimer);
+      this.sessionDeleteArmTimer = undefined;
     }
-    this.runtime.clearContext();
-    this.stream.resetStreaming();
-    this.update({
-      transcript: [],
-      turns: {},
-      activeTurnId: undefined,
-      scrollBack: 0,
-      showWelcome: false,
-    });
-    return true;
+    this.sessionDeleteArmed = undefined;
+    const menu = this.state.menu;
+    if (menu?.danger) this.update({ menu: { ...menu, danger: undefined } });
+  }
+
+  sessionDeleteShortcut(): void {
+    const menu = this.state.menu;
+    if (!menu || menu.kind !== 'sessions') return;
+    const item = menu.items[menu.index];
+    if (!item || !item.id.startsWith('session:')) {
+      this.clearSessionDeleteArm();
+      this.showToast('Select a saved session to delete.', 'warn', 2000);
+      return;
+    }
+    const id = item.id.slice('session:'.length);
+    if (id === this.sessions.currentId()) {
+      this.clearSessionDeleteArm();
+      this.showToast('Cannot delete the current session. Start a new session first.', 'warn', 3000);
+      return;
+    }
+    const now = Date.now();
+    if (
+      this.sessionDeleteArmed?.id === id &&
+      this.sessionDeleteArmed.generation === this.sessionMenuGeneration &&
+      now - this.sessionDeleteArmed.at <= 2000
+    ) {
+      this.clearSessionDeleteArm();
+      void this.sessions.remove(id, item.label).then((removed) => {
+        if (removed) this.closeMenu();
+        else this.showToast('Could not delete the session.', 'error', 3000);
+      });
+      return;
+    }
+    if (this.sessionDeleteArmTimer) clearTimeout(this.sessionDeleteArmTimer);
+    this.sessionDeleteArmed = { id, generation: this.sessionMenuGeneration, at: now };
+    this.update({ menu: { ...menu, danger: id } });
+    this.sessionDeleteArmTimer = setTimeout(() => {
+      this.sessionDeleteArmTimer = undefined;
+      this.sessionDeleteArmed = undefined;
+      const current = this.state.menu;
+      if (current?.kind === 'sessions' && current.danger === id) {
+        this.update({ menu: { ...current, danger: undefined } });
+      }
+    }, 2000);
+    this.sessionDeleteArmTimer.unref?.();
   }
 
   showStatus(): void {
@@ -396,13 +472,19 @@ export class AppController implements Approver, SshSecretPrompts {
 
   setEffort(value: string): void {
     this.runtime.setEffort(value);
+    this.sessions.scheduleSave();
   }
 
   requestApprovalMode(arg: string): void {
     this.runtime.requestApprovalMode(arg);
+    this.sessions.scheduleSave();
   }
 
   openMenu(kind: MenuKind, args?: MenuArgs, anchor?: { x: number; y: number }): void {
+    if (kind === 'sessions') {
+      void this.openSessionsMenu();
+      return;
+    }
     if (kind === 'model') refreshModelCatalogIfStale();
     this.menu.open(kind, args, anchor);
   }
@@ -477,10 +559,12 @@ export class AppController implements Approver, SshSecretPrompts {
       targetHosts: resolved.hosts.map((host) => host.name),
       targetLabel: targetCountLabel(resolved.expression, resolved.hosts.length, this.hostConfigs.length),
     });
+    this.sessions.scheduleSave();
   }
 
   async selectModel(id: string): Promise<void> {
     await this.runtime.selectModel(id);
+    this.sessions.scheduleSave();
   }
 
   async connectCommand(arg: string): Promise<void> {
@@ -563,6 +647,7 @@ export class AppController implements Approver, SshSecretPrompts {
 
   toggleSidebarTarget(host?: string): void {
     this.nav.toggleSidebarTarget(host);
+    this.sessions.scheduleSave();
   }
 
   selectSidebarHost(index: number): void {
@@ -806,6 +891,7 @@ export class AppController implements Approver, SshSecretPrompts {
   async shutdown(): Promise<void> {
     this.runtime.cancel();
     this.dialogs.cancelAll();
+    await this.sessions.saveOnShutdown();
     this.sudo?.clear();
     await this.preferences.flush();
     await this.manager?.shutdown();

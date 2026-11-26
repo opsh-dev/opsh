@@ -98,13 +98,21 @@ export class AgentEngine implements AgentRuntime {
     this.reasoningEffort = toReasoningEffort(effort);
   }
 
-  /** Messages retained for cross-task context. This is in-memory only. */
+  /** Messages retained for cross-task context; the active session persists them. */
   contextMessages(): LLMMessage[] {
     return this.context.messages();
   }
 
   contextView(): ReturnType<ConversationContext['view']> {
     return this.context.view();
+  }
+
+  contextSnapshot(): ReturnType<ConversationContext['snapshot']> {
+    return this.context.snapshot();
+  }
+
+  restoreContext(snapshot: ReturnType<ConversationContext['snapshot']>): void {
+    this.context.restore(snapshot);
   }
 
   /** Clear the cross-task context without touching transcripts or task files. */
