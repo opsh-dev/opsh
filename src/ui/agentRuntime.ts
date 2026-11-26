@@ -390,6 +390,7 @@ export class AgentRuntime {
       maxToolIterations: config.app.maxToolIterations,
       maxToolResultChars: config.app.maxToolResultChars,
       maxContextChars: config.app.maxContextChars,
+      ...(this.activeModel?.contextWindow ? { contextWindow: this.activeModel.contextWindow } : {}),
       maxTokens,
       temperature: config.llm.temperature,
       ...(toReasoningEffort(this.deps.getState().effort)
@@ -492,6 +493,11 @@ export class AgentRuntime {
       pricing.cacheWritePerMTok,
     );
     this.agent?.setLlmRetry(retryConfigFor(model, config.llm));
+    const maxTokens = Math.min(
+      config.llm.maxTokens,
+      model.maxOutputTokens ?? config.llm.maxTokens,
+    );
+    this.agent?.setModelLimits(model.contextWindow, maxTokens);
     const effort = this.effortByModel[model.id] ?? 'default';
     this.agent?.setReasoningEffort(effort);
     this.deps.update({ modelId: model.id, modelLabel: modelDisplay(model), effort });

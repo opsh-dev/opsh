@@ -139,7 +139,7 @@ Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, and op
 | `maxOutputBytes` | `16384` | Maximum bytes per stdout/stderr stream and per file read sent to the model. |
 | `maxCaptureBytes` | `1048576` | Hard ceiling per stdout/stderr stream retained in memory and task history. Bytes beyond it are dropped (head and tail kept) and marked truncated. |
 | `maxToolResultChars` | `12000` | Aggregate characters of one tool result sent back to the model across all hosts. Full output remains in task history. |
-| `maxContextChars` | `80000` | Character budget for the in-task model message history. Older tool output is shortened first; the newest results stay intact. |
+| `maxContextChars` | `80000` | Fallback character budget for the in-task history when the selected model has no `contextWindow`. With a known window, opsh uses token budgeting instead. |
 | `failFast` | `false` | Abort remaining hosts after the first failure. |
 | `reconnect.enabled` | `true` | Retry dropped connections. |
 | `reconnect.initialDelayMs` | `1000` | Initial retry delay. |

@@ -62,7 +62,8 @@ Redaction is applied to:
 - assistant text and tool inputs before they are sent back to the model;
 - command output, command text, file contents, errors, and summaries;
 - audit entries and task history;
-- approval previews.
+- approval previews;
+- context-compaction summaries: older history is re-sent to the same provider, after this redaction, when the model window requires a checkpoint.
 
 Secret prompts render only a masked length, never the value.
 

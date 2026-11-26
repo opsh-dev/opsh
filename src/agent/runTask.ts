@@ -1,4 +1,4 @@
-import type { LLMContentBlock, LLMMessage, LLMToolUseBlock } from '../llm/types.js';
+import type { LLMContentBlock, LLMMessage, LLMResponse, LLMToolUseBlock, LLMUsage } from '../llm/types.js';
 import { LLMError, describeFailure } from '../llm/errors.js';
 import { debugLog } from '../llm/http.js';
 import { policyFromConfig, runModelCall } from '../llm/retry.js';
@@ -12,13 +12,28 @@ import { newTaskId } from './taskId.js';
 import { UserError } from '../util/errors.js';
 import type { TaskPlan, TaskRecord } from '../core/types.js';
 import {
+  checkpointText,
   compactMessages,
   DEFAULT_MAX_CONTEXT_CHARS,
   estimateMessagesChars,
+  hasSummarizableContent,
+  splitForSummary,
 } from './compaction.js';
+import {
+  calibrateCharsPerToken,
+  DEFAULT_CHARS_PER_TOKEN,
+  estimateTokens,
+  MIN_PROMPT_TOKENS,
+  promptBudget,
+  tokensToChars,
+} from './tokens.js';
+import { summarizeHistory } from './summarize.js';
 import type { AgentRuntime } from './runtime.js';
 import { buildSystemPrompt } from './systemPrompt.js';
 import type { RunTaskOptions } from './types.js';
+
+/** A single context overflow may need one compaction; allow a second for a poor estimate. */
+const MAX_OVERFLOW_RECOVERIES = 2;
 
 function textFrom(content: LLMContentBlock[]): string {
   return content
@@ -117,80 +132,15 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
     let planApproved = false;
     let lastText = '';
     const retryPolicy = policyFromConfig(options.llmRetry);
+    const tools = toolsForMode(runtime.readOnly);
+    const toolsChars = JSON.stringify(tools).length;
+    const contextBudget = options.contextWindow
+      ? promptBudget(options.contextWindow, options.maxTokens)
+      : undefined;
+    let charsPerToken = DEFAULT_CHARS_PER_TOKEN;
+    let overflowRecoveries = 0;
 
-    while (task.iterations < options.maxToolIterations) {
-      if (signal.aborted) {
-        task.status = 'cancelled';
-        task.summary = 'Task cancelled by the operator.';
-        break;
-      }
-      task.iterations++;
-      // Keep the live loop bounded too. The cross-task budget in
-      // `ConversationContext` only covers what came before this task; tool
-      // results can dominate the in-task history.
-      const beforeChars = estimateMessagesChars(messages);
-      messages = compactMessages(messages, {
-        maxChars: options.maxContextChars ?? DEFAULT_MAX_CONTEXT_CHARS,
-      });
-      const afterChars = estimateMessagesChars(messages);
-      if (afterChars !== beforeChars) {
-        debugLog('context-compacted', {
-          iteration: task.iterations,
-          beforeChars,
-          afterChars,
-          messages: messages.length,
-        });
-      }
-      const response = await runModelCall({
-        provider,
-        request: {
-          system,
-          messages,
-          tools: toolsForMode(runtime.readOnly),
-          maxTokens: options.maxTokens,
-          temperature: options.temperature,
-          ...(runtime.reasoningEffort ? { reasoningEffort: runtime.reasoningEffort } : {}),
-        },
-        signal,
-        policy: retryPolicy,
-        onEvent: (streamEvent) => {
-          if (streamEvent.type === 'text-delta') {
-            const safeText = options.redactor.redact(streamEvent.text);
-            lastText += safeText;
-            runtime.emit({ type: 'assistant-text', text: safeText });
-          } else if (streamEvent.type === 'thinking-delta') {
-            runtime.emit({
-              type: 'thinking-text',
-              text: options.redactor.redact(streamEvent.text),
-            });
-          }
-        },
-        onRetry: (info) => {
-          const message = options.redactor.redact(info.message);
-          const record = {
-            attempt: info.attempt,
-            delayMs: info.delayMs,
-            at: new Date(info.retryAt).toISOString(),
-            kind: info.error.kind,
-            message,
-          };
-          task.retries = [...(task.retries ?? []), record];
-          runtime.emit({
-            type: 'llm-retry',
-            provider: info.error.provider,
-            model: info.error.model,
-            attempt: info.attempt,
-            maxAttempts: info.maxAttempts,
-            delayMs: info.delayMs,
-            retryAt: info.retryAt,
-            kind: info.error.kind,
-            ...(info.error.status !== undefined ? { status: info.error.status } : {}),
-            message,
-          });
-        },
-      });
-
-      const usage = response.usage;
+    const recordUsage = (usage: LLMUsage): void => {
       task.usage.inputTokens += usage.inputTokens;
       task.usage.outputTokens += usage.outputTokens;
       if (usage.cacheReadTokens) {
@@ -216,6 +166,223 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
         ...(task.usage.cacheReadTokens ? { cacheReadTokens: task.usage.cacheReadTokens } : {}),
         ...(task.usage.cacheWriteTokens ? { cacheWriteTokens: task.usage.cacheWriteTokens } : {}),
       });
+    };
+
+    const measureChars = (history: readonly LLMMessage[]): number =>
+      system.length + toolsChars + estimateMessagesChars(history);
+
+    /**
+     * Fit the history into the model window. With no known window this keeps
+     * the configurable character budget. With a window it summarizes older
+     * turns into a checkpoint and keeps the newest turns verbatim, falling back
+     * to deterministic clipping if the summary cannot be produced.
+     */
+    const compactContext = async (aggressive: boolean): Promise<boolean> => {
+      const beforeChars = measureChars(messages);
+      const beforeTokens = estimateTokens(beforeChars, charsPerToken);
+
+      if (!contextBudget) {
+        const maxChars = options.maxContextChars ?? DEFAULT_MAX_CONTEXT_CHARS;
+        if (!aggressive && estimateMessagesChars(messages) <= maxChars) return false;
+        const next = compactMessages(messages, {
+          maxChars: aggressive ? Math.max(200, Math.floor(maxChars / 2)) : maxChars,
+          ...(aggressive ? { clipOpeningPrompt: true, keepRecentToolResults: 0 } : {}),
+        });
+        const changed = estimateMessagesChars(next) < estimateMessagesChars(messages);
+        messages = next;
+        if (changed) {
+          debugLog('context-compacted', {
+            iteration: task.iterations,
+            beforeChars,
+            afterChars: measureChars(messages),
+            messages: messages.length,
+            aggressive,
+          });
+        }
+        return changed;
+      }
+
+      const targetTokens = aggressive
+        ? Math.max(MIN_PROMPT_TOKENS, Math.floor(contextBudget.promptTokens / 2))
+        : contextBudget.promptTokens;
+      if (!aggressive && beforeTokens <= targetTokens) return false;
+
+      const split = splitForSummary(messages, 1);
+      if (split && hasSummarizableContent(split.older)) {
+        // The summary request must itself fit the window, with room for its reply.
+        const summaryChars = Math.max(
+          2_000,
+          Math.floor(tokensToChars(targetTokens, charsPerToken) * 0.6),
+        );
+        const source = compactMessages(split.older, {
+          maxChars: summaryChars,
+          keepRecentToolResults: 0,
+          excerptChars: 2_000,
+          clipOpeningPrompt: true,
+        });
+        const summary = await summarizeHistory({
+          provider,
+          messages: source,
+          signal,
+          policy: retryPolicy,
+          // Keep the checkpoint proportional to the window; it must leave room
+          // for the kept tail and the next reply.
+          maxTokens: Math.max(128, Math.min(options.maxTokens, Math.floor(targetTokens / 4))),
+          redactor: options.redactor,
+        });
+        if (summary) {
+          recordUsage(summary.usage);
+          const summaryLimit = Math.max(
+            2_000,
+            Math.floor(tokensToChars(targetTokens, charsPerToken) * 0.5),
+          );
+          const summaryText =
+            summary.text.length > summaryLimit
+              ? `${summary.text.slice(0, summaryLimit)}\n[summary truncated]`
+              : summary.text;
+          const candidate: LLMMessage[] = [
+            {
+              role: 'user',
+              content: [{ type: 'text', text: checkpointText(summaryText) }],
+            },
+            ...split.tail,
+          ];
+          // A summary that is larger than what it replaces is not progress.
+          if (measureChars(candidate) < beforeChars) {
+            messages = candidate;
+            runtime.emit({
+              type: 'notice',
+              message: `Context compacted: summarized ${split.older.length} earlier message${
+                split.older.length === 1 ? '' : 's'
+              } to fit the model window.`,
+            });
+          }
+        }
+      }
+
+      if (aggressive || estimateTokens(measureChars(messages), charsPerToken) > targetTokens) {
+        // `compactMessages` counts only messages; subtract the fixed system and
+        // tool-schema overhead from the request budget first.
+        const overheadChars = system.length + toolsChars;
+        messages = compactMessages(messages, {
+          maxChars: Math.max(
+            200,
+            Math.floor(tokensToChars(targetTokens, charsPerToken) * 0.9) - overheadChars,
+          ),
+          keepRecentToolResults: aggressive ? 0 : 1,
+          ...(aggressive ? { clipOpeningPrompt: true } : {}),
+        });
+      }
+
+      const afterChars = measureChars(messages);
+      const changed = afterChars < beforeChars;
+      debugLog('context-compact', {
+        iteration: task.iterations,
+        aggressive,
+        beforeChars,
+        afterChars,
+        beforeTokens,
+        targetTokens,
+        budgetTokens: contextBudget.promptTokens,
+        messages: messages.length,
+        changed,
+      });
+      return changed;
+    };
+
+    while (task.iterations < options.maxToolIterations) {
+      if (signal.aborted) {
+        task.status = 'cancelled';
+        task.summary = 'Task cancelled by the operator.';
+        break;
+      }
+      task.iterations++;
+      await compactContext(false);
+      const response = await (async (): Promise<LLMResponse> => {
+        for (;;) {
+          const requestChars = measureChars(messages);
+          let streamedOutput = false;
+          try {
+            const result = await runModelCall({
+              provider,
+              request: {
+                system,
+                messages,
+                tools,
+                maxTokens: options.maxTokens,
+                temperature: options.temperature,
+                ...(runtime.reasoningEffort ? { reasoningEffort: runtime.reasoningEffort } : {}),
+              },
+              signal,
+              policy: retryPolicy,
+              onEvent: (streamEvent) => {
+                streamedOutput = true;
+                if (streamEvent.type === 'text-delta') {
+                  const safeText = options.redactor.redact(streamEvent.text);
+                  lastText += safeText;
+                  runtime.emit({ type: 'assistant-text', text: safeText });
+                } else if (streamEvent.type === 'thinking-delta') {
+                  runtime.emit({
+                    type: 'thinking-text',
+                    text: options.redactor.redact(streamEvent.text),
+                  });
+                }
+              },
+              onRetry: (info) => {
+                const message = options.redactor.redact(info.message);
+                const record = {
+                  attempt: info.attempt,
+                  delayMs: info.delayMs,
+                  at: new Date(info.retryAt).toISOString(),
+                  kind: info.error.kind,
+                  message,
+                };
+                task.retries = [...(task.retries ?? []), record];
+                runtime.emit({
+                  type: 'llm-retry',
+                  provider: info.error.provider,
+                  model: info.error.model,
+                  attempt: info.attempt,
+                  maxAttempts: info.maxAttempts,
+                  delayMs: info.delayMs,
+                  retryAt: info.retryAt,
+                  kind: info.error.kind,
+                  ...(info.error.status !== undefined ? { status: info.error.status } : {}),
+                  message,
+                });
+              },
+            });
+            charsPerToken = calibrateCharsPerToken(
+              requestChars,
+              result.usage.inputTokens,
+              charsPerToken,
+            );
+            return result;
+          } catch (caught) {
+            const overflow =
+              caught instanceof LLMError && caught.kind === 'context_overflow';
+            // Replaying a turn that already reached the transcript would
+            // duplicate it; only recover a request that produced no output.
+            if (
+              !overflow ||
+              streamedOutput ||
+              signal.aborted ||
+              overflowRecoveries >= MAX_OVERFLOW_RECOVERIES
+            ) {
+              throw caught;
+            }
+            overflowRecoveries++;
+            const changed = await compactContext(true);
+            if (!changed) throw caught;
+            runtime.emit({
+              type: 'notice',
+              message: `Context overflow: compacted the conversation and retrying (${overflowRecoveries}/${MAX_OVERFLOW_RECOVERIES}).`,
+            });
+          }
+        }
+      })();
+
+      recordUsage(response.usage);
       if (task.usage.inputTokens + task.usage.outputTokens > options.maxTokensPerTask) {
         throw new UserError(
           `opsh: task token cap reached (${task.usage.inputTokens + task.usage.outputTokens} > ${options.maxTokensPerTask}).`,

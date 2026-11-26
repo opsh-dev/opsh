@@ -5,6 +5,7 @@ import path from 'node:path';
 import { AgentEngine, type AgentEvent } from '../../../src/agent/engine.js';
 import { LLMError } from '../../../src/llm/errors.js';
 import { MockLLMProvider, textResponse, toolResponse } from '../../support/mockProvider.js';
+import type { MockResponder } from '../../support/mockProvider.js';
 import type { LLMProvider, LLMResponse } from '../../../src/llm/types.js';
 import { DEFAULT_RISK_RULES } from '../../../src/config/defaults.js';
 import { RiskClassifier } from '../../../src/safety/risk.js';
@@ -14,6 +15,7 @@ import { AuditLog } from '../../../src/safety/audit.js';
 import { ToolExecutor } from '../../../src/tools/executor.js';
 import { MAX_DIFF_INPUT_CHARS } from '../../../src/tools/executor/files.js';
 import { InMemorySudo } from '../../../src/safety/sudo.js';
+import { estimateMessagesChars, isCheckpointMessage } from '../../../src/agent/compaction.js';
 import type { ApprovalDecision, ApprovalRequest, Approver, ConnectionStatus, ExecOptions, ExecResult } from '../../../src/core/types.js';
 import type { ApprovalMode, HostConfig } from '../../../src/config/types.js';
 import { host } from '../../support/fixtures.js';
@@ -70,6 +72,8 @@ interface SetupOptions {
   planFirst?: boolean;
   maxContextChars?: number;
   maxToolResultChars?: number;
+  contextWindow?: number;
+  responder?: MockResponder;
 }
 
 async function setup(options: SetupOptions) {
@@ -97,11 +101,14 @@ async function setup(options: SetupOptions) {
     hosts: options.hosts,
   });
   const index = { value: 0 };
-  const provider = new MockLLMProvider((_request, callIndex) => {
-    const response = options.responses[callIndex];
-    if (response) return response;
-    return textResponse('No more scripted responses.');
-  });
+  const provider = new MockLLMProvider(
+    options.responder ??
+      ((_request, callIndex) => {
+        const response = options.responses[callIndex];
+        if (response) return response;
+        return textResponse('No more scripted responses.');
+      }),
+  );
   const agent = new AgentEngine({
     ...(options.withProvider === false ? {} : { provider }),
     executor,
@@ -111,6 +118,7 @@ async function setup(options: SetupOptions) {
     getStatus: (name) => sessions.status(name),
     maxToolIterations: 10,
     ...(options.maxContextChars !== undefined ? { maxContextChars: options.maxContextChars } : {}),
+    ...(options.contextWindow !== undefined ? { contextWindow: options.contextWindow } : {}),
     ...(options.maxToolResultChars !== undefined
       ? { maxToolResultChars: options.maxToolResultChars }
       : {}),
@@ -371,6 +379,167 @@ describe('agent loop', () => {
       | undefined;
     expect(record?.results[0]?.stdout).toContain('log line');
     expect(record?.results[0]?.stdout.length).toBeGreaterThan(1_000);
+  });
+
+  it('summarizes older turns and keeps the newest exchange when the window is tight', async () => {
+    const sessions = new FakeSessions(['web-01']);
+    sessions.outputs.set(
+      '*',
+      Array.from({ length: 500 }, (_, i) => `line ${i}: request ${i} completed in ${i % 500}ms`).join('\n'),
+    );
+    const events: AgentEvent[] = [];
+    let summaryCalls = 0;
+    let mainCalls = 0;
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      sessions,
+      contextWindow: 8_000,
+      maxToolResultChars: 30_000,
+      responses: [],
+      responder: (request) => {
+        if (request.system.includes('compact context')) {
+          summaryCalls++;
+          return textResponse(
+            '## Goal and current state\nCheck uptime.\n## Commands and outcomes\n`uptime` succeeded.',
+          );
+        }
+        mainCalls++;
+        if (mainCalls <= 3) {
+          return toolResponse(
+            'run_command',
+            { hosts: ['web-01'], command: 'uptime' },
+            `call-${mainCalls}`,
+          );
+        }
+        return textResponse('done');
+      },
+    });
+
+    const task = await setupResult.agent.runTask({
+      prompt: 'check uptime',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+      onEvent: (event) => events.push(event),
+    });
+
+    expect(task.status).toBe('completed');
+    expect(summaryCalls).toBeGreaterThan(0);
+    const summaryRequests = setupResult.provider.requests.filter((request) =>
+      request.system.includes('compact context'),
+    );
+    expect(summaryRequests[0]?.tools).toEqual([]);
+    expect(JSON.stringify(summaryRequests[0]?.messages)).not.toContain('"tool_use"');
+    expect(JSON.stringify(summaryRequests[0]?.messages)).not.toContain('"tool_result"');
+    const mainRequests = setupResult.provider.requests.filter(
+      (request) => !request.system.includes('compact context'),
+    );
+    const compacted = mainRequests.find((request) => isCheckpointMessage(request.messages[0]!));
+    expect(compacted).toBeDefined();
+    expect(compacted!.messages).toHaveLength(3);
+    expect(JSON.stringify(compacted!.messages)).toContain('Check uptime');
+    expect(JSON.stringify(compacted!.messages)).not.toContain('call-1');
+    expect(
+      events.some(
+        (event) => event.type === 'assistant-text' && event.text.includes('Check uptime'),
+      ),
+    ).toBe(false);
+    expect(events.some((event) => event.type === 'notice' && /Context compacted/i.test(event.message))).toBe(true);
+  });
+
+  it('compacts and retries after a provider context overflow', async () => {
+    const events: AgentEvent[] = [];
+    let mainCalls = 0;
+    const prompt = 'check the application log line\n'.repeat(2_000);
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      contextWindow: 8_000,
+      responses: [],
+      responder: () => {
+        mainCalls++;
+        if (mainCalls === 1) {
+          throw new LLMError('prompt is too long', {
+            provider: 'mock',
+            model: 'mock-model',
+            kind: 'context_overflow',
+            retryable: false,
+          });
+        }
+        return textResponse('done');
+      },
+    });
+
+    const task = await setupResult.agent.runTask({
+      prompt,
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+      onEvent: (event) => events.push(event),
+    });
+
+    expect(task.status, task.summary).toBe('completed');
+    expect(mainCalls).toBe(2);
+    expect(events.some((event) => event.type === 'notice' && /overflow/i.test(event.message))).toBe(true);
+    const requests = setupResult.provider.requests;
+    expect(requests).toHaveLength(2);
+    expect(estimateMessagesChars(requests[1]!.messages)).toBeLessThan(
+      estimateMessagesChars(requests[0]!.messages),
+    );
+  });
+
+  it('falls back to clipping when the summary model fails', async () => {
+    const sessions = new FakeSessions(['web-01']);
+    sessions.outputs.set(
+      '*',
+      Array.from({ length: 500 }, (_, i) => `line ${i}: request ${i} completed in ${i % 500}ms`).join('\n'),
+    );
+    let summaryCalls = 0;
+    let mainCalls = 0;
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      sessions,
+      contextWindow: 8_000,
+      maxToolResultChars: 30_000,
+      responses: [],
+      responder: (request) => {
+        if (request.system.includes('compact context')) {
+          summaryCalls++;
+          throw new LLMError('summary unavailable', {
+            provider: 'mock',
+            model: 'mock-model',
+            kind: 'auth',
+            retryable: false,
+          });
+        }
+        mainCalls++;
+        if (mainCalls <= 3) {
+          return toolResponse(
+            'run_command',
+            { hosts: ['web-01'], command: 'uptime' },
+            `call-${mainCalls}`,
+          );
+        }
+        return textResponse('done');
+      },
+    });
+
+    const task = await setupResult.agent.runTask({
+      prompt: 'check uptime',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+
+    expect(task.status).toBe('completed');
+    expect(summaryCalls).toBeGreaterThan(0);
+    const mainRequests = setupResult.provider.requests.filter(
+      (request) => !request.system.includes('compact context'),
+    );
+    expect(mainRequests.some((request) => isCheckpointMessage(request.messages[0]!))).toBe(false);
+    expect(JSON.stringify(mainRequests.at(-1)?.messages)).toContain('omitted');
   });
 
   it('blocks a command on a host outside the target set', async () => {

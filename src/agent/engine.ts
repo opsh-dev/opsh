@@ -66,6 +66,13 @@ export class AgentEngine implements AgentRuntime {
     this.provider = undefined;
   }
 
+  /** Refresh limits after a model switch; `contextWindow` is undefined for unknown windows. */
+  setModelLimits(contextWindow: number | undefined, maxTokens: number): void {
+    this.options.maxTokens = maxTokens;
+    if (contextWindow === undefined) delete this.options.contextWindow;
+    else this.options.contextWindow = contextWindow;
+  }
+
   setPricing(
     inputPerMTok: number,
     outputPerMTok: number,

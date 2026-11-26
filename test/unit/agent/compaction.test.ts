@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CHECKPOINT_PREFIX,
+  checkpointText,
   compactMessages,
   estimateMessagesChars,
+  flattenForSummary,
+  hasSummarizableContent,
+  isCheckpointMessage,
+  splitForSummary,
 } from '../../../src/agent/compaction.js';
 import type { LLMContentBlock, LLMMessage } from '../../../src/llm/types.js';
 
@@ -174,5 +180,88 @@ describe('compactMessages', () => {
 
     expect(block?.thinking).toBe(thinking);
     expect(block?.signature).toBe('sig-1');
+  });
+
+  it('clips the opening prompt only when overflow recovery allows it', () => {
+    const prompt = user('p'.repeat(10_000));
+    expect(estimateMessagesChars(compactMessages([prompt], { maxChars: 2_000 }))).toBe(10_000);
+    const clipped = compactMessages([prompt], { maxChars: 2_000, clipOpeningPrompt: true });
+    expect(estimateMessagesChars(clipped)).toBeLessThanOrEqual(2_000);
+    expect(clipped[0]?.content[0]?.type).toBe('text');
+  });
+});
+
+describe('summary split', () => {
+  it('keeps the newest assistant turn and its tool results together', () => {
+    const messages = [
+      user('check disk'),
+      ...commandExchange('1', 'first'),
+      ...commandExchange('2', 'second'),
+    ];
+
+    const split = splitForSummary(messages, 1);
+
+    expect(split?.older).toHaveLength(3);
+    expect(split?.tail).toHaveLength(2);
+    expect(split?.tail[0]?.role).toBe('assistant');
+    expect(split?.tail[1]?.content[0]?.type).toBe('tool_result');
+  });
+
+  it('returns no split before the first assistant turn', () => {
+    expect(splitForSummary([user('check disk')], 1)).toBeUndefined();
+  });
+
+  it('recognizes and skips a checkpoint as the only older content', () => {
+    const checkpoint: LLMMessage = {
+      role: 'user',
+      content: [{ type: 'text', text: checkpointText('## Goal\nCheck disk.') }],
+    };
+    const messages = [checkpoint, ...commandExchange('1', 'first')];
+
+    expect(isCheckpointMessage(checkpoint)).toBe(true);
+    expect(hasSummarizableContent([checkpoint])).toBe(false);
+    expect(hasSummarizableContent(splitForSummary(messages, 1)!.older)).toBe(false);
+  });
+
+  it('rolls a checkpoint forward with the next older exchange', () => {
+    const checkpoint: LLMMessage = {
+      role: 'user',
+      content: [{ type: 'text', text: checkpointText('## Goal\nCheck disk.') }],
+    };
+    const messages = [
+      checkpoint,
+      ...commandExchange('1', 'first'),
+      ...commandExchange('2', 'second'),
+    ];
+
+    const split = splitForSummary(messages, 1)!;
+    expect(split.older).toHaveLength(3);
+    expect(hasSummarizableContent(split.older)).toBe(true);
+    expect(split.tail[0]?.role).toBe('assistant');
+  });
+
+  it('reports the checkpoint marker', () => {
+    expect(checkpointText('done')).toContain(CHECKPOINT_PREFIX);
+  });
+
+  it('flattens tool calls and results for a tools-free summary request', () => {
+    const messages = [
+      user('check disk'),
+      ...commandExchange('call-1', 'filesystem output'),
+      assistant([
+        { type: 'thinking', thinking: 'private reasoning', signature: 'sig' },
+        { type: 'text', text: 'Done.' },
+      ]),
+    ];
+
+    const flattened = flattenForSummary(messages);
+    const serialized = JSON.stringify(flattened);
+
+    expect(serialized).toContain('[tool call run_command call-1]');
+    expect(serialized).toContain('[tool result call-1]');
+    expect(serialized).toContain('filesystem output');
+    expect(serialized).not.toContain('private reasoning');
+    expect(serialized).not.toContain('"tool_use"');
+    expect(serialized).not.toContain('"tool_result"');
   });
 });
