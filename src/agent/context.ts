@@ -1,6 +1,7 @@
 import type { LLMMessage } from '../llm/types.js';
 import type { Redactor } from '../safety/redaction.js';
 import type { CommandResult, TaskRecord } from '../core/types.js';
+import type { ApprovalMode } from '../config/types.js';
 
 /** Approximately 12k tokens, leaving room for the new prompt and the response. */
 const CONTEXT_CHAR_BUDGET = 48_000;
@@ -33,6 +34,8 @@ export interface ContextAction {
 
 export interface ContextTurn {
   prompt: string;
+  /** Approval mode active when the prompt was sent. */
+  mode?: ApprovalMode;
   plan?: string;
   planStatus?: string;
   summary: string;
@@ -175,9 +178,10 @@ export class ConversationContext {
   private turns: ContextTurn[] = [];
   private summary = '';
 
-  record(task: TaskRecord, redactor: Redactor): void {
+  record(task: TaskRecord, redactor: Redactor, mode?: ApprovalMode): void {
     const turn: ContextTurn = {
       prompt: redactor.redact(task.prompt),
+      ...(mode ? { mode } : {}),
       ...(task.plan
         ? {
             plan: redactor.redact(task.plan.text),

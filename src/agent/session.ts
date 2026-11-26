@@ -43,6 +43,7 @@ export interface SessionSummary extends SessionMeta {
 
 const turnSchema = z.object({
   prompt: z.string().max(200_000),
+  mode: z.enum(['plan', 'build']).optional(),
   plan: z.string().max(200_000).optional(),
   planStatus: z.string().max(40).optional(),
   summary: z.string().max(200_000),

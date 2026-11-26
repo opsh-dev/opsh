@@ -38,6 +38,7 @@ export function buildSessionHistory(
       kind: 'user',
       text: turn.prompt,
       at,
+      ...(turn.mode ? { mode: turn.mode } : {}),
     };
     items.push(user);
     const turnId = user.id;

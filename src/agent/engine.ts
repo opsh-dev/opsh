@@ -163,7 +163,7 @@ export class AgentEngine implements AgentRuntime {
     task.endedAt = task.endedAt ?? new Date().toISOString();
     if (task.status === 'running') task.status = 'completed';
     this.options.approvals.resetTask(task.id);
-    this.context.record(task, this.options.redactor);
+    this.context.record(task, this.options.redactor, this.options.approvals.getMode());
     try {
       await fs.mkdir(this.options.tasksDir, { recursive: true });
       await fs.writeFile(

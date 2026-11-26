@@ -14,6 +14,7 @@ describe('session history', () => {
       turns: [
         {
           prompt: 'check disk',
+          mode: 'plan',
           plan: '1. Run df -h.',
           planStatus: 'approved',
           summary: 'Disk is 80% full.',
@@ -29,6 +30,7 @@ describe('session history', () => {
         },
         {
           prompt: 'check memory',
+          mode: 'build',
           summary: 'Memory is fine.',
           status: 'running',
           actions: [],
@@ -49,13 +51,13 @@ describe('session history', () => {
       'summary',
     ]);
     expect(items[0]).toMatchObject({ kind: 'report', title: 'Earlier context' });
-    expect(items[1]).toMatchObject({ kind: 'user', text: 'check disk' });
+    expect(items[1]).toMatchObject({ kind: 'user', text: 'check disk', mode: 'plan' });
     expect(items[2]).toMatchObject({ kind: 'plan', status: 'approved' });
     expect(items[3]).toMatchObject({
       kind: 'notice',
       text: 'run_command: read-only: df -h\nweb-01: ok exit 0',
     });
-    expect(items[5]).toMatchObject({ kind: 'user', text: 'check memory' });
+    expect(items[5]).toMatchObject({ kind: 'user', text: 'check memory', mode: 'build' });
     expect(items[6]).toMatchObject({ kind: 'summary', status: 'cancelled' });
     expect(new Set(items.map((item) => item.id)).size).toBe(items.length);
   });

@@ -49,6 +49,7 @@ describe('conversation context', () => {
         ],
       }),
       new Redactor(),
+      'plan',
     );
 
     const text = JSON.stringify(context.messages());
@@ -58,6 +59,7 @@ describe('conversation context', () => {
     expect(text).toContain('read-only: df -h');
     expect(text).toContain('/dev/sda1 80% /');
     expect(text).toContain('web-01: ok exit 0');
+    expect(context.snapshot().turns[0]?.mode).toBe('plan');
   });
 
   it('uses commandResults when a direct task has no tool calls', () => {

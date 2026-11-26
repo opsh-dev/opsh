@@ -295,11 +295,11 @@ describe('session controller', () => {
     expect(state.sessionTabs.map((tab) => tab.title)).toEqual(['Saved session', 'Second session']);
 
     await session.newSession();
-    expect(state.sessionTabs[0]?.title).toBe('New session');
+    expect(state.sessionTabs.at(-1)?.title).toBe('New session');
     expect(state.sessionTabs.some((tab) => tab.id === first.meta.id)).toBe(true);
 
     session.maybeTitle('check disk');
-    expect(state.sessionTabs[0]?.title).toBe('check disk');
+    expect(state.sessionTabs.at(-1)?.title).toBe('check disk');
   });
 
   it('saves the context and UI metadata', async () => {
@@ -353,7 +353,7 @@ describe('session controller', () => {
     expect(fresh).not.toBe(saved.meta.id);
     expect(await store.load(fresh)).toBeDefined();
     expect(state.sessionId).toBe(fresh);
-    expect(state.sessionTabs[0]?.id).toBe(fresh);
+    expect(state.sessionTabs.at(-1)?.id).toBe(fresh);
     expect(state.sessionTabs.map((tab) => tab.id)).toContain(fresh);
 
     await session.resume(saved.meta.id);

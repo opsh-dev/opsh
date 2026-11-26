@@ -166,7 +166,7 @@ export class SessionController {
     const tabs = this.deps.getState().sessionTabs.map((tab) =>
       tab.id === id ? { ...tab, title } : tab,
     );
-    if (!tabs.some((tab) => tab.id === id)) tabs.unshift({ id, title });
+    if (!tabs.some((tab) => tab.id === id)) tabs.push({ id, title });
     this.deps.update({ sessionId: id, sessionTabs: tabs });
   }
 
@@ -341,7 +341,7 @@ export class SessionController {
       const tabs = this.deps.getState().sessionTabs.map((tab) =>
         tab.id === id ? { ...tab, title } : tab,
       );
-      if (!tabs.some((tab) => tab.id === id)) tabs.unshift({ id, title });
+      if (!tabs.some((tab) => tab.id === id)) tabs.push({ id, title });
       this.deps.update({ sessionId: id, sessionTabs: tabs });
     }
     this.deps.update({
@@ -540,8 +540,8 @@ export class SessionController {
     const additions = saved
       .filter((session) => !ordered.some((tab) => tab.id === session.id))
       .map((session) => ({ id: session.id, title: session.title }));
-    const merged = [...additions, ...ordered];
-    if (current && !merged.some((tab) => tab.id === current.id)) merged.unshift(current);
+    const merged = [...ordered, ...additions];
+    if (current && !merged.some((tab) => tab.id === current.id)) merged.push(current);
     const hidden = new Set(this.deps.hiddenSessionIds());
     return merged
       .filter((tab) => tab.id === current?.id || !hidden.has(tab.id))
