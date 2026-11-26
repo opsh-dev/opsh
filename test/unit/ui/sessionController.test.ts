@@ -97,6 +97,38 @@ describe('session controller', () => {
     return file;
   }
 
+  it('keeps targets per session, including empty sessions', async () => {
+    const session = new SessionController(deps);
+    await session.initialize();
+    const first = session.currentId()!;
+
+    state = {
+      ...state,
+      targetExpression: 'manual',
+      targetHosts: ['web-01'],
+    };
+    await session.save();
+    expect((await store.load(first))?.ui?.targetHosts).toEqual(['web-01']);
+
+    await session.newSession();
+    const second = session.currentId()!;
+    state = {
+      ...state,
+      targetExpression: 'manual',
+      targetHosts: ['db-01'],
+    };
+    await session.save();
+    expect((await store.load(second))?.ui?.targetHosts).toEqual(['db-01']);
+
+    await session.resume(first);
+    expect(state.targetExpression).toBe('manual');
+    expect(state.targetHosts).toEqual(['web-01']);
+
+    await session.resume(second);
+    expect(state.targetExpression).toBe('manual');
+    expect(state.targetHosts).toEqual(['db-01']);
+  });
+
   it('persists the first scratch session and keeps it when adding a tab', async () => {
     const session = new SessionController(deps);
     await session.initialize();
@@ -257,6 +289,9 @@ describe('session controller', () => {
     expect(session.clear()).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 10));
 
+    expect(await store.load(file.meta.id)).toBeUndefined();
+    await session.save();
+    await session.saveOnShutdown();
     expect(await store.load(file.meta.id)).toBeUndefined();
     expect(snapshot).toEqual({ summary: '', turns: [] });
     expect(state.transcript).toEqual([]);

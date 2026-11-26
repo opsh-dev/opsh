@@ -50,6 +50,8 @@ export class SessionController {
   private saveTimer?: ReturnType<typeof setTimeout>;
   private saveWarningShown = false;
   private switching = false;
+  /** /clear removed the current file; do not recreate it from an empty snapshot. */
+  private discardEmpty = false;
 
   constructor(private readonly deps: SessionControllerDeps) {
     this.store = deps.store ?? new SessionStore();
@@ -76,6 +78,8 @@ export class SessionController {
         return;
       }
       this.session = this.store.create();
+      this.discardEmpty = false;
+      this.session.ui = this.sessionUi();
       try {
         await this.store.save(this.session);
       } catch (error) {
@@ -89,6 +93,7 @@ export class SessionController {
     if (!file) {
       if (resume === 'latest') {
         this.session = this.store.create();
+        this.session.ui = this.sessionUi();
         try {
           await this.store.save(this.session);
         } catch (error) {
@@ -108,11 +113,12 @@ export class SessionController {
   async save(): Promise<boolean> {
     const session = this.session;
     if (!session) return true;
+    if (this.discardEmpty && !hasSessionContent(session)) return true;
     session.context = this.deps.runtime().contextSnapshot();
     session.ui = this.sessionUi();
-    if (!hasSessionContent(session)) return true;
     try {
       await this.store.save(session);
+      this.discardEmpty = false;
       this.saveWarningShown = false;
       await this.syncTabs();
       return true;
@@ -169,7 +175,9 @@ export class SessionController {
       }
       runtime.clearContext();
       this.session = this.store.create();
+      this.discardEmpty = false;
       this.deps.update({ sessionId: this.session.meta.id });
+      this.session.ui = this.sessionUi();
       try {
         // A tab created with + is durable even before its first prompt.
         await this.store.save(this.session);
@@ -267,6 +275,7 @@ export class SessionController {
     this.deps.resetStreaming();
     if (this.session) {
       void this.store.remove(this.session.meta.id);
+      this.discardEmpty = true;
       this.session.context = { summary: '', turns: [] };
       this.session.meta.title = DEFAULT_SESSION_TITLE;
       this.session.ui = this.sessionUi();
@@ -340,7 +349,9 @@ export class SessionController {
       } else {
         runtime.clearContext();
         this.session = this.store.create();
+        this.discardEmpty = false;
         this.deps.update({ sessionId: this.session.meta.id });
+        this.session.ui = this.sessionUi();
         try {
           await this.store.save(this.session);
         } catch (error) {
@@ -438,6 +449,7 @@ export class SessionController {
   }
 
   private restore(file: SessionFile): void {
+    this.discardEmpty = false;
     this.deps.update({ sessionId: file.meta.id });
     const runtime = this.deps.runtime();
     runtime.restoreContext(file.context);

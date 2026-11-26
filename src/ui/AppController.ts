@@ -873,6 +873,7 @@ export class AppController implements Approver, SshSecretPrompts {
         targetHosts: selected,
         targetLabel: targetCountLabel('manual', selected.length, this.hostConfigs.length),
       });
+      this.sessions.scheduleSave();
       return;
     }
     try {
@@ -881,12 +882,14 @@ export class AppController implements Approver, SshSecretPrompts {
         targetHosts: resolved.hosts.map((host) => host.name),
         targetLabel: targetCountLabel(resolved.expression, resolved.hosts.length, this.hostConfigs.length),
       });
+      this.sessions.scheduleSave();
     } catch {
       this.update({
         targetExpression: 'all',
         targetHosts: this.hostConfigs.map((host) => host.name),
         targetLabel: targetCountLabel('all', this.hostConfigs.length, this.hostConfigs.length),
       });
+      this.sessions.scheduleSave();
     }
   }
 
