@@ -42,6 +42,27 @@ export class UiPreferences {
     return [...(this.state.hiddenSessions ?? [])];
   }
 
+  /** Ordered tab row saved by the last run; undefined means migrate from hiddenSessions. */
+  get openSessionIds(): string[] | undefined {
+    return this.state.openSessions ? [...this.state.openSessions] : undefined;
+  }
+
+  setOpenSessionIds(ids: readonly string[]): void {
+    const next = [...new Set(ids.filter((id) => /^ses_[A-Za-z0-9_-]+$/.test(id)))].slice(0, 1_000);
+    const current = this.state.openSessions;
+    if (
+      current &&
+      current.length === next.length &&
+      current.every((id, index) => id === next[index])
+    ) {
+      return;
+    }
+    const { hiddenSessions, ...rest } = this.state;
+    void hiddenSessions;
+    this.state = { ...rest, openSessions: next };
+    this.scheduleSave();
+  }
+
   setSessionHidden(id: string, hidden: boolean): void {
     const current = new Set(this.state.hiddenSessions ?? []);
     const had = current.has(id);

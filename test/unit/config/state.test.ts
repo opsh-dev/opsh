@@ -62,6 +62,15 @@ describe('persisted UI state', () => {
     ).toEqual(['ses_abc_123', 'ses_def_456']);
   });
 
+  it('keeps open tab ids in order and preserves an empty list', () => {
+    expect(
+      parseState({
+        openSessions: ['ses_bbb_222', 'not-a-session', 42, 'ses_aaa_111', 'ses_bbb_222'],
+      }).openSessions,
+    ).toEqual(['ses_bbb_222', 'ses_aaa_111']);
+    expect(parseState({ openSessions: [] }).openSessions).toEqual([]);
+  });
+
   it('round-trips through state.json', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-state-'));
     const previous = process.env.XDG_DATA_HOME;

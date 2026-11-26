@@ -34,6 +34,7 @@ describe('session controller', () => {
   let nextId: number;
   let runtime: SessionRuntime;
   let hidden: Set<string>;
+  let openIds: string[] | undefined;
   let deps: SessionControllerDeps;
 
   beforeEach(async () => {
@@ -46,6 +47,7 @@ describe('session controller', () => {
     errors = [];
     resetStreaming = vi.fn();
     hidden = new Set();
+    openIds = undefined;
     nextId = 0;
     runtime = {
       model: { id: 'mock' },
@@ -78,6 +80,10 @@ describe('session controller', () => {
       runtime: () => runtime,
       hostConfigs: () => hosts,
       hiddenSessionIds: () => [...hidden],
+      openSessionIds: () => (openIds ? [...openIds] : undefined),
+      setOpenSessionIds: (ids) => {
+        openIds = [...ids];
+      },
       setSessionHidden: (id, value) => {
         if (value) hidden.add(id);
         else hidden.delete(id);
@@ -149,12 +155,12 @@ describe('session controller', () => {
 
     expect(await session.hide(second.meta.id)).toBe(true);
     expect(state.sessionTabs.some((tab) => tab.id === second.meta.id)).toBe(false);
-    expect(hidden.has(second.meta.id)).toBe(true);
+    expect(openIds?.includes(second.meta.id)).toBe(false);
     expect(await store.load(second.meta.id)).toBeDefined();
 
     await session.resume(second.meta.id);
 
-    expect(hidden.has(second.meta.id)).toBe(false);
+    expect(openIds?.includes(second.meta.id)).toBe(true);
     expect(state.sessionTabs.some((tab) => tab.id === second.meta.id)).toBe(true);
     expect(session.currentId()).toBe(second.meta.id);
     expect(state.sessionTabTransition).toMatchObject({
@@ -171,13 +177,13 @@ describe('session controller', () => {
     second.context.turns.push(turn('second task'));
     await store.save(second);
     const session = new SessionController(deps);
-    await session.initialize();
+    await session.initialize(second.meta.id);
     expect(session.currentId()).toBe(second.meta.id);
 
     expect(await session.hide(second.meta.id)).toBe(true);
 
     expect(session.currentId()).toBe(first.meta.id);
-    expect(hidden.has(second.meta.id)).toBe(true);
+    expect(openIds?.includes(second.meta.id)).toBe(false);
     expect(await store.load(second.meta.id)).toBeDefined();
     expect(state.sessionTabTransition).toMatchObject({
       kind: 'close',
@@ -220,7 +226,7 @@ describe('session controller', () => {
     expect(await session.hide(blank.meta.id)).toBe(true);
 
     expect(await store.load(blank.meta.id)).toBeUndefined();
-    expect(hidden.has(blank.meta.id)).toBe(false);
+    expect(openIds?.includes(blank.meta.id)).toBe(false);
     expect(state.sessionTabTransition).toMatchObject({
       kind: 'close',
       tab: { id: blank.meta.id },
@@ -238,9 +244,9 @@ describe('session controller', () => {
     const fresh = session.currentId()!;
 
     expect(fresh).not.toBe(file.meta.id);
-    expect(hidden.has(file.meta.id)).toBe(true);
+    expect(openIds?.includes(file.meta.id)).toBe(false);
     expect(await store.load(file.meta.id)).toBeDefined();
-    expect(await store.load(fresh)).toBeDefined();
+    expect(await store.load(fresh)).toBeUndefined();
     expect(state.sessionTabs.map((tab) => tab.id)).toEqual([fresh]);
     expect(state.sessionTabTransition).toMatchObject({
       kind: 'replace',
@@ -251,19 +257,23 @@ describe('session controller', () => {
     expect(state.focus).toBe('input');
   });
 
-  it('skips closed tabs when choosing the latest session at launch', async () => {
+  it('restores the saved tab row and starts in a fresh scratch tab', async () => {
     const first = await savedSession();
     await new Promise((resolve) => setTimeout(resolve, 5));
     const second = store.create('Second session');
     second.context.turns.push(turn('second task'));
     await store.save(second);
-    hidden.add(second.meta.id);
+    openIds = [second.meta.id];
 
     const session = new SessionController(deps);
     await session.initialize();
+    const scratch = session.currentId()!;
 
-    expect(session.currentId()).toBe(first.meta.id);
-    expect(state.sessionTabs.map((tab) => tab.id)).toEqual([first.meta.id]);
+    expect(scratch).not.toBe(second.meta.id);
+    expect(await store.load(scratch)).toBeUndefined();
+    expect(state.sessionTabs.map((tab) => tab.id)).toEqual([second.meta.id, scratch]);
+    expect(state.sessionTabs.some((tab) => tab.id === first.meta.id)).toBe(false);
+    expect(openIds).toEqual([second.meta.id]);
   });
 
   it('replaces a lone scratch tab instead of stacking another', async () => {
@@ -277,14 +287,15 @@ describe('session controller', () => {
 
     expect(second).not.toBe(first);
     expect(await store.load(first)).toBeUndefined();
-    expect(await store.load(second)).toBeDefined();
+    expect(await store.load(second)).toBeUndefined();
     expect(state.sessionTabTransition).toMatchObject({
       action: 'new',
       from: { id: first },
       to: { id: second },
     });
     expect(state.sessionTabs.map((tab) => tab.id)).toEqual([second]);
-    expect(await store.list()).toHaveLength(1);
+    expect(await store.list()).toHaveLength(0);
+    expect(openIds).toEqual([]);
   });
 
   it('replaces the only blank tab when closing it', async () => {
@@ -296,9 +307,9 @@ describe('session controller', () => {
     const second = session.currentId()!;
 
     expect(second).not.toBe(first);
-    expect(hidden.has(first)).toBe(false);
+    expect(openIds?.includes(first)).toBe(false);
     expect(await store.load(first)).toBeUndefined();
-    expect(await store.load(second)).toBeDefined();
+    expect(await store.load(second)).toBeUndefined();
     expect(state.sessionTabTransition).toMatchObject({
       action: 'close',
       from: { id: first },
@@ -307,15 +318,16 @@ describe('session controller', () => {
     expect(state.sessionTabs.map((tab) => tab.id)).toEqual([second]);
   });
 
-  it('opens the most recent saved session by default', async () => {
+  it('opens the most recent saved session with --continue', async () => {
     const first = await savedSession();
     await new Promise((resolve) => setTimeout(resolve, 5));
     const second = store.create('Latest session');
     second.context.turns.push(turn('latest task'));
     await store.save(second);
+    openIds = [second.meta.id, first.meta.id];
     const session = new SessionController(deps);
 
-    await session.initialize();
+    await session.initialize('latest');
 
     expect(session.currentId()).toBe(second.meta.id);
     expect(state.sessionId).toBe(second.meta.id);
@@ -339,11 +351,12 @@ describe('session controller', () => {
     expect(notices.some((text) => text.startsWith('Resumed "Saved session"'))).toBe(true);
   });
 
-  it('shows every saved session plus the current session as tabs', async () => {
+  it('restores open tabs in order and appends a new scratch tab', async () => {
     const first = await savedSession();
     const second = store.create('Second session');
     second.context.turns.push(turn('second task'));
     await store.save(second);
+    openIds = [first.meta.id, second.meta.id];
     const session = new SessionController(deps);
 
     await session.initialize(first.meta.id);
@@ -412,7 +425,7 @@ describe('session controller', () => {
     await session.newSession();
     const fresh = session.currentId()!;
     expect(fresh).not.toBe(saved.meta.id);
-    expect(await store.load(fresh)).toBeDefined();
+    expect(await store.load(fresh)).toBeUndefined();
     expect(state.sessionId).toBe(fresh);
     expect(state.sessionTabs.at(-1)?.id).toBe(fresh);
     expect(state.sessionTabs.map((tab) => tab.id)).toContain(fresh);
@@ -421,14 +434,14 @@ describe('session controller', () => {
 
     expect(session.currentId()).toBe(saved.meta.id);
     expect(await store.load(fresh)).toBeUndefined();
-    expect(hidden.has(fresh)).toBe(false);
+    expect(openIds?.includes(fresh)).toBe(false);
     expect(state.sessionTabs.map((tab) => tab.id)).toEqual([saved.meta.id]);
   });
 
   it('switches to a saved session and discards the blank scratch tab', async () => {
     const file = await savedSession();
     const session = new SessionController(deps);
-    await session.initialize();
+    await session.initialize(file.meta.id);
     snapshot = { summary: '', turns: [turn('first task')] };
     await session.save();
     await session.newSession();
@@ -444,7 +457,8 @@ describe('session controller', () => {
 
     const reopened = new SessionController(deps);
     await reopened.initialize();
-    expect(reopened.currentId()).toBe(file.meta.id);
+    expect(reopened.currentId()).not.toBe(file.meta.id);
+    expect(state.sessionTabs.some((tab) => tab.id === file.meta.id)).toBe(true);
   });
 
   it('clears the current session and removes its file', async () => {
@@ -512,9 +526,10 @@ describe('session controller', () => {
 
     expect(fresh).not.toBe(file.meta.id);
     expect(await store.load(file.meta.id)).toBeUndefined();
-    expect(await store.load(fresh)).toBeDefined();
+    expect(await store.load(fresh)).toBeUndefined();
     expect(state.sessionId).toBe(fresh);
     expect(state.sessionTabs.map((tab) => tab.id)).toEqual([fresh]);
+    expect(openIds).toEqual([]);
     expect(state.transcript.some((item) => item.kind === 'user')).toBe(false);
     expect(notices.some((text) => text.startsWith('Deleted session'))).toBe(false);
   });

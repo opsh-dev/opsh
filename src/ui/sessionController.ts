@@ -52,7 +52,9 @@ export interface SessionControllerDeps {
   setActiveRuntime?: (runtime: SessionRuntime, stream: TranscriptStream) => void;
   hostConfigs: () => HostConfig[];
   hiddenSessionIds: () => readonly string[];
-  setSessionHidden: (id: string, hidden: boolean) => void;
+  /** Ordered open tab ids saved by the last run. */
+  openSessionIds?: () => readonly string[] | undefined;
+  setOpenSessionIds?: (ids: readonly string[]) => void;
   /** Injection point for tests; defaults to the real sessions directory. */
   store?: SessionStore;
 }
@@ -61,6 +63,8 @@ interface OpenTab extends TabRuntimeBundle {
   id: string;
   file: SessionFile;
   view: TabViewStore;
+  /** A blank scratch tab that is not written to disk until it has content. */
+  transient?: boolean;
 }
 
 
@@ -71,6 +75,7 @@ interface OpenTab extends TabRuntimeBundle {
 export class SessionController {
   private readonly store: SessionStore;
   private tabs = new Map<string, OpenTab>();
+  private order: string[] = [];
   private activeTab?: OpenTab;
   private session?: SessionFile;
   private sessionChoices: SessionSummary[] = [];
@@ -113,7 +118,7 @@ export class SessionController {
   focusTab(id: string): boolean {
     const tab = this.tabs.get(id);
     if (!tab) return false;
-    this.deps.setSessionHidden(id, false);
+    if (!this.order.includes(id)) this.order.push(id);
     this.activate(tab);
     void this.syncTabs();
     return true;
@@ -138,7 +143,7 @@ export class SessionController {
     });
   }
 
-  private createTab(file: SessionFile, view?: TabViewState): OpenTab {
+  private createTab(file: SessionFile, view?: TabViewState, transient = false): OpenTab {
     const existing = this.tabs.get(file.meta.id);
     if (existing) return existing;
     const id = file.meta.id;
@@ -148,8 +153,9 @@ export class SessionController {
       stream: this.fallbackStream,
     };
     if (!this.deps.createTab) bundle.runtime.restoreContext(file.context);
-    const tab: OpenTab = { id, ...bundle, file, view: viewStore };
+    const tab: OpenTab = { id, ...bundle, file, view: viewStore, transient };
     this.tabs.set(id, tab);
+    if (!this.order.includes(id)) this.order.push(id);
     const model = tab.runtime.model;
     const effort =
       file.ui?.effort !== undefined && file.ui.modelId === model?.id
@@ -161,6 +167,15 @@ export class SessionController {
       effort,
     });
     return tab;
+  }
+
+  /** Persist the visible tab order, excluding untouched transient scratch tabs. */
+  private persistOpenTabs(): void {
+    const ids = this.order.filter((id) => {
+      const open = this.tabs.get(id);
+      return open !== undefined && (!open.transient || hasSessionContent(open.file));
+    });
+    this.deps.setOpenSessionIds?.(ids);
   }
 
   private activate(tab: OpenTab, transition?: SessionTabTransition): void {
@@ -239,48 +254,75 @@ export class SessionController {
   }
 
   async initialize(resume?: string): Promise<void> {
-    let file: SessionFile | undefined;
+    const saved = await this.store.list().catch(() => [] as SessionSummary[]);
+    const savedIds = new Set(saved.map((session) => session.id));
+    const configured = this.deps.openSessionIds?.();
+    const openIds = configured
+      ? configured.filter((id) => savedIds.has(id))
+      : saved
+          .map((session) => session.id)
+          .filter((id) => !new Set(this.deps.hiddenSessionIds()).has(id));
+
     if (resume && resume !== 'latest') {
-      file = await this.store.load(resume);
+      const file = await this.store.load(resume);
       if (!file) throw new Error(`opsh: session "${resume}" was not found.`);
-    } else if (resume === 'latest') {
-      file = await this.store.latest();
-    } else {
-      // Open the latest saved session that is not closed in the tab strip.
-      const hidden = new Set(this.deps.hiddenSessionIds());
-      try {
-        for (const summary of await this.store.list()) {
-          if (hidden.has(summary.id)) continue;
-          file = await this.store.load(summary.id);
-          if (file) break;
-        }
-      } catch {
-        file = undefined;
+      if (!openIds.includes(resume)) openIds.push(resume);
+      for (const id of openIds) {
+        if (id === resume) continue;
+        const other = await this.store.load(id);
+        if (other) this.createTab(other);
       }
+      const tab = this.createTab(file);
+      this.order = openIds.filter((id) => this.tabs.has(id));
+      this.activate(tab);
+      await this.touchTab(tab);
+      this.resumeNotice(tab);
+      await this.syncTabs();
+      return;
     }
-    if (!file) {
-      file = this.store.create();
-      const view = this.viewForFile(file);
-      file.ui = this.sessionUiFor(view);
-      try {
-        await this.store.save(file);
-      } catch (error) {
-        this.deps.notice(`Could not save new session: ${(error as Error).message}`, 'warn');
+
+    if (resume === 'latest') {
+      const latest = await this.store.latest();
+      if (!latest) {
+        this.order = [];
+        await this.startScratchSession();
+        await this.syncTabs();
+        return;
       }
+      if (!openIds.includes(latest.meta.id)) openIds.push(latest.meta.id);
+      for (const id of openIds) {
+        if (id === latest.meta.id) continue;
+        const other = await this.store.load(id);
+        if (other) this.createTab(other);
+      }
+      const tab = this.createTab(latest);
+      this.order = openIds.filter((id) => this.tabs.has(id));
+      this.activate(tab);
+      await this.touchTab(tab);
+      this.resumeNotice(tab);
+      await this.syncTabs();
+      return;
     }
-    const tab = this.createTab(file);
-    this.deps.setSessionHidden(file.meta.id, false);
-    this.activate(tab);
-    await this.touchTab(tab);
-    if (tab.view.snapshot().transcript.length > 0) {
-      const turns = tab.file.context.turns.length;
-      const older = tab.file.context.summary.trim() ? ' plus earlier context' : '';
-      this.deps.notice(
-        `Resumed "${tab.file.meta.title}"${turns > 0 ? ` (${turns} earlier turn${turns === 1 ? '' : 's'}${older})` : older ? ' (earlier context)' : ''}.`,
-        'info',
-      );
+
+    for (const id of openIds) {
+      const file = await this.store.load(id);
+      if (file) this.createTab(file);
     }
+    this.order = openIds.filter((id) => this.tabs.has(id));
+    // A normal launch starts in a fresh scratch tab. The restored tabs stay
+    // visible in the row, but the previous active tab is not reselected.
+    await this.startScratchSession();
     await this.syncTabs();
+  }
+
+  private resumeNotice(tab: OpenTab): void {
+    if (tab.view.snapshot().transcript.length === 0) return;
+    const turns = tab.file.context.turns.length;
+    const older = tab.file.context.summary.trim() ? ' plus earlier context' : '';
+    this.deps.notice(
+      `Resumed "${tab.file.meta.title}"${turns > 0 ? ` (${turns} earlier turn${turns === 1 ? '' : 's'}${older})` : older ? ' (earlier context)' : ''}.`,
+      'info',
+    );
   }
 
   async save(): Promise<boolean> {
@@ -288,14 +330,16 @@ export class SessionController {
   }
 
   private async saveTab(tab: OpenTab, quiet = false): Promise<boolean> {
-    if (this.discardEmpty && tab.id === this.activeTab?.id && !hasSessionContent(tab.file)) {
-      return true;
-    }
     if (tab.id === this.activeTab?.id) tab.view.captureFrom(this.deps.getState());
     tab.file.context = tab.runtime.contextSnapshot();
     tab.file.ui = this.sessionUiFor(tab.view.snapshot());
+    if (tab.transient && !hasSessionContent(tab.file)) return true;
+    if (this.discardEmpty && tab.id === this.activeTab?.id && !hasSessionContent(tab.file)) {
+      return true;
+    }
     try {
       await this.store.save(tab.file);
+      tab.transient = false;
       if (tab.id === this.activeTab?.id) {
         this.discardEmpty = false;
         this.saveWarningShown = false;
@@ -409,8 +453,8 @@ export class SessionController {
       this.session = undefined;
     }
     this.tabs.delete(tab.id);
+    this.order = this.order.filter((id) => id !== tab.id);
     this.sessionChoices = this.sessionChoices.filter((session) => session.id !== tab.id);
-    this.deps.setSessionHidden(tab.id, false);
     if (removeFile) await this.store.remove(tab.id);
   }
 
@@ -418,11 +462,11 @@ export class SessionController {
   private async startScratchSession(transition?: {
     action: 'close' | 'new';
     from: SessionTabState;
-  }): Promise<SessionTabState> {
+  }, transient = true): Promise<SessionTabState> {
     const view = this.scratchView();
     const file = this.store.create();
     file.ui = this.sessionUiFor(view);
-    const tab = this.createTab(file, view);
+    const tab = this.createTab(file, view, transient);
     const to = { id: tab.id, title: file.meta.title };
     const replacement = transition
       ? {
@@ -435,11 +479,13 @@ export class SessionController {
       : undefined;
     this.activate(tab, replacement);
     this.discardEmpty = false;
-    try {
-      // A tab created with + is durable even before its first prompt.
-      await this.store.save(file);
-    } catch (error) {
-      this.deps.notice(`Could not save new session: ${(error as Error).message}`, 'warn');
+    if (!transient) {
+      try {
+        // A + tab is durable before its first prompt; a launch scratch is not.
+        await this.store.save(file);
+      } catch (error) {
+        this.deps.notice(`Could not save new session: ${(error as Error).message}`, 'warn');
+      }
     }
     return to;
   }
@@ -491,17 +537,10 @@ export class SessionController {
         }
       }
       const target = this.tabs.get(id) ?? this.createTab(file);
-      this.deps.setSessionHidden(id, false);
+      if (!this.order.includes(id)) this.order.push(id);
       this.activate(target);
       await this.touchTab(target);
-      if (opened && target.view.snapshot().transcript.length > 0) {
-        const turns = target.file.context.turns.length;
-        const older = target.file.context.summary.trim() ? ' plus earlier context' : '';
-        this.deps.notice(
-          `Resumed "${target.file.meta.title}"${turns > 0 ? ` (${turns} earlier turn${turns === 1 ? '' : 's'}${older})` : older ? ' (earlier context)' : ''}.`,
-          'info',
-        );
-      }
+      if (opened) this.resumeNotice(target);
       await this.syncTabs(
         wasOpen ? undefined : this.openTransition(this.sessionTab(target)),
       );
@@ -524,10 +563,7 @@ export class SessionController {
       sessions.unshift(current);
     }
     this.sessionChoices = sessions;
-    this.deps.update({
-      sessionId: this.activeTab?.id,
-      sessionTabs: this.mergeTabs(sessions),
-    });
+    await this.syncTabs();
     return this.sessionChoices;
   }
 
@@ -553,6 +589,7 @@ export class SessionController {
     tab.stream.resetStreaming();
     void this.store.remove(tab.id);
     this.discardEmpty = true;
+    tab.transient = true;
     tab.file.context = { summary: '', turns: [] };
     tab.file.meta.title = DEFAULT_SESSION_TITLE;
     tab.file.ui = this.sessionUiFor(tab.view.snapshot());
@@ -573,10 +610,11 @@ export class SessionController {
       scrollBack: 0,
     });
     this.deps.update({ sessionId: id, sessionTabs: tabs, focus: 'input' });
+    void this.syncTabs();
     return true;
   }
 
-  /** Close a tab. Sessions with content are hidden; blank ones are deleted. */
+  /** Close a tab. Sessions with content are kept; blank ones are deleted. */
   async hide(id: string): Promise<boolean> {
     if (this.switching) return false;
     if (this.activeTab?.id === id) return this.hideCurrent();
@@ -584,27 +622,19 @@ export class SessionController {
     const index = tabs.findIndex((tab) => tab.id === id);
     const closing = index >= 0 ? tabs[index] : undefined;
     const transition = closing ? this.closeTransition(closing, index, false) : undefined;
-    const remaining = tabs.filter((tab) => tab.id !== id);
     const open = this.tabs.get(id);
     const file = open?.file ?? (await this.store.load(id));
     const running = open?.runtime.isBusy() === true || open?.view.snapshot().taskRunning === true;
+    this.order = this.order.filter((tabId) => tabId !== id);
     if (!running && (!file || !hasSessionContent(file))) {
       await this.store.remove(id);
       if (open) this.tabs.delete(id);
       this.sessionChoices = this.sessionChoices.filter((session) => session.id !== id);
-      this.deps.setSessionHidden(id, false);
-    } else {
-      this.deps.setSessionHidden(id, true);
-      if (open) {
-        await this.saveTab(open, true);
-        if (!running) this.tabs.delete(id);
-      }
+    } else if (open) {
+      await this.saveTab(open, true);
+      if (!running) this.tabs.delete(id);
     }
-    this.deps.update({
-      sessionTabs: remaining,
-      focus: 'input',
-      ...(transition ? { sessionTabTransition: transition } : {}),
-    });
+    await this.syncTabs(transition);
     return true;
   }
 
@@ -644,7 +674,7 @@ export class SessionController {
         await this.deleteTab(old, true);
       } else {
         await this.saveTab(old, true);
-        this.deps.setSessionHidden(old.id, true);
+        this.order = this.order.filter((tabId) => tabId !== old.id);
         if (!running) this.tabs.delete(old.id);
       }
 
@@ -677,9 +707,11 @@ export class SessionController {
       this.deps.error(`Session "${title || id}" was not found.`);
       return false;
     }
-    if (open) this.tabs.delete(id);
+    if (open) {
+      this.tabs.delete(id);
+      this.order = this.order.filter((tabId) => tabId !== id);
+    }
     this.sessionChoices = this.sessionChoices.filter((session) => session.id !== id);
-    this.deps.setSessionHidden(id, false);
     await this.syncTabs();
     return true;
   }
@@ -692,18 +724,14 @@ export class SessionController {
       return false;
     }
     const next = await this.nextFile(old.id);
-    await this.store.remove(old.id);
-    this.tabs.delete(old.id);
+    await this.deleteTab(old, true);
     this.sessionChoices = this.sessionChoices.filter((session) => session.id !== old.id);
-    this.deps.setSessionHidden(old.id, false);
     if (next) {
       const target = this.tabs.get(next.meta.id) ?? this.createTab(next);
       this.activate(target);
       await this.touchTab(target);
       await this.syncTabs();
     } else {
-      this.activeTab = undefined;
-      this.session = undefined;
       const to = await this.startScratchSession();
       await this.syncTabs(this.openTransition(to));
     }
@@ -715,8 +743,10 @@ export class SessionController {
     if (tab.id === this.activeTab?.id) tab.view.captureFrom(this.deps.getState());
     if (!tab.runtime.isBusy()) tab.file.context = tab.runtime.contextSnapshot();
     tab.file.ui = this.sessionUiFor(tab.view.snapshot());
+    if (tab.transient && !hasSessionContent(tab.file)) return;
     try {
       await this.store.save(tab.file);
+      tab.transient = false;
     } catch {
       // Best effort: switching still works even if the timestamp cannot be updated.
     }
@@ -729,6 +759,7 @@ export class SessionController {
     }
     for (const tab of this.tabs.values()) tab.runtime.cancel?.();
     await Promise.all([...this.tabs.values()].map((tab) => this.saveTab(tab, true)));
+    this.persistOpenTabs();
     await this.store.flush();
   }
 
@@ -746,37 +777,34 @@ export class SessionController {
     } catch {
       sessions = [];
     }
-    const tabs = this.mergeTabs(sessions).map((tab) => {
-      const open = this.tabs.get(tab.id);
-      return open?.view.snapshot().taskRunning === true ? { ...tab, running: true } : tab;
-    });
+    const savedById = new Map(sessions.map((session) => [session.id, session]));
+    this.order = this.order.filter((id) => this.tabs.has(id));
+    const tabs: SessionTabState[] = [];
+    for (const id of this.order) {
+      const open = this.tabs.get(id);
+      if (!open) continue;
+      tabs.push({
+        id,
+        title: savedById.get(id)?.title ?? open.file.meta.title,
+        ...(open.view.snapshot().taskRunning ? { running: true } : {}),
+      });
+    }
+    const current = this.activeTab;
+    if (current) {
+      const index = tabs.findIndex((tab) => tab.id === current.id);
+      const next = this.sessionTab(current);
+      if (index >= 0) tabs[index] = next;
+      else {
+        tabs.push(next);
+        this.order.push(current.id);
+      }
+    }
     this.deps.update({
-      sessionId: this.activeTab?.id,
+      sessionId: current?.id,
       sessionTabs: tabs,
       ...(transition ? { sessionTabTransition: transition } : {}),
     });
-  }
-
-  /** Preserve the visible tab order while refreshing titles and membership. */
-  private mergeTabs(saved: readonly SessionSummary[]): SessionTabState[] {
-    const existing = this.deps.getState().sessionTabs;
-    const current = this.activeTab ? this.sessionTab(this.activeTab) : undefined;
-    const savedById = new Map(saved.map((session) => [session.id, session]));
-    const ordered: SessionTabState[] = [];
-    for (const tab of existing) {
-      const next = savedById.get(tab.id);
-      if (next) ordered.push({ id: next.id, title: next.title });
-      else if (current?.id === tab.id) ordered.push(current);
-    }
-    const additions = saved
-      .filter((session) => !ordered.some((tab) => tab.id === session.id))
-      .map((session) => ({ id: session.id, title: session.title }));
-    const merged = [...ordered, ...additions];
-    if (current && !merged.some((tab) => tab.id === current.id)) merged.push(current);
-    const hidden = new Set(this.deps.hiddenSessionIds());
-    return merged
-      .filter((tab) => tab.id === current?.id || !hidden.has(tab.id))
-      .map((tab) => (current?.id === tab.id ? current : tab));
+    this.persistOpenTabs();
   }
 
   private currentSummary(): SessionSummary | undefined {

@@ -33,6 +33,7 @@ describe('concurrent session tabs', () => {
   let viewById: Map<string, TabViewStore>;
   let activeRuntime: SessionRuntime | undefined;
   let hidden: Set<string>;
+  let openIds: string[] | undefined;
   let deps: ConstructorParameters<typeof SessionController>[0];
 
   beforeEach(async () => {
@@ -43,6 +44,7 @@ describe('concurrent session tabs', () => {
     viewById = new Map();
     activeRuntime = undefined;
     hidden = new Set();
+    openIds = undefined;
     const hosts: HostConfig[] = [host('web-01'), host('db-01')];
     const stream = { resetStreaming: vi.fn() } as unknown as TranscriptStream;
 
@@ -91,6 +93,10 @@ describe('concurrent session tabs', () => {
       },
       hostConfigs: () => hosts,
       hiddenSessionIds: () => [...hidden],
+      openSessionIds: () => (openIds ? [...openIds] : undefined),
+      setOpenSessionIds: (ids) => {
+        openIds = [...ids];
+      },
       setSessionHidden: (id, value) => {
         if (value) hidden.add(id);
         else hidden.delete(id);
@@ -149,7 +155,8 @@ describe('concurrent session tabs', () => {
     const other = session.currentId()!;
     await session.hide(saved);
 
-    expect(hidden.has(saved)).toBe(true);
+    expect(hidden.has(saved)).toBe(false);
+    expect(openIds?.includes(saved)).toBe(false);
     expect(state.sessionTabs.some((tab) => tab.id === saved)).toBe(false);
     expect(runtimeById.has(saved)).toBe(true);
     expect(await store.load(saved)).toBeDefined();
@@ -178,7 +185,7 @@ describe('concurrent session tabs', () => {
     expect(await session.hide(saved)).toBe(true);
 
     expect(session.currentId()).toBe(second);
-    expect(hidden.has(saved)).toBe(true);
+    expect(openIds?.includes(saved)).toBe(false);
     expect(runtimeById.get(saved)?.busy).toBe(true);
     expect(state.sessionTabs.some((tab) => tab.id === saved)).toBe(false);
   });

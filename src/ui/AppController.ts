@@ -151,7 +151,8 @@ export class AppController implements Approver, SshSecretPrompts {
     },
     hostConfigs: () => this.hostConfigs,
     hiddenSessionIds: () => this.preferences.hiddenSessionIds,
-    setSessionHidden: (id, hidden) => this.preferences.setSessionHidden(id, hidden),
+    openSessionIds: () => this.preferences.openSessionIds,
+    setOpenSessionIds: (ids) => this.preferences.setOpenSessionIds(ids),
   });
   private models = new ModelController({
     getState: () => this.state,
