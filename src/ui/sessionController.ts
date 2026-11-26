@@ -65,7 +65,22 @@ export class SessionController {
 
   async initialize(resume?: string): Promise<void> {
     if (!resume) {
+      // Opening the latest saved session keeps the tab count at the number of
+      // saved sessions; the first launch still gets one scratch "New session".
+      const latest = await this.store.latest();
+      if (latest) {
+        this.session = latest;
+        this.restore(latest);
+        await this.touchCurrent();
+        await this.syncTabs();
+        return;
+      }
       this.session = this.store.create();
+      try {
+        await this.store.save(this.session);
+      } catch (error) {
+        this.deps.notice(`Could not save new session: ${(error as Error).message}`, 'warn');
+      }
       await this.syncTabs();
       return;
     }
@@ -74,12 +89,19 @@ export class SessionController {
     if (!file) {
       if (resume === 'latest') {
         this.session = this.store.create();
+        try {
+          await this.store.save(this.session);
+        } catch (error) {
+          this.deps.notice(`Could not save new session: ${(error as Error).message}`, 'warn');
+        }
+        await this.syncTabs();
         return;
       }
       throw new Error(`opsh: session "${resume}" was not found.`);
     }
     this.session = file;
     this.restore(file);
+    await this.touchCurrent();
     await this.syncTabs();
   }
 
@@ -148,6 +170,12 @@ export class SessionController {
       runtime.clearContext();
       this.session = this.store.create();
       this.deps.update({ sessionId: this.session.meta.id });
+      try {
+        // A tab created with + is durable even before its first prompt.
+        await this.store.save(this.session);
+      } catch (error) {
+        this.deps.notice(`Could not save new session: ${(error as Error).message}`, 'warn');
+      }
       await this.syncTabs();
       this.deps.resetStreaming();
       this.deps.update({
@@ -189,6 +217,7 @@ export class SessionController {
       }
       this.session = file;
       this.restore(file);
+      await this.touchCurrent();
       await this.syncTabs();
     } finally {
       this.switching = false;
@@ -262,9 +291,13 @@ export class SessionController {
   }
 
   async remove(id: string, title?: string): Promise<boolean> {
-    if (this.session?.meta.id === id) {
-      this.deps.error('Cannot delete the current session. Start a new session first.');
-      return false;
+    if (this.switching) return false;
+    if (id === this.session?.meta.id) {
+      if (this.deps.runtime().isBusy()) {
+        this.deps.error('Cannot delete the current session while a task is running. Stop it first.');
+        return false;
+      }
+      return this.removeCurrent(title);
     }
     const removed = await this.store.remove(id);
     if (!removed) {
@@ -275,6 +308,72 @@ export class SessionController {
     await this.syncTabs();
     this.deps.notice(`Deleted session "${title || id}".`, 'success');
     return true;
+  }
+
+  private async removeCurrent(title?: string): Promise<boolean> {
+    if (this.switching) return false;
+    this.switching = true;
+    try {
+      const runtime = this.deps.runtime();
+      const old = this.session!;
+      const tabs = this.deps.getState().sessionTabs;
+      const index = tabs.findIndex((tab) => tab.id === old.meta.id);
+      const candidates = [
+        ...tabs.slice(index + 1),
+        ...tabs.slice(0, Math.max(0, index)).reverse(),
+      ].filter((tab) => tab.id !== old.meta.id);
+      let next: SessionFile | undefined;
+      for (const tab of candidates) {
+        const file = await this.store.load(tab.id);
+        if (file) {
+          next = file;
+          break;
+        }
+      }
+
+      // Delete the current file even if it was already gone; the tab is going away.
+      await this.store.remove(old.meta.id);
+      if (next) {
+        this.session = next;
+        this.restore(next);
+        await this.touchCurrent();
+      } else {
+        runtime.clearContext();
+        this.session = this.store.create();
+        this.deps.update({ sessionId: this.session.meta.id });
+        try {
+          await this.store.save(this.session);
+        } catch (error) {
+          this.deps.notice(`Could not save new session: ${(error as Error).message}`, 'warn');
+        }
+        this.deps.resetStreaming();
+        this.deps.update({
+          transcript: [],
+          turns: {},
+          activeTurnId: undefined,
+          scrollBack: 0,
+          showWelcome: false,
+          usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+        });
+      }
+      this.sessionChoices = this.sessionChoices.filter((session) => session.id !== old.meta.id);
+      await this.syncTabs();
+      this.deps.notice(`Deleted session "${title || old.meta.title}".`, 'success');
+      return true;
+    } finally {
+      this.switching = false;
+    }
+  }
+
+  /** Mark the current session as the most recently used without changing its content. */
+  private async touchCurrent(): Promise<void> {
+    if (!this.session) return;
+    this.session.ui = this.sessionUi();
+    try {
+      await this.store.save(this.session);
+    } catch {
+      // Best effort: switching still works even if the timestamp cannot be updated.
+    }
   }
 
   async saveOnShutdown(): Promise<void> {
@@ -377,7 +476,7 @@ export class SessionController {
       turns: {},
       activeTurnId: undefined,
       scrollBack: 0,
-      showWelcome: false,
+      showWelcome: history.length === 0,
       targetExpression,
       targetHosts,
       targetLabel: targetCountLabel(targetExpression, targetHosts.length, hosts.length),

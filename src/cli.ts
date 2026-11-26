@@ -7,7 +7,7 @@ import { enableCodeCache, fail, lazyNativeBindings, saveCodeCacheWhenIdle } from
 const HELP = `opsh ${OPSH_VERSION} — Operator Shell
 
 Usage:
-  opsh                         start the interactive TUI
+  opsh                         start the TUI (opens the most recent session)
   opsh --continue              resume the most recent session
   opsh --session <id>          resume a specific session
   opsh sessions list           list saved sessions

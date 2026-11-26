@@ -82,9 +82,7 @@ export function menuHints(menu: MenuState): KeyHint[] {
   if (menu.search || menu.listHidden) return [];
   if (menu.input && menu.inputFocused) return [HINTS.focusList];
   if (menu.kind === 'sessions') {
-    const deletable = menu.items.some(
-      (item) => item.id.startsWith('session:') && item.selected !== true,
-    );
+    const deletable = menu.items.some((item) => item.id.startsWith('session:'));
     return deletable ? [HINTS.deleteSession] : [];
   }
   return [

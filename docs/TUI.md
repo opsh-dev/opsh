@@ -5,7 +5,7 @@
 ## Layout
 
 - The flat header shows `❯ opsh`, the version, and `operator shell` on the left, and a connection dot with `N/M connected` on the right. A thin rule separates it from the body.
-- Below the header, a full-width session strip spans the sidebar and transcript. It has one tab row plus a rule matching the header separator, and shows every saved session plus the current one. The active tab uses the raised background; click a tab to switch, `+` starts a new session, and chevrons page through overflow. `Ctrl+Tab`/`Ctrl+Shift+Tab` cycle tabs and `Alt+1…9` jumps to a tab by position. Switching is disabled while a task or queued prompt is running. The strip costs two terminal rows, including at `80x24`.
+- Below the header, a full-width session strip spans the sidebar and transcript. It has one tab row plus a rule matching the header separator, and shows every saved session plus the current one. Launch opens the most recent saved session; with none it shows a scratch `New session`. The active tab uses the raised background; click a tab to switch, `+` starts and immediately saves a new session tab, and chevrons page through overflow. `Ctrl+Tab`/`Ctrl+Shift+Tab` cycle tabs and `Alt+1…9` jumps to a tab by position. Switching is disabled while a task or queued prompt is running. The strip costs two terminal rows, including at `80x24`.
 - While the TUI runs, the terminal tab/window title shows `opsh` plus the active target, for example `opsh · web-01,web-02`, `opsh · all hosts (3)`, or `opsh · tag:web`. It updates when the target changes and is cleared on exit. Set `ui.terminalTitle: false` to leave the terminal title alone.
 - Compact token usage lives in the info bar below the prompt, starting at `0 tok` and updating after each model response. `/status` carries the detailed cost.
 - The prompt status line below the input aligns with the prompt text and shows the mode, target, model, and, when set, the reasoning effort in parentheses after the model (for example `Build · target 2/5 · deepseek-vllm (high)`). The mode comes first because it is the safety state that determines what the next prompt can do. The prompt rules and `❯` use the same mode color while focused. A blank row separates the status line from the input so the text does not crowd the cursor.
@@ -176,7 +176,7 @@ Within a task, the agent sends the message/tool loop to the model on each iterat
 
 - `/context` shows the summary and recent turns that will be sent with the next task, plus the approximate token size.
 - `/clear` clears the current transcript, context, and saved session. Use `/new` to keep the current session and start a fresh one.
-- `/sessions` saves and lists sessions; the current one is marked with `●`. Resuming replays the retained turns and restores the target and approval mode. Highlight another session and press `Ctrl+D` twice within two seconds to delete it. The first press turns the row red; the second removes it. The current session is never deleted.
+- `/sessions` saves and lists sessions; the current one is marked with `●`. Resuming replays the retained turns and restores the target and approval mode. Highlight a session and press `Ctrl+D` twice within two seconds to delete it. The first press turns the row red; the second removes it. Deleting the current session switches to the next tab, or starts a fresh one when it was the last session.
 - `/status` shows the current context size.
 
 ## Mode

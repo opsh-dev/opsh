@@ -97,6 +97,40 @@ describe('session controller', () => {
     return file;
   }
 
+  it('persists the first scratch session and keeps it when adding a tab', async () => {
+    const session = new SessionController(deps);
+    await session.initialize();
+    const first = session.currentId()!;
+    expect(state.sessionTabs).toHaveLength(1);
+    expect(await store.load(first)).toBeDefined();
+    expect(await store.list()).toHaveLength(1);
+
+    await session.newSession();
+    const second = session.currentId()!;
+    expect(state.sessionTabs).toHaveLength(2);
+    expect(await store.load(second)).toBeDefined();
+    expect(await store.list()).toHaveLength(2);
+
+    await session.resume(first);
+    expect(state.sessionTabs.map((tab) => tab.id)).toEqual([second, first]);
+  });
+
+  it('opens the most recent saved session by default', async () => {
+    const first = await savedSession();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const second = store.create('Latest session');
+    second.context.turns.push(turn('latest task'));
+    await store.save(second);
+    const session = new SessionController(deps);
+
+    await session.initialize();
+
+    expect(session.currentId()).toBe(second.meta.id);
+    expect(state.sessionId).toBe(second.meta.id);
+    expect(state.sessionTabs.map((tab) => tab.id)).toEqual([second.meta.id, first.meta.id]);
+    expect(state.transcript.map((item) => item.kind)).toContain('user');
+  });
+
   it('restores context, transcript, target, mode, and effort', async () => {
     const file = await savedSession();
     const session = new SessionController(deps);
@@ -124,7 +158,7 @@ describe('session controller', () => {
     await session.initialize(first.meta.id);
 
     expect(state.sessionId).toBe(first.meta.id);
-    expect(state.sessionTabs.map((tab) => tab.title)).toEqual(['Second session', 'Saved session']);
+    expect(state.sessionTabs.map((tab) => tab.title)).toEqual(['Saved session', 'Second session']);
 
     await session.newSession();
     expect(state.sessionTabs[0]?.title).toBe('New session');
@@ -175,20 +209,44 @@ describe('session controller', () => {
     expect(notices).toContain('Started a new session.');
   });
 
+  it('keeps a new empty tab after switching back to a saved session', async () => {
+    const saved = await savedSession();
+    const session = new SessionController(deps);
+    await session.initialize(saved.meta.id);
+
+    await session.newSession();
+    const fresh = session.currentId()!;
+    expect(fresh).not.toBe(saved.meta.id);
+    expect(await store.load(fresh)).toBeDefined();
+    expect(state.sessionId).toBe(fresh);
+    expect(state.sessionTabs[0]?.id).toBe(fresh);
+    expect(state.sessionTabs.map((tab) => tab.id)).toContain(fresh);
+
+    await session.resume(saved.meta.id);
+
+    expect(session.currentId()).toBe(saved.meta.id);
+    expect(state.sessionTabs.map((tab) => tab.id)).toContain(fresh);
+  });
+
   it('switches to a saved session and keeps the current one', async () => {
     const file = await savedSession();
     const session = new SessionController(deps);
     await session.initialize();
     snapshot = { summary: '', turns: [turn('first task')] };
     await session.save();
-    const first = session.currentId();
+    await session.newSession();
+    const fresh = session.currentId()!;
 
     await session.resume(file.meta.id);
 
     expect(session.currentId()).toBe(file.meta.id);
-    expect(await store.load(first!)).toBeDefined();
-    expect(snapshot).toEqual(file.context);
+    expect(await store.load(fresh)).toBeDefined();
+    expect(snapshot).toEqual({ summary: '', turns: [turn('first task')] });
     expect(state.transcript.map((item) => item.kind)).toContain('user');
+
+    const reopened = new SessionController(deps);
+    await reopened.initialize();
+    expect(reopened.currentId()).toBe(file.meta.id);
   });
 
   it('clears the current session and removes its file', async () => {
@@ -223,13 +281,51 @@ describe('session controller', () => {
     expect(notices).toContain('Deleted session "Second session".');
   });
 
-  it('refuses to delete the current or a missing session', async () => {
+  it('deletes the current session by switching to another tab', async () => {
+    const first = await savedSession();
+    const second = store.create('Second session');
+    second.context.turns.push(turn('second task'));
+    await store.save(second);
+    const session = new SessionController(deps);
+    await session.initialize(first.meta.id);
+    await session.refreshChoices();
+
+    expect(await session.remove(first.meta.id, 'Saved session')).toBe(true);
+
+    expect(session.currentId()).toBe(second.meta.id);
+    expect(state.sessionId).toBe(second.meta.id);
+    expect(await store.load(first.meta.id)).toBeUndefined();
+    expect(state.sessionTabs.some((tab) => tab.id === first.meta.id)).toBe(false);
+    expect(state.sessionTabs.some((tab) => tab.id === second.meta.id)).toBe(true);
+    expect(state.transcript.map((item) => item.kind)).toContain('user');
+    expect(notices).toContain('Deleted session "Saved session".');
+  });
+
+  it('deletes the last session by starting a fresh one', async () => {
     const file = await savedSession();
     const session = new SessionController(deps);
     await session.initialize(file.meta.id);
 
-    expect(await session.remove(file.meta.id)).toBe(false);
+    expect(await session.remove(file.meta.id, 'Saved session')).toBe(true);
+    const fresh = session.currentId()!;
+
+    expect(fresh).not.toBe(file.meta.id);
+    expect(await store.load(file.meta.id)).toBeUndefined();
+    expect(await store.load(fresh)).toBeDefined();
+    expect(state.sessionId).toBe(fresh);
+    expect(state.sessionTabs.map((tab) => tab.id)).toEqual([fresh]);
+    expect(state.transcript.some((item) => item.kind === 'user')).toBe(false);
+    expect(notices).toContain('Deleted session "Saved session".');
+  });
+
+  it('reports a missing session and blocks current deletion while busy', async () => {
+    const file = await savedSession();
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+
     expect(await session.remove('ses_missing_1234')).toBe(false);
+    busy = true;
+    expect(await session.remove(file.meta.id)).toBe(false);
     expect(errors).toHaveLength(2);
   });
 

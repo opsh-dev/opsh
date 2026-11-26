@@ -453,11 +453,6 @@ export class AppController implements Approver, SshSecretPrompts {
       return;
     }
     const id = item.id.slice('session:'.length);
-    if (id === this.sessions.currentId()) {
-      this.clearSessionDeleteArm();
-      this.showToast('Cannot delete the current session. Start a new session first.', 'warn', 3000);
-      return;
-    }
     const now = Date.now();
     if (
       this.sessionDeleteArmed?.id === id &&

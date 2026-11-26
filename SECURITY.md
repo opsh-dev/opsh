@@ -85,7 +85,7 @@ Every executed command is appended to `~/.local/share/opsh/audit.jsonl` as JSON 
 
 ### Sessions
 
-Conversation sessions are stored under `~/.local/share/opsh/sessions/` as JSON with mode `0600`. A session contains the redacted conversation context (prompts, plans, summaries, and bounded action outcomes), the target selection, approval mode, model id, and effort. Full command output remains in task history. `/clear` removes the current session file; `/sessions` deletes another saved session after a double `Ctrl+D` confirmation; `opsh sessions remove <id>` deletes one from the CLI. Two opsh processes that open the same session are not coordinated: the last save wins.
+Conversation sessions are stored under `~/.local/share/opsh/sessions/` as JSON with mode `0600`. A session contains the redacted conversation context (prompts, plans, summaries, and bounded action outcomes), the target selection, approval mode, model id, and effort. Full command output remains in task history. `/clear` removes the current session file; `/sessions` deletes a saved session, including the current one, after a double `Ctrl+D` confirmation; `opsh sessions remove <id>` deletes one from the CLI. Two opsh processes that open the same session are not coordinated: the last save wins.
 
 ### Direct commands
 

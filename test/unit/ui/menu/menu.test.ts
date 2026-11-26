@@ -90,7 +90,7 @@ describe('minimal menu chrome', () => {
     expect(menuHints(menu).map((hint) => hint.label)).toEqual(['delete twice']);
   });
 
-  it('hints deletion only when another session exists', () => {
+  it('hints deletion when any session is listed', () => {
     const current = {
       id: 'ses_current_1',
       title: 'Current',
@@ -98,7 +98,9 @@ describe('minimal menu chrome', () => {
       updatedAt: '2026-11-26T10:00:00.000Z',
       turns: 1,
     };
-    expect(menuHints(buildSessionsMenu([current], current.id))).toEqual([]);
+    expect(menuHints(buildSessionsMenu([current], current.id))).toEqual([
+      expect.objectContaining({ label: 'delete twice' }),
+    ]);
     expect(menuHints(buildSessionsMenu([], undefined))).toEqual([]);
     expect(
       menuHints(
