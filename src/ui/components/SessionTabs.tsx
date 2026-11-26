@@ -129,6 +129,7 @@ export function SessionTabs(props: {
         backgroundColor={theme.background.raised.high}
       >
         <text
+          selectable={false}
           wrapMode="none"
           truncate
           attributes={textAttributes({ bold: true })}
@@ -157,7 +158,7 @@ export function SessionTabs(props: {
         {animatedTab(transition.to, newWidth)}
         {canNew ? (
           <box width={SESSION_TAB_NEW_WIDTH} height={1} flexShrink={0}>
-            <text fg={theme.text.muted} wrapMode="none">
+            <text selectable={false} fg={theme.text.muted} wrapMode="none">
               {` ${GLYPHS.plus} `}
             </text>
           </box>
@@ -194,7 +195,7 @@ export function SessionTabs(props: {
             page(-maxVisible);
           }}
         >
-          <text fg={theme.text.faint} wrapMode="none">
+          <text selectable={false} fg={theme.text.faint} wrapMode="none">
             {GLYPHS.chevronLeft}
           </text>
         </box>
@@ -220,6 +221,7 @@ export function SessionTabs(props: {
           >
             <box width={closeable ? SESSION_TAB_WIDTH - 2 : SESSION_TAB_WIDTH} height={1} flexShrink={0}>
               <text
+                selectable={false}
                 wrapMode="none"
                 truncate
                 attributes={textAttributes({ bold: active })}
@@ -241,7 +243,7 @@ export function SessionTabs(props: {
                   props.onHide(tab.id);
                 }}
               >
-                <text fg={theme.text.feedback.error.base} wrapMode="none">
+                <text selectable={false} fg={theme.text.feedback.error.base} wrapMode="none">
                   {GLYPHS.close}
                 </text>
               </box>
@@ -259,7 +261,7 @@ export function SessionTabs(props: {
             page(maxVisible);
           }}
         >
-          <text fg={theme.text.faint} wrapMode="none">
+          <text selectable={false} fg={theme.text.faint} wrapMode="none">
             {GLYPHS.chevronRight}
           </text>
         </box>
@@ -274,7 +276,7 @@ export function SessionTabs(props: {
             if (!props.disabled) props.onNew();
           }}
         >
-          <text fg={theme.text.muted} wrapMode="none">
+          <text selectable={false} fg={theme.text.muted} wrapMode="none">
             {` ${GLYPHS.plus} `}
           </text>
         </box>
