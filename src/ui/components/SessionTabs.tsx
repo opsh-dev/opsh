@@ -72,7 +72,9 @@ export function SessionTabs(props: {
     setTransitionStep(0);
     let step = 0;
     const totalTicks =
-      event.kind === 'close' ? TAB_TRANSITION_FIRST_END : TAB_TRANSITION_TICKS;
+      event.kind === 'close' || event.kind === 'open'
+        ? TAB_TRANSITION_FIRST_END
+        : TAB_TRANSITION_TICKS;
     const timer = setInterval(() => {
       step += 1;
       if (step > totalTicks) {
@@ -103,6 +105,7 @@ export function SessionTabs(props: {
   let oldWidth = 0;
   let newWidth = 0;
   let ghostWidth = 0;
+  let openWidth = 0;
   if (transition?.kind === 'replace') {
     const firstPhase = transitionStep <= TAB_TRANSITION_FIRST_END;
     const closeWidth =
@@ -120,6 +123,9 @@ export function SessionTabs(props: {
     }
   } else if (transition?.kind === 'close') {
     ghostWidth = TAB_WIDTH_STEPS[Math.min(transitionStep, TAB_TRANSITION_FIRST_END)] ?? 0;
+  } else if (transition?.kind === 'open') {
+    const step = Math.min(transitionStep, TAB_TRANSITION_FIRST_END);
+    openWidth = TAB_WIDTH_STEPS[TAB_TRANSITION_FIRST_END - step] ?? 0;
   }
 
   const animatedTab = (tab: SessionTabState, width: number): React.ReactNode => {
@@ -174,6 +180,7 @@ export function SessionTabs(props: {
 
   const window = sessionTabWindow(props.tabs, start, available);
   const closing = transition?.kind === 'close' ? transition : undefined;
+  const opening = transition?.kind === 'open' ? transition : undefined;
   let visible = window.visible;
   if (closing && ghostWidth > 0) {
     const position = closing.index - window.start;
@@ -219,15 +226,17 @@ export function SessionTabs(props: {
       ) : null}
       {visible.map((tab) => {
         const ghost = closing !== undefined && tab.id === closing.tab.id;
+        const openingTab = opening !== undefined && tab.id === opening.tab.id;
+        if (openingTab && openWidth <= 0) return null;
         const active = tab.id === props.activeId;
-        const styledActive = active || (ghost && closing?.active === true);
-        const closeable = !ghost && !props.disabled && hoveredId === tab.id;
+        const styledActive = active || (ghost && closing?.active === true) || openingTab;
+        const closeable = !ghost && !openingTab && !props.disabled && hoveredId === tab.id;
         const label = ghost
           ? tab.label
           : closeable
             ? sessionTabLabel(tab.title, SESSION_TAB_WIDTH - 3)
             : tab.label;
-        const width = ghost ? ghostWidth : SESSION_TAB_WIDTH;
+        const width = ghost ? ghostWidth : openingTab ? openWidth : SESSION_TAB_WIDTH;
         return (
           <box
             key={tab.id}

@@ -157,6 +157,11 @@ describe('session controller', () => {
     expect(hidden.has(second.meta.id)).toBe(false);
     expect(state.sessionTabs.some((tab) => tab.id === second.meta.id)).toBe(true);
     expect(session.currentId()).toBe(second.meta.id);
+    expect(state.sessionTabTransition).toMatchObject({
+      kind: 'open',
+      tab: { id: second.meta.id },
+      active: true,
+    });
   });
 
   it('closes the current tab by moving to another open tab', async () => {
@@ -237,6 +242,12 @@ describe('session controller', () => {
     expect(await store.load(file.meta.id)).toBeDefined();
     expect(await store.load(fresh)).toBeDefined();
     expect(state.sessionTabs.map((tab) => tab.id)).toEqual([fresh]);
+    expect(state.sessionTabTransition).toMatchObject({
+      kind: 'replace',
+      action: 'close',
+      from: { id: file.meta.id },
+      to: { id: fresh },
+    });
     expect(state.focus).toBe('input');
   });
 
@@ -386,6 +397,11 @@ describe('session controller', () => {
     expect(await store.load(old!)).toBeDefined();
     expect(snapshot).toEqual({ summary: '', turns: [] });
     expect(state.transcript).toEqual([]);
+    expect(state.sessionTabTransition).toMatchObject({
+      kind: 'open',
+      tab: { id: session.currentId() },
+      active: true,
+    });
     expect(resetStreaming).toHaveBeenCalledTimes(2);
     expect(notices).toContain('Started a new session.');
   });

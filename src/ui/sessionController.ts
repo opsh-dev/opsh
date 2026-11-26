@@ -190,8 +190,8 @@ export class SessionController {
         await this.replaceBlankSession('new');
         return;
       }
-      await this.startScratchSession();
-      await this.syncTabs();
+      const to = await this.startScratchSession();
+      await this.syncTabs(this.openTransition(to));
       this.deps.notice('Started a new session.', 'info');
     } finally {
       this.switching = false;
@@ -213,6 +213,16 @@ export class SessionController {
     };
   }
 
+  /** Build a one-shot slide-in for a tab that just appeared. */
+  private openTransition(tab: SessionTabState, active = true): SessionTabTransition {
+    return {
+      seq: (this.deps.getState().sessionTabTransition?.seq ?? 0) + 1,
+      kind: 'open',
+      tab,
+      active,
+    };
+  }
+
   /** Delete the current blank scratch session and open a fresh one. */
   private async replaceBlankSession(action: 'close' | 'new'): Promise<boolean> {
     const old = this.session;
@@ -223,8 +233,8 @@ export class SessionController {
     await this.store.remove(old.meta.id);
     this.deps.setSessionHidden(old.meta.id, false);
     this.sessionChoices = this.sessionChoices.filter((session) => session.id !== old.meta.id);
-    await this.startScratchSession(single ? { action, from } : undefined);
-    await this.syncTabs();
+    const to = await this.startScratchSession(single ? { action, from } : undefined);
+    await this.syncTabs(single ? undefined : this.openTransition(to));
     return true;
   }
 
@@ -232,7 +242,7 @@ export class SessionController {
   private async startScratchSession(transition?: {
     action: 'close' | 'new';
     from: SessionTabState;
-  }): Promise<void> {
+  }): Promise<SessionTabState> {
     const runtime = this.deps.runtime();
     runtime.clearContext();
     this.session = this.store.create();
@@ -269,6 +279,7 @@ export class SessionController {
       focus: 'input',
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
     });
+    return to;
   }
 
   async resume(id: string): Promise<void> {
@@ -291,6 +302,7 @@ export class SessionController {
       }
       const previous = this.session;
       const discardBlank = previous !== undefined && !hasSessionContent(previous);
+      const wasOpen = this.deps.getState().sessionTabs.some((tab) => tab.id === id);
       if (!discardBlank && !(await this.save())) return;
       if (runtime.isBusy()) {
         this.deps.error('Cannot switch sessions while a task is running. Stop it first.');
@@ -308,7 +320,11 @@ export class SessionController {
       this.session = file;
       this.restore(file);
       await this.touchCurrent();
-      await this.syncTabs();
+      await this.syncTabs(
+        wasOpen
+          ? undefined
+          : this.openTransition({ id: file.meta.id, title: file.meta.title }),
+      );
     } finally {
       this.switching = false;
     }
@@ -426,7 +442,7 @@ export class SessionController {
       const tabs = this.deps.getState().sessionTabs;
       const index = tabs.findIndex((tab) => tab.id === old.meta.id);
       const closing = index >= 0 ? tabs[index] : undefined;
-      const transition = closing ? this.closeTransition(closing, index, true) : undefined;
+      let transition = closing ? this.closeTransition(closing, index, true) : undefined;
       const candidates = [
         ...tabs.slice(index + 1),
         ...tabs.slice(0, Math.max(0, index)).reverse(),
@@ -457,7 +473,9 @@ export class SessionController {
         this.restore(next);
         await this.touchCurrent();
       } else {
-        await this.startScratchSession();
+        const from = closing ?? { id: old.meta.id, title: old.meta.title };
+        await this.startScratchSession({ action: 'close', from });
+        transition = undefined;
       }
       await this.syncTabs(transition);
       return true;

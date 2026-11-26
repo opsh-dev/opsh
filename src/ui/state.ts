@@ -33,7 +33,15 @@ export interface SessionTabClose {
   active: boolean;
 }
 
-export type SessionTabTransition = SessionTabReplacement | SessionTabClose;
+/** One-shot slide-in for a tab that just appeared. */
+export interface SessionTabOpen {
+  seq: number;
+  kind: 'open';
+  tab: SessionTabState;
+  active: boolean;
+}
+
+export type SessionTabTransition = SessionTabReplacement | SessionTabClose | SessionTabOpen;
 
 export interface UIState {
   ready: boolean;
