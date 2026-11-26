@@ -146,6 +146,10 @@ export class TranscriptStream {
         this.resetStreaming();
         break;
       }
+      case 'task-checkpoint': {
+        this.currentTask = event.task;
+        break;
+      }
       case 'assistant-text': {
         this.setRetry(undefined);
         if (this.streamingThinkingId) this.closeStreamingText('thinking');

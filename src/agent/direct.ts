@@ -21,6 +21,7 @@ export async function runDirectCommand(
     targetExpression: run.targetExpression,
     targetHosts: run.targetHosts,
     startedAt: new Date().toISOString(),
+    mode: options.approvals.getMode(),
     commandResults: [],
     toolCalls: [],
     iterations: 1,

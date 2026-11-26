@@ -1,4 +1,4 @@
-import type { HostConfig, RiskLevel } from '../config/types.js';
+import type { ApprovalMode, HostConfig, RiskLevel } from '../config/types.js';
 
 export type ConnectionStatus =
   | 'disconnected'
@@ -129,6 +129,8 @@ export interface TaskRecord {
   targetHosts: string[];
   startedAt: string;
   endedAt?: string;
+  /** Approval mode the task started with. */
+  mode?: ApprovalMode;
   plan?: TaskPlan;
   commandResults: CommandResult[];
   toolCalls: ToolCallRecord[];

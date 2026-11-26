@@ -61,6 +61,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
     targetExpression: run.targetExpression,
     targetHosts: run.targetHosts,
     startedAt: new Date().toISOString(),
+    mode: options.approvals.getMode(),
     commandResults: [],
     toolCalls: [],
     iterations: 0,
@@ -510,6 +511,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
           input: options.redactor.redactObject(toolUse.input),
           result,
         });
+        runtime.emit({ type: 'task-checkpoint', task });
         toolResults.push({
           type: 'tool_result',
           tool_use_id: toolUse.id,

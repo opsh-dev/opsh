@@ -10,6 +10,7 @@ import type { ToolExecutor, ToolStreamEvent } from '../tools/executor.js';
 
 export type AgentEvent =
   | { type: 'task-start'; task: TaskRecord }
+  | { type: 'task-checkpoint'; task: TaskRecord }
   | { type: 'assistant-text'; text: string }
   | { type: 'thinking-text'; text: string }
   | { type: 'tool-event'; event: ToolStreamEvent }

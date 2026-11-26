@@ -54,6 +54,7 @@ export class AgentEngine implements AgentRuntime {
       onEvent: (event) => this.toolEvent(event),
       onCommandResult: (result) => {
         this.currentTask?.commandResults.push(result);
+        if (this.currentTask) this.emit({ type: 'task-checkpoint', task: this.currentTask });
       },
     });
   }

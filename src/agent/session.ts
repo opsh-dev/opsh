@@ -4,7 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import type { ApprovalMode } from '../config/types.js';
 import { EFFORT_SETTINGS, type EffortSetting } from '../llm/effort.js';
-import type { ConversationContextSnapshot } from './context.js';
+import type { ContextTurn, ConversationContextSnapshot } from './context.js';
 import { sessionsDir } from '../util/paths.js';
 
 export const SESSION_VERSION = 1;
@@ -34,6 +34,8 @@ export interface SessionFile {
   version: typeof SESSION_VERSION;
   meta: SessionMeta;
   context: ConversationContextSnapshot;
+  /** In-progress turn checkpointed during a task. */
+  pendingTurn?: ContextTurn;
   ui?: SessionUi;
 }
 
@@ -112,6 +114,7 @@ const sessionSchema = z.object({
     summary: z.string().max(64_000),
     turns: z.array(turnSchema).max(MAX_TURNS),
   }),
+  pendingTurn: turnSchema.optional(),
   ui: sessionUiSchema.optional(),
 });
 

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ApprovalMode, HostConfig } from '../../../src/config/types.js';
 import type { ContextTurn, ConversationContextSnapshot } from '../../../src/agent/context.js';
+import type { TaskRecord } from '../../../src/core/types.js';
 import { SessionStore } from '../../../src/agent/session.js';
 import { Redactor } from '../../../src/safety/redaction.js';
 import { initialUIState, type UIState } from '../../../src/ui/state.js';
@@ -296,6 +297,70 @@ describe('session controller', () => {
     expect(state.sessionTabs.map((tab) => tab.id)).toEqual([second]);
     expect(await store.list()).toHaveLength(0);
     expect(openIds).toEqual([]);
+  });
+
+  it('checkpoints a running task and restores it as interrupted', async () => {
+    const session = new SessionController(deps);
+    await session.initialize();
+    const id = session.currentId()!;
+    const startedAt = '2026-11-26T10:00:00.000Z';
+    const endedAt = '2026-11-26T10:00:01.000Z';
+    const task: TaskRecord = {
+      id: 'task-running',
+      prompt: 'check disk',
+      targetExpression: 'manual',
+      targetHosts: ['web-01'],
+      startedAt,
+      mode: 'build',
+      commandResults: [
+        {
+          host: 'web-01',
+          command: 'df -h',
+          risk: 'read-only',
+          exitCode: 0,
+          stdout: '/dev/sda1 80% /',
+          stderr: '',
+          durationMs: 12,
+          timedOut: false,
+          remoteKilled: false,
+          skipped: false,
+          startedAt,
+          endedAt,
+        },
+      ],
+      toolCalls: [],
+      activity: [
+        { kind: 'thinking', text: 'Checked the disk first.', durationMs: 500 },
+        { kind: 'tool', callId: 'call-1', label: 'read-only: df -h' },
+      ],
+      iterations: 1,
+      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+      status: 'running',
+    };
+
+    await session.handleTaskCheckpoint(id, task);
+
+    const checkpoint = await store.load(id);
+    expect(checkpoint?.pendingTurn).toMatchObject({
+      prompt: 'check disk',
+      status: 'running',
+      mode: 'build',
+    });
+    expect(checkpoint?.context.turns).toHaveLength(0);
+
+    const reopened = new SessionController(deps);
+    await reopened.initialize(id);
+
+    expect(state.transcript.some((item) => item.kind === 'thinking')).toBe(true);
+    expect(state.transcript.some((item) => item.kind === 'tool')).toBe(true);
+    expect(
+      state.transcript.some(
+        (item) => item.kind === 'summary' && item.text === 'Task interrupted before completion.',
+      ),
+    ).toBe(true);
+    const restored = await store.load(id);
+    expect(restored?.pendingTurn).toBeUndefined();
+    expect(restored?.context.turns[0]?.status).toBe('cancelled');
   });
 
   it('keeps a renamed empty tab as a persistent session', async () => {

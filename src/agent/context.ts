@@ -237,6 +237,67 @@ function estimateChars(messages: LLMMessage[]): number {
   );
 }
 
+/** Convert a task (complete or in progress) into a durable context turn. */
+export function contextTurnFromTask(
+  task: TaskRecord,
+  redactor: Redactor,
+  mode?: ApprovalMode,
+): ContextTurn {
+  const labels = new Map<string, string>();
+  for (const step of task.activity ?? []) {
+    if (step.kind === 'tool' && step.label) labels.set(step.callId, step.label);
+  }
+  const actions = buildActions(task).map((action) => ({
+    ...action,
+    ...(action.id && labels.get(action.id) ? { label: labels.get(action.id) } : {}),
+    summary: redactor.redact(action.summary),
+    outcomes: action.outcomes.map((outcome) => redactor.redact(outcome)),
+    ...(action.output ? { output: redactor.redact(action.output) } : {}),
+  }));
+  const used = new Set<number>();
+  const steps: ContextStep[] = [];
+  for (const step of task.activity ?? []) {
+    if (step.kind === 'thinking' || step.kind === 'assistant') {
+      const text = redactor.redact(step.text).trim();
+      if (text) {
+        steps.push({
+          kind: step.kind,
+          text: clip(text, 2_000),
+          ...(step.kind === 'thinking' && step.durationMs !== undefined
+            ? { durationMs: step.durationMs }
+            : {}),
+        });
+      }
+      continue;
+    }
+    const index = actions.findIndex((action) => action.id === step.callId);
+    if (index >= 0 && !used.has(index)) {
+      steps.push({ kind: 'tool', action: index });
+      used.add(index);
+    }
+  }
+  for (let index = 0; index < actions.length; index++) {
+    if (!used.has(index)) steps.push({ kind: 'tool', action: index });
+  }
+  const turnMode = task.mode ?? mode;
+  return {
+    prompt: redactor.redact(task.prompt),
+    ...(turnMode ? { mode: turnMode } : {}),
+    ...(steps.length > 0 ? { steps } : {}),
+    ...(task.plan
+      ? {
+          plan: redactor.redact(task.plan.text),
+          planStatus: task.plan.status,
+        }
+      : {}),
+    summary: redactor.redact(task.summary ?? ''),
+    status: task.status,
+    actions,
+    startedAt: task.startedAt,
+    at: task.endedAt ?? new Date().toISOString(),
+  };
+}
+
 /**
  * Cross-task memory. It keeps recent task turns raw and condenses older turns
  * into a bounded rolling summary. The model request gets the summary plus as
@@ -247,58 +308,10 @@ export class ConversationContext {
   private summary = '';
 
   record(task: TaskRecord, redactor: Redactor, mode?: ApprovalMode): void {
-    const labels = new Map<string, string>();
-    for (const step of task.activity ?? []) {
-      if (step.kind === 'tool' && step.label) labels.set(step.callId, step.label);
+    const turn = contextTurnFromTask(task, redactor, mode);
+    if (!turn.summary.trim()) {
+      turn.summary = redactor.redact(`Task ended with status ${task.status}.`);
     }
-    const actions = buildActions(task).map((action) => ({
-      ...action,
-      ...(action.id && labels.get(action.id) ? { label: labels.get(action.id) } : {}),
-      summary: redactor.redact(action.summary),
-      outcomes: action.outcomes.map((outcome) => redactor.redact(outcome)),
-      ...(action.output ? { output: redactor.redact(action.output) } : {}),
-    }));
-    const used = new Set<number>();
-    const steps: ContextStep[] = [];
-    for (const step of task.activity ?? []) {
-      if (step.kind === 'thinking' || step.kind === 'assistant') {
-        const text = redactor.redact(step.text).trim();
-        if (text) {
-          steps.push({
-            kind: step.kind,
-            text: clip(text, 2_000),
-            ...(step.kind === 'thinking' && step.durationMs !== undefined
-              ? { durationMs: step.durationMs }
-              : {}),
-          });
-        }
-        continue;
-      }
-      const index = actions.findIndex((action) => action.id === step.callId);
-      if (index >= 0 && !used.has(index)) {
-        steps.push({ kind: 'tool', action: index });
-        used.add(index);
-      }
-    }
-    for (let index = 0; index < actions.length; index++) {
-      if (!used.has(index)) steps.push({ kind: 'tool', action: index });
-    }
-    const turn: ContextTurn = {
-      prompt: redactor.redact(task.prompt),
-      ...(mode ? { mode } : {}),
-      ...(steps.length > 0 ? { steps } : {}),
-      ...(task.plan
-        ? {
-            plan: redactor.redact(task.plan.text),
-            planStatus: task.plan.status,
-          }
-        : {}),
-      summary: redactor.redact(task.summary ?? `Task ended with status ${task.status}.`),
-      status: task.status,
-      actions,
-      startedAt: task.startedAt,
-      at: task.endedAt ?? new Date().toISOString(),
-    };
     this.turns.push(turn);
     while (this.turns.length > MAX_TURNS) {
       const removed = this.turns.shift();

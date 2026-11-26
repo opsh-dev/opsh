@@ -1,5 +1,6 @@
 import type { HostConfig } from '../config/types.js';
 import type { ConversationContextSnapshot } from '../agent/context.js';
+import { contextTurnFromTask } from '../agent/context.js';
 import type { LlmModelConfig } from '../llm/config.js';
 import {
   DEFAULT_SESSION_TITLE,
@@ -11,6 +12,7 @@ import {
   type SessionUi,
 } from '../agent/session.js';
 import { resolveTarget, targetCountLabel } from '../core/target.js';
+import type { TaskRecord } from '../core/types.js';
 import { modelDisplay } from '../llm/registry.js';
 import type { Redactor } from '../safety/redaction.js';
 import type { Tone } from './format.js';
@@ -143,9 +145,25 @@ export class SessionController {
     });
   }
 
+  private adoptPending(file: SessionFile): void {
+    const pending = file.pendingTurn;
+    if (!pending) return;
+    file.pendingTurn = undefined;
+    const interrupted = {
+      ...pending,
+      status: 'cancelled' as const,
+      summary: pending.summary.trim() || 'Task interrupted before completion.',
+    };
+    file.context = {
+      summary: file.context.summary,
+      turns: [...file.context.turns, interrupted].slice(-100),
+    };
+  }
+
   private createTab(file: SessionFile, view?: TabViewState, transient = false): OpenTab {
     const existing = this.tabs.get(file.meta.id);
     if (existing) return existing;
+    this.adoptPending(file);
     const id = file.meta.id;
     const viewStore = new TabViewStore(id, view ?? this.viewForFile(file), this.bridge(id));
     const bundle = this.deps.createTab?.(id, viewStore, file) ?? {
@@ -799,7 +817,25 @@ export class SessionController {
   async handleTaskEnd(id: string): Promise<void> {
     const tab = this.tabs.get(id);
     if (!tab) return;
+    tab.file.pendingTurn = undefined;
     await this.saveTab(tab, true);
+  }
+
+  /** Persist the running task after task start and each tool result. */
+  async handleTaskCheckpoint(id: string, task: TaskRecord): Promise<void> {
+    const tab = this.tabs.get(id);
+    if (!tab) return;
+    tab.file.pendingTurn = contextTurnFromTask(task, this.deps.redactor(), task.mode);
+    tab.file.ui = this.sessionUiFor(tab.view.snapshot());
+    if (tab.transient) {
+      tab.transient = false;
+      this.persistOpenTabs();
+    }
+    try {
+      await this.store.save(tab.file);
+    } catch {
+      // Checkpointing is best effort; the task-end save still runs.
+    }
   }
 
   private async syncTabs(transition?: SessionTabTransition): Promise<void> {

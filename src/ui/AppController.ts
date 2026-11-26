@@ -297,7 +297,11 @@ export class AppController implements Approver, SshSecretPrompts {
       },
       preferences: () => this.preferences,
       onTaskEvent: (event) => {
-        if (event.type === 'task-end') void this.sessions.handleTaskEnd(id);
+        if (event.type === 'task-start' || event.type === 'task-checkpoint') {
+          void this.sessions.handleTaskCheckpoint(id, event.task);
+        } else if (event.type === 'task-end') {
+          void this.sessions.handleTaskEnd(id);
+        }
       },
     });
     runtime.restore();
