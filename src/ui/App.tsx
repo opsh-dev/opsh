@@ -27,7 +27,7 @@ import { FormBody, formHints, formTitle, formTone } from './components/FormBody.
 import { ThemeProvider } from './components/ThemeProvider.js';
 import { caretProps } from './components/Caret.js';
 import { menuHints, menuRoot, menuTitle } from './menu/menu.js';
-import { isHostsInteraction } from './interaction/types.js';
+import { interactionForSession, isHostsInteraction } from './interaction/types.js';
 import { wrappedLineCount } from './input/promptText.js';
 import { slashSuggestions } from './input/slash.js';
 import { buildTranscriptTurns, TranscriptTurnCache } from './transcript/transcriptModel.js';
@@ -138,15 +138,16 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   const previousInput = useRef(state.input);
   const inputEditor = useRef<TextareaRenderable>(null);
   const transcriptScroll = useRef<ScrollBoxRenderable>(null);
-  const hostsInteraction = isHostsInteraction(state.interaction);
+  const interaction = interactionForSession(state.interaction, state.sessionId);
+  const hostsInteraction = isHostsInteraction(interaction);
   const menu = state.menu;
   const hostMenu = menu && menuRoot(menu).kind === 'hosts' ? menu : undefined;
   // Context menus float at the pointer without dimming or blocking the app.
   const modalMenu = Boolean(menu && !menu.anchor);
-  const hostsWorkspace = Boolean(hostsInteraction || (hostMenu && !state.interaction));
-  const normalInteraction = Boolean(state.interaction) && !hostsInteraction;
+  const hostsWorkspace = Boolean(hostsInteraction || (hostMenu && !interaction));
+  const normalInteraction = Boolean(interaction) && !hostsInteraction;
   const dimOpacity = modalMenu || hostsInteraction ? DIM_OPACITY : 1;
-  const overlayOpen = Boolean(state.interaction) || modalMenu;
+  const overlayOpen = Boolean(interaction) || modalMenu;
   // Menus and the command palette float over the transcript; they do not
   // replace it or hide the prompt. Non-host approval dialogs still take over
   // the pane. Host forms and confirmations render inside the /hosts workspace.
@@ -245,11 +246,11 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   }, [state.input]);
 
   useEffect(() => {
-    if (menu || state.interaction) return;
+    if (menu || interaction) return;
     // Anchored menus can mount a native input without hiding the prompt. When
     // the menu closes, that input unmounts and the prompt must take focus back.
     if (state.focus === 'input') inputEditor.current?.focus();
-  }, [menu, state.interaction, state.focus]);
+  }, [menu, interaction, state.focus]);
 
   useEffect(() => {
     if (state.exitRequested) onExit();
@@ -375,7 +376,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     controller.setFocus('sidebar');
   });
   const handleAppMouseDown = (event: OpenTuiMouseEvent): void => {
-    if (state.interaction) return;
+    if (interaction) return;
     if (menu?.anchor || event.button === 0) controller.closeMenu();
   };
   const handleSidebarResize = useStableCallback((width: number): void => {
@@ -429,8 +430,8 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     onTab: (tab) => controller.switchMenuTab(tab),
   };
   const hostsForm =
-    hostsInteraction && state.interaction && state.interaction.type !== 'approval'
-      ? state.interaction
+    hostsInteraction && interaction && interaction.type !== 'approval'
+      ? interaction
       : undefined;
   const handleInputChange = (): void => {
     const editor = inputEditor.current;
@@ -533,9 +534,9 @@ export function App(props: { controller: AppController; onExit: () => void }): R
             minHeight={0}
             overflow="hidden"
           >
-            {normalInteraction && state.interaction ? (
+            {normalInteraction && interaction ? (
               <Modal
-                interaction={state.interaction}
+                interaction={interaction}
                 width={transcriptWidth}
                 height={contentHeight}
                 onDetailScroll={(offset) => controller.setApprovalDetailScroll(offset)}
@@ -667,7 +668,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           opacity={dimOpacity}
         />
       </box>
-      {overlayOpen && !state.interaction ? (
+      {overlayOpen && !interaction ? (
         <box
           position="absolute"
           top={0}
@@ -719,7 +720,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
             }
           />
         </FloatingPanel>
-      ) : menu && !menu.anchor && !state.interaction ? (
+      ) : menu && !menu.anchor && !interaction ? (
         <FloatingPanel width={transcriptWidth} height={visibleBodyHeight} top={overlayTop} left={overlayLeft}>
           <Menu
             menu={menu}
@@ -735,7 +736,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           maxWidth={Math.min(60, Math.max(12, appWidth - 6))}
         />
       ) : null}
-      {menu?.anchor && !state.interaction ? (
+      {menu?.anchor && !interaction ? (
         <Menu menu={menu} width={appWidth} height={rows} handlers={menuHandlers} />
       ) : null}
       </box>

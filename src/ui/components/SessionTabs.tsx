@@ -43,13 +43,17 @@ export function SessionTabs(props: {
   const lastTransitionSeq = React.useRef<number | undefined>(undefined);
   const hoverTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const anyRunning = props.tabs.some((tab) => tab.running === true);
+  const anyAttention = props.tabs.some(
+    (tab) => tab.attention === true && tab.id !== props.activeId,
+  );
   React.useEffect(() => {
-    if (!anyRunning) return;
+    if (!anyRunning && !anyAttention) return;
     const timer = setInterval(() => setSpinnerTick((value) => value + 1), 120);
     timer.unref?.();
     return () => clearInterval(timer);
-  }, [anyRunning]);
+  }, [anyRunning, anyAttention]);
   const spinner = SPINNER_FRAMES[spinnerTick % SPINNER_FRAMES.length] ?? SPINNER_FRAMES[0];
+  const blinkOn = Math.floor(spinnerTick / 4) % 2 === 0;
   const available = Math.max(
     SESSION_TAB_WIDTH,
     props.width - SPACING.xs * 2 - SESSION_TAB_NEW_WIDTH - SESSION_TAB_ARROWS_WIDTH,
@@ -241,6 +245,7 @@ export function SessionTabs(props: {
         const active = tab.id === props.activeId;
         const styledActive = active || (ghost && closing?.active === true) || openingTab;
         const running = tab.running === true;
+        const attention = tab.attention === true && !active && !ghost && !openingTab;
         const closeable = !ghost && !openingTab && !props.disabled && hoveredId === tab.id;
         const label = ghost
           ? tab.label
@@ -260,7 +265,13 @@ export function SessionTabs(props: {
             height={1}
             flexShrink={0}
             flexDirection="row"
-            backgroundColor={styledActive ? theme.background.raised.high : undefined}
+            backgroundColor={
+              attention && blinkOn
+                ? theme.background.raised.max
+                : styledActive
+                  ? theme.background.raised.high
+                  : undefined
+            }
             onMouseOver={() => {
               if (!ghost) showHover(tab.id);
             }}
@@ -283,7 +294,15 @@ export function SessionTabs(props: {
                 wrapMode="none"
                 truncate
                 attributes={textAttributes({ bold: styledActive })}
-                fg={styledActive ? theme.text.base : theme.text.muted}
+                fg={
+                  attention
+                    ? blinkOn
+                      ? theme.text.base
+                      : theme.text.feedback.warning.base
+                    : styledActive
+                      ? theme.text.base
+                      : theme.text.muted
+                }
               >
                 {label}
               </text>

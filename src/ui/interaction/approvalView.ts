@@ -23,12 +23,17 @@ export function approvalDialogLayout(
   modalWidth: number,
   modalHeight: number,
   detailText: string,
-  options: { editing?: boolean; multiHost?: boolean; answerRows?: number } = {},
+  options: { editing?: boolean; multiHost?: boolean; answerRows?: number; subtitle?: boolean } = {},
 ): { dialogWidth: number; viewport: ApprovalViewport; totalLines: number; maxScroll: number } {
   const dialogWidth = approvalDialogWidth(modalWidth);
   const viewportWidth = Math.max(10, dialogWidth - 8);
-  const extraRows =
-    (options.editing ? 1 : 0) + (options.multiHost ? 1 : 0) + (options.answerRows ?? 0);
+  const subtitleRows =
+    options.subtitle !== undefined
+      ? options.subtitle
+        ? 1
+        : 0
+      : (options.editing ? 1 : 0) + (options.multiHost ? 1 : 0);
+  const extraRows = subtitleRows + (options.answerRows ?? 0);
   const maxRows = Math.max(1, modalHeight - 6 - extraRows);
   const totalLines = Math.max(1, wrappedLineCount(detailText, viewportWidth));
   const rows = Math.min(maxRows, totalLines);
@@ -49,12 +54,15 @@ export const CUSTOM_ANSWER_LABEL = 'Type your own answer';
  */
 export function answerChoiceMaxRows(
   modalHeight: number,
-  options: { editing?: boolean; multiHost?: boolean; choices?: number } = {},
+  options: { editing?: boolean; multiHost?: boolean; choices?: number; subtitle?: boolean } = {},
 ): number {
-  const available = Math.max(
-    1,
-    modalHeight - 7 - (options.editing ? 1 : 0) - (options.multiHost ? 1 : 0),
-  );
+  const subtitleRows =
+    options.subtitle !== undefined
+      ? options.subtitle
+        ? 1
+        : 0
+      : (options.editing ? 1 : 0) + (options.multiHost ? 1 : 0);
+  const available = Math.max(1, modalHeight - 7 - subtitleRows);
   if (options.choices === undefined) return available;
   const requested = Math.max(1, options.choices + 1);
   const cap = Math.max(1, Math.floor((modalHeight - 6) / 2));

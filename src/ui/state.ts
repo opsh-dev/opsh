@@ -12,6 +12,8 @@ export interface SessionTabState {
   title: string;
   /** A task is running in this session, including while it is not active. */
   running?: boolean;
+  /** A dialog is waiting for this session; its tab blinks while another is active. */
+  attention?: boolean;
 }
 
 /** One-shot tab animation emitted when a blank scratch tab is replaced. */

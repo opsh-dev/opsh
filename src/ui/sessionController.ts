@@ -53,6 +53,8 @@ export interface SessionControllerDeps {
   runtime: () => SessionRuntime;
   /** Automatic naming is optional; tests and embeddings may omit it. */
   autoTitle?: () => boolean;
+  /** Called after a tab becomes active, so dialogs can follow the session. */
+  onActivate?: (id: string) => void;
   /** Build an isolated runtime and transcript stream for one tab. */
   createTab?: (id: string, view: TabViewStore, file: SessionFile) => TabRuntimeBundle;
   /** Point the application at the active tab's runtime and stream. */
@@ -77,6 +79,8 @@ interface OpenTab extends TabRuntimeBundle {
   titleAbort?: AbortController;
   /** The original redacted prompt used for retries while the tab is untitled. */
   titlePrompt?: string;
+  /** A dialog for this session is waiting for the operator. */
+  attention?: boolean;
 }
 
 
@@ -124,16 +128,40 @@ export class SessionController {
   }
 
   /**
-   * Request focus for a background tab, for example when it needs approval.
-   * Returns false when the tab cannot be activated.
+   * Mark the session whose dialog is waiting. This never changes the active
+   * tab; a hidden session is only added back to the strip so its tab can blink.
    */
-  focusTab(id: string): boolean {
+  setSessionAttention(id: string, attention: boolean): void {
     const tab = this.tabs.get(id);
-    if (!tab) return false;
-    if (!this.order.includes(id)) this.order.push(id);
-    this.activate(tab);
-    void this.syncTabs();
-    return true;
+    if (!tab) return;
+    if (attention) {
+      tab.attention = true;
+      if (!this.order.includes(id)) this.order.push(id);
+    } else {
+      delete tab.attention;
+    }
+    const tabs = this.deps.getState().sessionTabs;
+    if (tabs.some((entry) => entry.id === id)) {
+      this.deps.update({
+        sessionTabs: tabs.map((entry) => {
+          if (entry.id !== id) return entry;
+          if (attention) return { ...entry, attention: true };
+          const rest = { ...entry };
+          delete rest.attention;
+          return rest;
+        }),
+      });
+    } else if (attention) {
+      this.deps.update({ sessionTabs: [...tabs, this.sessionTab(tab)] });
+      void this.syncTabs();
+    }
+  }
+
+  /** Current display title for a tab, used by the approval dialog. */
+  titleFor(id: string): string | undefined {
+    const tab = this.tabs.get(id);
+    if (tab) return tab.file.meta.title;
+    return this.deps.getState().sessionTabs.find((entry) => entry.id === id)?.title;
   }
 
   private bridge(id: string): TabViewBridge {
@@ -223,6 +251,7 @@ export class SessionController {
       focus: 'input',
       ...(transition ? { sessionTabTransition: transition } : {}),
     });
+    this.deps.onActivate?.(tab.id);
   }
 
   private viewForFile(file: SessionFile): TabViewState {
@@ -516,6 +545,7 @@ export class SessionController {
       id: tab.id,
       title: tab.file.meta.title,
       ...(tab.view.snapshot().taskRunning ? { running: true } : {}),
+      ...(tab.attention ? { attention: true } : {}),
     };
   }
 
@@ -938,6 +968,7 @@ export class SessionController {
         id,
         title: savedById.get(id)?.title ?? open.file.meta.title,
         ...(open.view.snapshot().taskRunning ? { running: true } : {}),
+        ...(open.attention ? { attention: true } : {}),
       });
     }
     const current = this.activeTab;

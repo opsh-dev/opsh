@@ -103,14 +103,27 @@ export function Modal(props: {
     const answer = interaction.mode === 'answer';
     const options = request.options ?? [];
     const answerSelecting = answer && !interaction.answerCustom && options.length > 0;
+    const sessionTitle = interaction.sessionTitle?.trim();
+    const sessionLabel = sessionTitle ? `Session "${sessionTitle}"` : undefined;
+    const subtitleNotes = [
+      sessionLabel,
+      multiHost ? 'Applies to the whole target set' : editing ? 'Edit the plan inline' : undefined,
+    ].filter((value): value is string => Boolean(value));
+    const subtitle =
+      subtitleNotes.length > 0 ? subtitleNotes.join(` ${GLYPHS.separator} `) : undefined;
     const answerRows = answer
-      ? answerChoiceMaxRows(props.height, { multiHost, choices: options.length })
+      ? answerChoiceMaxRows(props.height, {
+          multiHost,
+          choices: options.length,
+          subtitle: Boolean(subtitle),
+        })
       : 0;
     const detailText = editing ? interaction.draft : approvalDetailText(request);
     const layout = approvalDialogLayout(props.width, props.height, detailText, {
       editing,
       multiHost,
       answerRows,
+      subtitle: Boolean(subtitle),
     });
     const viewport = layout.viewport;
     const scrollable = layout.maxScroll > 0;
@@ -118,11 +131,6 @@ export function Modal(props: {
       scrollable && !editing
         ? `Ln ${Math.min(layout.totalLines, interaction.detailScroll + 1)}/${layout.totalLines}`
         : '';
-    const subtitle = multiHost
-      ? 'Applies to the whole target set'
-      : editing
-        ? 'Edit the plan inline'
-        : undefined;
     const pageHint = scrollable ? HINTS.page : undefined;
     const page = pageHint ? [pageHint] : [];
     const hints: KeyHint[] = editing

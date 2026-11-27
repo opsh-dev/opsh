@@ -41,4 +41,11 @@ describe('approval dialog layout', () => {
     const text = Array.from({ length: 40 }, (_, index) => `line ${index}`).join('\n');
     expect(approvalDialogLayout(80, 30, text, { multiHost: true, answerRows: 4 }).viewport.rows).toBe(19);
   });
+
+  it('reserves one row for a session subtitle', () => {
+    const text = Array.from({ length: 40 }, (_, index) => `line ${index}`).join('\n');
+    expect(approvalDialogLayout(80, 30, text, { subtitle: true }).viewport.rows).toBe(23);
+    expect(approvalDialogLayout(80, 30, text, { subtitle: true, answerRows: 4 }).viewport.rows).toBe(19);
+    expect(answerChoiceMaxRows(30, { subtitle: true })).toBe(22);
+  });
 });

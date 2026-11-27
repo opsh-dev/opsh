@@ -13,6 +13,10 @@ import type { Interaction, InteractionResult, PendingInteraction } from './types
 export interface InteractionDeps {
   getState: () => UIState;
   update: (patch: Partial<UIState>) => void;
+  /** Mark or clear the session whose dialog is waiting; never switches tabs. */
+  setSessionAttention: (id: string, attention: boolean) => void;
+  /** Current display title for a session. */
+  sessionTitle: (id: string) => string | undefined;
   notice: (text: string, tone?: Tone) => void;
   error: (text: string) => void;
   deleteHost: (name: string) => Promise<void>;
@@ -28,48 +32,110 @@ export interface InteractionDeps {
 
 /**
  * Owns the modal interaction queue: approval and plan editing, confirmation
- * dialogs, secret prompts, and the host form. The queue is FIFO and only one
- * interaction is visible at a time.
+ * dialogs, secret prompts, and the host form. Session-bound interactions wait
+ * per session; only the dialog for the active session is visible, and the
+ * requesting tab blinks until it is resolved.
  */
 export class InteractionController {
-  private interactions: PendingInteraction[] = [];
+  /** Every unresolved interaction, including the visible one. */
+  private pending: PendingInteraction[] = [];
+  /** The interaction currently visible for the active session. */
   private activeInteraction?: PendingInteraction;
+  /** Sessions with at least one unresolved interaction. */
+  private attention = new Set<string>();
 
   constructor(private readonly deps: InteractionDeps) {}
 
-  enqueue(publicInteraction: Interaction, resolve: (result: InteractionResult) => void): void {
-    const pending = { public: publicInteraction, resolve };
-    if (this.activeInteraction) this.interactions.push(pending);
-    else this.activate(pending);
+  enqueue(
+    publicInteraction: Interaction,
+    resolve: (result: InteractionResult) => void,
+    sessionId?: string,
+  ): void {
+    const pending: PendingInteraction = {
+      public: publicInteraction,
+      resolve,
+      ...(sessionId ? { sessionId } : {}),
+    };
+    this.pending.push(pending);
+    this.refresh();
+  }
+
+  /** Recompute the visible interaction after the active tab changes. */
+  syncActiveSession(): void {
+    this.refresh();
   }
 
   /** Resolve every pending interaction as cancelled. Used on shutdown. */
   cancelAll(): void {
-    for (const pending of [...this.interactions]) pending.resolve({ approved: false });
-    this.interactions = [];
-    if (this.activeInteraction) {
-      this.activeInteraction.resolve({ approved: false });
+    const pending = [...this.pending];
+    this.pending = [];
+    this.activeInteraction = undefined;
+    this.deps.update({ interaction: undefined });
+    this.syncAttention();
+    for (const item of pending) item.resolve({ approved: false });
+  }
+
+  /** One interaction is visible; hidden session-bound ones stay pending. */
+  private isVisible(pending: PendingInteraction): boolean {
+    const sessionId = this.deps.getState().sessionId;
+    return !pending.sessionId || !sessionId || pending.sessionId === sessionId;
+  }
+
+  private refresh(): void {
+    if (
+      this.activeInteraction &&
+      (!this.pending.includes(this.activeInteraction) || !this.isVisible(this.activeInteraction))
+    ) {
       this.activeInteraction = undefined;
+      this.deps.update({ interaction: undefined });
     }
+    if (!this.activeInteraction) {
+      const next = this.pending.find((item) => this.isVisible(item));
+      if (next) this.activate(next);
+    }
+    this.syncAttention();
   }
 
   private activate(pending: PendingInteraction): void {
     this.activeInteraction = pending;
+    if (pending.sessionId && pending.public.type === 'approval') {
+      pending.public.sessionId = pending.sessionId;
+      const title = this.deps.sessionTitle(pending.sessionId);
+      if (title) pending.public.sessionTitle = title;
+    }
     this.deps.update({
       interaction: pending.public,
     });
   }
 
-  private finishInteraction(result: InteractionResult): void {
-    const active = this.activeInteraction;
-    this.activeInteraction = undefined;
-    this.deps.update({ interaction: undefined });
-    active?.resolve(result);
-    const next = this.interactions.shift();
-    if (next) this.activate(next);
+  private syncAttention(): void {
+    const next = new Set(
+      this.pending.flatMap((item) => (item.sessionId ? [item.sessionId] : [])),
+    );
+    for (const id of this.attention) {
+      if (!next.has(id)) this.deps.setSessionAttention(id, false);
+    }
+    for (const id of next) {
+      if (!this.attention.has(id)) this.deps.setSessionAttention(id, true);
+    }
+    this.attention = next;
   }
 
-  async requestApproval(request: ApprovalRequest, signal?: AbortSignal): Promise<ApprovalDecision> {
+  private finishInteraction(result: InteractionResult): void {
+    const active = this.activeInteraction;
+    if (!active) return;
+    this.activeInteraction = undefined;
+    this.pending = this.pending.filter((item) => item !== active);
+    this.deps.update({ interaction: undefined });
+    active.resolve(result);
+    this.refresh();
+  }
+
+  async requestApproval(
+    request: ApprovalRequest,
+    signal?: AbortSignal,
+    sessionId?: string,
+  ): Promise<ApprovalDecision> {
     if (signal?.aborted) return { approved: false, source: 'user' };
     return new Promise<ApprovalDecision>((resolve) => {
       const draft = request.kind === 'plan' ? request.detail : '';
@@ -88,23 +154,28 @@ export class InteractionController {
         if (this.activeInteraction?.public === publicInteraction) {
           this.finishInteraction({ approved: false });
         } else {
-          const index = this.interactions.findIndex((item) => item.public === publicInteraction);
+          const index = this.pending.findIndex((item) => item.public === publicInteraction);
           if (index >= 0) {
-            const [pending] = this.interactions.splice(index, 1);
+            const [pending] = this.pending.splice(index, 1);
             pending?.resolve({ approved: false });
+            this.syncAttention();
           }
         }
       };
       signal?.addEventListener('abort', onAbort, { once: true });
-      this.enqueue(publicInteraction, (result) => {
-        signal?.removeEventListener('abort', onAbort);
-        resolve({
-          approved: result.approved ?? false,
-          source: 'user',
-          ...(result.editedText ? { editedText: result.editedText } : {}),
-          ...(result.answer !== undefined ? { answer: result.answer } : {}),
-        });
-      });
+      this.enqueue(
+        publicInteraction,
+        (result) => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve({
+            approved: result.approved ?? false,
+            source: 'user',
+            ...(result.editedText ? { editedText: result.editedText } : {}),
+            ...(result.answer !== undefined ? { answer: result.answer } : {}),
+          });
+        },
+        sessionId,
+      );
     });
   }
 
@@ -256,7 +327,15 @@ export class InteractionController {
       };
       const onAbort = (): void => {
         signal?.removeEventListener('abort', onAbort);
-        if (this.activeInteraction?.public === publicInteraction) this.finishInteraction({ secret: '' });
+        if (this.activeInteraction?.public === publicInteraction) {
+          this.finishInteraction({ secret: '' });
+        } else {
+          const index = this.pending.findIndex((item) => item.public === publicInteraction);
+          if (index >= 0) {
+            this.pending.splice(index, 1);
+            this.syncAttention();
+          }
+        }
         reject(new Error('opsh: prompt cancelled'));
       };
       signal?.addEventListener('abort', onAbort, { once: true });
@@ -337,16 +416,20 @@ export class InteractionController {
     this.deps.update({ interaction: { ...interaction, values, keyOptions: keys } });
   }
 
-  enqueueInteraction(interaction: Interaction): void {
-    this.enqueue(interaction, (result) => {
-      if (interaction.type === 'host-form' && result.form) {
-        this.deps.saveHostForm(interaction.mode, interaction.originalName, result.form);
-      }
-      if (interaction.type === 'group-form' && result.text?.trim()) {
-        if (interaction.mode === 'create') this.deps.createGroup(result.text);
-        else if (interaction.originalName) this.deps.renameGroup(interaction.originalName, result.text);
-      }
-    });
+  enqueueInteraction(interaction: Interaction, sessionId?: string): void {
+    this.enqueue(
+      interaction,
+      (result) => {
+        if (interaction.type === 'host-form' && result.form) {
+          this.deps.saveHostForm(interaction.mode, interaction.originalName, result.form);
+        }
+        if (interaction.type === 'group-form' && result.text?.trim()) {
+          if (interaction.mode === 'create') this.deps.createGroup(result.text);
+          else if (interaction.originalName) this.deps.renameGroup(interaction.originalName, result.text);
+        }
+      },
+      sessionId,
+    );
   }
 
   openGroupPrompt(mode: 'create' | 'rename', originalName?: string, hosts = false): void {

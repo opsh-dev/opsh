@@ -120,6 +120,40 @@ describe('concurrent session tabs', () => {
     return file.meta.id;
   }
 
+  it('marks attention without changing the active tab', async () => {
+    const first = await saveSession('First session');
+    const second = await saveSession('Second session');
+    const session = new SessionController(deps);
+    await session.initialize(first);
+    await session.resume(second);
+
+    session.setSessionAttention(first, true);
+    expect(session.currentId()).toBe(second);
+    expect(state.sessionTabs.find((tab) => tab.id === first)?.attention).toBe(true);
+
+    session.setSessionAttention(first, false);
+    expect(state.sessionTabs.find((tab) => tab.id === first)?.attention).toBeUndefined();
+  });
+
+  it('brings a hidden running tab back for attention without selecting it', async () => {
+    const saved = await saveSession('Running session');
+    const session = new SessionController(deps);
+    await session.initialize(saved);
+    const runtime = runtimeById.get(saved)!;
+    const view = viewById.get(saved)!;
+    runtime.busy = true;
+    view.update({ taskRunning: true });
+    await session.newSession();
+    const active = session.currentId()!;
+    await session.hide(saved);
+    expect(state.sessionTabs.some((tab) => tab.id === saved)).toBe(false);
+
+    session.setSessionAttention(saved, true);
+    expect(session.currentId()).toBe(active);
+    expect(state.sessionTabs.find((tab) => tab.id === saved)?.attention).toBe(true);
+    session.setSessionAttention(saved, false);
+  });
+
   it('keeps another tab running while a new tab is created and selected', async () => {
     const session = new SessionController(deps);
     await session.initialize();

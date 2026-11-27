@@ -456,6 +456,22 @@ describe('session controller', () => {
     expect(state.sessionTabs.at(-1)?.title).toBe('New session');
   });
 
+  it('marks the requesting tab without changing the active session', async () => {
+    const file = await savedSession();
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+    await session.newSession();
+    const scratch = session.currentId()!;
+    expect(session.titleFor(file.meta.id)).toBe('Saved session');
+
+    session.setSessionAttention(file.meta.id, true);
+    expect(session.currentId()).toBe(scratch);
+    expect(state.sessionTabs.find((tab) => tab.id === file.meta.id)?.attention).toBe(true);
+
+    session.setSessionAttention(file.meta.id, false);
+    expect(state.sessionTabs.find((tab) => tab.id === file.meta.id)?.attention).toBeUndefined();
+  });
+
   it('renames a saved session and refreshes its tab title', async () => {
     const file = await savedSession();
     const session = new SessionController(deps);

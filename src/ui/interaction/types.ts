@@ -15,6 +15,9 @@ export type Interaction =
       /** True when the operator is typing a custom answer instead of choosing an option. */
       answerCustom: boolean;
       answer: string;
+      /** Session that asked for this decision, attached when the dialog is shown. */
+      sessionId?: string;
+      sessionTitle?: string;
     }
   | {
       type: 'confirm';
@@ -70,9 +73,25 @@ export function isHostsInteraction(interaction: Interaction | undefined): boolea
   return Boolean(interaction && 'hosts' in interaction && interaction.hosts);
 }
 
+/**
+ * The interaction the operator can currently see. A session-bound approval or
+ * question stays pending in the background and appears only when that session
+ * is active; global confirmations and prompts remain visible everywhere.
+ */
+export function interactionForSession(
+  interaction: Interaction | undefined,
+  sessionId: string | undefined,
+): Interaction | undefined {
+  if (!interaction) return undefined;
+  if (interaction.type !== 'approval' || !interaction.sessionId) return interaction;
+  return interaction.sessionId === sessionId ? interaction : undefined;
+}
+
 export interface PendingInteraction {
   public: Interaction;
   resolve: (result: InteractionResult) => void;
+  /** Tab whose task is waiting for this interaction. */
+  sessionId?: string;
 }
 
 export interface InteractionResult {

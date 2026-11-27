@@ -8,6 +8,7 @@ import {
   approvalDetailText,
   answerChoiceMaxRows,
 } from '../interaction/approvalView.js';
+import { interactionForSession } from '../interaction/types.js';
 import { wrappedLineCount } from './promptText.js';
 import type { Suggestion } from './slash.js';
 import type { UIState } from '../state.js';
@@ -69,11 +70,12 @@ export function useKeyBindings(
   useKeyboard((event) => {
     const { input, key } = normalizeKey(event);
     if (state.exitRequested) return;
+    const interaction = interactionForSession(state.interaction, state.sessionId);
     // Global handlers run before the focused OpenTUI editor. Claim app
     // shortcuts so they do not also edit or move inside the native textarea.
     const consume = (): void => event.preventDefault();
 
-    if (key.escape && !state.interaction && !state.menu) {
+    if (key.escape && !interaction && !state.menu) {
       if (context.clearNativeSelection?.()) {
         consume();
         return;
@@ -86,7 +88,7 @@ export function useKeyBindings(
       return;
     }
     const menu = state.menu;
-    if (menu && !state.interaction) {
+    if (menu && !interaction) {
       const typing = Boolean(menu.input && menu.inputFocused);
       const listKeys = !typing || menu.search === true;
       if (key.escape || (menu.kind === 'palette' && key.ctrl && input === 'p')) {
@@ -124,25 +126,26 @@ export function useKeyBindings(
       return;
     }
 
-    const interaction = state.interaction;
     if (interaction) {
       if (interaction.type === 'approval') {
         const answerOptions = interaction.request.options?.length ?? 0;
         const answerSelecting =
           interaction.mode === 'answer' && !interaction.answerCustom && answerOptions > 0;
         const multiHost = interaction.request.kind === 'multi-host';
+        const subtitle = Boolean(interaction.sessionTitle?.trim()) || multiHost;
         const answerRows =
           interaction.mode === 'answer'
             ? answerChoiceMaxRows(contentHeight, {
                 multiHost,
                 choices: answerOptions,
+                subtitle,
               })
             : 0;
         const layout = approvalDialogLayout(
           transcriptWidth,
           contentHeight,
           approvalDetailText(interaction.request),
-          { multiHost, answerRows },
+          { multiHost, answerRows, subtitle },
         );
         if (interaction.mode !== 'edit-plan' && !answerSelecting) {
           const maxScroll = layout.maxScroll;
@@ -418,7 +421,7 @@ export function useKeyBindings(
     // and host form. The masked secret prompt is rendered by opsh, so it
     // consumes paste here.
     if (state.exitRequested) return;
-    const interaction = state.interaction;
+    const interaction = interactionForSession(state.interaction, state.sessionId);
     if (!interaction || interaction.type !== 'secret') return;
     const text = decodePasteBytes(event.bytes).replace(/\r/g, '\n');
     if (text) controller.setSecretValue(appendText(interaction.value, text));

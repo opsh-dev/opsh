@@ -81,6 +81,10 @@ export class AppController implements Approver, SshSecretPrompts {
   private dialogs = new InteractionController({
     getState: () => this.state,
     update: (patch: Partial<UIState>) => this.update(patch),
+    setSessionAttention: (id, attention) => {
+      this.sessions.setSessionAttention(id, attention);
+    },
+    sessionTitle: (id) => this.sessions.titleFor(id),
     notice: (text, tone) => this.notice(text, tone),
     error: (text) => this.error(text),
     deleteHost: (name) => this.hostsUi.deleteHost(name),
@@ -146,6 +150,7 @@ export class AppController implements Approver, SshSecretPrompts {
     redactor: () => this.redactor,
     runtime: () => this.runtime,
     autoTitle: () => this.config.app.autoTitle,
+    onActivate: () => this.dialogs.syncActiveSession(),
     createTab: (id, view, file) => this.createTabRuntime(id, view, file),
     setActiveRuntime: (runtime, stream) => {
       this.runtime = runtime as AgentRuntime;
@@ -262,10 +267,8 @@ export class AppController implements Approver, SshSecretPrompts {
   /** Build one tab's isolated agent, transcript stream, approvals, and executor. */
   private createTabRuntime(id: string, view: TabViewStore, file: SessionFile): TabRuntimeBundle {
     const approver: Approver = {
-      requestApproval: (request, signal) => {
-        this.sessions.focusTab(id);
-        return this.dialogs.requestApproval(request, signal);
-      },
+      requestApproval: (request, signal) =>
+        this.dialogs.requestApproval(request, signal, id),
     };
     const approvals = new ApprovalManager({
       config: this.config.approval,
@@ -296,8 +299,7 @@ export class AppController implements Approver, SshSecretPrompts {
       redactor: () => this.redactor,
       stream: () => stream,
       enqueueInteraction: (interaction) => {
-        this.sessions.focusTab(id);
-        this.dialogs.enqueueInteraction(interaction);
+        this.dialogs.enqueueInteraction(interaction, id);
       },
       preferences: () => this.preferences,
       onTaskEvent: (event) => {
