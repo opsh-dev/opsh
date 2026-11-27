@@ -103,6 +103,16 @@ describe('minimal menu chrome', () => {
     expect(buildRenameSessionMenu('Fix nginx').input?.value).toBe('Fix nginx');
   });
 
+  it('keeps a long tab title from widening the context menu', () => {
+    const short = buildTabActionsMenu('Fix nginx');
+    const long = buildTabActionsMenu(
+      'Investigate why the nginx worker pool keeps exhausting file descriptors on node1',
+    );
+    expect(long.title.endsWith('…')).toBe(true);
+    expect(long.title.length).toBeLessThanOrEqual(OVERLAY.menuMinWidth - 4);
+    expect(menuWidth(120, menuColumns(long))).toBe(menuWidth(120, menuColumns(short)));
+  });
+
   it('hints deletion when any session is listed', () => {
     const current = {
       id: 'ses_current_1',

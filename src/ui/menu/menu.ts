@@ -7,6 +7,7 @@ import {
   GLYPHS,
   HINTS,
   OVERLAY,
+  OVERLAY_CHROME_COLUMNS,
   hintText,
   overlayContentWidth,
   type KeyHint,
@@ -370,13 +371,24 @@ export function buildSessionsMenu(
 
 /** Right-click menu for one session tab. */
 export function buildTabActionsMenu(title: string): MenuState {
-  return buildMenu('tab-actions', title || 'Session', [
+  return buildMenu('tab-actions', tabMenuTitle(title), [
     { id: 'new-session', label: 'New session' },
     { id: 'rename-session', label: 'Rename' },
     { id: 'copy-session-id', label: 'Copy session ID' },
     { id: 'delete-session', label: 'Delete session' },
     { id: 'close-session', label: 'Close' },
   ]);
+}
+
+/** Long tab titles must not decide a context menu's width; the frame truncates. */
+const TAB_MENU_TITLE_COLUMNS = OVERLAY.menuMinWidth - OVERLAY_CHROME_COLUMNS;
+
+function tabMenuTitle(title: string): string {
+  const clean = title.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!clean) return 'Session';
+  return clean.length <= TAB_MENU_TITLE_COLUMNS
+    ? clean
+    : `${clean.slice(0, TAB_MENU_TITLE_COLUMNS - 1)}${GLYPHS.ellipsis}`;
 }
 
 export function buildRenameSessionMenu(title: string): MenuState {
