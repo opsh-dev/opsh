@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   countLabel,
   formatDuration,
+  formatContextUsage,
   formatStatus,
   formatTokens,
   promptLabel,
@@ -36,6 +37,15 @@ describe('TUI formatting', () => {
     expect(formatTokens(1_000)).toBe('1.0k');
     expect(formatTokens(12_345)).toBe('12.3k');
     expect(formatTokens(1_250_000)).toBe('1.3M');
+  });
+
+  it('formats context usage with a percentage when the window is known', () => {
+    expect(formatContextUsage(12_345, 200_000)).toBe('12.3k tok (6.2%)');
+    expect(formatContextUsage(0, 0)).toBe('0 tok');
+    expect(formatContextUsage(5_000, 8_000)).toBe('5.0k tok (63%)');
+    expect(formatContextUsage(9_000, 8_000)).toBe('9.0k tok (100%)');
+    expect(formatContextUsage(4_251, 1_048_576)).toBe('4.3k tok (0.4%)');
+    expect(formatContextUsage(100, 1_048_576)).toBe('100 tok (<0.1%)');
   });
 
   it('maps statuses to tones', () => {

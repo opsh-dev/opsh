@@ -663,7 +663,8 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           running={state.taskRunning}
           armed={state.cancelArmed}
           width={transcriptWidth}
-          usage={state.usage}
+          contextTokens={state.contextTokens}
+          contextWindow={state.contextWindow}
           paused={promptHidden}
           opacity={dimOpacity}
         />

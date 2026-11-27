@@ -15,6 +15,8 @@ export interface TabViewState {
   taskRunning: boolean;
   cancelArmed: boolean;
   usage: UIState['usage'];
+  contextTokens: number;
+  contextWindow: number;
   targetExpression: string;
   targetHosts: string[];
   targetLabel: string;
@@ -33,6 +35,8 @@ const TAB_KEYS = [
   'taskRunning',
   'cancelArmed',
   'usage',
+  'contextTokens',
+  'contextWindow',
   'targetExpression',
   'targetHosts',
   'targetLabel',

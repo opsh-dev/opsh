@@ -311,6 +311,12 @@ export class AppController implements Approver, SshSecretPrompts {
       },
     });
     runtime.restore();
+    if (
+      file.ui?.contextWindow &&
+      (!file.ui.modelId || file.ui.modelId === runtime.model?.id)
+    ) {
+      runtime.setContextWindowHint(file.ui.contextWindow);
+    }
     if (file.context.turns.length > 0 || file.context.summary.trim()) {
       runtime.restoreContext(file.context);
     }

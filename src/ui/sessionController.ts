@@ -27,6 +27,8 @@ export interface SessionRuntime {
   readonly model?: LlmModelConfig;
   isBusy(): boolean;
   contextSnapshot(): ConversationContextSnapshot;
+  /** Approximate token size of the current context, when available. */
+  contextView?(): { estimatedTokens: number };
   restoreContext(snapshot: ConversationContextSnapshot): void;
   clearContext(): void;
   requestApprovalMode(mode: string): void;
@@ -221,6 +223,9 @@ export class SessionController {
       modelId: model?.id ?? this.deps.getState().modelId,
       modelLabel: model ? modelDisplay(model) : this.deps.getState().modelLabel,
       effort,
+      contextTokens:
+        file.ui?.contextTokens ?? tab.runtime.contextView?.().estimatedTokens ?? 0,
+      contextWindow: model?.contextWindow ?? file.ui?.contextWindow ?? 0,
     });
     return tab;
   }
@@ -294,6 +299,8 @@ export class SessionController {
       taskRunning: false,
       cancelArmed: false,
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+      contextTokens: ui?.contextTokens ?? 0,
+      contextWindow: ui?.contextWindow ?? 0,
       targetExpression,
       targetHosts,
       targetLabel: targetCountLabel(targetExpression, targetHosts.length, hosts.length),
@@ -615,6 +622,8 @@ export class SessionController {
       taskRunning: false,
       cancelArmed: false,
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+      contextTokens: 0,
+      contextWindow: current?.contextWindow ?? 0,
       targetExpression: current?.targetExpression ?? state.targetExpression,
       targetHosts: current ? [...current.targetHosts] : [...state.targetHosts],
       targetLabel: current?.targetLabel ?? state.targetLabel,
@@ -710,7 +719,6 @@ export class SessionController {
     tab.file.meta.title = DEFAULT_SESSION_TITLE;
     delete tab.file.meta.titleSource;
     delete tab.titlePrompt;
-    tab.file.ui = this.sessionUiFor(tab.view.snapshot());
     const id = tab.id;
     const title = DEFAULT_SESSION_TITLE;
     const tabs = this.deps.getState().sessionTabs.map((entry) =>
@@ -724,9 +732,11 @@ export class SessionController {
       taskRunning: false,
       cancelArmed: false,
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+      contextTokens: 0,
       showWelcome: false,
       scrollBack: 0,
     });
+    tab.file.ui = this.sessionUiFor(tab.view.snapshot());
     this.deps.update({ sessionId: id, sessionTabs: tabs, focus: 'input' });
     void this.syncTabs();
     return true;
@@ -1002,6 +1012,8 @@ export class SessionController {
       approvalMode: view.approvalMode,
       ...(view.modelId ? { modelId: view.modelId } : {}),
       ...(view.effort ? { effort: view.effort } : {}),
+      ...(view.contextTokens > 0 ? { contextTokens: view.contextTokens } : {}),
+      ...(view.contextWindow > 0 ? { contextWindow: view.contextWindow } : {}),
     };
   }
 }

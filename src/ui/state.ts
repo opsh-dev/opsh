@@ -97,6 +97,10 @@ export interface UIState {
     cacheReadTokens?: number;
     cacheWriteTokens?: number;
   };
+  /** Tokens in the latest prompt context for this session. */
+  contextTokens: number;
+  /** Model context window used to compute the percentage; 0 when unknown. */
+  contextWindow: number;
   lastAuditPath: string;
   exitRequested: boolean;
   /** Lines scrolled up from the bottom of the transcript. 0 follows new output. */
@@ -137,6 +141,8 @@ export function initialUIState(): UIState {
     approvalMode: 'build',
     approvalLocked: false,
     usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+    contextTokens: 0,
+    contextWindow: 0,
     lastAuditPath: '',
     exitRequested: false,
     scrollBack: 0,

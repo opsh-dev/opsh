@@ -27,6 +27,18 @@ export function formatTokens(tokens: number): string {
   return String(tokens);
 }
 
+/** `12.3k tok (23%)` for the context bar; the percentage is omitted if unknown. */
+export function formatContextUsage(tokens: number, contextWindow: number): string {
+  const safeTokens = Math.max(0, Math.round(tokens));
+  const base = `${formatTokens(safeTokens)} tok`;
+  if (!Number.isFinite(contextWindow) || contextWindow <= 0) return base;
+  const percent = Math.min(100, Math.max(0, (safeTokens / contextWindow) * 100));
+  if (percent === 0) return `${base} (0%)`;
+  if (percent < 0.1) return `${base} (<0.1%)`;
+  if (percent < 10) return `${base} (${percent.toFixed(1)}%)`;
+  return `${base} (${Math.round(percent)}%)`;
+}
+
 const TONE_RANK: Record<Tone, number> = { info: 0, success: 1, warn: 2, error: 3 };
 
 /**

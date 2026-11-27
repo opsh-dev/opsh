@@ -3,6 +3,7 @@ import type { LlmModelConfig } from '../llm/config.js';
 import { tasksDir } from '../util/paths.js';
 import { AgentEngine, type AgentEvent } from '../agent/engine.js';
 import { generateSessionTitle } from '../agent/title.js';
+import { discoverContextWindow } from '../llm/contextWindow.js';
 import { ConversationContext, type ConversationContextSnapshot } from '../agent/context.js';
 import { isEffortSetting, toReasoningEffort, type EffortSetting } from '../llm/effort.js';
 import {
@@ -81,6 +82,10 @@ export class AgentRuntime {
   private agent?: AgentEngine;
   private provider?: LLMProvider;
   private activeModel?: LlmModelConfig;
+  /** Context window learned from an OpenAI-compatible /models endpoint. */
+  private contextWindowOverride?: number;
+  /** Last context window persisted with a restored session. */
+  private contextWindowHint?: number;
   private effortByModel: Record<string, EffortSetting> = {};
   private abortController?: AbortController;
   private pendingContext?: ConversationContextSnapshot;
@@ -140,6 +145,54 @@ export class AgentRuntime {
     const preferences = this.deps.preferences();
     this.effortByModel = preferences.effortByModel;
     this.activeModel = pickInitialModel(this.deps.config().llm, preferences.activeModel);
+    this.contextWindowOverride = undefined;
+    this.contextWindowHint = undefined;
+    // Let the tab's view and persisted values land before discovery updates it.
+    queueMicrotask(() => this.startContextDiscovery());
+  }
+
+  private effectiveContextWindow(): number | undefined {
+    const configured = this.activeModel?.contextWindow;
+    if (configured && configured > 0) return configured;
+    return this.contextWindowOverride ?? this.contextWindowHint;
+  }
+
+  /** Restore the session's saved window while discovery runs again. */
+  setContextWindowHint(window: number | undefined): void {
+    if (!window || window <= 0) return;
+    if (this.activeModel?.contextWindow && this.activeModel.contextWindow > 0) return;
+    this.contextWindowHint = window;
+    this.deps.update({ contextWindow: window });
+    if (this.agent) {
+      const model = this.activeModel;
+      const config = this.deps.config();
+      const maxTokens = Math.min(
+        config.llm.maxTokens,
+        model?.maxOutputTokens ?? config.llm.maxTokens,
+      );
+      this.agent.setModelLimits(window, maxTokens);
+    }
+  }
+
+  /** Discover a missing context window from an OpenAI-compatible endpoint. */
+  private startContextDiscovery(): void {
+    const model = this.activeModel;
+    if (!model || (model.contextWindow && model.contextWindow > 0)) return;
+    if (this.contextWindowOverride) return;
+    const config = this.deps.config();
+    void discoverContextWindow(model, config.llm).then((window) => {
+      if (!window || this.activeModel !== model) return;
+      if (model.contextWindow && model.contextWindow > 0) return;
+      this.contextWindowOverride = window;
+      this.deps.update({ contextWindow: window });
+      if (this.agent) {
+        const maxTokens = Math.min(
+          config.llm.maxTokens,
+          model.maxOutputTokens ?? config.llm.maxTokens,
+        );
+        this.agent.setModelLimits(window, maxTokens);
+      }
+    });
   }
 
   /**
@@ -283,6 +336,7 @@ export class AgentRuntime {
     try {
       agent = await this.ensureAgent(run.mode);
       this.requireProvider(agent);
+      this.startContextDiscovery();
     } catch (error) {
       this.removeRunItem(run.id);
       this.deps.error((error as Error).message);
@@ -445,7 +499,9 @@ export class AgentRuntime {
       maxToolIterations: config.app.maxToolIterations,
       maxToolResultChars: config.app.maxToolResultChars,
       maxContextChars: config.app.maxContextChars,
-      ...(this.activeModel?.contextWindow ? { contextWindow: this.activeModel.contextWindow } : {}),
+      ...(this.effectiveContextWindow()
+        ? { contextWindow: this.effectiveContextWindow()! }
+        : {}),
       maxTokens,
       temperature: config.llm.temperature,
       ...(toReasoningEffort(this.deps.getState().effort)
@@ -541,6 +597,8 @@ export class AgentRuntime {
       }
     }
     this.activeModel = model;
+    this.contextWindowOverride = undefined;
+    this.contextWindowHint = undefined;
     this.provider = provider;
     if (provider) this.agent?.setProvider(provider);
     else this.agent?.clearProvider();
@@ -559,8 +617,14 @@ export class AgentRuntime {
     this.agent?.setModelLimits(model.contextWindow, maxTokens);
     const effort = this.effortByModel[model.id] ?? 'default';
     this.agent?.setReasoningEffort(effort);
-    this.deps.update({ modelId: model.id, modelLabel: modelDisplay(model), effort });
+    this.deps.update({
+      modelId: model.id,
+      modelLabel: modelDisplay(model),
+      effort,
+      contextWindow: model.contextWindow ?? 0,
+    });
     this.deps.preferences().setSession(this.activeModel?.id, this.effortByModel);
+    this.startContextDiscovery();
     if (providerWarning) {
       this.deps.notice(`Active model: ${modelDisplay(model)}. ${providerWarning}`, 'warn');
     }

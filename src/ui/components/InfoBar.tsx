@@ -1,6 +1,6 @@
 import React from 'react';
 import { BREAKPOINTS, GLYPHS, KEY_LABELS, SPACING, SPINNER_FRAMES } from '../design.js';
-import { formatTokens } from '../format.js';
+import { formatContextUsage } from '../format.js';
 import { runningColor } from '../theme.js';
 import { useTheme } from './ThemeProvider.js';
 
@@ -13,7 +13,10 @@ export function InfoBar(props: {
   running: boolean;
   armed: boolean;
   width: number;
-  usage: { inputTokens: number; outputTokens: number };
+  /** Latest prompt-context tokens for this session. */
+  contextTokens: number;
+  /** Model context window; 0 when unknown. */
+  contextWindow: number;
   /** True while an approval or other modal prompt is open. */
   paused: boolean;
   /** Dim the bar while a floating menu owns the foreground. */
@@ -33,8 +36,10 @@ export function InfoBar(props: {
     return <box width={props.width} height={1} flexShrink={0} opacity={props.opacity} />;
   }
 
-  const tokens = props.usage.inputTokens + props.usage.outputTokens;
-  const usageText = props.width >= BREAKPOINTS.usage ? `${formatTokens(tokens)} tok` : '';
+  const usageText =
+    props.width >= BREAKPOINTS.usage
+      ? formatContextUsage(props.contextTokens, props.contextWindow)
+      : '';
   const paletteHint =
     props.width >= BREAKPOINTS.compact
       ? `${KEY_LABELS.ctrlP} commands`

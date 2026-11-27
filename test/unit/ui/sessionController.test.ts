@@ -496,6 +496,8 @@ describe('session controller', () => {
       targetHosts: ['db-01'],
       approvalMode: 'plan',
       effort: 'low',
+      contextTokens: 1234,
+      contextWindow: 8000,
     };
 
     expect(await session.save()).toBe(true);
@@ -508,7 +510,28 @@ describe('session controller', () => {
       approvalMode: 'plan',
       modelId: 'mock',
       effort: 'low',
+      contextTokens: 1234,
+      contextWindow: 8000,
     });
+  });
+
+  it('restores context usage with the session', async () => {
+    const file = store.create('Context session');
+    file.context.turns.push(turn());
+    file.ui = {
+      targetExpression: 'manual',
+      targetHosts: ['web-01'],
+      approvalMode: 'build',
+      contextTokens: 4321,
+      contextWindow: 16000,
+    };
+    await store.save(file);
+
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+
+    expect(state.contextTokens).toBe(4321);
+    expect(state.contextWindow).toBe(16000);
   });
 
   it('starts a new session after saving the previous one', async () => {

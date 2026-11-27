@@ -6,7 +6,7 @@ import { modelDisplay } from '../llm/registry.js';
 import type { LLMMessage } from '../llm/types.js';
 import { tailAuditFile } from '../safety/audit.js';
 import { GLYPHS } from './design.js';
-import { countLabel, formatDuration, formatStatus, type Tone } from './format.js';
+import { countLabel, formatContextUsage, formatDuration, formatStatus, formatTokens, type Tone } from './format.js';
 import type { UIState } from './state.js';
 import type { TranscriptItem } from './transcript/types.js';
 
@@ -133,11 +133,16 @@ export class Reporter {
     const cacheLabel = cached > 0
       ? ` + ${cached} cached${cacheWrite > 0 ? ` (${cacheWrite} written)` : ''}`
       : '';
+    const contextMessages = countLabel(this.deps.contextMessages().length, 'message');
+    const context =
+      state.contextWindow > 0
+        ? `${formatContextUsage(state.contextTokens, state.contextWindow)} · ${contextMessages}`
+        : `${formatTokens(state.contextTokens)} tok · window unknown · ${contextMessages}`;
     const rows: Array<[string, string]> = [
       ['mode', `${formatStatus(state.approvalMode)}${state.approvalLocked ? ' (locked)' : ''}`],
       ['model', model ? modelDisplay(model) : '(no model configured)'],
       ['effort', state.effort],
-      ['context', countLabel(this.deps.contextMessages().length, 'message')],
+      ['context', context],
       ['target', `${state.targetExpression} (${state.targetHosts.length}/${this.deps.hostCount()} hosts)`],
       ['hosts', `${connected}/${this.deps.hostCount()} connected`],
       [

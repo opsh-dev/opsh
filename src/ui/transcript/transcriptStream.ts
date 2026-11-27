@@ -179,6 +179,7 @@ export class TranscriptStream {
             ...(event.cacheReadTokens ? { cacheReadTokens: event.cacheReadTokens } : {}),
             ...(event.cacheWriteTokens ? { cacheWriteTokens: event.cacheWriteTokens } : {}),
           },
+          ...(event.contextTokens !== undefined ? { contextTokens: event.contextTokens } : {}),
         });
         break;
       case 'llm-retry':

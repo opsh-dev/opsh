@@ -874,6 +874,32 @@ describe('agent loop', () => {
     expect(task.usage.cacheWriteTokens).toBe(100);
   });
 
+  it('reports the latest request input as prompt-context tokens', async () => {
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [
+        {
+          ...textResponse('done'),
+          usage: { inputTokens: 321, outputTokens: 10 },
+        },
+      ],
+    });
+    const events: AgentEvent[] = [];
+    await setupResult.agent.runTask({
+      prompt: 'check',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+      onEvent: (event) => events.push(event),
+    });
+
+    const usage = events
+      .filter((event): event is Extract<AgentEvent, { type: 'usage' }> => event.type === 'usage')
+      .at(-1);
+    expect(usage?.contextTokens).toBe(321);
+  });
+
   it('uses provider-reported cost when present', async () => {
     const setupResult = await setup({
       hosts: [web],

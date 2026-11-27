@@ -30,6 +30,10 @@ export interface SessionUi {
   approvalMode?: ApprovalMode;
   modelId?: string;
   effort?: EffortSetting;
+  /** Latest prompt-context tokens for this session. */
+  contextTokens?: number;
+  /** Model context window used for the percentage. */
+  contextWindow?: number;
 }
 
 export interface SessionFile {
@@ -103,6 +107,8 @@ const sessionUiSchema = z.object({
   approvalMode: z.enum(['plan', 'build']).optional(),
   modelId: z.string().max(200).optional(),
   effort: z.enum(EFFORT_SETTINGS).optional(),
+  contextTokens: z.number().int().nonnegative().optional(),
+  contextWindow: z.number().int().nonnegative().optional(),
 });
 
 const sessionSchema = z.object({

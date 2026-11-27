@@ -150,7 +150,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
     let charsPerToken = DEFAULT_CHARS_PER_TOKEN;
     let overflowRecoveries = 0;
 
-    const recordUsage = (usage: LLMUsage): void => {
+    const recordUsage = (usage: LLMUsage, primary = true): void => {
       task.usage.inputTokens += usage.inputTokens;
       task.usage.outputTokens += usage.outputTokens;
       if (usage.cacheReadTokens) {
@@ -173,6 +173,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
         inputTokens: task.usage.inputTokens,
         outputTokens: task.usage.outputTokens,
         costUsd: task.usage.costUsd,
+        ...(primary ? { contextTokens: usage.inputTokens } : {}),
         ...(task.usage.cacheReadTokens ? { cacheReadTokens: task.usage.cacheReadTokens } : {}),
         ...(task.usage.cacheWriteTokens ? { cacheWriteTokens: task.usage.cacheWriteTokens } : {}),
       });
@@ -241,7 +242,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
           redactor: options.redactor,
         });
         if (summary) {
-          recordUsage(summary.usage);
+          recordUsage(summary.usage, false);
           const summaryLimit = Math.max(
             2_000,
             Math.floor(tokensToChars(targetTokens, charsPerToken) * 0.5),

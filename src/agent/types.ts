@@ -20,6 +20,8 @@ export type AgentEvent =
       inputTokens: number;
       outputTokens: number;
       costUsd: number;
+      /** Input tokens of this request, i.e. the current prompt context size. */
+      contextTokens?: number;
       cacheReadTokens?: number;
       cacheWriteTokens?: number;
     }
