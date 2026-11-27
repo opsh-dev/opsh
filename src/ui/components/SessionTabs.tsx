@@ -3,10 +3,13 @@ import { GLYPHS, SPACING, SPINNER_FRAMES } from '../design.js';
 import type { SessionTabState, SessionTabTransition } from '../state.js';
 import {
   SESSION_TAB_ARROWS_WIDTH,
+  SESSION_TAB_HOVER_LABEL_WIDTH,
   SESSION_TAB_NEW_WIDTH,
   SESSION_TAB_WIDTH,
+  sessionTabHoverLabel,
   sessionTabLabel,
   sessionTabWindow,
+  sessionTitleText,
 } from '../sessionTabs.js';
 import { textAttributes } from './style.js';
 import { useTheme } from './ThemeProvider.js';
@@ -75,6 +78,23 @@ export function SessionTabs(props: {
   React.useEffect(() => () => {
     if (hoverTimer.current) clearTimeout(hoverTimer.current);
   }, []);
+
+  const hoveredTab = hoveredId
+    ? props.tabs.find((tab) => tab.id === hoveredId)
+    : undefined;
+  const hoverTitle = hoveredTab ? sessionTitleText(hoveredTab.title) : '';
+  const hoverScrolls =
+    Boolean(hoveredTab) &&
+    Array.from(hoverTitle).length > SESSION_TAB_HOVER_LABEL_WIDTH - 1;
+  const [hoverOffset, setHoverOffset] = React.useState(0);
+  React.useEffect(() => {
+    setHoverOffset(0);
+    if (!hoverScrolls) return;
+    const cycle = Array.from(hoverTitle).length + 4;
+    const timer = setInterval(() => setHoverOffset((value) => (value + 1) % cycle), 140);
+    timer.unref?.();
+    return () => clearInterval(timer);
+  }, [hoveredId, hoverTitle, hoverScrolls]);
 
   // A blank scratch tab is replaced in place: slide the old tab out, then the
   // incoming tab in. `new` reverses the order so + shows the new tab first.
@@ -250,10 +270,12 @@ export function SessionTabs(props: {
         const label = ghost
           ? tab.label
           : closeable
-            ? sessionTabLabel(
-                running ? `${spinner} ${tab.title}` : tab.title,
-                SESSION_TAB_WIDTH - 3,
-              )
+            ? hoverScrolls
+              ? sessionTabHoverLabel(tab.title, SESSION_TAB_HOVER_LABEL_WIDTH, hoverOffset)
+              : sessionTabLabel(
+                  running ? `${spinner} ${tab.title}` : tab.title,
+                  SESSION_TAB_HOVER_LABEL_WIDTH,
+                )
             : running
               ? sessionTabLabel(`${spinner} ${tab.title}`)
               : tab.label;

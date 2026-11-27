@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  SESSION_TAB_HOVER_LABEL_WIDTH,
   SESSION_TAB_WIDTH,
+  sessionTabHoverLabel,
   sessionTabLabel,
   sessionTabWindow,
 } from '../../../src/ui/sessionTabs.js';
@@ -13,6 +15,24 @@ describe('session tabs', () => {
     expect(sessionTabLabel('x'.repeat(100)).length).toBe(SESSION_TAB_WIDTH);
     expect(sessionTabLabel('  two\nlines  ')).toBe(' two lines');
     expect(sessionTabLabel('')).toBe(' Untitled');
+  });
+
+  it('scrolls a long title through the hovered tab', () => {
+    const title = 'Investigate the nginx worker pool';
+    const first = sessionTabHoverLabel(title, SESSION_TAB_HOVER_LABEL_WIDTH, 0);
+    const later = sessionTabHoverLabel(title, SESSION_TAB_HOVER_LABEL_WIDTH, 10);
+
+    expect(Array.from(first)).toHaveLength(SESSION_TAB_HOVER_LABEL_WIDTH);
+    expect(first.startsWith(' Investigate')).toBe(true);
+    expect(later).not.toBe(first);
+    expect(sessionTabHoverLabel('Fix nginx', SESSION_TAB_HOVER_LABEL_WIDTH, 0)).toBe(' Fix nginx');
+  });
+
+  it('scrolls by whole characters, including emoji', () => {
+    const title = '😀'.repeat(30);
+    const label = sessionTabHoverLabel(title, SESSION_TAB_HOVER_LABEL_WIDTH, 7);
+    expect(Array.from(label)).toHaveLength(SESSION_TAB_HOVER_LABEL_WIDTH);
+    expect(label.isWellFormed()).toBe(true);
   });
 
   it('windows tabs without losing the requested start', () => {
