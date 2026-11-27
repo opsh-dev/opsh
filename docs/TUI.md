@@ -90,7 +90,7 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous session tab |
 | `Alt+1…9` | Jump to a session tab by position |
 | `Ctrl+O` | Collapse or expand the newest agent turn (thinking + tool trace) |
-| `Ctrl+D` | In `/sessions`, delete the highlighted saved session |
+| `Ctrl+D` | In `/sessions`, press twice within two seconds to delete the highlighted saved session |
 | `Ctrl+R` | In `/sessions`, rename the highlighted saved session |
 | `Ctrl+B` | Show or hide the hosts sidebar |
 | `PgUp` / `PgDn` | Scroll the transcript or a long approval/plan by a page; move several rows in any menu |
@@ -163,7 +163,7 @@ Report commands use the same shape: a `You` prompt box followed by a neutral res
 | `/audit` | Show recent audit entries |
 | `/stop` | Cancel the running task, in-flight commands, and queued prompts |
 | `/context` | Show the retained agent context |
-| `/sessions` | Resume, rename, or delete a saved session with `Ctrl+R` or `Ctrl+D` |
+| `/sessions` | Resume, rename, or delete a saved session with `Ctrl+R` or `Ctrl+D` (press `Ctrl+D` twice to delete) |
 | `/new` | Start a new session, keeping the current one saved; on a blank new session, replace it with a fresh one |
 | `/clear` | Clear the current session and remove its saved file |
 | `/help` | Open the command palette and keys reference |
@@ -177,7 +177,7 @@ Within a task, the agent sends the message/tool loop to the model on each iterat
 
 - `/context` shows the summary and recent turns that will be sent with the next task, plus the approximate token size.
 - `/clear` clears the current transcript, context, and saved session. Use `/new` to keep the current session and start a fresh one; `/new` replaces a blank new session with a fresh one.
-- `/sessions` lists saved sessions only, including closed tabs; use `/new` or the tab strip's `+` for a new one. Selecting a closed tab reopens it; if the current tab is an untouched blank session, resuming replaces it instead of leaving both tabs open. The current session is marked with `●`. Each session keeps its own target selection and approval mode; resuming replays the retained turns and restores them. Highlight a session and press `Ctrl+R` to rename it, or `Ctrl+D` to delete it. The picker stays open so you can rename or delete several before pressing `Esc`. Deleting the current session switches to the next tab, or starts a fresh one when it was the last session.
+- `/sessions` lists saved sessions only, including closed tabs; use `/new` or the tab strip's `+` for a new one. Selecting a closed tab reopens it; if the current tab is an untouched blank session, resuming replaces it instead of leaving both tabs open. The current session is marked with `●`. Each session keeps its own target selection and approval mode; resuming replays the retained turns and restores them. Highlight a session and press `Ctrl+R` to rename it, or press `Ctrl+D` twice within two seconds to delete it. The first press turns the row red; the second removes it, and the picker stays open so you can rename or delete several before pressing `Esc`. Deleting the current session switches to the next tab, or starts a fresh one when it was the last session.
 - `/status` shows the current context size.
 
 ## Mode

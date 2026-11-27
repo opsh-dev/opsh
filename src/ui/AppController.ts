@@ -42,6 +42,9 @@ export class AppController implements Approver, SshSecretPrompts {
   private store = new UIStore();
   private preferences = new UiPreferences();
   private clipboard?: (text: string) => Promise<void>;
+  /** Session row armed by the first Ctrl+D; a second press removes it. */
+  private sessionDeleteArmed?: { id: string; at: number };
+  private sessionDeleteArmTimer?: ReturnType<typeof setTimeout>;
   private nav = new NavigationController({
     getState: () => this.state,
     update: (patch) => this.update(patch),
@@ -501,9 +504,21 @@ export class AppController implements Approver, SshSecretPrompts {
   }
 
   private async openSessionsMenu(): Promise<void> {
+    this.clearSessionDeleteArm();
     const choices = await this.sessions.refreshChoices();
     if (!choices) return;
     this.menu.open('sessions');
+  }
+
+  /** Drop a pending delete arm and remove its red row highlight. */
+  private clearSessionDeleteArm(): void {
+    if (this.sessionDeleteArmTimer) {
+      clearTimeout(this.sessionDeleteArmTimer);
+      this.sessionDeleteArmTimer = undefined;
+    }
+    this.sessionDeleteArmed = undefined;
+    const menu = this.state.menu;
+    if (menu?.danger) this.update({ menu: { ...menu, danger: undefined } });
   }
 
   sessionDeleteShortcut(): void {
@@ -511,15 +526,38 @@ export class AppController implements Approver, SshSecretPrompts {
     if (!menu || menu.kind !== 'sessions') return;
     const item = menu.items[menu.index];
     if (!item || !item.id.startsWith('session:')) {
+      this.clearSessionDeleteArm();
       this.showToast('Select a saved session to delete.', 'warn', 2000);
       return;
     }
     const id = item.id.slice('session:'.length);
-    void this.sessions.remove(id, item.label).then((removed) => {
-      // Keep the picker open so several sessions can be deleted in a row.
-      if (removed) this.menu.refresh();
-      else this.showToast('Could not delete the session.', 'error', 3000);
-    });
+    const now = Date.now();
+    if (
+      this.sessionDeleteArmed?.id === id &&
+      menu.danger === item.id &&
+      now - this.sessionDeleteArmed.at <= 2000
+    ) {
+      this.clearSessionDeleteArm();
+      void this.sessions.remove(id, item.label).then((removed) => {
+        // Keep the picker open so several sessions can be deleted in a row.
+        if (removed) this.menu.refresh();
+        else this.showToast('Could not delete the session.', 'error', 3000);
+      });
+      return;
+    }
+    if (this.sessionDeleteArmTimer) clearTimeout(this.sessionDeleteArmTimer);
+    this.sessionDeleteArmed = { id, at: now };
+    // SearchableList matches item ids, which include the `session:` prefix.
+    this.update({ menu: { ...menu, danger: item.id } });
+    this.sessionDeleteArmTimer = setTimeout(() => {
+      this.sessionDeleteArmTimer = undefined;
+      this.sessionDeleteArmed = undefined;
+      const current = this.state.menu;
+      if (current?.kind === 'sessions' && current.danger === item.id) {
+        this.update({ menu: { ...current, danger: undefined } });
+      }
+    }, 2000);
+    this.sessionDeleteArmTimer.unref?.();
   }
 
   sessionRenameShortcut(): void {
@@ -527,9 +565,11 @@ export class AppController implements Approver, SshSecretPrompts {
     if (!menu || menu.kind !== 'sessions') return;
     const item = menu.items[menu.index];
     if (!item || !item.id.startsWith('session:')) {
+      this.clearSessionDeleteArm();
       this.showToast('Select a saved session to rename.', 'warn', 2000);
       return;
     }
+    this.clearSessionDeleteArm();
     this.menu.push('rename-session', {
       sessionId: item.id.slice('session:'.length),
       sessionTitle: item.label,
@@ -552,6 +592,7 @@ export class AppController implements Approver, SshSecretPrompts {
   }
 
   openMenu(kind: MenuKind, args?: MenuArgs, anchor?: { x: number; y: number }): void {
+    if (this.state.menu?.kind === 'sessions') this.clearSessionDeleteArm();
     if (kind === 'sessions') {
       void this.openSessionsMenu();
       return;
@@ -561,10 +602,12 @@ export class AppController implements Approver, SshSecretPrompts {
   }
 
   backMenu(): void {
+    this.clearSessionDeleteArm();
     this.menu.back();
   }
 
   closeMenu(): void {
+    this.clearSessionDeleteArm();
     this.menu.close();
   }
 
@@ -585,6 +628,7 @@ export class AppController implements Approver, SshSecretPrompts {
   }
 
   chooseMenuItem(): void {
+    if (this.state.menu?.kind === 'sessions') this.clearSessionDeleteArm();
     this.menu.choose();
   }
 
