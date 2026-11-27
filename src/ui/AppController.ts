@@ -142,6 +142,7 @@ export class AppController implements Approver, SshSecretPrompts {
     resetStreaming: () => this.stream?.resetStreaming(),
     redactor: () => this.redactor,
     runtime: () => this.runtime,
+    autoTitle: () => this.config.app.autoTitle,
     createTab: (id, view, file) => this.createTabRuntime(id, view, file),
     setActiveRuntime: (runtime, stream) => {
       this.runtime = runtime as AgentRuntime;
@@ -461,7 +462,6 @@ export class AppController implements Approver, SshSecretPrompts {
   }
 
   async runDirect(raw: string): Promise<void> {
-    this.sessions.maybeTitle(`/run ${raw}`);
     return this.runtime.runDirect(raw);
   }
 

@@ -44,6 +44,8 @@ export interface AppConfig {
   maxToolResultChars: number;
   /** Character budget for the in-task model message history. */
   maxContextChars: number;
+  /** Let the active model name a new session from its first message. */
+  autoTitle: boolean;
   failFast: boolean;
   reconnect: ReconnectConfig;
   redactionPatterns: string[];

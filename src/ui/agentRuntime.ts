@@ -2,6 +2,7 @@ import type { HostConfig, OpshConfig } from '../config/types.js';
 import type { LlmModelConfig } from '../llm/config.js';
 import { tasksDir } from '../util/paths.js';
 import { AgentEngine, type AgentEvent } from '../agent/engine.js';
+import { generateSessionTitle } from '../agent/title.js';
 import { ConversationContext, type ConversationContextSnapshot } from '../agent/context.js';
 import { isEffortSetting, toReasoningEffort, type EffortSetting } from '../llm/effort.js';
 import {
@@ -139,6 +140,32 @@ export class AgentRuntime {
     const preferences = this.deps.preferences();
     this.effortByModel = preferences.effortByModel;
     this.activeModel = pickInitialModel(this.deps.config().llm, preferences.activeModel);
+  }
+
+  /**
+   * Name a new session from its first message. The title request is separate
+   * from the task, uses no tools, and is intentionally cheap: the active model
+   * with low reasoning effort.
+   */
+  async suggestTitle(prompt: string, signal?: AbortSignal): Promise<string | undefined> {
+    const model = this.activeModel;
+    if (!model || signal?.aborted) return undefined;
+    const config = this.deps.config();
+    let provider = this.provider;
+    if (!provider) {
+      try {
+        provider = createProvider(model, config.llm);
+        this.provider = provider;
+      } catch {
+        return undefined;
+      }
+    }
+    return generateSessionTitle(provider, {
+      prompt,
+      ...(signal ? { signal } : {}),
+      ...(model.supportsThinking ? { reasoningEffort: 'low' as const } : {}),
+      maxTokens: Math.min(config.llm.maxTokens, 128),
+    });
   }
 
   async runPrompt(raw: string): Promise<void> {

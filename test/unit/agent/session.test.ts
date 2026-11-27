@@ -65,6 +65,27 @@ describe('session store', () => {
     expect(stat.mode & 0o777).toBe(0o600);
   });
 
+  it('keeps automatic and manual title sources', async () => {
+    const automatic = store.create();
+    automatic.meta.title = 'Check disk usage';
+    automatic.meta.titleSource = 'auto';
+    await store.save(automatic);
+    expect((await store.load(automatic.meta.id))?.meta.titleSource).toBe('auto');
+
+    const manual = store.create('Operator name');
+    expect(manual.meta.titleSource).toBe('manual');
+    await store.save(manual);
+    expect((await store.load(manual.meta.id))?.meta.titleSource).toBe('manual');
+  });
+
+  it('treats a legacy non-default title as manual', async () => {
+    const created = session();
+    created.meta.title = 'Legacy prompt title';
+    const payload = { ...created, meta: { ...created.meta, titleSource: undefined } };
+    await fs.writeFile(store.pathFor(created.meta.id), `${JSON.stringify(payload)}\n`);
+    expect((await store.load(created.meta.id))?.meta.titleSource).toBe('manual');
+  });
+
   it('lists newest first and loads the latest', async () => {
     const first = session('first');
     await store.save(first);

@@ -26,6 +26,7 @@ export const DEFAULT_CONFIG: OpshConfig = {
     maxCaptureBytes: 1_048_576,
     maxToolResultChars: 12_000,
     maxContextChars: 80_000,
+    autoTitle: true,
     failFast: false,
     reconnect: {
       enabled: true,
@@ -340,6 +341,7 @@ app:
   maxCaptureBytes: 1048576
   maxToolResultChars: 12000
   maxContextChars: 80000
+  autoTitle: true            # let the active model name a new session
   failFast: false
   reconnect:
     enabled: true

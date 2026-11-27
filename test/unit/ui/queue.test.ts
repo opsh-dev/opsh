@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CONFIG } from '../../../src/config/defaults.js';
 import type { AgentEngine } from '../../../src/agent/engine.js';
+import type { LlmModelConfig } from '../../../src/llm/config.js';
+import type { LLMProvider, LLMRequest } from '../../../src/llm/types.js';
 import type { TaskRecord } from '../../../src/core/types.js';
 import { ApprovalManager } from '../../../src/safety/approval.js';
 import { Redactor } from '../../../src/safety/redaction.js';
@@ -208,5 +210,32 @@ describe('prompt queue', () => {
     harness.releaseNext();
     await first;
     await flush();
+  });
+
+  it('names an untitled session with the active model and low effort', async () => {
+    const harness = setup();
+    const stream = vi.fn(async (request: LLMRequest) => {
+      expect(request.tools).toEqual([]);
+      expect(request.reasoningEffort).toBe('low');
+      return {
+        content: [{ type: 'text', text: 'Check disk usage' }],
+        stopReason: 'stop',
+        usage: { inputTokens: 1, outputTokens: 1 },
+      };
+    });
+    (harness.runtime as unknown as { provider: LLMProvider }).provider = {
+      name: 'test',
+      model: 'test',
+      stream,
+    };
+    (harness.runtime as unknown as { activeModel: LlmModelConfig }).activeModel = {
+      id: 'mock',
+      provider: 'anthropic',
+      model: 'test',
+      supportsThinking: true,
+    };
+
+    await expect(harness.runtime.suggestTitle('check disk')).resolves.toBe('Check disk usage');
+    expect(stream).toHaveBeenCalledTimes(1);
   });
 });

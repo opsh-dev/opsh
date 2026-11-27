@@ -17,6 +17,8 @@ const MAX_TURNS = 100;
 export interface SessionMeta {
   id: string;
   title: string;
+  /** How the title was chosen. Missing means an untitled new session. */
+  titleSource?: 'auto' | 'manual';
   createdAt: string;
   updatedAt: string;
 }
@@ -108,6 +110,7 @@ const sessionSchema = z.object({
   meta: z.object({
     id: z.string().regex(SESSION_ID),
     title: z.string().max(MAX_TITLE_CHARS),
+    titleSource: z.enum(['auto', 'manual']).optional(),
     createdAt: z.string().max(64),
     updatedAt: z.string().max(64),
   }),
@@ -153,11 +156,13 @@ export class SessionStore {
 
   create(title = DEFAULT_SESSION_TITLE): SessionFile {
     const now = new Date().toISOString();
+    const normalized = titleFromPrompt(title, MAX_TITLE_CHARS);
     return {
       version: SESSION_VERSION,
       meta: {
         id: newSessionId(),
-        title: titleFromPrompt(title, MAX_TITLE_CHARS),
+        title: normalized,
+        ...(normalized === DEFAULT_SESSION_TITLE ? {} : { titleSource: 'manual' as const }),
         createdAt: now,
         updatedAt: now,
       },
@@ -196,6 +201,11 @@ export class SessionStore {
       const parsed = sessionSchema.safeParse(JSON.parse(await fs.readFile(file, 'utf8')) as unknown);
       if (!parsed.success) return undefined;
       parsed.data.meta.title = titleFromPrompt(parsed.data.meta.title, MAX_TITLE_CHARS);
+      // Session files written before title sources existed kept either the
+      // default marker or an operator-chosen name. Never overwrite the latter.
+      if (parsed.data.meta.titleSource === undefined && parsed.data.meta.title !== DEFAULT_SESSION_TITLE) {
+        parsed.data.meta.titleSource = 'manual';
+      }
       return parsed.data;
     } catch {
       return undefined;

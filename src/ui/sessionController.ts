@@ -1,6 +1,7 @@
 import type { HostConfig } from '../config/types.js';
 import type { ConversationContextSnapshot } from '../agent/context.js';
 import { contextTurnFromTask } from '../agent/context.js';
+import { MAX_SESSION_TITLE_CHARS } from '../agent/title.js';
 import type { LlmModelConfig } from '../llm/config.js';
 import {
   DEFAULT_SESSION_TITLE,
@@ -31,6 +32,8 @@ export interface SessionRuntime {
   requestApprovalMode(mode: string): void;
   setEffort(value: string): void;
   cancel?(): void;
+  /** Ask the active model for a short session title, when supported. */
+  suggestTitle?(prompt: string, signal?: AbortSignal): Promise<string | undefined>;
 }
 
 export interface TabRuntimeBundle {
@@ -48,6 +51,8 @@ export interface SessionControllerDeps {
   resetStreaming: () => void;
   redactor: () => Redactor;
   runtime: () => SessionRuntime;
+  /** Automatic naming is optional; tests and embeddings may omit it. */
+  autoTitle?: () => boolean;
   /** Build an isolated runtime and transcript stream for one tab. */
   createTab?: (id: string, view: TabViewStore, file: SessionFile) => TabRuntimeBundle;
   /** Point the application at the active tab's runtime and stream. */
@@ -67,6 +72,11 @@ interface OpenTab extends TabRuntimeBundle {
   view: TabViewStore;
   /** A blank scratch tab that is not written to disk until it has content. */
   transient?: boolean;
+  /** One title request is in flight for this tab. */
+  titleInFlight?: boolean;
+  titleAbort?: AbortController;
+  /** The original redacted prompt used for retries while the tab is untitled. */
+  titlePrompt?: string;
 }
 
 
@@ -393,17 +403,69 @@ export class SessionController {
     this.saveTimer = timer;
   }
 
+  /**
+   * Ask the active model to name an untitled tab. This runs alongside the
+   * first run; the tab stays `New session` until a usable title arrives.
+   */
   maybeTitle(prompt: string): void {
     const tab = this.activeTab;
-    if (!tab || tab.file.meta.title !== DEFAULT_SESSION_TITLE) return;
-    const title = titleFromPrompt(this.deps.redactor().redact(prompt));
+    if (!tab || tab.titleInFlight) return;
+    if (this.deps.autoTitle?.() === false) return;
+    if (tab.file.meta.title !== DEFAULT_SESSION_TITLE || tab.file.meta.titleSource === 'manual') return;
+    if (this.deps.getState().targetHosts.length === 0) return;
+    const suggest = tab.runtime.suggestTitle;
+    if (!suggest) return;
+
+    const expectedTitle = tab.file.meta.title;
+    const controller = new AbortController();
+    tab.titleInFlight = true;
+    tab.titleAbort = controller;
+    const firstTurn = tab.file.context.turns[0]?.prompt.trim();
+    const titlePrompt =
+      tab.titlePrompt ?? this.deps.redactor().redact(firstTurn || prompt);
+    tab.titlePrompt = titlePrompt;
+    const runtime = tab.runtime;
+    let request: Promise<string | undefined>;
+    try {
+      request = suggest.call(runtime, titlePrompt, controller.signal);
+    } catch {
+      tab.titleInFlight = false;
+      tab.titleAbort = undefined;
+      return;
+    }
+    void request
+      .then((title) => {
+        if (title) this.applyGeneratedTitle(tab.id, expectedTitle, title);
+      })
+      .catch(() => {})
+      .finally(() => {
+        tab.titleInFlight = false;
+        if (tab.titleAbort === controller) tab.titleAbort = undefined;
+      });
+  }
+
+  /** Apply a generated title unless the operator renamed the session first. */
+  private applyGeneratedTitle(id: string, expectedTitle: string, raw: string): void {
+    const tab = this.tabs.get(id);
+    if (!tab || tab.file.meta.titleSource === 'manual') return;
+    if (tab.file.meta.title !== expectedTitle || tab.file.meta.title !== DEFAULT_SESSION_TITLE) return;
+    const title = titleFromPrompt(this.deps.redactor().redact(raw), MAX_SESSION_TITLE_CHARS);
+    if (!title || title === DEFAULT_SESSION_TITLE) return;
     tab.file.meta.title = title;
-    const id = tab.id;
-    const tabs = this.deps.getState().sessionTabs.map((entry) =>
-      entry.id === id ? { ...entry, title } : entry,
-    );
-    if (!tabs.some((entry) => entry.id === id)) tabs.push({ id, title });
-    this.deps.update({ sessionId: id, sessionTabs: tabs });
+    tab.file.meta.titleSource = 'auto';
+    const tabs = this.deps.getState().sessionTabs;
+    if (tabs.some((entry) => entry.id === id)) {
+      this.deps.update({
+        sessionTabs: tabs.map((entry) => (entry.id === id ? { ...entry, title } : entry)),
+      });
+    }
+    void this.saveTab(tab, true);
+  }
+
+  private abortTitle(tab: OpenTab): void {
+    tab.titleAbort?.abort();
+    tab.titleAbort = undefined;
+    tab.titleInFlight = false;
   }
 
   async newSession(): Promise<void> {
@@ -470,6 +532,7 @@ export class SessionController {
   }
 
   private async deleteTab(tab: OpenTab, removeFile: boolean): Promise<void> {
+    this.abortTitle(tab);
     if (this.activeTab?.id === tab.id) {
       this.activeTab = undefined;
       this.session = undefined;
@@ -609,11 +672,14 @@ export class SessionController {
     }
     tab.runtime.clearContext();
     tab.stream.resetStreaming();
+    this.abortTitle(tab);
     void this.store.remove(tab.id);
     this.discardEmpty = true;
     tab.transient = true;
     tab.file.context = { summary: '', turns: [] };
     tab.file.meta.title = DEFAULT_SESSION_TITLE;
+    delete tab.file.meta.titleSource;
+    delete tab.titlePrompt;
     tab.file.ui = this.sessionUiFor(tab.view.snapshot());
     const id = tab.id;
     const title = DEFAULT_SESSION_TITLE;
@@ -651,11 +717,17 @@ export class SessionController {
     this.order = this.order.filter((tabId) => tabId !== id);
     if (!running && blank) {
       await this.store.remove(id);
-      if (open) this.tabs.delete(id);
+      if (open) {
+        this.abortTitle(open);
+        this.tabs.delete(id);
+      }
       this.sessionChoices = this.sessionChoices.filter((session) => session.id !== id);
     } else if (open) {
       await this.saveTab(open, true);
-      if (!running) this.tabs.delete(id);
+      if (!running) {
+        this.abortTitle(open);
+        this.tabs.delete(id);
+      }
     }
     await this.syncTabs(transition);
     return true;
@@ -698,7 +770,10 @@ export class SessionController {
       } else {
         await this.saveTab(old, true);
         this.order = this.order.filter((tabId) => tabId !== old.id);
-        if (!running) this.tabs.delete(old.id);
+        if (!running) {
+          this.abortTitle(old);
+          this.tabs.delete(old.id);
+        }
       }
 
       if (next) {
@@ -725,7 +800,10 @@ export class SessionController {
     );
     const tab = this.tabs.get(id);
     if (tab) {
+      this.abortTitle(tab);
+      delete tab.titlePrompt;
       tab.file.meta.title = name;
+      tab.file.meta.titleSource = 'manual';
       // An explicit rename is intent to keep the session even when the tab was
       // an otherwise transient scratch tab.
       tab.transient = false;
@@ -735,6 +813,7 @@ export class SessionController {
     const file = await this.store.load(id);
     if (!file) return false;
     file.meta.title = name;
+    file.meta.titleSource = 'manual';
     try {
       await this.store.save(file);
     } catch {
@@ -758,6 +837,7 @@ export class SessionController {
       return false;
     }
     if (open) {
+      this.abortTitle(open);
       this.tabs.delete(id);
       this.order = this.order.filter((tabId) => tabId !== id);
     }
@@ -807,7 +887,10 @@ export class SessionController {
       clearTimeout(this.saveTimer);
       this.saveTimer = undefined;
     }
-    for (const tab of this.tabs.values()) tab.runtime.cancel?.();
+    for (const tab of this.tabs.values()) {
+      this.abortTitle(tab);
+      tab.runtime.cancel?.();
+    }
     await Promise.all([...this.tabs.values()].map((tab) => this.saveTab(tab, true)));
     this.persistOpenTabs();
     await this.store.flush();

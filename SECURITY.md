@@ -59,6 +59,7 @@ Built-in patterns cover common `password=`, `token:`, `Authorization: Bearer`, p
 Redaction is applied to:
 
 - user prompts before model requests and before display in the transcript;
+- automatic session-title requests: the redacted first prompt is sent to the same provider with no tools, and the generated title is stored in the session file;
 - assistant text and tool inputs before they are sent back to the model;
 - command output, command text, file contents, errors, and summaries;
 - audit entries and task history;

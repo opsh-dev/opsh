@@ -453,7 +453,7 @@ describe('session controller', () => {
     expect(state.sessionTabs.some((tab) => tab.id === first.meta.id)).toBe(true);
 
     session.maybeTitle('check disk');
-    expect(state.sessionTabs.at(-1)?.title).toBe('check disk');
+    expect(state.sessionTabs.at(-1)?.title).toBe('New session');
   });
 
   it('renames a saved session and refreshes its tab title', async () => {
@@ -464,6 +464,7 @@ describe('session controller', () => {
     expect(await session.rename(file.meta.id, '  Renamed session  ')).toBe(true);
 
     expect((await store.load(file.meta.id))?.meta.title).toBe('Renamed session');
+    expect((await store.load(file.meta.id))?.meta.titleSource).toBe('manual');
     expect(state.sessionTabs.find((tab) => tab.id === file.meta.id)?.title).toBe(
       'Renamed session',
     );
@@ -657,14 +658,82 @@ describe('session controller', () => {
     expect(errors).toHaveLength(2);
   });
 
-  it('titles an untitled session from the first prompt', async () => {
+  it('keeps New session until the title agent replies, then saves it', async () => {
     const session = new SessionController(deps);
     await session.initialize();
-    session.maybeTitle('check   disk\nusage');
+    state = { ...state, targetHosts: ['web-01'] };
+    let reply!: (title: string | undefined) => void;
+    runtime.suggestTitle = vi.fn(
+      () => new Promise<string | undefined>((resolve) => {
+        reply = resolve;
+      }),
+    );
+
+    session.maybeTitle('check disk usage');
+    expect(runtime.suggestTitle).toHaveBeenCalledWith('check disk usage', expect.any(AbortSignal));
+    expect(state.sessionTabs.at(-1)?.title).toBe('New session');
+
+    reply('Check disk usage');
+    await vi.waitFor(() => expect(state.sessionTabs.at(-1)?.title).toBe('Check disk usage'));
+
     snapshot = { summary: '', turns: [turn()] };
     await session.save();
-
     const [summary] = await store.list();
-    expect(summary?.title).toBe('check disk usage');
+    expect(summary?.title).toBe('Check disk usage');
+    expect(summary?.titleSource).toBe('auto');
+  });
+
+  it('keeps a manual rename when the title agent finishes later', async () => {
+    const session = new SessionController(deps);
+    await session.initialize();
+    state = { ...state, targetHosts: ['web-01'] };
+    let reply!: (title: string | undefined) => void;
+    runtime.suggestTitle = vi.fn(
+      () => new Promise<string | undefined>((resolve) => {
+        reply = resolve;
+      }),
+    );
+
+    session.maybeTitle('check disk');
+    const id = session.currentId()!;
+    expect(await session.rename(id, 'My session')).toBe(true);
+    reply('Generated title');
+    await Promise.resolve();
+
+    expect(state.sessionTabs.at(-1)?.title).toBe('My session');
+    expect((await store.load(id))?.meta.titleSource).toBe('manual');
+  });
+
+  it('retries naming on the next message while the session is untitled', async () => {
+    const session = new SessionController(deps);
+    await session.initialize();
+    state = { ...state, targetHosts: ['web-01'] };
+    const suggest = vi
+      .fn<NonNullable<SessionRuntime['suggestTitle']>>()
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce('Second title');
+    runtime.suggestTitle = suggest;
+
+    session.maybeTitle('first');
+    await vi.waitFor(() => expect(suggest).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(state.sessionTabs.at(-1)?.title).toBe('New session'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    session.maybeTitle('second');
+    await vi.waitFor(() => expect(state.sessionTabs.at(-1)?.title).toBe('Second title'));
+    expect(suggest).toHaveBeenNthCalledWith(2, 'first', expect.any(AbortSignal));
+  });
+
+  it('skips automatic naming when disabled', async () => {
+    deps.autoTitle = () => false;
+    const session = new SessionController(deps);
+    await session.initialize();
+    state = { ...state, targetHosts: ['web-01'] };
+    runtime.suggestTitle = vi.fn(async () => 'Generated title');
+
+    session.maybeTitle('check disk');
+    await Promise.resolve();
+    expect(runtime.suggestTitle).not.toHaveBeenCalled();
+    expect(state.sessionTabs.at(-1)?.title).toBe('New session');
   });
 });
