@@ -336,6 +336,11 @@ export function useKeyBindings(
         return;
       }
     }
+    if (key.tab && key.shift && !key.ctrl && !key.meta) {
+      consume();
+      controller.cycleApprovalMode();
+      return;
+    }
     if (
       key.escape &&
       state.taskRunning &&

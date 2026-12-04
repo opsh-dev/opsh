@@ -559,6 +559,17 @@ export class AgentRuntime {
     }
   }
 
+  cycleApprovalMode(): void {
+    const state = this.deps.getState();
+    if (state.approvalLocked) {
+      this.requestApprovalMode(state.approvalMode);
+      return;
+    }
+    const index = APPROVAL_MODE_ORDER.indexOf(state.approvalMode);
+    const next = APPROVAL_MODE_ORDER[(index + 1) % APPROVAL_MODE_ORDER.length];
+    if (next) this.requestApprovalMode(next);
+  }
+
   private setActiveApprovalMode(mode: ApprovalMode): void {
     const preset = APPROVAL_MODES[mode];
     this.deps.approvals().setMode(mode);

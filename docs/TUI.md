@@ -68,7 +68,7 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | Key | Action |
 | --- | --- |
 | `Tab` | Complete a visible slash suggestion; otherwise switch focus between input and sidebar; next host-form field; switch a command menu field |
-| `Shift+Tab` | Previous field in a host form |
+| `Shift+Tab` | Previous field in a host form; otherwise toggle `plan`/`build` for the next prompt |
 | `←` / `→` | Move the prompt, host-form field, or plan cursor; choose the host-form auth method (`key path` appears only for `key` auth) |
 | `Home` / `End` | Prompt/host-form or plan line start / end (transcript top / bottom when the sidebar is focused) |
 | `Ctrl+A` / `Ctrl+E` | Prompt start / end |
@@ -156,7 +156,7 @@ Report commands use the same shape: a `You` prompt box followed by a neutral res
 | `/models` | Choose the active model from your configured entries or connected providers, remove a configured entry, or connect/disconnect a provider preset; model and provider lists are searchable |
 | `/themes` | Preview and apply a color theme |
 | `/effort` | Choose reasoning effort: `default`, `low`, `medium`, `high` (saved per model) |
-| `/policy` | Switch between `plan` and `build` for the next prompt |
+| `/policy` | Switch between `plan` and `build` for the next prompt (`Shift+Tab`) |
 | `/status` | Show mode, model, effort, target, hosts, usage, and context size |
 | `/sidebar` | Toggle the hosts sidebar |
 | `/hosts` | Manage hosts and groups with a live status preview |
@@ -195,7 +195,7 @@ The header is flat with a single rule underneath, and the hosts sidebar is unfra
 
 `plan` is a hard ceiling: the agent is told not to modify anything, `write_file`, `edit_file`, and `propose_plan` are not offered, and the engine rejects writes and every modifying or destructive command even if the model asks. Read-only diagnostics still run. Plan mode never asks you to approve a plan: since nothing can execute, the plan is written as the assistant's normal reply for review only. Use build to execute it; the plan is kept in agent context, so after switching to `build` with `/policy` you can say “execute the plan.” Each transcript prompt records the mode it was sent in: the label and its rail use the mode color, and the label reads `Plan` or `Build`. Prompts without a recorded mode, such as older transcripts and slash-command output, keep the `You` label. Mode changes are saved with the session; `/new` keeps the current mode, and a fresh launch starts from the configured profile. The prompt status line shows the mode the next prompt will use. `build` still asks for `write_file`, `edit_file`, sudo passwords, SSH secrets, multi-host targets, and plan approval.
 
-The mode can be changed while a task is running. The running task keeps the mode it started with; the prompt status line shows the mode that will be used for the next prompt. Prompts submitted during a task are queued in that tab: they appear in grey with a `Queued` label, keep the mode that was selected when they were sent, and start in order when the tab's running task ends. Double `Esc` or `/stop` cancels the active tab's running task and clears its queue.
+The mode can be changed while a task is running with `/policy` or `Shift+Tab`. The running task keeps the mode it started with; the prompt status line shows the mode that will be used for the next prompt. Prompts submitted during a task are queued in that tab: they appear in grey with a `Queued` label, keep the mode that was selected when they were sent, and start in order when the tab's running task ends. Double `Esc` or `/stop` cancels the active tab's running task and clears its queue.
 
 A configuration with `approval.profile: plan` is a lock: `/policy` cannot leave it. Edit the configuration and restart to change it.
 

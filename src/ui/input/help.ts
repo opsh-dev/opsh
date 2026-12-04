@@ -6,7 +6,7 @@ export interface KeyBinding {
 /** In-app shortcut reference shown by the Keys view of the command palette. */
 export const KEY_BINDINGS: readonly KeyBinding[] = [
   { keys: 'Tab', description: 'Complete or switch focus' },
-  { keys: 'Shift+Tab', description: 'Previous form field' },
+  { keys: 'Shift+Tab', description: 'Previous field; toggle plan/build' },
   { keys: '↑/↓', description: 'Move or prompt history' },
   { keys: '←/→', description: 'Move the text cursor' },
   { keys: 'Home/End', description: 'Line or transcript ends' },

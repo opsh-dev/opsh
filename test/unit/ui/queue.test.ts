@@ -212,6 +212,20 @@ describe('prompt queue', () => {
     await flush();
   });
 
+  it('cycles the next-prompt mode between plan and build', () => {
+    const harness = setup();
+    expect(harness.store.getSnapshot().approvalMode).toBe('build');
+    expect(harness.approvals.getMode()).toBe('build');
+
+    harness.runtime.cycleApprovalMode();
+    expect(harness.store.getSnapshot().approvalMode).toBe('plan');
+    expect(harness.approvals.getMode()).toBe('plan');
+
+    harness.runtime.cycleApprovalMode();
+    expect(harness.store.getSnapshot().approvalMode).toBe('build');
+    expect(harness.approvals.getMode()).toBe('build');
+  });
+
   it('names an untitled session with the active model and low effort', async () => {
     const harness = setup();
     const stream = vi.fn(async (request: LLMRequest) => {

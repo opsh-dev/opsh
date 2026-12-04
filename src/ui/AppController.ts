@@ -599,6 +599,11 @@ export class AppController implements Approver, SshSecretPrompts {
     this.sessions.scheduleSave();
   }
 
+  cycleApprovalMode(): void {
+    this.runtime.cycleApprovalMode();
+    this.sessions.scheduleSave();
+  }
+
   openMenu(kind: MenuKind, args?: MenuArgs, anchor?: { x: number; y: number }): void {
     if (this.state.menu?.kind === 'sessions') this.clearSessionDeleteArm();
     if (kind === 'sessions') {
