@@ -1,8 +1,8 @@
-import type { ApprovalMode } from '../config/types.js';
-import type { EffortSetting } from '../llm/effort.js';
-import type { Tone } from './format.js';
-import type { UIState } from './state.js';
-import type { AgentTurnState, TranscriptItem } from './transcript/types.js';
+import type { ApprovalMode } from '../../config/types.js';
+import type { EffortSetting } from '../../llm/effort.js';
+import type { Tone } from '../format.js';
+import type { UIState } from '../state.js';
+import type { AgentTurnState, TranscriptItem } from '../transcript/types.js';
 
 /**
  * State that belongs to one session tab. Everything else in `UIState` is

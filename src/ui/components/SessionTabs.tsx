@@ -10,7 +10,7 @@ import {
   sessionTabLabel,
   sessionTabWindow,
   sessionTitleText,
-} from '../sessionTabs.js';
+} from '../session/sessionTabs.js';
 import { textAttributes } from './style.js';
 import { useTheme } from './ThemeProvider.js';
 

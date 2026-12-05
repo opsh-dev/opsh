@@ -1,4 +1,4 @@
-import type { SessionTabState } from './state.js';
+import type { SessionTabState } from '../state.js';
 
 /** Fixed tab cell. Fixed widths keep the strip stable as titles change. */
 export const SESSION_TAB_WIDTH = 18;

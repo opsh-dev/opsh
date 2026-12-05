@@ -5,7 +5,7 @@ import {
   sessionTabHoverLabel,
   sessionTabLabel,
   sessionTabWindow,
-} from '../../../src/ui/sessionTabs.js';
+} from '../../../../src/ui/session/sessionTabs.js';
 
 const tab = (index: number) => ({ id: `ses_${index}`, title: `Session ${index}` });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildSessionHistory } from '../../../src/ui/sessionHistory.js';
-import type { ConversationContextSnapshot } from '../../../src/agent/context.js';
+import { buildSessionHistory } from '../../../../src/ui/session/sessionHistory.js';
+import type { ConversationContextSnapshot } from '../../../../src/agent/context.js';
 
 function nextIds(): () => string {
   let index = 0;

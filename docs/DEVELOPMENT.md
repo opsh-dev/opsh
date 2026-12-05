@@ -53,9 +53,7 @@ src/
     models/       model and provider choices, stored keys
     hosts/        host and group actions, forms, sidebar model
     interaction/  approvals, secrets, confirmations, and form queue
-    sessionController.ts  session load/save/new/resume and save scheduling
-    sessionTabs.ts        session tab labels and overflow window
-    sessionHistory.ts  rebuild a transcript from a saved session context
+    session/      session load/save/new/resume, tab labels, per-tab view state
     input/        keys, slash commands, prompt text, mouse, clipboard
 test/
   support/        shared fixtures and the mock LLM provider

@@ -1,9 +1,9 @@
 import type {
   ContextAction,
   ConversationContextSnapshot,
-} from '../agent/context.js';
-import type { ToolItem } from './transcript/blocks.js';
-import type { AgentTurnState, TranscriptItem } from './transcript/types.js';
+} from '../../agent/context.js';
+import type { ToolItem } from '../transcript/blocks.js';
+import type { AgentTurnState, TranscriptItem } from '../transcript/types.js';
 
 type UserItem = Extract<TranscriptItem, { kind: 'user' }>;
 type HostOutputItem = Extract<TranscriptItem, { kind: 'host-output' }>;

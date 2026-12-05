@@ -1,8 +1,8 @@
-import type { HostConfig } from '../config/types.js';
-import type { ConversationContextSnapshot } from '../agent/context.js';
-import { contextTurnFromTask } from '../agent/context.js';
-import { MAX_SESSION_TITLE_CHARS } from '../agent/title.js';
-import type { LlmModelConfig } from '../llm/config.js';
+import type { HostConfig } from '../../config/types.js';
+import type { ConversationContextSnapshot } from '../../agent/context.js';
+import { contextTurnFromTask } from '../../agent/context.js';
+import { MAX_SESSION_TITLE_CHARS } from '../../agent/title.js';
+import type { LlmModelConfig } from '../../llm/config.js';
 import {
   DEFAULT_SESSION_TITLE,
   SessionStore,
@@ -11,17 +11,17 @@ import {
   type SessionFile,
   type SessionSummary,
   type SessionUi,
-} from '../agent/session.js';
-import { resolveTarget, targetCountLabel } from '../core/target.js';
-import type { TaskRecord } from '../core/types.js';
-import { modelDisplay } from '../llm/registry.js';
-import type { Redactor } from '../safety/redaction.js';
-import type { Tone } from './format.js';
+} from '../../agent/session.js';
+import { resolveTarget, targetCountLabel } from '../../core/target.js';
+import type { TaskRecord } from '../../core/types.js';
+import { modelDisplay } from '../../llm/registry.js';
+import type { Redactor } from '../../safety/redaction.js';
+import type { Tone } from '../format.js';
 import { buildSessionHistory } from './sessionHistory.js';
 import { TabViewStore, type TabViewBridge, type TabViewState } from './tabView.js';
-import type { SessionTabState, SessionTabTransition, UIState } from './state.js';
-import type { TranscriptStream } from './transcript/transcriptStream.js';
-import type { TranscriptItem } from './transcript/types.js';
+import type { SessionTabState, SessionTabTransition, UIState } from '../state.js';
+import type { TranscriptStream } from '../transcript/transcriptStream.js';
+import type { TranscriptItem } from '../transcript/types.js';
 
 export interface SessionRuntime {
   readonly model?: LlmModelConfig;

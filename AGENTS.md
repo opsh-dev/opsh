@@ -62,6 +62,7 @@ src/
     models/           model and provider choices, stored keys
     hosts/            host and group actions, forms, sidebar model
     interaction/      approvals, secrets, confirmations, and form queue
+    session/          session load/save/resume, tab labels, and per-tab view state
     input/            keys, slash commands, prompt text, mouse, clipboard
 test/
   support/            shared fixtures and the mock LLM provider

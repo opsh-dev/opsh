@@ -2,15 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { ApprovalMode, HostConfig } from '../../../src/config/types.js';
-import type { ContextTurn, ConversationContextSnapshot } from '../../../src/agent/context.js';
-import { SessionStore } from '../../../src/agent/session.js';
-import { Redactor } from '../../../src/safety/redaction.js';
-import { initialUIState, type UIState } from '../../../src/ui/state.js';
-import { SessionController, type SessionRuntime } from '../../../src/ui/sessionController.js';
-import type { TabViewStore } from '../../../src/ui/tabView.js';
-import type { TranscriptStream } from '../../../src/ui/transcript/transcriptStream.js';
-import { host } from '../../support/fixtures.js';
+import type { ApprovalMode, HostConfig } from '../../../../src/config/types.js';
+import type { ContextTurn, ConversationContextSnapshot } from '../../../../src/agent/context.js';
+import { SessionStore } from '../../../../src/agent/session.js';
+import { Redactor } from '../../../../src/safety/redaction.js';
+import { initialUIState, type UIState } from '../../../../src/ui/state.js';
+import { SessionController, type SessionRuntime } from '../../../../src/ui/session/sessionController.js';
+import type { TabViewStore } from '../../../../src/ui/session/tabView.js';
+import type { TranscriptStream } from '../../../../src/ui/transcript/transcriptStream.js';
+import { host } from '../../../support/fixtures.js';
 
 const turn = (prompt = 'check disk'): ContextTurn => ({
   prompt,
