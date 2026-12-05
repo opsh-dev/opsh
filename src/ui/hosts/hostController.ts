@@ -323,9 +323,9 @@ export class HostController {
       try {
         await manager.connect(name);
         if (manager.status(name) === 'connected') this.announce(`${name} connected.`, 'success');
-        else this.deps.error(`${name}: ${manager.error(name) ?? manager.status(name)}`);
+        // Connection failures are reported once by the manager's status event.
       } catch (error) {
-        this.deps.error(`${name}: ${(error as Error).message}`);
+        if (!manager.error(name)) this.deps.error(`${name}: ${(error as Error).message}`);
       }
     }
   }
@@ -342,11 +342,12 @@ export class HostController {
       this.deps.error('Use /hosts to reconnect a host.');
       return;
     }
+    const manager = this.deps.manager();
     try {
-      await this.deps.manager().reconnect(arg);
-      this.announce(`Reconnected ${arg}`, 'success');
+      await manager.reconnect(arg);
+      if (manager.status(arg) === 'connected') this.announce(`Reconnected ${arg}.`, 'success');
     } catch (error) {
-      this.deps.error(`${arg}: ${(error as Error).message}`);
+      if (!manager.error(arg)) this.deps.error(`${arg}: ${(error as Error).message}`);
     }
   }
 
@@ -358,9 +359,9 @@ export class HostController {
     try {
       await manager.connect(name);
       if (manager.status(name) === 'connected') this.announce(`${name} connected.`, 'success');
-      else this.deps.error(`${name}: ${manager.error(name) ?? manager.status(name)}`);
+      // Connection failures are reported once by the manager's status event.
     } catch (error) {
-      this.deps.error(`${name}: ${(error as Error).message}`);
+      if (!manager.error(name)) this.deps.error(`${name}: ${(error as Error).message}`);
     }
   }
 
@@ -374,11 +375,12 @@ export class HostController {
   async reconnectSelected(): Promise<void> {
     const name = this.deps.selectedHostName();
     if (!name) return;
+    const manager = this.deps.manager();
     try {
-      await this.deps.manager().reconnect(name);
-      this.announce(`Reconnected ${name}.`, 'success');
+      await manager.reconnect(name);
+      if (manager.status(name) === 'connected') this.announce(`Reconnected ${name}.`, 'success');
     } catch (error) {
-      this.deps.error(`${name}: ${(error as Error).message}`);
+      if (!manager.error(name)) this.deps.error(`${name}: ${(error as Error).message}`);
     }
   }
 }

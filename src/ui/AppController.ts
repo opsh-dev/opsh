@@ -387,6 +387,13 @@ export class AppController implements Approver, SshSecretPrompts {
       this.manager.on('status', (view?: HostView) => {
         this.syncHosts();
         if (!view) return;
+        if (view.status === 'connecting') {
+          // A fresh attempt may fail with the same message as the last one, so
+          // let the status handler surface it again instead of suppressing it.
+          for (const key of this.seenHostErrors) {
+            if (key.startsWith(`${view.host.name}:`)) this.seenHostErrors.delete(key);
+          }
+        }
         if ((view.status === 'error' || view.status === 'auth-failed') && view.error) {
           const key = `${view.host.name}:${view.error}`;
           if (!this.seenHostErrors.has(key)) {

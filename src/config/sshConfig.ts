@@ -1,6 +1,5 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
-import path from 'node:path';
 import { expandHome, sshConfigPath } from '../util/paths.js';
 import type { AuthMethod, HostConfig } from './types.js';
 
@@ -71,19 +70,49 @@ export function parseSshConfig(text: string): Block[] {
   return blocks;
 }
 
-function option(blocks: Block[], index: number, key: string): string | undefined {
-  // OpenSSH uses the first value obtained across global and host-specific blocks.
-  for (let i = 0; i <= index; i++) {
-    const values = blocks[i]?.options.get(key);
+function globMatches(pattern: string, value: string): boolean {
+  const source = pattern
+    .split('')
+    .map((char) => {
+      if (char === '*') return '.*';
+      if (char === '?') return '.';
+      return char.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    })
+    .join('');
+  return new RegExp(`^${source}$`, 'i').test(value);
+}
+
+/** Whether a Host block applies to `alias`, honoring `!` negations. */
+function hostMatches(patterns: string[], alias: string): boolean {
+  let matched = false;
+  for (const pattern of patterns) {
+    if (pattern.startsWith('!')) {
+      if (globMatches(pattern.slice(1), alias)) return false;
+    } else if (globMatches(pattern, alias)) {
+      matched = true;
+    }
+  }
+  return matched;
+}
+
+function option(blocks: Block[], key: string, alias: string): string | undefined {
+  // OpenSSH applies the first value it finds while walking the file top to
+  // bottom. The pseudo-block at index 0 holds options before the first Host;
+  // every other block applies only when its patterns match this alias.
+  // Crucially, a non-matching Host block must never contribute values.
+  for (const [index, block] of blocks.entries()) {
+    if (index > 0 && !hostMatches(block.patterns, alias)) continue;
+    const values = block.options.get(key);
     if (values?.length) return values[0];
   }
   return undefined;
 }
 
 function identityPath(value: string): string {
-  if (value === '~' || value.startsWith('~/')) return expandHome(value);
-  if (value.startsWith('%d')) return path.join(os.homedir(), value.slice(2));
-  return expandHome(value);
+  const expanded = value
+    .replace(/^%d(?=[\\/]|$)/, os.homedir())
+    .replace(/^%u(?=[\\/]|$)/, os.userInfo().username);
+  return expandHome(expanded);
 }
 
 export interface ImportResult {
@@ -115,11 +144,11 @@ export async function importSshConfig(file = sshConfigPath()): Promise<ImportRes
     for (const alias of block.patterns) {
       if (!alias || seen.has(alias)) continue;
       seen.add(alias);
-      const address = option(blocks, index, 'hostname') ?? alias;
-      const user = option(blocks, index, 'user') ?? os.userInfo().username;
-      const port = Number(option(blocks, index, 'port') ?? '22');
-      const identity = option(blocks, index, 'identityfile');
-      const proxy = option(blocks, index, 'proxyjump');
+      const address = option(blocks, 'hostname', alias) ?? alias;
+      const user = option(blocks, 'user', alias) ?? os.userInfo().username;
+      const port = Number(option(blocks, 'port', alias) ?? '22');
+      const identity = option(blocks, 'identityfile', alias);
+      const proxy = option(blocks, 'proxyjump', alias);
       const auth: AuthMethod = identity
         ? { type: 'key', keyPath: identityPath(identity) }
         : { type: 'agent' };

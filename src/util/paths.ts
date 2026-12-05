@@ -28,7 +28,11 @@ export function cacheDir(): string {
 
 export function expandHome(input: string): string {
   if (input === '~') return homeDir();
-  if (input.startsWith('~/')) return path.join(homeDir(), input.slice(2));
+  // Accept both separators because Windows SSH configs commonly use `~\`.
+  if (input.startsWith('~/') || input.startsWith('~\\')) {
+    const rest = input.slice(2).split(/[\\/]+/).filter(Boolean);
+    return path.join(homeDir(), ...rest);
+  }
   return input;
 }
 
