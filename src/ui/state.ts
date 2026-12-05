@@ -71,7 +71,7 @@ export interface UIState {
   /** Transient slide animation for a replaced blank tab. */
   sessionTabTransition?: SessionTabTransition;
   effort: EffortSetting;
-  /** Launch welcome panel; dismissed only by /clear. */
+  /** Launch welcome panel; hidden by the first task or /clear. */
   showWelcome: boolean;
   transcript: TranscriptItem[];
   /** Collapsible execution state and live counters, keyed by agent turn id. */

@@ -1,5 +1,6 @@
 import type { AgentTurnRetryState } from './types.js';
 import type { TranscriptItem } from './types.js';
+import type { WelcomeInfo } from './welcome.js';
 import { blockGapBefore } from './transcriptModel.js';
 import type {
   AgentTurnBlock,
@@ -18,7 +19,7 @@ import type {
  * streaming token only re-renders the row it belongs to.
  */
 export type TranscriptRow = { key: string; gap: number } & (
-  | { kind: 'welcome' }
+  | { kind: 'welcome'; info: WelcomeInfo }
   | { kind: 'block'; block: TranscriptBlock }
   | { kind: 'command'; turn: CommandTurnBlock }
   | { kind: 'prompt'; item: UserItem }
@@ -98,7 +99,11 @@ function pushTurnRows(
  */
 export function buildTranscriptRows(
   blocks: readonly TurnBlock[],
-  options: { welcome?: boolean; previous?: readonly TranscriptRow[] } = {},
+  options: {
+    welcome?: boolean;
+    welcomeInfo?: WelcomeInfo;
+    previous?: readonly TranscriptRow[];
+  } = {},
 ): TranscriptRow[] {
   const known = new Map(options.previous?.map((row) => [row.key, row]));
   const seen = new Set<string>();
@@ -111,7 +116,14 @@ export function buildTranscriptRows(
     rows.push(before && sameRow(before, next) ? before : next);
   };
 
-  if (options.welcome) push({ key: 'welcome', gap: 0, kind: 'welcome' });
+  if (options.welcome) {
+    push({
+      key: 'welcome',
+      gap: 0,
+      kind: 'welcome',
+      info: options.welcomeInfo ?? { hostCount: 0, targetCount: 0 },
+    });
+  }
 
   // Ctrl+O targets the newest agent turn. Only that summary advertises the
   // shortcut; older summaries still toggle on click but no longer show it.

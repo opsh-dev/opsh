@@ -357,11 +357,14 @@ export class AppController implements Approver, SshSecretPrompts {
 
   async init(options: { resume?: string } = {}): Promise<void> {
     try {
+      // Session initialization replaces the transcript with the launch tab's
+      // history, so startup notices must be replayed after it finishes.
+      const startupNotices: Array<{ text: string; tone?: Tone }> = [];
       const services = await createServices({
         approver: this,
         prompts: this,
         promptSecret: (title, label, host, signal) => this.requestSecret(title, label, host, signal),
-        notice: (text, tone) => this.notice(text, tone),
+        notice: (text, tone) => startupNotices.push({ text, ...(tone ? { tone } : {}) }),
       });
 
       const themeLoad = await loadCustomThemes();
@@ -420,11 +423,20 @@ export class AppController implements Approver, SshSecretPrompts {
         lastAuditPath: this.config.audit.path,
       });
       await this.sessions.initialize(options.resume);
+      for (const message of startupNotices) this.notice(message.text, message.tone);
       this.update({
         modelId: this.runtime.model?.id ?? '',
         modelLabel: modelDisplay(this.runtime.model),
         effort: this.runtime.modelEffort,
       });
+      // The launch welcome already calls out a missing model. Other sessions
+      // (resumed or cleared) need an explicit warning instead.
+      if (!this.runtime.model && !this.state.showWelcome) {
+        this.notice(
+          'No model configured. Run /models to choose a provider and store an API key, or use /run for direct commands.',
+          'warn',
+        );
+      }
       if (this.warnings.length) for (const warning of this.warnings) this.notice(warning, 'warn');
       this.models.warnAboutCatalog(services.catalogStatus);
       const keyStatus = modelKeySource(this.runtime.model);
@@ -483,11 +495,15 @@ export class AppController implements Approver, SshSecretPrompts {
       await this.handleSlash(prompt);
       return;
     }
+    // Slash commands such as /help keep the welcome visible for orientation;
+    // a real task means the operator is oriented enough.
+    this.sessions.dismissWelcome();
     this.sessions.maybeTitle(prompt);
     return this.runtime.runPrompt(raw);
   }
 
   async runDirect(raw: string): Promise<void> {
+    this.sessions.dismissWelcome();
     return this.runtime.runDirect(raw);
   }
 

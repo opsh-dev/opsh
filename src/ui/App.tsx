@@ -32,6 +32,7 @@ import { wrappedLineCount } from './input/promptText.js';
 import { slashSuggestions } from './input/slash.js';
 import { buildTranscriptTurns, TranscriptTurnCache } from './transcript/transcriptModel.js';
 import { buildTranscriptRows, type TranscriptRow } from './transcript/transcriptRows.js';
+import { welcomeInfo } from './transcript/welcome.js';
 import { computeLayout } from './layout.js';
 import { useKeyBindings } from './input/keys.js';
 import { opshTerminalTitle } from './terminalTitle.js';
@@ -206,14 +207,18 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   const [turnCache] = useState(() => new TranscriptTurnCache());
   const [transcriptView] = useState(() => new TranscriptViewState());
   const previousRows = useRef<readonly TranscriptRow[]>([]);
+  const onboarding = React.useMemo(
+    () => welcomeInfo(state),
+    [state.modelId, state.modelLabel, state.hosts.length, state.targetHosts.length],
+  );
   const transcriptRows = React.useMemo(() => {
     const rows = buildTranscriptRows(
       buildTranscriptTurns(state.transcript, state.turns, turnCache),
-      { welcome: state.showWelcome, previous: previousRows.current },
+      { welcome: state.showWelcome, welcomeInfo: onboarding, previous: previousRows.current },
     );
     previousRows.current = rows;
     return rows;
-  }, [state.transcript, state.turns, state.showWelcome, turnCache]);
+  }, [state.transcript, state.turns, state.showWelcome, onboarding, turnCache]);
   const visibleBodyHeight = Math.max(1, bodyHeight - transcriptInset);
 
   useEffect(() => {

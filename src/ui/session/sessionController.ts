@@ -353,7 +353,7 @@ export class SessionController {
       const latest = await this.store.latest();
       if (!latest) {
         this.order = [];
-        await this.startScratchSession();
+        await this.startScratchSession({ showWelcome: true });
         await this.syncTabs();
         return;
       }
@@ -379,7 +379,7 @@ export class SessionController {
     this.order = openIds.filter((id) => this.tabs.has(id));
     // A normal launch starts in a fresh scratch tab. The restored tabs stay
     // visible in the row, but the previous active tab is not reselected.
-    await this.startScratchSession();
+    await this.startScratchSession({ showWelcome: true });
     await this.syncTabs();
   }
 
@@ -563,7 +563,7 @@ export class SessionController {
     const from = { id: old.id, title: old.file.meta.title };
     const single = this.deps.getState().sessionTabs.length <= 1;
     await this.deleteTab(old, true);
-    const to = await this.startScratchSession(single ? { action, from } : undefined);
+    const to = await this.startScratchSession(single ? { transition: { action, from } } : {});
     await this.syncTabs(single ? undefined : this.openTransition(to));
     return true;
   }
@@ -581,15 +581,20 @@ export class SessionController {
   }
 
   /** Switch to a fresh scratch session and reset the visible UI state. */
-  private async startScratchSession(transition?: {
-    action: 'close' | 'new';
-    from: SessionTabState;
-  }, transient = true): Promise<SessionTabState> {
-    const view = this.scratchView();
+  private async startScratchSession(
+    options: {
+      transition?: { action: 'close' | 'new'; from: SessionTabState };
+      transient?: boolean;
+      /** Show the launch welcome panel; explicit new tabs leave it hidden. */
+      showWelcome?: boolean;
+    } = {},
+  ): Promise<SessionTabState> {
+    const view = this.scratchView(options.showWelcome ?? false);
     const file = this.store.create();
     file.ui = this.sessionUiFor(view);
-    const tab = this.createTab(file, view, transient);
+    const tab = this.createTab(file, view, options.transient ?? true);
     const to = { id: tab.id, title: file.meta.title };
+    const transition = options.transition;
     const replacement = transition
       ? {
           seq: (this.deps.getState().sessionTabTransition?.seq ?? 0) + 1,
@@ -601,7 +606,7 @@ export class SessionController {
       : undefined;
     this.activate(tab, replacement);
     this.discardEmpty = false;
-    if (!transient) {
+    if (!(options.transient ?? true)) {
       try {
         // A + tab is durable before its first prompt; a launch scratch is not.
         await this.store.save(file);
@@ -612,7 +617,7 @@ export class SessionController {
     return to;
   }
 
-  private scratchView(): TabViewState {
+  private scratchView(showWelcome = false): TabViewState {
     const current = this.activeTab?.view.snapshot();
     const state = this.deps.getState();
     return {
@@ -628,7 +633,7 @@ export class SessionController {
       targetHosts: current ? [...current.targetHosts] : [...state.targetHosts],
       targetLabel: current?.targetLabel ?? state.targetLabel,
       approvalMode: current?.approvalMode ?? state.approvalMode,
-      showWelcome: false,
+      showWelcome,
       scrollBack: 0,
       modelId: current?.modelId ?? state.modelId,
       modelLabel: current?.modelLabel ?? state.modelLabel,
@@ -689,6 +694,13 @@ export class SessionController {
     this.sessionChoices = sessions;
     await this.syncTabs();
     return this.sessionChoices;
+  }
+
+  /** Hide the launch welcome once the session has a real task. */
+  dismissWelcome(): void {
+    if (!this.deps.getState().showWelcome) return;
+    this.activeTab?.view.update({ showWelcome: false });
+    this.deps.update({ showWelcome: false });
   }
 
   clear(): boolean {
@@ -823,7 +835,7 @@ export class SessionController {
         await this.syncTabs(transition);
       } else {
         const from = closing ?? { id: old.id, title: old.file.meta.title };
-        await this.startScratchSession({ action: 'close', from });
+        await this.startScratchSession({ transition: { action: 'close', from } });
         await this.syncTabs();
       }
       return true;

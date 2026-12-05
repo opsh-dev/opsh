@@ -3,6 +3,7 @@ import type { SyntaxStyle } from '@opentui/core';
 import { runningColor } from '../../theme.js';
 import { GLYPHS, KEY_LABELS, SPACING } from '../../design.js';
 import type { TranscriptRow } from '../../transcript/transcriptRows.js';
+import type { WelcomeInfo } from '../../transcript/welcome.js';
 import { retrySummaryLine, turnSummaryLine, TURN_SPINNER_FRAMES } from '../../transcript/turnSummary.js';
 import type { AgentTurnRetryState } from '../../transcript/types.js';
 import { textAttributes } from '../style.js';
@@ -12,18 +13,53 @@ import { CommandTurnView } from './CommandTurn.js';
 import { Markdown, Rail, useActiveTicker } from './primitives.js';
 import { UserPrompt } from './UserPrompt.js';
 
-const WELCOME_COMMANDS: ReadonlyArray<readonly [string, string]> = [
-  ['/target', 'Choose target hosts'],
-  ['/hosts', 'Manage hosts and groups'],
-  ['/run', 'Run a command directly'],
-  ['/models', 'Choose a model'],
-  ['/sessions', 'Resume a saved session'],
-  ['/help', 'Browse commands and keys'],
+const READY_COMMANDS: ReadonlyArray<ReadonlyArray<readonly [string, string]>> = [
+  [
+    ['/target', 'choose hosts'],
+    ['/run', 'direct command'],
+  ],
+  [
+    ['/models', 'switch model'],
+    ['/help', 'commands and keys'],
+  ],
 ];
 
-/** Launch guidance: orient the operator without a banner box. */
-function Welcome(): React.ReactNode {
+function SetupLine(props: {
+  ok: boolean;
+  label: string;
+  value: string;
+  action?: string;
+}): React.ReactNode {
   const theme = useTheme();
+  return (
+    <text wrapMode="none" truncate>
+      <span fg={props.ok ? theme.text.feedback.success.base : theme.text.faint}>
+        {props.ok ? GLYPHS.success : GLYPHS.idle}
+      </span>
+      <span fg={theme.text.base}>{` ${props.label.padEnd(8)}`}</span>
+      <span fg={props.ok ? theme.text.muted : theme.text.base}>{props.value}</span>
+      {props.action ? (
+        <>
+          <span fg={theme.text.faint}>{'  '}</span>
+          <span fg={theme.hue.accent[200]}>{props.action}</span>
+        </>
+      ) : null}
+    </text>
+  );
+}
+
+/**
+ * Launch guidance. The layout is identical on every launch; only the status
+ * rows change, so first-run setup and later visits look like the same screen.
+ */
+function Welcome({ info }: { info: WelcomeInfo }): React.ReactNode {
+  const theme = useTheme();
+  const hasModel = info.modelLabel !== undefined;
+  const hasHosts = info.hostCount > 0;
+  const targetValue =
+    info.targetCount === info.hostCount
+      ? `all ${info.hostCount} hosts`
+      : `${info.targetCount}/${info.hostCount} hosts`;
   return (
     <box flexDirection="column" paddingY={SPACING.xs}>
       <text
@@ -35,19 +71,50 @@ function Welcome(): React.ReactNode {
         Welcome to opsh
       </text>
       <text fg={theme.text.muted} wrapMode="none" truncate>
-        Ask the agent to operate your servers, or run a command directly.
+        Operator Shell for remote servers.
       </text>
       <text> </text>
-      {WELCOME_COMMANDS.map(([command, description]) => (
-        <text key={command} wrapMode="none" truncate>
-          <span fg={theme.hue.accent[200]}>{command.padEnd(10)}</span>
-          <span fg={theme.text.muted}>{description}</span>
+      <SetupLine
+        ok={hasModel}
+        label="Model"
+        value={info.modelLabel ?? 'not configured'}
+        {...(hasModel ? {} : { action: '/models' })}
+      />
+      <SetupLine
+        ok={hasHosts}
+        label="Hosts"
+        value={hasHosts ? `${info.hostCount} configured` : 'none yet'}
+        {...(hasHosts ? {} : { action: 'a add · opsh hosts import' })}
+      />
+      {hasHosts ? (
+        <SetupLine
+          ok={info.targetCount > 0}
+          label="Target"
+          value={targetValue}
+          {...(info.targetCount > 0 ? {} : { action: '/target' })}
+        />
+      ) : null}
+      <text> </text>
+      {READY_COMMANDS.map((line) => (
+        <text key={line.map(([command]) => command).join(' ')} wrapMode="none" truncate>
+          {line.map(([command, description], index) => (
+            <React.Fragment key={command}>
+              {index > 0 ? <span fg={theme.text.faint}>{GLYPHS.separator}</span> : null}
+              <span fg={theme.hue.accent[200]}>{command}</span>
+              <span fg={theme.text.muted}>{` ${description}`}</span>
+            </React.Fragment>
+          ))}
         </text>
       ))}
       <text> </text>
       <text fg={theme.text.faint} wrapMode="none" truncate>
-        <span fg={theme.text.muted}>{KEY_LABELS.ctrlP}</span> command palette
-        {GLYPHS.separator}type / for commands
+        <span fg={theme.text.muted}>Tab</span> focus
+        {GLYPHS.separator}
+        <span fg={theme.text.muted}>Space</span> target
+        {GLYPHS.separator}
+        <span fg={theme.text.muted}>Enter</span> ask
+        {GLYPHS.separator}
+        <span fg={theme.text.muted}>{KEY_LABELS.ctrlP}</span> commands
       </text>
     </box>
   );
@@ -102,7 +169,7 @@ export function RowContent(props: RowStyles & { row: TranscriptRow }): React.Rea
   const { row, syntaxStyle } = props;
   switch (row.kind) {
     case 'welcome':
-      return <Welcome />;
+      return <Welcome info={row.info} />;
     case 'block':
       return <Block block={row.block} syntaxStyle={syntaxStyle} />;
     case 'command':

@@ -277,6 +277,34 @@ describe('session controller', () => {
     expect(openIds).toEqual([second.meta.id]);
   });
 
+  it('shows the welcome panel on the launch scratch tab', async () => {
+    state = { ...state, showWelcome: false };
+    const session = new SessionController(deps);
+    await session.initialize();
+    expect(state.showWelcome).toBe(true);
+  });
+
+  it('dismisses the launch welcome without replacing the session', async () => {
+    const session = new SessionController(deps);
+    await session.initialize();
+    const id = session.currentId();
+    expect(state.showWelcome).toBe(true);
+
+    session.dismissWelcome();
+
+    expect(state.showWelcome).toBe(false);
+    expect(session.currentId()).toBe(id);
+  });
+
+  it('keeps the welcome panel hidden for an explicit new tab', async () => {
+    const session = new SessionController(deps);
+    await session.initialize();
+    expect(state.showWelcome).toBe(true);
+
+    await session.newSession();
+    expect(state.showWelcome).toBe(false);
+  });
+
   it('replaces a lone scratch tab instead of stacking another', async () => {
     const session = new SessionController(deps);
     await session.initialize();
