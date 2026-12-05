@@ -14,7 +14,7 @@ Linux and macOS:
 curl -fsSL https://opsh.dev/install.sh | sh
 ```
 
-The installer places a verified, self-contained binary in `~/.local/bin` and prints a `PATH` hint when needed. Set `OPSH_INSTALL_DIR` to choose another directory, or `OPSH_VERSION` to install a specific release.
+The installer places a verified, self-contained binary in `~/.local/bin` and adds that directory to your shell profile (`~/.bashrc`, `~/.zshrc`, or `~/.config/fish/config.fish`). Open a new shell or run the `source` command it prints. Set `OPSH_INSTALL_DIR` to choose another directory, `OPSH_VERSION` to install a specific release, or `OPSH_NO_MODIFY_PATH=1` to skip the profile change.
 
 Windows (PowerShell):
 

@@ -65,6 +65,86 @@ verify_checksum() {
   [ "$actual" = "$expected" ] || err "checksum mismatch for $3"
 }
 
+path_profile() {
+  if [ -n "${OPSH_SHELL_PROFILE:-}" ]; then
+    printf '%s' "$OPSH_SHELL_PROFILE"
+    return
+  fi
+  case "${SHELL:-}" in
+    */zsh) printf '%s' "$HOME/.zshrc" ;;
+    */bash)
+      if [ "$(uname -s)" = "Darwin" ] && [ -f "$HOME/.bash_profile" ]; then
+        printf '%s' "$HOME/.bash_profile"
+      elif [ -f "$HOME/.bashrc" ]; then
+        printf '%s' "$HOME/.bashrc"
+      elif [ -f "$HOME/.bash_profile" ]; then
+        printf '%s' "$HOME/.bash_profile"
+      else
+        printf '%s' "$HOME/.bashrc"
+      fi
+      ;;
+    */fish) printf '%s' "$HOME/.config/fish/config.fish" ;;
+    *) printf '%s' "$HOME/.profile" ;;
+  esac
+}
+
+configure_path() {
+  dir="$1"
+
+  if [ "${OPSH_NO_MODIFY_PATH:-}" = "1" ]; then
+    say ""
+    say "Add $dir to PATH:"
+    say "  export PATH=\"$dir:\$PATH\""
+    return 0
+  fi
+
+  case "$dir" in
+    *'"'* | *'$'* | *'`'* | *'\'*)
+      say ""
+      say "Could not update the shell profile automatically."
+      say "Add $dir to PATH:"
+      say "  export PATH=\"$dir:\$PATH\""
+      return 0
+      ;;
+  esac
+
+  profile="$(path_profile)"
+  if [ -f "$profile" ] && grep -q '>>> opsh installer >>>' "$profile"; then
+    say ""
+    say "$profile already contains an opsh PATH entry."
+    say "Restart your shell or run: source \"$profile\""
+    return 0
+  fi
+
+  mkdir -p "$(dirname "$profile")"
+  case "$profile" in
+    *config.fish)
+      {
+        printf '\n# >>> opsh installer >>>\n'
+        printf 'if not contains "%s" $PATH\n' "$dir"
+        printf '    set -gx PATH "%s" $PATH\n' "$dir"
+        printf 'end\n'
+        printf '# <<< opsh installer <<<\n'
+      } >> "$profile"
+      ;;
+    *)
+      {
+        printf '\n# >>> opsh installer >>>\n'
+        printf 'case ":$PATH:" in\n'
+        printf '  *":%s:"*) ;;\n' "$dir"
+        printf '  *) export PATH="%s:$PATH" ;;\n' "$dir"
+        printf 'esac\n'
+        printf '# <<< opsh installer <<<\n'
+      } >> "$profile"
+      ;;
+  esac
+
+  say ""
+  say "Added $dir to PATH in $profile."
+  say "Restart your shell or run: source \"$profile\""
+  say "For this shell now: export PATH=\"$dir:\$PATH\""
+}
+
 main() {
   [ -n "${HOME:-}" ] || err "HOME is not set"
   [ -z "${OPSH_DEBUG:-}" ] || set -x
@@ -77,6 +157,8 @@ main() {
   need awk
   need sed
   need gzip
+  need grep
+  need dirname
 
   os="$(detect_os)"
   arch="$(detect_arch)"
@@ -111,14 +193,7 @@ main() {
   say ""
   "$install_dir/$BIN" --version || true
 
-  case ":${PATH:-}:" in
-    *":$install_dir:"*) ;;
-    *)
-      say ""
-      say "Add $install_dir to PATH:"
-      say "  export PATH=\"$install_dir:\$PATH\""
-      ;;
-  esac
+  configure_path "$install_dir"
 }
 
 main "$@"
