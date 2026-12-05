@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import { enableCompileCache, flushCompileCache } from 'node:module';
-import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
+import { cacheDir } from './util/paths.js';
 
 export function fail(message: string): never {
   process.stderr.write(`${message.startsWith('opsh:') ? message : `opsh: ${message}`}\n`);
@@ -17,8 +17,7 @@ export function enableCodeCache(): void {
   // An explicit NODE_COMPILE_CACHE is already active and takes precedence.
   if (process.env.NODE_COMPILE_CACHE) return;
   try {
-    const base = process.env.XDG_CACHE_HOME || path.join(process.env.HOME || os.homedir(), '.cache');
-    const dir = path.join(base, 'opsh', 'code');
+    const dir = path.join(cacheDir(), 'code');
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     enableCompileCache(dir);
   } catch {

@@ -30,6 +30,7 @@ Usage:
   opsh config init             create config, hosts, and default rule files
   opsh config validate         validate config and print paths
   opsh upgrade [--check]       update opsh to the latest release
+  opsh uninstall [--purge]     remove opsh from this machine
   opsh --help | --version
 
 hosts add options:
@@ -222,6 +223,9 @@ async function main(): Promise<void> {
       return;
     case 'upgrade':
       await (await import('./cli/commands/upgrade.js')).cmdUpgrade(rest);
+      return;
+    case 'uninstall':
+      await (await import('./cli/commands/uninstall.js')).cmdUninstall(rest);
       return;
     case 'sessions':
       await (await import('./cli/commands/sessions.js')).cmdSessions(rest);

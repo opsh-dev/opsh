@@ -21,6 +21,11 @@ export function dataDir(): string {
   return path.join(xdgDataHome(), 'opsh');
 }
 
+export function cacheDir(): string {
+  const base = process.env.XDG_CACHE_HOME || path.join(homeDir(), '.cache');
+  return path.join(base, 'opsh');
+}
+
 export function expandHome(input: string): string {
   if (input === '~') return homeDir();
   if (input.startsWith('~/')) return path.join(homeDir(), input.slice(2));

@@ -31,7 +31,7 @@ src/
   cli/            non-interactive subcommands, loaded on demand
     args.ts       flag parsing
     services.ts   one-shot config and host assembly
-    commands/     hosts, models, audit, config, sessions, runs, exec, attach
+    commands/     hosts, models, audit, config, sessions, runs, exec, attach, upgrade, uninstall
   util/           XDG paths, errors, small shared helpers
   llm/            provider interface, model config, registry, catalog
   config/         config/hosts validation, SSH import, rules
@@ -135,5 +135,7 @@ Releases are tag-driven. `npm version patch|minor|major` bumps `package.json`, r
 One-time setup: make the repository public, configure the npm trusted publisher for `@opsh-dev/opsh` (repository `opsh-dev/opsh`, workflow `release.yml`), and set GitHub Pages to deploy from Actions for the `site/` directory and the `opsh.dev` domain.
 
 `opsh upgrade` downloads the asset for the running platform from the latest release, verifies it against `SHA256SUMS`, replaces the binary atomically, and runs `opsh --version` as a smoke test before deleting the previous copy. Installations managed by npm upgrade through `npm install -g @opsh-dev/opsh@latest`; Homebrew and Scoop installs are refused.
+
+`opsh uninstall` removes the installed binary and the installer's PATH block. With `--purge` it also deletes `~/.config/opsh`, `~/.local/share/opsh`, and `~/.cache/opsh`; `--dry-run` prints the plan, and `--purge` requires `--yes` when stdin is not a terminal.
 
 To test the installer or updater against an unreleased build, publish a prerelease (drafts are not publicly downloadable) and set `OPSH_VERSION` to its tag.

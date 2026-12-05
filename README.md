@@ -54,6 +54,13 @@ opsh upgrade
 opsh upgrade --check   # report only; exits 1 when a newer release exists
 ```
 
+To remove opsh:
+
+```bash
+opsh uninstall            # remove the binary and the installer PATH entry
+opsh uninstall --purge    # also delete config, sessions, tasks, and audit history
+```
+
 ## First run
 
 Start `opsh` and run `/models` to choose a provider and paste an API key. The key is stored in `~/.local/share/opsh/auth.json` with mode `0600`; hosts are imported from `~/.ssh/config` on first launch.

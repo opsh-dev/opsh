@@ -34,6 +34,15 @@ Upgrade later with:
 opsh upgrade
 ```
 
+Remove it with:
+
+```bash
+opsh uninstall            # binary and the installer PATH entry
+opsh uninstall --purge    # also delete config, sessions, tasks, audit logs, and cache
+```
+
+`opsh uninstall --dry-run` prints what would be removed. `--purge` asks for confirmation unless `--yes` is passed. npm installs are removed with `npm uninstall -g @opsh-dev/opsh`; Homebrew and Scoop installs are refused.
+
 From a checkout, for development:
 
 ```bash
