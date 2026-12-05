@@ -1,0 +1,165 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to release, for example v0.1.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+
+  binaries:
+    name: Build ${{ matrix.os }}-${{ matrix.arch }}
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            os: linux
+            arch: x64
+            target: bun-linux-x64
+            out: opsh
+          - runner: ubuntu-24.04-arm
+            os: linux
+            arch: arm64
+            target: bun-linux-arm64
+            out: opsh
+          - runner: macos-15-intel
+            os: darwin
+            arch: x64
+            target: bun-darwin-x64
+            out: opsh
+          - runner: macos-15
+            os: darwin
+            arch: arm64
+            target: bun-darwin-arm64
+            out: opsh
+          - runner: windows-latest
+            os: windows
+            arch: x64
+            target: bun-windows-x64
+            out: opsh.exe
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: npm ci
+      - name: Build binary
+        shell: bash
+        run: |
+          mkdir -p dist
+          bun build src/cli.ts --compile --minify \
+            --target=${{ matrix.target }} \
+            --outfile "dist/${{ matrix.out }}"
+      - name: Ad-hoc sign macOS binary
+        if: runner.os == 'macOS'
+        shell: bash
+        run: codesign --force --sign - "dist/${{ matrix.out }}"
+      - name: Smoke test
+        shell: bash
+        run: '"dist/${{ matrix.out }}" --version'
+      - name: Compress
+        shell: bash
+        run: node scripts/gzip-file.mjs "dist/${{ matrix.out }}" "dist/opsh-${{ matrix.os }}-${{ matrix.arch }}.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opsh-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/opsh-${{ matrix.os }}-${{ matrix.arch }}.gz
+          if-no-files-found: error
+
+  publish-npm:
+    name: Publish to npm
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - name: Verify the tag matches the package version
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const tag = process.env.TAG;
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const expected = `v${pkg.version}`;
+            if (tag !== expected) {
+              console.error(`tag ${tag} does not match package.json ${expected}`);
+              process.exit(1);
+            }
+            const defaults = fs.readFileSync("src/config/defaults.ts", "utf8");
+            if (!defaults.includes(`OPSH_VERSION = \x27${pkg.version}\x27`)) {
+              console.error("OPSH_VERSION does not match package.json");
+              process.exit(1);
+            }
+          '
+      - name: Publish
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          if npm view "@opsh-dev/opsh@${VERSION}" version >/dev/null 2>&1; then
+            echo "@opsh-dev/opsh@${VERSION} is already published"
+            exit 0
+          fi
+          npm publish --provenance --access public
+
+  github-release:
+    name: Create GitHub release
+    needs: [binaries, publish-npm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: opsh-*
+          path: artifacts
+          merge-multiple: true
+      - name: Build checksums
+        working-directory: artifacts
+        run: sha256sum *.gz | tee SHA256SUMS
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" artifacts/* --clobber
+          else
+            gh release create "$TAG" artifacts/* \
+              --title "opsh $TAG" \
+              --generate-notes \
+              --verify-tag
+          fi

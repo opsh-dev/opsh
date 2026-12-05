@@ -29,6 +29,7 @@ Usage:
   opsh audit tail [--follow] [--json]   show the append-only audit log
   opsh config init             create config, hosts, and default rule files
   opsh config validate         validate config and print paths
+  opsh upgrade [--check]       update opsh to the latest release
   opsh --help | --version
 
 hosts add options:
@@ -218,6 +219,9 @@ async function main(): Promise<void> {
       return;
     case 'config':
       await (await import('./cli/commands/config.js')).cmdConfig(rest);
+      return;
+    case 'upgrade':
+      await (await import('./cli/commands/upgrade.js')).cmdUpgrade(rest);
       return;
     case 'sessions':
       await (await import('./cli/commands/sessions.js')).cmdSessions(rest);

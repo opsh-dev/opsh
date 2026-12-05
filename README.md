@@ -13,7 +13,8 @@
 </p>
 
 <p align="center">
-  <img alt="Node.js 26.4+" src="https://img.shields.io/badge/node-%E2%89%A526.4-3c873a?style=flat-square">
+  <a href="https://github.com/opsh-dev/opsh/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/opsh-dev/opsh?style=flat-square"></a>
+  <img alt="Platforms: Linux, macOS, Windows" src="https://img.shields.io/badge/platforms-linux%20%7C%20macOS%20%7C%20windows-blue?style=flat-square">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square">
 </p>
 
@@ -24,59 +25,50 @@
 > [!WARNING]
 > `opsh` executes real commands with the remote user's privileges. Review every plan and approval. Read [SECURITY.md](SECURITY.md) before using it on production hosts.
 
-## Quick start
+## Install
 
-Requirements: Node.js 26.4+, OpenSSH, and a terminal at least 80 columns wide. Authentication uses your existing `ssh-agent` or key files.
+Linux and macOS:
 
 ```bash
-npm install
-npm run build
-npm link        # or: npm install -g .
+curl -fsSL https://opsh.dev/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://opsh.dev/install.ps1 | iex
+```
+
+The installer downloads a self-contained binary into `~/.local/bin` (no sudo) and verifies its SHA-256 checksum. If that directory is not on `PATH`, it prints the line to add.
+
+With npm (requires Node.js 26.4+):
+
+```bash
+npm install -g @opsh-dev/opsh
+```
+
+Upgrade at any time:
+
+```bash
+opsh upgrade
+opsh upgrade --check   # report only; exits 1 when a newer release exists
+```
+
+## First run
+
+Start `opsh` and run `/models` to choose a provider and paste an API key. The key is stored in `~/.local/share/opsh/auth.json` with mode `0600`; hosts are imported from `~/.ssh/config` on first launch.
+
+```bash
 opsh
 ```
-
-For development, use `npm run dev` instead.
-
-The first run creates `~/.config/opsh/config.yaml`, imports concrete hosts from `~/.ssh/config`, and creates the rules and data directories. Start `opsh` and run `/models` to choose a provider preset; paste the API key when prompted. The key is stored in `~/.local/share/opsh/auth.json` with mode `0600`.
-
-Models can also be defined under `llm.models`:
-
-```bash
-opsh models list
-opsh models use <id>
-opsh models remove <id>
-opsh config validate
-```
-
-Minimal local model:
-
-```yaml
-llm:
-  active: local
-  models:
-    - id: local
-      provider: openai-compatible
-      preset: ollama
-      model: <served-model-name>
-      inputCostPerMTok: 0
-      outputCostPerMTok: 0
-```
-
-Inside the TUI, use `/models`, `/target`, `/run`, `/themes`, `/runs`, `/sessions`, and `/help`. Commands that need a parameter open a picker instead of taking an inline argument. Press `Ctrl+P` for the command palette and key reference.
 
 ## What it does
 
 - Runs commands over SSH on one host or many, with per-host output and timeouts.
-- Constrains every tool call to the selected target set.
-- Classifies command risk and asks for approval before modifying or destructive actions.
-- Redacts secrets before transcripts, task history, audit entries, and LLM requests.
-- Records every executed command in an append-only JSONL audit log.
-- Supervises every remote command as a run: stop sends TERM then KILL to the process group, `/runs` shows live and recorded runs, and a journal under `~/.local/share/opsh/runs/` marks interrupted runs after a crash. `opsh runs kill <id> --yes` reconnects to stop an orphan.
-- Runs one task without the TUI with `opsh exec --target <expr> "<prompt>"`; approvals fail closed unless `--allow-modifying`, `--allow-destructive`, or `--allow-plan` is passed. `opsh attach <host>` opens an operator-only interactive terminal.
-- Works with Anthropic, OpenAI (Chat Completions and Responses), Gemini, and OpenAI-compatible endpoints such as OpenRouter, DeepSeek, Groq, Ollama, LM Studio, llama.cpp, and vLLM. `/models` uses a live, searchable models.dev catalog with cached offline fallback; provider presets fill in base URLs and key variables.
-- Keeps long tasks inside the model window: token-aware compaction writes a checkpoint and keeps the newest turn, and a provider context-overflow rejection triggers compaction and a retry.
-- Saves durable sessions and shows open ones in a tab strip under the header; hover a tab to close it from the strip without deleting it. Launch opens the most recent saved session; use `/new` for a fresh one. Use `/sessions` to resume or delete one (`Ctrl+D` twice), `opsh --continue` or `opsh --session <id>` to resume explicitly, and `opsh sessions list|export|remove` without the TUI.
-- Provides a full-screen TUI on OpenTUI's native cell renderer, with mouse selection, line-based transcript scrolling, optional model-reasoning display, and direct `/run` commands when no model is needed.
+- Constrains every tool call to the selected target set and classifies command risk before execution.
+- Asks for approval before modifying or destructive actions; `plan` mode blocks them entirely.
+- Redacts secrets before transcripts, history, audit entries, and LLM requests, and records every command in an append-only audit log.
+- Works with Anthropic, OpenAI, Gemini, and OpenAI-compatible endpoints, including local models.
 
 ## Documentation
 
@@ -89,13 +81,22 @@ Inside the TUI, use `/models`, `/target`, `/run`, `/themes`, `/runs`, `/sessions
 | [TUI](docs/TUI.md) | Full-screen UI, scrolling, keys, slash commands, and `/run` |
 | [Security model](SECURITY.md) | Enforced controls, threat model, and known limits |
 | [Architecture](docs/DESIGN.md) | Layers, state model, agent loop, and SSH internals |
-| [Development](docs/DEVELOPMENT.md) | Build, test, project layout, and fixtures |
 
-Full documentation index: [docs/README.md](docs/README.md).
+Full index: [docs/README.md](docs/README.md).
 
-## Safety in one paragraph
+## Development
 
-`opsh` enforces target containment, risk classification, approval policies, host-key verification, command timeouts with remote process kills, secret redaction, and audit logging. These controls are pattern-based and are not a substitute for operator judgment. See [SECURITY.md](SECURITY.md) for the honest threat model.
+Node.js 26.4+, npm, and (optionally) Bun for standalone binaries.
+
+```bash
+npm install
+npm run dev        # tsx src/cli.ts
+npm test
+npm run build
+npm run build:binary
+```
+
+See [Development](docs/DEVELOPMENT.md) for the project layout, tests, and release process.
 
 ## License
 

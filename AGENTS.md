@@ -19,6 +19,7 @@ npm test             # unit + integration tests
 npm run test:unit
 npm run test:integration
 npm run build        # compile to dist/ and mark dist/cli.js executable
+npm run build:binary # Bun-compiled standalone binary (Bun 1.4+)
 ```
 
 Before handing off a change, run:

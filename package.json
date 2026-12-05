@@ -1,15 +1,26 @@
 {
-  "name": "opsh",
+  "name": "@opsh-dev/opsh",
   "version": "0.1.0",
   "description": "Operator Shell - terminal AI assistant for remote Linux servers",
+  "homepage": "https://opsh.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/opsh-dev/opsh.git"
+  },
+  "bugs": {
+    "url": "https://github.com/opsh-dev/opsh/issues"
+  },
+  "author": "xetxezarreta",
   "main": "./dist/cli.js",
   "scripts": {
     "test": "vitest run",
     "build": "tsc -p tsconfig.json && chmod +x dist/cli.js",
+    "build:binary": "bun build src/cli.ts --compile --minify --outfile dist/opsh",
     "dev": "tsx src/cli.ts",
     "test:unit": "vitest run test/unit",
     "test:integration": "vitest run test/integration",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "version": "node scripts/sync-version.mjs && git add src/config/defaults.ts",
     "prepack": "npm run build"
   },
   "keywords": [
@@ -19,7 +30,6 @@
     "ai",
     "operations"
   ],
-  "author": "",
   "license": "MIT",
   "type": "module",
   "bin": {
@@ -27,6 +37,10 @@
   },
   "engines": {
     "node": ">=26.4.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",

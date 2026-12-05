@@ -2,15 +2,39 @@
 
 ## Requirements
 
-- Node.js 26.4 or newer (OpenTUI uses Node's FFI).
-- OpenSSH and `ssh-agent` (or key files) for host authentication.
-- A terminal at least 80 columns wide.
+The prebuilt binaries have no runtime dependencies beyond `ssh-agent` (or key files). The npm package requires Node.js 26.4 or newer, because OpenTUI uses Node's FFI. A terminal at least 80 columns wide is recommended.
 
 `opsh` never stores SSH passwords, key passphrases, or sudo passwords on disk. Model API keys come from environment variables or `~/.local/share/opsh/auth.json`, which `/models` writes with mode `0600`.
 
 ## Install
 
-From a checkout:
+Linux and macOS:
+
+```bash
+curl -fsSL https://opsh.dev/install.sh | sh
+```
+
+The installer places a verified, self-contained binary in `~/.local/bin` and prints a `PATH` hint when needed. Set `OPSH_INSTALL_DIR` to choose another directory, or `OPSH_VERSION` to install a specific release.
+
+Windows (PowerShell):
+
+```powershell
+irm https://opsh.dev/install.ps1 | iex
+```
+
+With npm (Node.js 26.4+):
+
+```bash
+npm install -g @opsh-dev/opsh
+```
+
+Upgrade later with:
+
+```bash
+opsh upgrade
+```
+
+From a checkout, for development:
 
 ```bash
 npm install
@@ -19,7 +43,7 @@ npm link        # or: npm install -g .
 opsh
 ```
 
-For development, run `npm run dev` instead of building and linking.
+For an edit-run loop, use `npm run dev` instead of building and linking.
 
 ## First run
 

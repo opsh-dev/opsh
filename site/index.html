@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>opsh — Operator Shell</title>
+    <meta name="description" content="A terminal AI assistant for Linux servers." />
+    <link rel="icon" href="assets/opsh-logo-square.svg" />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --background: #f7f7f5;
+        --foreground: #1d1f21;
+        --muted: #5f6368;
+        --card: #ffffff;
+        --border: #d9dbdf;
+        --accent: #2f6f4f;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --background: #14161a;
+          --foreground: #e6e8eb;
+          --muted: #a2a8b0;
+          --card: #1b1e24;
+          --border: #2c313a;
+          --accent: #7cc79c;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 2rem 1.25rem;
+        background: var(--background);
+        color: var(--foreground);
+        font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      main { width: 100%; max-width: 760px; text-align: center; }
+      .logo { width: 72px; height: 72px; }
+      h1 { margin: 0.5rem 0 0; font-size: 2.4rem; letter-spacing: -0.02em; }
+      .tagline { margin: 0.35rem 0 2rem; color: var(--muted); }
+      .install {
+        display: flex;
+        gap: 0.5rem;
+        align-items: stretch;
+        justify-content: center;
+        flex-wrap: wrap;
+        margin: 0 auto 0.75rem;
+      }
+      code, pre {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      .install code {
+        flex: 1 1 420px;
+        padding: 0.9rem 1rem;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--card);
+        text-align: left;
+        overflow-x: auto;
+        white-space: nowrap;
+      }
+      button {
+        padding: 0.9rem 1.1rem;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--card);
+        color: var(--foreground);
+        font: inherit;
+        cursor: pointer;
+      }
+      button:hover { border-color: var(--accent); }
+      .alt { color: var(--muted); font-size: 0.95rem; }
+      .links { margin: 1.5rem 0; }
+      a { color: var(--accent); text-decoration: none; }
+      a:hover { text-decoration: underline; }
+      .shot {
+        width: 100%;
+        margin-top: 1.5rem;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--card);
+      }
+      .warning { margin-top: 1.5rem; color: var(--muted); font-size: 0.9rem; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/opsh-logo.svg" />
+        <img class="logo" src="assets/opsh-logo-light.svg" alt="opsh logo" />
+      </picture>
+      <h1>opsh</h1>
+      <p class="tagline">
+        Operator Shell — describe an operational task, choose the hosts it may touch, and watch it run over SSH.
+      </p>
+
+      <div class="install">
+        <code id="command">curl -fsSL https://opsh.dev/install.sh | sh</code>
+        <button type="button" id="copy">Copy</button>
+      </div>
+      <p class="alt">
+        Windows: <code>irm https://opsh.dev/install.ps1 | iex</code><br />
+        npm: <code>npm install -g @opsh-dev/opsh</code> (Node.js 26.4+)
+      </p>
+
+      <p class="links">
+        <a href="https://github.com/opsh-dev/opsh">GitHub</a> ·
+        <a href="https://github.com/opsh-dev/opsh/tree/main/docs">Documentation</a> ·
+        <a href="https://github.com/opsh-dev/opsh/releases">Releases</a>
+      </p>
+
+      <img class="shot" src="assets/opsh-terminal.png" alt="opsh TUI showing a transcript, host output, and the prompt" />
+
+      <p class="warning">
+        opsh executes real commands with the remote user's privileges. Review every plan and approval.
+      </p>
+    </main>
+    <script>
+      const button = document.getElementById('copy');
+      button.addEventListener('click', async () => {
+        await navigator.clipboard.writeText(document.getElementById('command').textContent.trim());
+        button.textContent = 'Copied';
+        setTimeout(() => (button.textContent = 'Copy'), 1500);
+      });
+    </script>
+  </body>
+</html>

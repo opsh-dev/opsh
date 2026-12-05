@@ -17,6 +17,7 @@ Node.js 26.4 or newer is required; OpenTUI uses Node's FFI. The TUI requires an 
 | --- | --- |
 | `npm run dev` | Run the TypeScript entry point directly with `tsx`. |
 | `npm run build` | Compile to `dist/` and mark the CLI executable. |
+| `npm run build:binary` | Build a standalone binary with Bun (requires Bun 1.4+). |
 | `npm run typecheck` | Type-check without emitting files. |
 | `npm test` | Run unit and integration tests. |
 | `npm run test:unit` | Run only `test/unit`. |
@@ -115,4 +116,24 @@ Implement the `LLMProvider` interface in `src/llm/`, register the provider kind 
 
 ## Packaging
 
-`npm run build` writes the executable to `dist/cli.js`. The package includes `dist`, `README.md`, `SECURITY.md`, and `docs`.
+`npm run build` writes the executable to `dist/cli.js`. The package includes `dist`, `README.md`, `SECURITY.md`, and `docs`, and is published as `@opsh-dev/opsh`.
+
+The primary distribution is a standalone binary built with Bun, because the npm package requires Node.js 26.4+ for `node:ffi`:
+
+```bash
+npm run build:binary
+./dist/opsh --version
+```
+
+Releases are tag-driven. `npm version patch|minor|major` bumps `package.json`, runs `scripts/sync-version.mjs` to update `OPSH_VERSION`, and commits both. Pushing the `v*` tag runs `.github/workflows/release.yml`, which:
+
+1. runs the CI workflow;
+2. builds and smoke-tests `opsh-<os>-<arch>.gz` for Linux, macOS, and Windows;
+3. publishes `@opsh-dev/opsh` to npm with provenance (trusted publishing, no `NPM_TOKEN`);
+4. creates the GitHub release with the binaries and `SHA256SUMS`.
+
+One-time setup: make the repository public, configure the npm trusted publisher for `@opsh-dev/opsh` (repository `opsh-dev/opsh`, workflow `release.yml`), and set GitHub Pages to deploy from Actions for the `site/` directory and the `opsh.dev` domain.
+
+`opsh upgrade` downloads the asset for the running platform from the latest release, verifies it against `SHA256SUMS`, replaces the binary atomically, and runs `opsh --version` as a smoke test before deleting the previous copy. Installations managed by npm upgrade through `npm install -g @opsh-dev/opsh@latest`; Homebrew and Scoop installs are refused.
+
+To test the installer or updater against an unreleased build, publish a prerelease (drafts are not publicly downloadable) and set `OPSH_VERSION` to its tag.

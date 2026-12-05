@@ -104,6 +104,10 @@ Conversation sessions are stored under `~/.local/share/opsh/sessions/` as JSON w
 
 `opsh attach <host> [command]` opens an operator-only PTY. It is not exposed to the model and is not an agent tool, so it cannot be used to bypass risk classification or approval. Treat it as an explicit operator action with the full privileges of the remote user: it is audited with the host, command, duration, and `approvalSource: user`. `Ctrl-]` detaches. Non-interactive terminals are refused.
 
+### Release integrity
+
+Prebuilt binaries are published on GitHub Releases with a `SHA256SUMS` file. The installers and `opsh upgrade` verify that checksum before writing anything, and `opsh upgrade` runs the new binary's `--version` before deleting the previous copy. npm releases are published with provenance from GitHub Actions. The checks defend against a corrupted download, not against a compromised upstream account; review release notes and prefer the official `opsh.dev` installer.
+
 ## Known limitations
 
 1. **Classification is not a sandbox.** The read-only check trusts that the remote `PATH` runs the standard tools under their usual names. Destructive rules are text patterns: aliases, variables, `eval`, base64 decoding, fetched scripts, custom binaries, or interpreters can evade them. Such commands still require approval, but a destructive command can masquerade as modifying. Review destructive-looking commands.
