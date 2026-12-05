@@ -4,8 +4,30 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>opsh — Operator Shell</title>
-    <meta name="description" content="A terminal AI assistant for Linux servers." />
+    <meta
+      name="description"
+      content="A terminal AI assistant for Linux servers. Describe a task, choose the hosts it may touch, review the plan, and watch it run over SSH."
+    />
+    <link rel="canonical" href="https://opsh.dev/" />
     <link rel="icon" href="assets/opsh-logo-square.svg" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f7f5" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#14161a" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="opsh" />
+    <meta property="og:title" content="opsh — Operator Shell" />
+    <meta
+      property="og:description"
+      content="A terminal AI assistant for Linux servers. Describe a task, choose the hosts it may touch, review the plan, and watch it run over SSH."
+    />
+    <meta property="og:url" content="https://opsh.dev/" />
+    <meta property="og:image" content="https://opsh.dev/assets/opsh-terminal.png" />
+    <meta property="og:image:width" content="1112" />
+    <meta property="og:image:height" content="785" />
+    <meta property="og:image:alt" content="opsh TUI showing a transcript, host output, and the prompt" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="opsh — Operator Shell" />
+    <meta name="twitter:description" content="A terminal AI assistant for Linux servers." />
+    <meta name="twitter:image" content="https://opsh.dev/assets/opsh-terminal.png" />
     <style>
       :root {
         color-scheme: light dark;
@@ -31,34 +53,77 @@
         margin: 0;
         min-height: 100vh;
         display: flex;
-        align-items: center;
-        justify-content: center;
         padding: 2rem 1.25rem;
         background: var(--background);
         color: var(--foreground);
         font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
       }
-      main { width: 100%; max-width: 760px; text-align: center; }
+      .page {
+        width: 100%;
+        max-width: 760px;
+        margin: auto;
+      }
+      main { text-align: center; }
       .logo { width: 72px; height: 72px; }
-      h1 { margin: 0.5rem 0 0; font-size: 2.4rem; letter-spacing: -0.02em; }
-      .tagline { margin: 0.35rem 0 2rem; color: var(--muted); }
+      h1 {
+        margin: 0.5rem 0 0;
+        font-size: clamp(2rem, 6vw, 2.6rem);
+        letter-spacing: -0.02em;
+      }
+      .tagline {
+        max-width: 38rem;
+        margin: 0.35rem auto 0;
+        color: var(--muted);
+      }
+      .section-label {
+        margin: 2rem 0 0.6rem;
+        color: var(--muted);
+        font-size: 0.75rem;
+        font-weight: 600;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+      }
+      .tabs {
+        display: flex;
+        width: fit-content;
+        max-width: 100%;
+        margin: 0 auto 0.6rem;
+        border-bottom: 1px solid var(--border);
+      }
+      .tab {
+        padding: 0.45rem 0.75rem;
+        border: 0;
+        border-bottom: 2px solid transparent;
+        border-radius: 0;
+        background: transparent;
+        color: var(--muted);
+        font-size: 0.9rem;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+      .tab:hover { color: var(--foreground); }
+      .tab[aria-selected='true'] {
+        color: var(--foreground);
+        border-bottom-color: var(--accent);
+      }
       .install {
         display: flex;
         gap: 0.5rem;
         align-items: stretch;
         justify-content: center;
         flex-wrap: wrap;
-        margin: 0 auto 0.75rem;
       }
       code, pre {
         font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       }
       .install code {
         flex: 1 1 420px;
+        min-width: 0;
         padding: 0.9rem 1rem;
         border: 1px solid var(--border);
         border-radius: 10px;
         background: var(--card);
+        font-size: 0.92rem;
         text-align: left;
         overflow-x: auto;
         white-space: nowrap;
@@ -73,59 +138,248 @@
         cursor: pointer;
       }
       button:hover { border-color: var(--accent); }
-      .alt { color: var(--muted); font-size: 0.95rem; }
-      .links { margin: 1.5rem 0; }
-      a { color: var(--accent); text-decoration: none; }
+      a {
+        color: var(--accent);
+        text-decoration: none;
+        text-underline-offset: 2px;
+      }
       a:hover { text-decoration: underline; }
+      a:focus-visible,
+      button:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 3px;
+      }
+      .note {
+        max-width: 36rem;
+        margin: 0.65rem auto 0;
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+      .links {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 1.25rem;
+        margin: 1.75rem 0;
+      }
       .shot {
+        display: block;
         width: 100%;
+        height: auto;
         margin-top: 1.5rem;
         border: 1px solid var(--border);
         border-radius: 12px;
         background: var(--card);
       }
-      .warning { margin-top: 1.5rem; color: var(--muted); font-size: 0.9rem; }
+      .warning {
+        max-width: 36rem;
+        margin: 1.5rem auto 0;
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+      footer {
+        margin-top: 2.5rem;
+        color: var(--muted);
+        font-size: 0.85rem;
+        text-align: center;
+      }
+      footer p { margin: 0; }
+      footer a {
+        color: inherit;
+        text-decoration: underline;
+      }
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+      @media (max-width: 520px) {
+        .install code { flex-basis: 100%; font-size: 0.82rem; }
+      }
     </style>
   </head>
   <body>
-    <main>
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="assets/opsh-logo.svg" />
-        <img class="logo" src="assets/opsh-logo-light.svg" alt="opsh logo" />
-      </picture>
-      <h1>opsh</h1>
-      <p class="tagline">
-        Operator Shell — describe an operational task, choose the hosts it may touch, and watch it run over SSH.
-      </p>
+    <div class="page">
+      <main>
+        <header>
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset="assets/opsh-logo.svg" />
+            <img class="logo" src="assets/opsh-logo-light.svg" alt="" width="72" height="72" />
+          </picture>
+          <h1>opsh</h1>
+          <p class="tagline">
+            Operator Shell — describe an operational task, choose the hosts it may touch, and watch it run over SSH.
+          </p>
+        </header>
 
-      <div class="install">
-        <code id="command">curl -fsSL https://opsh.dev/install.sh | sh</code>
-        <button type="button" id="copy">Copy</button>
-      </div>
-      <p class="alt">
-        Windows: <code>irm https://opsh.dev/install.ps1 | iex</code><br />
-        npm: <code>npm install -g @opsh-dev/opsh</code> (Node.js 26.4+)
-      </p>
+        <section aria-labelledby="install-label">
+          <h2 class="section-label" id="install-label">Install</h2>
+          <div class="tabs" role="tablist" aria-label="Install method">
+            <button
+              type="button"
+              class="tab"
+              role="tab"
+              id="tab-unix"
+              aria-selected="true"
+              aria-controls="install-panel"
+              tabindex="0"
+            >
+              Linux / macOS
+            </button>
+            <button
+              type="button"
+              class="tab"
+              role="tab"
+              id="tab-windows"
+              aria-selected="false"
+              aria-controls="install-panel"
+              tabindex="-1"
+            >
+              Windows
+            </button>
+            <button
+              type="button"
+              class="tab"
+              role="tab"
+              id="tab-npm"
+              aria-selected="false"
+              aria-controls="install-panel"
+              tabindex="-1"
+            >
+              npm
+            </button>
+          </div>
+          <div id="install-panel" role="tabpanel" aria-labelledby="tab-unix" tabindex="0">
+            <div class="install">
+              <code id="command">curl -fsSL https://opsh.dev/install.sh | sh</code>
+              <button type="button" id="copy" aria-label="Copy Linux / macOS install command">Copy</button>
+              <span id="copy-status" class="sr-only" aria-live="polite"></span>
+            </div>
+            <p class="note" id="install-note">Installs a self-contained binary. No Node.js required.</p>
+            <noscript>
+              <p class="note">
+                Windows: <code>irm https://opsh.dev/install.ps1 | iex</code><br />
+                npm: <code>npm install -g @opsh-dev/opsh</code> (Node.js 26.4+)
+              </p>
+            </noscript>
+          </div>
+          <p class="note">Then run <code>opsh</code> and choose a provider with <code>/models</code>.</p>
+        </section>
 
-      <p class="links">
-        <a href="https://github.com/opsh-dev/opsh">GitHub</a> ·
-        <a href="https://github.com/opsh-dev/opsh/tree/main/docs">Documentation</a> ·
-        <a href="https://github.com/opsh-dev/opsh/releases">Releases</a> ·
-        <a href="mailto:contact@opsh.dev">contact@opsh.dev</a>
-      </p>
+        <nav class="links" aria-label="Project links">
+          <a href="https://github.com/opsh-dev/opsh">GitHub</a>
+          <a href="https://github.com/opsh-dev/opsh/tree/main/docs">Documentation</a>
+          <a href="https://github.com/opsh-dev/opsh/releases">Releases</a>
+        </nav>
 
-      <img class="shot" src="assets/opsh-terminal.png" alt="opsh TUI showing a transcript, host output, and the prompt" />
+        <img
+          class="shot"
+          src="assets/opsh-terminal.png"
+          width="1112"
+          height="785"
+          loading="lazy"
+          decoding="async"
+          alt="opsh TUI showing a transcript, host output, and the prompt"
+        />
 
-      <p class="warning">
-        opsh executes real commands with the remote user's privileges. Review every plan and approval.
-      </p>
-    </main>
+        <p class="warning">
+          opsh executes real commands with the remote user's privileges. Review every plan and approval.
+        </p>
+      </main>
+
+      <footer>
+        <p>
+          <a href="https://github.com/opsh-dev/opsh/blob/main/LICENSE">MIT licensed</a> ·
+          <a href="mailto:contact@opsh.dev">contact@opsh.dev</a>
+        </p>
+      </footer>
+    </div>
     <script>
+      const methods = {
+        unix: {
+          command: 'curl -fsSL https://opsh.dev/install.sh | sh',
+          note: 'Installs a self-contained binary. No Node.js required.',
+          label: 'Linux / macOS',
+        },
+        windows: {
+          command: 'irm https://opsh.dev/install.ps1 | iex',
+          note: 'PowerShell. Installs a self-contained binary. No Node.js required.',
+          label: 'Windows',
+        },
+        npm: {
+          command: 'npm install -g @opsh-dev/opsh',
+          note: 'Requires Node.js 26.4+.',
+          label: 'npm',
+        },
+      };
+
+      const tabs = [...document.querySelectorAll('[role="tab"]')];
+      const panel = document.getElementById('install-panel');
+      const command = document.getElementById('command');
+      const note = document.getElementById('install-note');
       const button = document.getElementById('copy');
+      const status = document.getElementById('copy-status');
+      let copyTimer;
+
+      function selectTab(tab) {
+        const method = methods[tab.id.replace('tab-', '')];
+        for (const candidate of tabs) {
+          const selected = candidate === tab;
+          candidate.setAttribute('aria-selected', String(selected));
+          candidate.tabIndex = selected ? 0 : -1;
+        }
+        panel.setAttribute('aria-labelledby', tab.id);
+        command.textContent = method.command;
+        note.textContent = method.note;
+        button.setAttribute('aria-label', `Copy ${method.label} install command`);
+        button.textContent = 'Copy';
+        status.textContent = '';
+        clearTimeout(copyTimer);
+      }
+
+      for (const [index, tab] of tabs.entries()) {
+        tab.addEventListener('click', () => selectTab(tab));
+        tab.addEventListener('keydown', (event) => {
+          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+          event.preventDefault();
+          let next;
+          if (event.key === 'Home') next = tabs[0];
+          else if (event.key === 'End') next = tabs[tabs.length - 1];
+          else {
+            const offset = event.key === 'ArrowRight' ? 1 : -1;
+            next = tabs[(index + offset + tabs.length) % tabs.length];
+          }
+          selectTab(next);
+          next.focus();
+        });
+      }
+
       button.addEventListener('click', async () => {
-        await navigator.clipboard.writeText(document.getElementById('command').textContent.trim());
-        button.textContent = 'Copied';
-        setTimeout(() => (button.textContent = 'Copy'), 1500);
+        try {
+          await navigator.clipboard.writeText(command.textContent.trim());
+          button.textContent = 'Copied';
+          status.textContent = 'Install command copied to the clipboard.';
+        } catch {
+          const range = document.createRange();
+          range.selectNodeContents(command);
+          const selection = window.getSelection();
+          if (selection) {
+            selection.removeAllRanges();
+            selection.addRange(range);
+          }
+          button.textContent = 'Selected';
+          status.textContent = 'Could not access the clipboard. The command is selected; copy it manually.';
+        }
+        clearTimeout(copyTimer);
+        copyTimer = setTimeout(() => {
+          button.textContent = 'Copy';
+        }, 2000);
       });
     </script>
   </body>
