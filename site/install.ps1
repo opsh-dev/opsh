@@ -53,10 +53,17 @@ try {
   if (($UserPath -split ';') -notcontains $InstallDir) {
     $NewPath = if ([string]::IsNullOrEmpty($UserPath)) { $InstallDir } else { "$UserPath;$InstallDir" }
     [Environment]::SetEnvironmentVariable('Path', $NewPath, 'User')
-    Write-Host "Added $InstallDir to the user PATH. Restart your terminal."
+    Write-Host "Added $InstallDir to the user PATH."
+  }
+
+  # `irm ... | iex` runs in this PowerShell process, so make the command
+  # available immediately instead of waiting for a new terminal.
+  if (($env:Path -split ';') -notcontains $InstallDir) {
+    $env:Path = "$InstallDir;$env:Path"
   }
 
   & (Join-Path $InstallDir 'opsh.exe') --version
+  Write-Host "opsh is ready. New terminals pick up the PATH entry after they restart."
 } finally {
   Remove-Item -Recurse -Force $Temp -ErrorAction SilentlyContinue
 }
