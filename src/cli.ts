@@ -13,6 +13,12 @@ Usage:
   opsh sessions list           list saved sessions
   opsh sessions export <id>    print a saved session as JSON
   opsh sessions remove <id>    delete a saved session
+  opsh runs list               list recorded command runs
+  opsh runs show <id>          print one run record as JSON
+  opsh runs kill <id> --yes    kill an orphaned run on its host
+  opsh exec --target <expr> [options] "<prompt>"
+                               run one agent task without the TUI
+  opsh attach <host> [command] open an interactive terminal on a host
   opsh hosts import [--update] import concrete hosts from ~/.ssh/config
   opsh hosts list              list configured hosts and status
   opsh hosts add [options]     add or replace a host in hosts.yaml
@@ -29,6 +35,16 @@ hosts add options:
   --name <name> --address <host> --user <user> [--port 22]
   [--tags web,prod] [--group eu-west] [--key ~/.ssh/id_ed25519]
   [--password | --keyboard-interactive | --agent] [--proxy-jump bastion]
+
+exec options:
+  --target <expr>        hosts to act on (required)
+  --mode plan|build      approval mode (defaults to approval.profile)
+  --model <id>           model to use (defaults to the active model)
+  --session <id>         carry a saved session's context
+  --allow-modifying      approve modifying commands and file writes
+  --allow-destructive    approve destructive commands
+  --allow-plan           approve plans and multi-host target sets
+  --json                 print agent events as JSON lines
 
 Config: ${configDir()}/config.yaml, hosts.yaml, rules/
 Audit:  ${auditPath()}
@@ -205,6 +221,15 @@ async function main(): Promise<void> {
       return;
     case 'sessions':
       await (await import('./cliCommands.js')).cmdSessions(rest);
+      return;
+    case 'runs':
+      await (await import('./cliCommands.js')).cmdRuns(rest);
+      return;
+    case 'exec':
+      await (await import('./cliCommands.js')).cmdExec(rest);
+      return;
+    case 'attach':
+      await (await import('./cliCommands.js')).cmdAttach(rest);
       return;
     default:
       fail(`opsh: unknown command "${command}". See "opsh --help".`);

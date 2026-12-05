@@ -5,9 +5,10 @@ import { EventEmitter } from 'node:events';
 import type { Client as SshClient, ClientChannel, ConnectConfig, SFTPWrapper, Stats } from 'ssh2';
 import type { HostConfig, SshConfig } from '../config/types.js';
 import { expandHome } from '../util/paths.js';
-import type { ExecOptions, ExecResult } from '../core/types.js';
+import type { ExecOptions, ExecResult, RunningCommand, RunStopReason } from '../core/types.js';
 import { CappedText } from './capture.js';
 import { KnownHosts, keyTypeFromBlob, hostKeyErrorMessage, type HostKeyVerification } from './knownHosts.js';
+import { RemoteTerminal, type TerminalHandlers, type TerminalOptions } from './terminal.js';
 
 export class SshAuthError extends Error {
   constructor(message: string) {
@@ -250,12 +251,36 @@ export class SshConnection {
     });
   }
 
-  async exec(command: string, options: ExecOptions): Promise<ExecResult> {
+  /**
+   * Start a command and return a handle immediately. The caller owns the
+   * handle: `stop()` requests termination and `result` always resolves with
+   * the captured result, including for a cancelled or timed-out run.
+   */
+  async startExec(command: string, options: ExecOptions): Promise<RunningCommand> {
     if (!this.client || !this.connected) throw new Error(`opsh: ${this.host.name} is not connected`);
     const started = Date.now();
-    const timeoutMs = options.timeoutMs;
+    const client = this.client;
+
+    if (options.signal?.aborted) {
+      return {
+        pid: undefined,
+        startedAt: started,
+        result: Promise.resolve<ExecResult>({
+          exitCode: null,
+          stdout: '',
+          stderr: '',
+          timedOut: false,
+          remoteKilled: false,
+          stopReason: 'cancelled',
+          durationMs: 0,
+        }),
+        stop: () => undefined,
+      };
+    }
+
     let timedOut = false;
     let remoteKilled = false;
+    let stopReason: RunStopReason | undefined;
     const stdout = new CappedText(options.maxCaptureBytes);
     const stderr = new CappedText(options.maxCaptureBytes);
     let markerPid: number | undefined;
@@ -263,125 +288,205 @@ export class SshConnection {
     let preamble = '';
     let exitCode: number | null = null;
     let signal: string | undefined;
+    let stream: ClientChannel | undefined;
+    let timer: NodeJS.Timeout | undefined;
+    let closeTimer: NodeJS.Timeout | undefined;
+    let done = false;
+    /** A stop requested before the pid marker arrived; applied when it does. */
+    let pendingStop: RunStopReason | undefined;
+    /** The remote kill has been issued; a later stop must not issue it twice. */
+    let killIssued = false;
+
+    let resolveResult!: (result: ExecResult) => void;
+    let rejectResult!: (error: Error) => void;
+    const result = new Promise<ExecResult>((resolve, reject) => {
+      resolveResult = resolve;
+      rejectResult = reject;
+    });
 
     const encodedCommand = shellQuote(command);
     const wrapper = `setsid sh -c 'printf "__OPSH_PID__=%s\\n" "$$"; exec sh -c "$1"' sh ${encodedCommand}`;
     const remote = options.sudoPassword ? `sudo -S -p '' ${wrapper}` : wrapper;
 
-    return new Promise<ExecResult>((resolve, reject) => {
-      let done = false;
-      let stream: ClientChannel | undefined;
-      let timer: NodeJS.Timeout | undefined;
-      let killTimer: NodeJS.Timeout | undefined;
-
-      const finalize = (error?: Error): void => {
-        if (done) return;
-        done = true;
-        if (timer) clearTimeout(timer);
-        if (killTimer) clearTimeout(killTimer);
-        options.signal?.removeEventListener('abort', onAbort);
-        const result: ExecResult = {
-          exitCode,
-          ...(signal ? { signal } : {}),
-          stdout: stdout.text,
-          stderr: stderr.text,
-          ...(stdout.truncated ? { stdoutTruncated: true } : {}),
-          ...(stderr.truncated ? { stderrTruncated: true } : {}),
-          stdoutBytes: stdout.totalBytes,
-          stderrBytes: stderr.totalBytes,
-          timedOut,
-          remoteKilled,
-          durationMs: Date.now() - started,
-        };
-        if (error) reject(error);
-        else resolve(result);
+    const finalize = (error?: Error): void => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      if (closeTimer) clearTimeout(closeTimer);
+      options.signal?.removeEventListener('abort', onAbort);
+      const execResult: ExecResult = {
+        exitCode,
+        ...(signal ? { signal } : {}),
+        stdout: stdout.text,
+        stderr: stderr.text,
+        ...(stdout.truncated ? { stdoutTruncated: true } : {}),
+        ...(stderr.truncated ? { stderrTruncated: true } : {}),
+        stdoutBytes: stdout.totalBytes,
+        stderrBytes: stderr.totalBytes,
+        timedOut,
+        remoteKilled,
+        ...(stopReason ? { stopReason } : {}),
+        durationMs: Date.now() - started,
       };
+      if (error) rejectResult(error);
+      else resolveResult(execResult);
+    };
 
-      const killRemote = (): void => {
-        if (!markerPid || !this.client || !this.connected) return;
-        remoteKilled = true;
-        const killedPid = markerPid;
-        this.client.exec(
-          `kill -TERM -- -${killedPid} 2>/dev/null || kill -TERM ${killedPid} 2>/dev/null; sleep 0.3; kill -KILL -- -${killedPid} 2>/dev/null || kill -KILL ${killedPid} 2>/dev/null`,
-          (error, killStream) => {
-            if (error) return;
-            killStream.on('close', () => undefined);
-            killStream.resume();
-          },
-        );
-      };
+    const killRemote = (): void => {
+      if (!markerPid || done) return;
+      remoteKilled = true;
+      const killedPid = markerPid;
+      client.exec(
+        `kill -TERM -- -${killedPid} 2>/dev/null || kill -TERM ${killedPid} 2>/dev/null; sleep 0.3; kill -KILL -- -${killedPid} 2>/dev/null || kill -KILL ${killedPid} 2>/dev/null`,
+        (error, killStream) => {
+          if (error) return;
+          killStream.on('close', () => undefined);
+          killStream.resume();
+        },
+      );
+    };
 
-      const onTimeout = (): void => {
-        timedOut = true;
-        killRemote();
-        // Give the remote kill a moment to close the channel, then force local cleanup.
-        killTimer = setTimeout(() => {
+    const requestStop = (reason: RunStopReason = 'killed'): void => {
+      if (done) return;
+      if (!stopReason) stopReason = reason;
+      if (!markerPid) {
+        // The channel is still opening. Remember the reason, kill once the pid
+        // is known, and force the channel closed if the marker never arrives.
+        pendingStop = stopReason;
+        if (!closeTimer) {
+          closeTimer = setTimeout(() => {
+            stream?.close();
+            finalize();
+          }, 1500);
+        }
+        return;
+      }
+      if (killIssued) return;
+      killIssued = true;
+      if (stopReason === 'timeout') timedOut = true;
+      if (closeTimer) {
+        clearTimeout(closeTimer);
+        closeTimer = undefined;
+      }
+      killRemote();
+      // Cancellation closes at once; a timeout gets a moment for the remote
+      // kill to land and the channel to close on its own.
+      closeTimer = setTimeout(
+        () => {
           stream?.close();
           finalize();
-        }, 1500);
-      };
+        },
+        stopReason === 'cancelled' ? 0 : 1500,
+      );
+    };
 
-      const onAbort = (): void => {
-        timedOut = true;
-        killRemote();
-        stream?.close();
+    const onAbort = (): void => requestStop('cancelled');
+
+    client.exec(remote, (error, channel) => {
+      if (error) {
+        finalize(error);
+        return;
+      }
+      stream = channel;
+      if (options.signal?.aborted) {
+        requestStop('cancelled');
+      } else {
+        options.signal?.addEventListener('abort', onAbort, { once: true });
+      }
+      timer = setTimeout(() => requestStop('timeout'), options.timeoutMs);
+      if (options.sudoPassword) {
+        channel.write(`${options.sudoPassword}\n`);
+      }
+      channel.end();
+      channel.on('data', (chunk: Buffer) => {
+        let text = chunk.toString('utf8');
+        if (!markerConsumed) {
+          const combined = preamble + text;
+          const newline = combined.indexOf('\n');
+          if (newline < 0) {
+            preamble = combined;
+            return;
+          }
+          const firstLine = combined.slice(0, newline);
+          const match = /^__OPSH_PID__=(\d+)/.exec(firstLine);
+          if (match) {
+            markerPid = Number(match[1]);
+            options.onPid?.(markerPid);
+            text = combined.slice(newline + 1);
+          } else {
+            text = combined;
+          }
+          preamble = '';
+          markerConsumed = true;
+          if (pendingStop) {
+            const reason = pendingStop;
+            pendingStop = undefined;
+            requestStop(reason);
+          }
+        }
+        if (text) {
+          stdout.append(text);
+          options.onStdout?.(text);
+        }
+      });
+      channel.stderr.on('data', (chunk: Buffer) => {
+        const text = chunk.toString('utf8');
+        stderr.append(text);
+        options.onStderr?.(text);
+      });
+      channel.on('exit', (code: number | null, receivedSignal?: string) => {
+        exitCode = code;
+        signal = receivedSignal;
+      });
+      channel.on('close', () => {
         finalize();
-      };
+      });
+      channel.on('error', (streamError: Error) => {
+        finalize(streamError);
+      });
+    });
 
-      const client = this.client!;
-      client.exec(remote, (error, channel) => {
-        if (error) {
-          finalize(error);
+    return {
+      get pid() {
+        return markerPid;
+      },
+      startedAt: started,
+      result,
+      stop: requestStop,
+    };
+  }
+
+  async exec(command: string, options: ExecOptions): Promise<ExecResult> {
+    return (await this.startExec(command, options)).result;
+  }
+
+  /** Open an interactive PTY channel for the operator. Not used by the agent. */
+  async openTerminal(options: TerminalOptions, handlers: TerminalHandlers): Promise<RemoteTerminal> {
+    if (!this.client || !this.connected) throw new Error(`opsh: ${this.host.name} is not connected`);
+    const client = this.client;
+    const pty = {
+      term: options.term,
+      cols: options.cols,
+      rows: options.rows,
+      width: 0,
+      height: 0,
+    };
+    return new Promise<RemoteTerminal>((resolve, reject) => {
+      const onChannel = (error: Error | undefined, channel: ClientChannel): void => {
+        if (error || !channel) {
+          reject(error ?? new Error(`opsh: ${this.host.name} did not open a terminal`));
           return;
         }
-        stream = channel;
-        options.signal?.addEventListener('abort', onAbort, { once: true });
-        timer = setTimeout(onTimeout, timeoutMs);
-        if (options.sudoPassword) {
-          channel.write(`${options.sudoPassword}\n`);
-        }
-        channel.end();
-        channel.on('data', (chunk: Buffer) => {
-          let text = chunk.toString('utf8');
-          if (!markerConsumed) {
-            const combined = preamble + text;
-            const newline = combined.indexOf('\n');
-            if (newline < 0) {
-              preamble = combined;
-              return;
-            }
-            const firstLine = combined.slice(0, newline);
-            const match = /^__OPSH_PID__=(\d+)/.exec(firstLine);
-            if (match) {
-              markerPid = Number(match[1]);
-              text = combined.slice(newline + 1);
-            } else {
-              text = combined;
-            }
-            preamble = '';
-            markerConsumed = true;
-          }
-          if (text) {
-            stdout.append(text);
-            options.onStdout?.(text);
-          }
-        });
-        channel.stderr.on('data', (chunk: Buffer) => {
-          const text = chunk.toString('utf8');
-          stderr.append(text);
-          options.onStderr?.(text);
-        });
-        channel.on('exit', (code: number | null, receivedSignal?: string) => {
-          exitCode = code;
-          signal = receivedSignal;
-        });
-        channel.on('close', () => {
-          finalize();
-        });
-        channel.on('error', (streamError: Error) => {
-          finalize(streamError);
-        });
-      });
+        channel.on('data', (chunk: Buffer) => handlers.onData(chunk));
+        channel.stderr?.on('data', (chunk: Buffer) => handlers.onData(chunk));
+        channel.on('close', (code: number | null, signal?: string) =>
+          handlers.onClose(code ?? null, signal),
+        );
+        channel.on('error', (streamError: Error) => handlers.onError?.(streamError));
+        resolve(new RemoteTerminal(channel));
+      };
+      if (options.command) client.exec(options.command, { pty }, onChannel);
+      else client.shell(pty, onChannel);
     });
   }
 

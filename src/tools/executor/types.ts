@@ -1,9 +1,18 @@
 import type { HostConfig } from '../../config/types.js';
-import type { CommandResult, ConnectionStatus, ExecOptions, ExecResult, SudoPrompt, TaskPlan } from '../../core/types.js';
+import type {
+  CommandResult,
+  ConnectionStatus,
+  ExecOptions,
+  ExecResult,
+  RunningCommand,
+  SudoPrompt,
+  TaskPlan,
+} from '../../core/types.js';
 import type { ApprovalManager } from '../../safety/approval.js';
 import type { AuditLog } from '../../safety/audit.js';
 import type { Redactor } from '../../safety/redaction.js';
 import type { RiskClassifier } from '../../safety/risk.js';
+import type { RunSupervisor } from '../runs/supervisor.js';
 
 export interface RemoteFileInfo {
   content: string;
@@ -42,6 +51,8 @@ export interface AtomicWriteResult {
 interface RemoteSessions {
   status(host: string): ConnectionStatus;
   exec(host: string, command: string, options: ExecOptions): Promise<ExecResult>;
+  /** Optional: when present, commands become stoppable run handles. */
+  startExec?(host: string, command: string, options: ExecOptions): Promise<RunningCommand>;
   readFile(host: string, path: string, maxBytes: number, timeoutMs?: number): Promise<RemoteFileInfo>;
   writeFile(host: string, path: string, content: string, mode?: number, timeoutMs?: number): Promise<void>;
   writeFileAtomic(
@@ -107,6 +118,8 @@ export interface ToolResult {
 
 export interface ToolExecutorOptions {
   sessions: RemoteSessions;
+  /** Shared registry that owns every exec; created from `sessions` when omitted. */
+  runs?: RunSupervisor;
   classifier: RiskClassifier;
   approvals: ApprovalManager;
   audit: AuditLog;

@@ -16,10 +16,56 @@ export interface HostView {
   lastConnectedAt?: number;
 }
 
+export type RunId = string;
+
+/** Why a running command was stopped. */
+export type RunStopReason = 'timeout' | 'cancelled' | 'killed';
+
+/**
+ * Lifecycle of one remote exec. A run exists from the moment it is registered
+ * until it exits; the supervisor, not the caller's stack frame, owns it.
+ */
+export type RunStatus =
+  | 'starting'
+  | 'running'
+  | 'stopping'
+  | 'exited'
+  | 'failed'
+  | 'timeout'
+  | 'killed'
+  | 'interrupted';
+
+export interface RunRecord {
+  id: RunId;
+  taskId: string;
+  host: string;
+  /** Redacted command, safe to persist and display. */
+  command: string;
+  risk: RiskLevel;
+  timeoutMs: number;
+  /** Process-group leader on the target, once the marker line is parsed. */
+  pid?: number;
+  /** Process that started the run; used to avoid reconciling a live instance's runs. */
+  ownerPid: number;
+  startedAt: string;
+  endedAt?: string;
+  status: RunStatus;
+  stopReason?: RunStopReason;
+  exitCode?: number | null;
+  signal?: string;
+  durationMs?: number;
+  timedOut?: boolean;
+  remoteKilled?: boolean;
+  stdoutBytes?: number;
+  stderrBytes?: number;
+}
+
 export interface CommandResult {
   host: string;
   command: string;
   risk: RiskLevel;
+  /** Registry id for this host's exec, when the run supervisor is in use. */
+  runId?: RunId;
   exitCode: number | null;
   signal?: string;
   stdout: string;
@@ -46,6 +92,8 @@ export interface ExecOptions {
   signal?: AbortSignal;
   /** Hard ceiling per stream retained in memory; defaults to the SSH capture limit. */
   maxCaptureBytes?: number;
+  /** Called once the remote process-group leader is known, for journaling. */
+  onPid?: (pid: number) => void;
   onStdout?: (chunk: string) => void;
   onStderr?: (chunk: string) => void;
 }
@@ -61,7 +109,21 @@ export interface ExecResult {
   stderrBytes?: number;
   timedOut: boolean;
   remoteKilled: boolean;
+  /** Why the run was stopped, when it was stopped rather than exiting on its own. */
+  stopReason?: RunStopReason;
   durationMs: number;
+}
+
+/**
+ * A started exec whose lifetime the caller owns. `stop` is idempotent and
+ * resolves through `result` rather than throwing, so a cancelled command still
+ * produces a normal `ExecResult` for the audit trail.
+ */
+export interface RunningCommand {
+  readonly pid: number | undefined;
+  readonly startedAt: number;
+  readonly result: Promise<ExecResult>;
+  stop(reason?: RunStopReason): void;
 }
 
 type ApprovalSource = 'auto' | 'user' | 'policy';

@@ -24,6 +24,7 @@ export const PALETTE_COMMANDS: readonly CommandSpec[] = [
   { command: '/audit', description: 'Show recent audit entries' },
   { command: '/stop', description: 'Cancel the running task' },
   { command: '/context', description: 'Show the retained agent context' },
+  { command: '/runs', description: 'Show recorded command runs' },
   { command: '/sessions', description: 'Resume a session', menu: 'sessions' },
   { command: '/new', description: 'Start a new session' },
   { command: '/clear', description: 'Clear transcript and context' },

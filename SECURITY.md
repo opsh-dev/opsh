@@ -70,7 +70,11 @@ Secret prompts render only a masked length, never the value.
 
 ### Remote timeout kill
 
-Commands run in a new remote session/process group and print their remote PID. On timeout, `opsh` opens a separate SSH channel and sends TERM then KILL to the group, so a remote `sleep` or build process is not merely abandoned. Integration tests verify the PID disappears.
+Commands run in a new remote session/process group and print their remote PID. On timeout or an explicit stop, `opsh` opens a separate SSH channel and sends TERM then KILL to the group, so a remote `sleep` or build process is not merely abandoned. Integration tests verify the PID disappears.
+
+### Run journal and orphan cleanup
+
+Each command is a supervised run with an id. Start and exit records are written atomically to `~/.local/share/opsh/runs/` with mode `0600`. A record contains the redacted command, host, pid, status, exit code, duration, and byte counts, never captured output. On startup, a run whose recorded owner process is gone is marked `interrupted`; a record owned by a live process is left alone. `opsh runs list` and `opsh runs show <id>` read the journal. `opsh runs kill <id> --yes` reconnects to the host, kills the recorded process group, and appends an audit entry; without `--yes` it only prints what it would do. The journal does not resume a crashed run: it records what happened and lets the operator stop an orphan.
 
 ### Kill switch
 
@@ -91,6 +95,14 @@ Conversation sessions are stored under `~/.local/share/opsh/sessions/` as JSON w
 ### Direct commands
 
 `/run` lets the operator execute a command without the LLM. It is not a bypass: target containment, multi-host confirmation, risk classification, approvals, sudo prompting, timeouts, remote kill, redaction, and audit all still apply. Only the model request and the plan gate are skipped.
+
+### Headless execution
+
+`opsh exec --target <expr> "<prompt>"` runs the same engine without a TUI. It uses the same target containment, risk classification, audit, redaction, timeouts, and remote kill. It never prompts: read-only commands run normally, and modifying, destructive, write, and plan/multi-host approvals are denied unless the operator passes `--allow-modifying`, `--allow-destructive`, or `--allow-plan`. A configured `plan` profile remains a hard lock; `--mode build` is refused. SSH password, key passphrase, and sudo prompts fail instead of waiting. `--json` emits the same agent events as JSON lines. Exit status is `0` for completed, `1` for failed, and `130` for cancelled.
+
+### Interactive attach
+
+`opsh attach <host> [command]` opens an operator-only PTY. It is not exposed to the model and is not an agent tool, so it cannot be used to bypass risk classification or approval. Treat it as an explicit operator action with the full privileges of the remote user: it is audited with the host, command, duration, and `approvalSource: user`. `Ctrl-]` detaches. Non-interactive terminals are refused.
 
 ## Known limitations
 

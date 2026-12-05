@@ -23,16 +23,21 @@ Non-goals: a shell sandbox, full shell-language semantic analysis, or protection
 ```text
 CLI (src/cli.ts)
   ├─ subcommands: hosts import/list/add/remove, models list/use/remove,
-  │               audit tail, config validate
+  │               sessions list/export/remove, runs list/show/kill,
+  │               exec, attach, audit tail, config validate
   └─ TUI (src/ui/App.tsx → AppController.ts)
         │
+        ├─ agent/host.ts        config/SSH/tool assembly shared by TUI and CLI
+        ├─ agent/headless.ts    one non-interactive task, flag-based approvals
         ├─ core/agent.ts        agent facade: provider, context, persistence
         │    └─ core/agent/     task loop, direct path, tool dispatch, system prompt
         ├─ core/target.ts       target expression parser/resolver
         ├─ tools/executor.ts    tool facade: validation, audit, events
-        │    └─ tools/executor/ per-tool handlers (commands, files, agent tools)
+        │    ├─ tools/executor/ per-tool handlers (commands, files, agent tools)
+        │    └─ tools/runs/     run supervisor and durable run journal
         ├─ safety/              classifier, approvals, redaction, audit, sudo
         ├─ ssh/manager.ts       connection state, reconnect, sessions
+        │    └─ ssh/terminal.ts operator-only PTY channel
         └─ llm/                 provider interface, registry, providers
 ```
 
@@ -52,8 +57,8 @@ src/ui/
   sessionTabs.ts           fixed-width session tab labels and windowing
   sessionHistory.ts        session context snapshot → restored transcript
   agentRuntime.ts          provider, active model, effort, prompt/direct runs
-  reports.ts               /status, /context, /audit
-  bootstrap.ts             config/host/SSH/tool construction
+  reports.ts               /status, /context, /audit, /runs
+  bootstrap.ts             re-exports the engine-side service assembly in agent/host.ts
   layout.ts                pure frame geometry
   transcript/
     types.ts               transcript items and live turn state
@@ -173,15 +178,27 @@ model tool call
   -> task result (full redacted) + truncated tool result
 ```
 
-There is no alternate execution path in the TUI or CLI.
+There is no alternate execution path in the TUI or CLI. `opsh exec` runs the same `AgentEngine`, `ToolExecutor`, and `ApprovalManager`; only the approver and event printer differ, and it fails closed instead of prompting.
 
 `/run` skips the LLM and plan gate, but calls the same command path with the same target set, classifier, approval manager, concurrency, timeout, redaction, audit, and task history. It is implemented by `AgentEngine.runDirectCommand` and is not a safety bypass.
+
+## Process ownership
+
+Every remote command is a supervised run, not an `await` hidden in a tool handler:
+
+- `RunSupervisor` assigns a `run_…` id, tracks `starting → running → stopping → exited/failed/timeout/killed/interrupted`, and owns the SSH handle.
+- `SshConnection.startExec` returns that handle. `stop()` sends TERM to the remote process group, then KILL after a short grace, and always resolves through `ExecResult` so the audit trail survives cancellation.
+- Cancelling a task calls `stopTask(taskId)` before the task is finalized. Shutdown drains the registry before the SSH connections close.
+- `RunJournal` writes redacted start/exit records atomically under `~/.local/share/opsh/runs/` (mode `0600`, no output). Startup marks records whose owner process is gone as `interrupted`; a live owner is never reconciled. `opsh runs list|show` reads them, and `opsh runs kill <id> --yes` reconnects to kill an orphan.
+- `opsh attach` opens an operator-only PTY. It is deliberately not an agent tool, because a PTY would bypass risk classification and approval.
+
+`ToolExecutor` remains the only path from the agent to the remote side. `ConnectionManager` remains the only path to SSH.
 
 ## SSH details
 
 - Host-key verification parses `known_hosts`. Unknown keys are refused in `strict` mode; `accept-new` appends only first-seen keys.
 - Jump hosts resolve from `hosts.yaml` or `user@host:port`, recursively through a chain; `forwardOut` creates the next hop.
-- Each command runs in a new remote session/process group and prints a PID marker. On timeout, `opsh` opens a second channel and sends TERM then KILL to the group.
+- Each command runs in a new remote session/process group and prints a PID marker. On timeout or an explicit stop, `opsh` opens a second channel and sends TERM then KILL to the group. The run registry keeps the handle, so cancellation and `/runs` use the same path.
 - Keepalives are configured. Reconnect delay is `min(maxDelayMs, initialDelayMs * 2^(attempt - 1))`.
 - SFTP handles size-limited reads and writes.
 

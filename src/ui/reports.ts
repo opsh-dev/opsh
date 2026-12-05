@@ -1,10 +1,11 @@
 import type { LlmModelConfig } from '../llm/config.js';
 import type { OpshConfig } from '../config/types.js';
 import type { ContextView } from '../agent/context.js';
-import type { AuditEntry } from '../core/types.js';
+import type { AuditEntry, RunRecord } from '../core/types.js';
 import { modelDisplay } from '../llm/registry.js';
 import type { LLMMessage } from '../llm/types.js';
 import { tailAuditFile } from '../safety/audit.js';
+import type { RunSupervisor } from '../tools/runs/supervisor.js';
 import { GLYPHS } from './design.js';
 import { countLabel, formatContextUsage, formatDuration, formatStatus, formatTokens, type Tone } from './format.js';
 import type { UIState } from './state.js';
@@ -22,6 +23,10 @@ export interface ReporterDeps {
   contextView: () => ContextView;
   activeModel: () => LlmModelConfig | undefined;
   config: () => OpshConfig;
+  /** Live run registry. */
+  runs: () => RunSupervisor;
+  /** Durable run history from previous processes. */
+  runHistory: () => Promise<RunRecord[]>;
 }
 
 function contextMessageText(content: LLMMessage['content']): string {
@@ -119,8 +124,7 @@ export class Reporter {
     );
   }
 
-  showStatus(): void {
-    const state = this.deps.getState();
+  showStatus(): void {    const state = this.deps.getState();
     const model = this.deps.activeModel();
     const connected = state.hosts.filter((host) => host.status === 'connected').length;
     const usage = state.usage;
@@ -153,6 +157,43 @@ export class Reporter {
     this.deps.report('Status', formatKeyValues(rows, this.availableWidth()));
   }
 
+  async showRuns(): Promise<void> {
+    const live = this.deps.runs().list();
+    const liveIds = new Set(live.map((record) => record.id));
+    let history: RunRecord[] = [];
+    try {
+      history = (await this.deps.runHistory()).filter((record) => !liveIds.has(record.id));
+    } catch {
+      // History is best effort; the live registry still answers.
+    }
+    const records = [...live, ...history]
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+      .slice(0, 15);
+    if (records.length === 0) {
+      this.deps.notice('No command runs recorded yet. Run a command or use /run.');
+      return;
+    }
+    const idWidth = Math.max(...records.map((record) => record.id.length));
+    const hostWidth = Math.max(...records.map((record) => record.host.length));
+    const body = records
+      .map((record) => {
+        const when = record.startedAt.slice(11, 19) || record.startedAt;
+        const exit =
+          record.exitCode === null || record.exitCode === undefined
+            ? GLYPHS.dash
+            : String(record.exitCode);
+        const duration =
+          record.durationMs === undefined ? GLYPHS.dash : formatDuration(record.durationMs);
+        return `${record.id.padEnd(idWidth)} ${when} ${formatStatus(record.status).padEnd(11)} ${record.host.padEnd(hostWidth)} exit=${exit.padEnd(4)} ${duration.padEnd(8)} ${record.command}`;
+      })
+      .join('\n');
+    this.deps.report(
+      'Command runs',
+      body,
+      undefined,
+      'Live runs stop with their task · opsh runs list · opsh runs kill <id> --yes',
+    );
+  }
 
   async showAudit(): Promise<void> {
     const path = this.deps.config().audit.path;

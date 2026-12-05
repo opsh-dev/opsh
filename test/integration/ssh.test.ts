@@ -126,6 +126,71 @@ describe.skipIf(!sshdAvailable)('real OpenSSH integration', () => {
     await manager.shutdown();
   });
 
+  it('starts and stops a command by handle', async () => {
+    const manager = managerFor([target.hostConfig()], target.knownHostsFile);
+    await manager.connect('local');
+    const pidFile = path.join(os.tmpdir(), `opsh-stop-${process.pid}-${Date.now()}`);
+    const handle = await manager.startExec('local', `echo $$ > ${pidFile}; sleep 30`, {
+      timeoutMs: 30_000,
+    });
+    let pid: number | undefined;
+    for (let i = 0; i < 20; i++) {
+      try {
+        pid = Number((await fs.readFile(pidFile, 'utf8')).trim());
+        if (Number.isFinite(pid) && pid > 0) break;
+      } catch {
+        // Wait for the remote shell to write its pid.
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    expect(pid).toBeGreaterThan(0);
+
+    handle.stop('killed');
+    const result = await handle.result;
+    expect(result.stopReason).toBe('killed');
+    expect(result.remoteKilled).toBe(true);
+
+    let alive = true;
+    for (let i = 0; i < 30; i++) {
+      try {
+        process.kill(pid!, 0);
+        alive = true;
+      } catch {
+        alive = false;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    expect(alive).toBe(false);
+    await fs.unlink(pidFile).catch(() => undefined);
+    await manager.shutdown();
+  });
+
+  it('opens an interactive PTY', async () => {
+    const manager = managerFor([target.hostConfig()], target.knownHostsFile);
+    await manager.connect('local');
+    const connection = manager.connection('local');
+    expect(connection).toBeDefined();
+    let output = '';
+    let closed!: () => void;
+    const done = new Promise<void>((resolve) => {
+      closed = resolve;
+    });
+    const terminal = await connection!.openTerminal(
+      { term: 'xterm-256color', cols: 80, rows: 24 },
+      {
+        onData: (chunk) => {
+          output += chunk.toString();
+        },
+        onClose: () => closed(),
+      },
+    );
+    terminal.write('printf "pty-ok\\n"; exit\n');
+    await done;
+    expect(output).toContain('pty-ok');
+    await manager.shutdown();
+  });
+
   it('refuses a changed host key', async () => {
     const known = path.join(os.tmpdir(), `opsh-bad-known-${process.pid}-${Date.now()}`);
     const wrong = (await fs.readFile(`${target.unauthorizedKey}.pub`, 'utf8')).trim().split(/\s+/);

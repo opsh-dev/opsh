@@ -1,7 +1,7 @@
 import process from 'node:process';
 import { ensureInitialConfigFiles, loadConfig, loadHostsFile, loadProjectHosts, mergeHosts, saveHostsFile } from './config/loader.js';
 import { importSshConfig } from './config/sshConfig.js';
-import { configDir, hostsPath, rulesDir, auditPath, statePath, sessionsDir } from './util/paths.js';
+import { configDir, hostsPath, rulesDir, auditPath, statePath, sessionsDir, runsDir } from './util/paths.js';
 import { loadState, saveState } from './config/state.js';
 import { availableModels, findAnyModel, modelApiKeyEnv, modelDisplay, modelKeySource, pickInitialModel } from './llm/registry.js';
 import { loadCredentials } from './llm/credentials.js';
@@ -10,6 +10,10 @@ import { removeModelFromConfig } from './config/modelConfig.js';
 import { resolveModel } from './llm/presets.js';
 import { tailAuditFile } from './safety/audit.js';
 import { SessionStore } from './agent/session.js';
+import type { AgentEvent } from './agent/types.js';
+import { resolveTarget } from './core/target.js';
+import { isApprovalMode } from './safety/modes.js';
+import type { RemoteTerminal } from './ssh/terminal.js';
 import { fail } from './startup.js';
 import type { AuthMethod, HostConfig } from './config/types.js';
 
@@ -51,6 +55,28 @@ function parseFlags(args: string[]): Map<string, string | true> {
     }
   }
   return flags;
+}
+
+/** Split flags from the positional prompt, keeping flag values out of the prompt. */
+function splitArgs(args: string[]): { flags: Map<string, string | true>; positional: string[] } {
+  const flags = new Map<string, string | true>();
+  const positional: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg.startsWith('--')) {
+      const key = arg.slice(2);
+      const next = args[i + 1];
+      if (next !== undefined && !next.startsWith('--')) {
+        flags.set(key, next);
+        i++;
+      } else {
+        flags.set(key, true);
+      }
+      continue;
+    }
+    positional.push(arg);
+  }
+  return { flags, positional };
 }
 
 export async function cmdHostsAdd(args: string[]): Promise<void> {
@@ -257,6 +283,392 @@ export async function cmdSessions(args: string[]): Promise<void> {
     return;
   }
   fail('opsh: usage: opsh sessions [list|export <id>|remove <id>]');
+}
+
+export async function cmdRuns(args: string[]): Promise<void> {
+  const { RunJournal } = await import('./tools/runs/journal.js');
+  const journal = new RunJournal();
+  await journal.reconcile();
+  await journal.prune();
+  const sub = args[0] ?? 'list';
+  if (sub === 'list') {
+    const records = await journal.list();
+    if (records.length === 0) {
+      process.stdout.write(`opsh: no recorded runs (${runsDir()}).\n`);
+      return;
+    }
+    for (const record of records) {
+      const when = record.startedAt.slice(0, 19).replace('T', ' ');
+      const pid = record.pid === undefined ? '-' : String(record.pid);
+      process.stdout.write(
+        `${record.id.padEnd(28)} ${when}  ${record.status.padEnd(11)} ${record.host.padEnd(16)} pid=${pid.padEnd(7)} ${record.command}\n`,
+      );
+    }
+    process.stdout.write(`opsh: ${records.length} run${records.length === 1 ? '' : 's'} in ${runsDir()}\n`);
+    return;
+  }
+  if (sub === 'show') {
+    const id = args[1];
+    if (!id) fail('opsh: usage: opsh runs show <id>');
+    const record = (await journal.list()).find((entry) => entry.id === id);
+    if (!record) fail(`opsh: run "${id}" was not found.`);
+    process.stdout.write(`${JSON.stringify(record, null, 2)}\n`);
+    return;
+  }
+  if (sub === 'kill') {
+    const id = args[1];
+    if (!id) fail('opsh: usage: opsh runs kill <id> --yes');
+    const flags = parseFlags(args.slice(2));
+    const record = (await journal.list()).find((entry) => entry.id === id);
+    if (!record) fail(`opsh: run "${id}" was not found.`);
+    if (
+      record.status === 'exited' ||
+      record.status === 'failed' ||
+      record.status === 'timeout' ||
+      record.status === 'killed'
+    ) {
+      process.stdout.write(`opsh: run ${id} already ended with status ${record.status}.\n`);
+      return;
+    }
+    if (record.pid === undefined) fail(`opsh: run ${id} has no recorded pid; it cannot be killed safely.`);
+    if (!flags.has('yes')) {
+      process.stdout.write(
+        `opsh: would kill run ${id} on ${record.host} (pid ${record.pid}).\n  $ ${record.command}\n  re-run with --yes to confirm.\n`,
+      );
+      return;
+    }
+    const loaded = await loadConfig();
+    const file = await loadHostsFile();
+    const projectHosts = await loadProjectHosts();
+    const hostConfigs = mergeHosts(file.hosts, projectHosts);
+    if (!hostConfigs.some((entry) => entry.name === record.host)) {
+      fail(`opsh: host "${record.host}" is not configured; cannot reach the run.`);
+    }
+    const prompts = {
+      password: async (name: string): Promise<string> => {
+        throw new Error(`opsh: ${name} needs an SSH password; start opsh interactively instead.`);
+      },
+      passphrase: async (name: string, keyPath: string): Promise<string> => {
+        throw new Error(`opsh: ${keyPath} needs a passphrase for ${name}; start opsh interactively instead.`);
+      },
+    };
+    const [{ ConnectionManager }, { AuditLog }, { Redactor }] = await Promise.all([
+      import('./ssh/manager.js'),
+      import('./safety/audit.js'),
+      import('./safety/redaction.js'),
+    ]);
+    const manager = new ConnectionManager({
+      hosts: hostConfigs,
+      app: loaded.config.app,
+      ssh: loaded.config.ssh,
+      prompts,
+    });
+    const pid = record.pid;
+    const killCommand = `kill -TERM -- -${pid} 2>/dev/null || kill -TERM ${pid} 2>/dev/null; sleep 0.3; kill -KILL -- -${pid} 2>/dev/null || kill -KILL ${pid} 2>/dev/null`;
+    const result = await (async () => {
+      try {
+        await manager.connect(record.host);
+        return await manager.exec(record.host, killCommand, { timeoutMs: 10_000 });
+      } finally {
+        await manager.disconnect(record.host);
+      }
+    })();
+    const endedAt = new Date().toISOString();
+    await journal.record({
+      ...record,
+      status: 'killed',
+      stopReason: 'killed',
+      remoteKilled: true,
+      exitCode: result.exitCode,
+      durationMs: result.durationMs,
+      endedAt,
+    });
+    const redactor = new Redactor(loaded.config.app.redactionPatterns);
+    await new AuditLog(loaded.config.audit, redactor).append({
+      ts: endedAt,
+      taskId: `run:${record.id}`,
+      host: record.host,
+      command: `kill run ${record.id}`,
+      risk: 'modifying',
+      approvalSource: 'user',
+      exitCode: result.exitCode,
+      durationMs: result.durationMs,
+      timedOut: result.timedOut,
+      userPrompt: `opsh runs kill ${record.id}`,
+      cwd: process.cwd(),
+    });
+    process.stdout.write(`opsh: killed run ${id} on ${record.host}.\n`);
+    return;
+  }
+  fail('opsh: usage: opsh runs [list|show <id>|kill <id> --yes]');
+}
+
+/**
+ * Open an interactive PTY on a host. This is operator-initiated only: it is
+ * never exposed as an agent tool, so it cannot bypass risk classification.
+ */
+export async function cmdAttach(args: string[]): Promise<void> {
+  const hostName = args[0];
+  if (!hostName) fail('opsh: usage: opsh attach <host> [command]');
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    fail('opsh: attach needs an interactive terminal.');
+  }
+  const command = args.slice(1).join(' ').trim() || undefined;
+
+  const loaded = await loadConfig();
+  const file = await loadHostsFile();
+  const projectHosts = await loadProjectHosts();
+  const hostConfigs = mergeHosts(file.hosts, projectHosts);
+  if (!hostConfigs.some((host) => host.name === hostName)) {
+    fail(`opsh: unknown host "${hostName}". Run "opsh hosts list".`);
+  }
+  const [{ ConnectionManager }, { AuditLog }, { Redactor }] = await Promise.all([
+    import('./ssh/manager.js'),
+    import('./safety/audit.js'),
+    import('./safety/redaction.js'),
+  ]);
+  const manager = new ConnectionManager({
+    hosts: hostConfigs,
+    app: loaded.config.app,
+    ssh: loaded.config.ssh,
+    prompts: {
+      password: async (name: string): Promise<string> => {
+        throw new Error(`opsh: ${name} needs an SSH password; run opsh interactively instead.`);
+      },
+      passphrase: async (name: string, keyPath: string): Promise<string> => {
+        throw new Error(`opsh: ${keyPath} needs a passphrase for ${name}; run opsh interactively instead.`);
+      },
+    },
+  });
+
+  const stdin = process.stdin as NodeJS.ReadStream & {
+    setRawMode?: (mode: boolean) => void;
+    isRaw?: boolean;
+  };
+  const startedAt = Date.now();
+  let stream: RemoteTerminal | undefined;
+  let raw = false;
+  let detachStdin: ((data: Buffer) => void) | undefined;
+  let detachResize: (() => void) | undefined;
+  let resolveClosed!: () => void;
+  const closed = new Promise<void>((resolve) => {
+    resolveClosed = resolve;
+  });
+  const wasRaw = stdin.isRaw ?? false;
+
+  try {
+    await manager.connect(hostName);
+    const connection = manager.connection(hostName);
+    if (!connection) throw new Error(`opsh: ${hostName} did not stay connected.`);
+    stream = await connection.openTerminal(
+      {
+        term: process.env.TERM ?? 'xterm-256color',
+        cols: process.stdout.columns ?? 80,
+        rows: process.stdout.rows ?? 24,
+        ...(command ? { command } : {}),
+      },
+      {
+        onData: (chunk) => process.stdout.write(chunk),
+        onClose: () => resolveClosed(),
+        onError: (error) => {
+          process.stderr.write(`\nopsh: ${error.message}\n`);
+          resolveClosed();
+        },
+      },
+    );
+    const terminal = stream;
+    detachStdin = (data: Buffer): void => {
+      // Ctrl-] detaches locally instead of being sent to the remote PTY.
+      if (data.includes(0x1d)) {
+        terminal.close();
+        return;
+      }
+      terminal.write(data.toString('utf8'));
+    };
+    detachResize = (): void =>
+      terminal.resize(process.stdout.columns ?? 80, process.stdout.rows ?? 24);
+    stdin.setRawMode?.(true);
+    raw = true;
+    stdin.resume();
+    stdin.on('data', detachStdin);
+    process.stdout.on('resize', detachResize);
+    process.stderr.write(`\r\nopsh: attached to ${hostName} · Ctrl-] to detach\r\n`);
+    await closed;
+  } catch (error) {
+    process.stderr.write(`opsh: ${(error as Error).message}\n`);
+    process.exitCode = 1;
+  } finally {
+    if (detachStdin) stdin.off('data', detachStdin);
+    if (detachResize) process.stdout.off('resize', detachResize);
+    if (raw) stdin.setRawMode?.(wasRaw);
+    stdin.pause();
+    await new AuditLog(loaded.config.audit, new Redactor(loaded.config.app.redactionPatterns)).append({
+      ts: new Date().toISOString(),
+      taskId: `attach:${hostName}`,
+      host: hostName,
+      command: command ? `attach ${command}` : 'attach',
+      risk: 'modifying',
+      approvalSource: 'user',
+      exitCode: null,
+      durationMs: Date.now() - startedAt,
+      timedOut: false,
+      userPrompt: `opsh attach ${hostName}`,
+      cwd: process.cwd(),
+    });
+    await manager.shutdown();
+  }
+}
+
+function headlessEventPrinter(json: boolean): (event: AgentEvent) => void {
+  if (json) return (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
+  return (event) => {
+    switch (event.type) {
+      case 'assistant-text':
+        if (event.text) process.stdout.write(event.text);
+        return;
+      case 'tool-event': {
+        const tool = event.event;
+        if (tool.type === 'tool-start') {
+          process.stdout.write(`\n$ ${tool.summary}\n`);
+        } else if (tool.type === 'host-data') {
+          process.stdout.write(tool.chunk);
+        } else if (tool.type === 'host-complete') {
+          const result = tool.result;
+          const status = result.skipped
+            ? `skipped${result.skipReason ? `: ${result.skipReason}` : ''}`
+            : result.timedOut
+              ? 'timeout'
+              : result.exitCode === 0
+                ? 'ok'
+                : `exit ${result.exitCode ?? '?'}`;
+          process.stdout.write(`\n[${result.host}] ${status} (${result.durationMs}ms)\n`);
+        } else if (tool.type === 'blocked') {
+          process.stderr.write(`\nblocked ${tool.name}: ${tool.reason}\n`);
+        }
+        return;
+      }
+      case 'error':
+        process.stderr.write(`\n${event.message}\n`);
+        return;
+      case 'notice':
+        process.stderr.write(`${event.message}\n`);
+        return;
+      case 'task-end':
+        if (event.task.summary) process.stdout.write(`\n${event.task.summary}\n`);
+        return;
+      default:
+        return;
+    }
+  };
+}
+
+/**
+ * Run one agent task without a TUI. Read-only commands run under the normal
+ * policy; modifying, destructive, write, and plan approvals are denied unless
+ * the matching flag is passed. Sudo and encrypted keys fail rather than prompt.
+ */
+export async function cmdExec(args: string[]): Promise<void> {
+  const { flags, positional } = splitArgs(args);
+  const prompt = positional.join(' ').trim();
+  if (!prompt) fail('opsh: usage: opsh exec --target <expr> [options] "<prompt>"');
+  const targetFlag = flags.get('target');
+  if (typeof targetFlag !== 'string') {
+    fail('opsh: exec requires --target <expr>, for example --target web or --target "prod and not db".');
+  }
+  const modeFlag = flags.get('mode');
+  if (modeFlag !== undefined && (typeof modeFlag !== 'string' || !isApprovalMode(modeFlag))) {
+    fail('opsh: --mode must be plan or build.');
+  }
+  const sessionFlag = flags.get('session');
+  if (sessionFlag !== undefined && typeof sessionFlag !== 'string') {
+    fail('opsh: --session requires a session id. Run "opsh sessions list".');
+  }
+
+  const [{ createServices }, { HeadlessApprover, runHeadless }] = await Promise.all([
+    import('./agent/host.js'),
+    import('./agent/headless.js'),
+  ]);
+  const approver = new HeadlessApprover({
+    allowModifying: flags.has('allow-modifying'),
+    allowDestructive: flags.has('allow-destructive'),
+    allowPlan: flags.has('allow-plan'),
+  });
+  const services = await createServices({
+    approver,
+    prompts: {
+      password: async (host: string): Promise<string> => {
+        throw new Error(`opsh: ${host} needs an SSH password; run opsh interactively instead.`);
+      },
+      passphrase: async (host: string, keyPath: string): Promise<string> => {
+        throw new Error(`opsh: ${keyPath} needs a passphrase for ${host}; run opsh interactively instead.`);
+      },
+    },
+    promptSecret: async (title: string, _label: string, host: string): Promise<string> => {
+      throw new Error(`opsh: ${title} for ${host} needs an interactive terminal.`);
+    },
+    notice: (text, tone) => {
+      if (tone === 'warn' || tone === 'error') process.stderr.write(`${text}\n`);
+    },
+  });
+
+  const configuredMode = services.config.approval.profile;
+  const mode =
+    typeof modeFlag === 'string' && isApprovalMode(modeFlag) ? modeFlag : configuredMode;
+  if (configuredMode === 'plan' && mode !== 'plan') {
+    fail('opsh: approval.profile is plan; build mode is locked by configuration.');
+  }
+  const modelFlag = flags.get('model');
+  const model =
+    typeof modelFlag === 'string' ? findAnyModel(services.config.llm, modelFlag) : undefined;
+  if (typeof modelFlag === 'string' && !model) {
+    fail(`opsh: unknown model "${modelFlag}". Run "opsh models list".`);
+  }
+
+  let resolved!: ReturnType<typeof resolveTarget>;
+  try {
+    resolved = resolveTarget(targetFlag, services.hostConfigs);
+  } catch (error) {
+    fail((error as Error).message);
+  }
+  if (resolved.hosts.length === 0) fail(`opsh: target "${targetFlag}" matched no hosts.`);
+
+  const json = flags.has('json');
+  const controller = new AbortController();
+  const onSigint = (): void => controller.abort();
+  process.once('SIGINT', onSigint);
+  const onEvent = headlessEventPrinter(json);
+  try {
+    if (!json) {
+      process.stderr.write(
+        `opsh: ${mode} on ${resolved.hosts.length} host(s) · ${model ? modelDisplay(model) : 'configured model'}\n`,
+      );
+    }
+    const { task } = await runHeadless({
+      services,
+      prompt,
+      targetExpression: resolved.expression,
+      targetHosts: resolved.hosts.map((host) => host.name),
+      mode,
+      signal: controller.signal,
+      onEvent,
+      ...(model ? { model } : {}),
+      ...(typeof sessionFlag === 'string' ? { sessionId: sessionFlag } : {}),
+    });
+    if (json) {
+      process.stdout.write(
+        `${JSON.stringify({ type: 'result', status: task.status, summary: task.summary ?? '', usage: task.usage })}\n`,
+      );
+    }
+    process.exitCode = task.status === 'completed' ? 0 : task.status === 'cancelled' ? 130 : 1;
+  } catch (error) {
+    process.stderr.write(`opsh: ${(error as Error).message}\n`);
+    process.exitCode = 1;
+  } finally {
+    process.removeListener('SIGINT', onSigint);
+    await services.runs.drain();
+    await services.journal.flush();
+    await services.manager.shutdown();
+  }
 }
 
 export async function cmdConfig(args: string[]): Promise<void> {

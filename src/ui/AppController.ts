@@ -19,6 +19,8 @@ import { UIStore } from './store.js';
 import { InteractionController } from './interaction/interactionController.js';
 import { dispatchSlash } from './input/commands.js';
 import { Reporter } from './reports.js';
+import type { RunJournal } from '../tools/runs/journal.js';
+import type { RunSupervisor } from '../tools/runs/supervisor.js';
 import { TranscriptStream } from './transcript/transcriptStream.js';
 import { HostController } from './hosts/hostController.js';
 import { AgentRuntime } from './agentRuntime.js';
@@ -111,6 +113,8 @@ export class AppController implements Approver, SshSecretPrompts {
     contextView: () => this.runtime.contextView(),
     activeModel: () => this.runtime.model,
     config: () => this.config,
+    runs: () => this.runs,
+    runHistory: () => this.journal.list(),
   });
   private stream = new TranscriptStream({
     getState: () => this.state,
@@ -227,6 +231,8 @@ export class AppController implements Approver, SshSecretPrompts {
   private approvals!: ApprovalManager;
   private sudo!: InMemorySudo;
   private executor!: ToolExecutor;
+  private runs!: RunSupervisor;
+  private journal!: RunJournal;
   private hostConfigs: HostConfig[] = [];
   private groups: string[] = [];
   private privateKeys: string[] = [];
@@ -372,6 +378,8 @@ export class AppController implements Approver, SshSecretPrompts {
       this.sudo = services.sudo;
       this.manager = services.manager;
       this.executor = services.executor;
+      this.runs = services.runs;
+      this.journal = services.journal;
       this.createExecutor = services.createExecutor;
       this.preferences = new UiPreferences(services.savedState, (message) =>
         this.notice(message, 'warn'),
@@ -707,6 +715,10 @@ export class AppController implements Approver, SshSecretPrompts {
     await this.hostsUi.reconnectCommand(arg);
   }
 
+  showRuns(): Promise<void> {
+    return this.reporter.showRuns();
+  }
+
   showAudit(): Promise<void> {
     return this.reporter.showAudit();
   }
@@ -1034,6 +1046,9 @@ export class AppController implements Approver, SshSecretPrompts {
   async shutdown(): Promise<void> {
     this.runtime.cancel();
     this.dialogs.cancelAll();
+    // Stop commands and let their exit records land before the connections close.
+    await this.runs?.drain();
+    await this.journal?.flush();
     await this.sessions.saveOnShutdown();
     this.sudo?.clear();
     await this.preferences.flush();

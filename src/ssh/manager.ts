@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import type { AppConfig, HostConfig, SshConfig } from '../config/types.js';
-import type { ConnectionStatus, ExecOptions, ExecResult, HostView } from '../core/types.js';
+import type { ConnectionStatus, ExecOptions, ExecResult, HostView, RunningCommand } from '../core/types.js';
 import { KnownHosts } from './knownHosts.js';
 import { SshAuthError, SshConnection, SshHostKeyError, type SshSecretPrompts } from './connection.js';
 
@@ -332,6 +332,12 @@ export class ConnectionManager extends EventEmitter {
     const connection = this.connection(name);
     if (!connection) throw new Error(`opsh: ${name} is not connected (${this.status(name)})`);
     return connection.exec(command, options);
+  }
+
+  async startExec(name: string, command: string, options: ExecOptions): Promise<RunningCommand> {
+    const connection = this.connection(name);
+    if (!connection) throw new Error(`opsh: ${name} is not connected (${this.status(name)})`);
+    return connection.startExec(command, options);
   }
 
   async readFile(name: string, path: string, maxBytes: number, timeoutMs?: number): Promise<{

@@ -52,6 +52,11 @@ export function sessionsDir(): string {
   return path.join(dataDir(), 'sessions');
 }
 
+/** Durable run records; one JSON file per run, reconciled on startup. */
+export function runsDir(): string {
+  return path.join(dataDir(), 'runs');
+}
+
 export function statePath(): string {
   return path.join(dataDir(), 'state.json');
 }

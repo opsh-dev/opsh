@@ -1,5 +1,6 @@
 import type { RiskLevel } from '../../config/types.js';
 import type { AuditEntry, CommandResult } from '../../core/types.js';
+import type { RunSupervisor } from '../runs/supervisor.js';
 import type {
   ToolContext,
   ToolExecutorOptions,
@@ -11,6 +12,8 @@ import type {
 /** Shared helpers exposed by `ToolExecutor` to the individual tool handlers. */
 export interface ToolRuntime {
   readonly options: ToolExecutorOptions;
+  /** The registry that owns every command's lifetime. */
+  readonly runs: RunSupervisor;
   emit(event: ToolStreamEvent): void;
   noteCommandResult(result: CommandResult): void;
   writeAudit(entry: AuditEntry): Promise<void>;

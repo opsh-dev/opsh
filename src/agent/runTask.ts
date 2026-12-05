@@ -571,5 +571,9 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
     if (!signal.aborted) runtime.emit({ type: 'error', message: task.summary });
   }
 
+  // A cancelled turn stops the runs it owns before the result is finalised, so
+  // a command cannot outlive the task that asked for it.
+  if (signal.aborted) runtime.options.executor.runs.stopTask(task.id, 'cancelled');
+
   return runtime.finish(task, signal, run.signal, onAbort);
 }

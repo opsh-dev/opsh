@@ -106,6 +106,7 @@ The safety layer is core. Do not weaken it to simplify UI work.
 - `plan` auto-runs read-only commands and blocks modifying and destructive commands and file writes. `build` auto-runs read-only commands and asks before every modifying, destructive, or unknown command, every write, and multi-host targets above `confirmThreshold`. SSH and sudo credentials always prompt.
 - A configured `plan` profile is a hard lock that `/policy` cannot override.
 - Never bypass audit, redaction, target checks, sudo prompting, host-key verification, or timeout/kill behavior.
+- Headless `opsh exec` uses the same engine, executor, and gates, and fails closed: modifying, destructive, write, and plan approvals require explicit flags. `opsh attach` is operator-only and must never be exposed as a model tool, because a PTY bypasses risk classification.
 
 ## Conventions
 

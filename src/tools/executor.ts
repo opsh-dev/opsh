@@ -6,6 +6,7 @@ import { askUser, proposePlan, summarize } from './executor/agentTools.js';
 import { runCommand as runCommandTool } from './executor/commands.js';
 import { editFile as editFileTool, readFile as readFileTool, writeFile as writeFileTool } from './executor/files.js';
 import { isStringArray, type ToolRuntime } from './executor/runtime.js';
+import { RunSupervisor } from './runs/supervisor.js';
 import type {
   ToolContext,
   ToolExecutorOptions,
@@ -29,11 +30,14 @@ export type {
  */
 export class ToolExecutor implements ToolRuntime {
   readonly options: ToolExecutorOptions;
+  /** Registry that owns every command's lifetime. */
+  readonly runs: RunSupervisor;
   private commandResultHandler?: (result: CommandResult) => void;
   private eventHandler?: (event: ToolStreamEvent) => void;
 
   constructor(options: ToolExecutorOptions) {
     this.options = options;
+    this.runs = options.runs ?? new RunSupervisor(options.sessions);
   }
 
   setEventHandlers(handlers: {

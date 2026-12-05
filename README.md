@@ -62,7 +62,7 @@ llm:
       outputCostPerMTok: 0
 ```
 
-Inside the TUI, use `/models`, `/target`, `/run`, `/themes`, `/sessions`, and `/help`. Commands that need a parameter open a picker instead of taking an inline argument. Press `Ctrl+P` for the command palette and key reference.
+Inside the TUI, use `/models`, `/target`, `/run`, `/themes`, `/runs`, `/sessions`, and `/help`. Commands that need a parameter open a picker instead of taking an inline argument. Press `Ctrl+P` for the command palette and key reference.
 
 ## What it does
 
@@ -71,6 +71,8 @@ Inside the TUI, use `/models`, `/target`, `/run`, `/themes`, `/sessions`, and `/
 - Classifies command risk and asks for approval before modifying or destructive actions.
 - Redacts secrets before transcripts, task history, audit entries, and LLM requests.
 - Records every executed command in an append-only JSONL audit log.
+- Supervises every remote command as a run: stop sends TERM then KILL to the process group, `/runs` shows live and recorded runs, and a journal under `~/.local/share/opsh/runs/` marks interrupted runs after a crash. `opsh runs kill <id> --yes` reconnects to stop an orphan.
+- Runs one task without the TUI with `opsh exec --target <expr> "<prompt>"`; approvals fail closed unless `--allow-modifying`, `--allow-destructive`, or `--allow-plan` is passed. `opsh attach <host>` opens an operator-only interactive terminal.
 - Works with Anthropic, OpenAI (Chat Completions and Responses), Gemini, and OpenAI-compatible endpoints such as OpenRouter, DeepSeek, Groq, Ollama, LM Studio, llama.cpp, and vLLM. `/models` uses a live, searchable models.dev catalog with cached offline fallback; provider presets fill in base URLs and key variables.
 - Keeps long tasks inside the model window: token-aware compaction writes a checkpoint and keeps the newest turn, and a provider context-overflow rejection triggers compaction and a retry.
 - Saves durable sessions and shows open ones in a tab strip under the header; hover a tab to close it from the strip without deleting it. Launch opens the most recent saved session; use `/new` for a fresh one. Use `/sessions` to resume or delete one (`Ctrl+D` twice), `opsh --continue` or `opsh --session <id>` to resume explicitly, and `opsh sessions list|export|remove` without the TUI.

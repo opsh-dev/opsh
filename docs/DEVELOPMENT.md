@@ -9,7 +9,7 @@ npm run build     # tsc to dist/
 npm run typecheck
 ```
 
-Node.js 26.4 or newer is required; OpenTUI uses Node's FFI. The TUI requires an interactive terminal; non-interactive use is limited to CLI subcommands such as `hosts`, `models`, `audit`, and `config`.
+Node.js 26.4 or newer is required; OpenTUI uses Node's FFI. The TUI requires an interactive terminal; non-interactive use is available through CLI subcommands such as `hosts`, `models`, `audit`, `config`, `sessions`, `runs`, `exec`, and `attach`.
 
 ## Scripts
 
@@ -32,10 +32,13 @@ src/
   config/         config/hosts validation, SSH import, rules
   core/           target resolution, groups, shared task and approval types
   safety/         risk classifier, approvals, redaction, audit, sudo
-  ssh/            ssh2 connection manager, jump hosts, known hosts
+  ssh/            ssh2 connection manager, jump hosts, known hosts, operator PTY
   tools/          tool facade, target enforcement
     executor/     run_command, read/write file, ask/plan/summarize handlers
+    runs/         run supervisor (ids, lifecycle, stop) and durable run journal
   agent/          agent facade, task loop, direct commands, system prompt, context, sessions
+    host.ts       config/SSH/tool assembly shared by the TUI and headless runs
+    headless.ts   one non-interactive task with flag-based approvals
   ui/             OpenTUI components and controller facade
     theme.ts      facade for the v2 theme engine
     theme/        schema, resolver, registry, system palettes, JSON assets

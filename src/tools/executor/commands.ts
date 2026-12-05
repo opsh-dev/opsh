@@ -114,7 +114,12 @@ export async function runCommand(
       return result;
     }
     try {
-      const execResult = await options.sessions.exec(host, command, {
+      const execResult = await runtime.runs.run({
+        taskId: context.taskId,
+        host,
+        command,
+        displayCommand: options.redactor.redact(command),
+        risk,
         timeoutMs,
         ...(options.config.maxCaptureBytes ? { maxCaptureBytes: options.config.maxCaptureBytes } : {}),
         ...(sudoPassword ? { sudoPassword } : {}),
@@ -126,6 +131,7 @@ export async function runCommand(
         host,
         command: options.redactor.redact(command),
         risk,
+        runId: execResult.runId,
         exitCode: execResult.exitCode,
         ...(execResult.signal ? { signal: execResult.signal } : {}),
         stdout: options.redactor.redact(execResult.stdout),

@@ -121,7 +121,7 @@ Typing `/` at the start of the prompt shows matching commands. The menu renders 
 Commands never take inline arguments. A command either performs an immediate action, prints a report, or opens a picker:
 
 - **Pickers**: `/target`, `/run`, `/models`, `/themes`, `/effort`, `/policy`, `/hosts`, and `/sessions`.
-- **Reports**: `/status`, `/audit`, and `/context`.
+- **Reports**: `/status`, `/audit`, `/context`, and `/runs`.
 - **Immediate actions**: `/sidebar`, `/stop`, `/new`, `/clear`, `/help`, `/quit`, and `/exit`.
 
 Every menu — pickers, the command palette, themes, right-click menus, and `/hosts` steps — is the same component with the same keys:
@@ -147,7 +147,7 @@ The `/hosts` picker is a persistent workspace. On wide terminals, its left side 
 
 Themes are v2 documents with hue scales (`accent`, `interactive`, `neutral`, plus categorical hues), semantic groups (`text`, `background`, `border`, `scrollbar`, `diff`, `syntax`, `markdown`), stateful action colors, and dialog surfaces. Every panel, dialog, transcript block, native control, and Markdown style reads the same resolved model, so switching themes updates mounted views without a restart. Custom themes are loaded from `~/.config/opsh/themes/*.json` and `<project>/.opsh/themes/*.json`; the project directory overrides a global theme with the same filename. Invalid files are skipped with a warning instead of blocking startup.
 
-Report commands use the same shape: a `You` prompt box followed by a neutral result rail. `/status` groups the active policy, model, effort, target, host count, context usage, and token spend; it shows `window unknown` when the model has no configured or discovered context window. `/audit` shows time, host, risk, approval source, exit status, duration, and command. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines. The `/hosts` dialog shows host status directly, so it needs no separate list action. Immediate actions mostly change state without a result block; `/new` adds a one-line confirmation. Their effect appears in the status line, sidebar, or screen.
+Report commands use the same shape: a `You` prompt box followed by a neutral result rail. `/status` groups the active policy, model, effort, target, host count, context usage, and token spend; it shows `window unknown` when the model has no configured or discovered context window. `/audit` shows time, host, risk, approval source, exit status, duration, and command. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines. `/runs` lists the live registry plus recorded runs from previous processes, with status, exit code, duration, and command; completed records are kept under `~/.local/share/opsh/runs/` and runs whose owner process is gone are marked `interrupted` on the next start. The `/hosts` dialog shows host status directly, so it needs no separate list action. Immediate actions mostly change state without a result block; `/new` adds a one-line confirmation. Their effect appears in the status line, sidebar, or screen.
 
 | Command | Purpose |
 | --- | --- |
@@ -161,6 +161,7 @@ Report commands use the same shape: a `You` prompt box followed by a neutral res
 | `/sidebar` | Toggle the hosts sidebar |
 | `/hosts` | Manage hosts and groups with a live status preview |
 | `/audit` | Show recent audit entries |
+| `/runs` | Show live and recorded command runs, including interrupted ones |
 | `/stop` | Cancel the running task, in-flight commands, and queued prompts |
 | `/context` | Show the retained agent context |
 | `/sessions` | Resume, rename, or delete a saved session with `Ctrl+R` or `Ctrl+D` (press `Ctrl+D` twice to delete) |
