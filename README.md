@@ -84,6 +84,10 @@ opsh
 
 Full index: [docs/README.md](docs/README.md).
 
+## Contact
+
+[contact@opsh.dev](mailto:contact@opsh.dev)
+
 ## Development
 
 Node.js 26.4+, npm, and (optionally) Bun for standalone binaries.
