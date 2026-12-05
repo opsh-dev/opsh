@@ -21,13 +21,13 @@ Non-goals: a shell sandbox, full shell-language semantic analysis, or protection
 ## Layers
 
 ```text
-CLI (src/cli.ts)
+CLI (src/cli.ts → src/cli/commands/)
   ├─ subcommands: hosts import/list/add/remove, models list/use/remove,
   │               sessions list/export/remove, runs list/show/kill,
   │               exec, attach, audit tail, config validate
   └─ TUI (src/ui/App.tsx → AppController.ts)
         │
-        ├─ agent/host.ts        config/SSH/tool assembly shared by TUI and CLI
+        ├─ agent/services.ts    config/SSH/tool assembly shared by TUI and CLI
         ├─ agent/headless.ts    one non-interactive task, flag-based approvals
         ├─ core/agent.ts        agent facade: provider, context, persistence
         │    └─ core/agent/     task loop, direct path, tool dispatch, system prompt
@@ -58,7 +58,6 @@ src/ui/
   sessionHistory.ts        session context snapshot → restored transcript
   agentRuntime.ts          provider, active model, effort, prompt/direct runs
   reports.ts               /status, /context, /audit, /runs
-  bootstrap.ts             re-exports the engine-side service assembly in agent/host.ts
   layout.ts                pure frame geometry
   transcript/
     types.ts               transcript items and live turn state

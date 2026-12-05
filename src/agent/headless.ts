@@ -9,7 +9,7 @@ import { UserError } from '../util/errors.js';
 import { SessionStore, type SessionFile } from './session.js';
 import { AgentEngine } from './engine.js';
 import type { AgentEvent } from './types.js';
-import type { Services } from './host.js';
+import type { Services } from './services.js';
 
 /** Explicit, non-interactive consent. Anything not granted is denied, never prompted. */
 export interface HeadlessApprovalOptions {

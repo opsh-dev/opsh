@@ -193,43 +193,43 @@ async function main(): Promise<void> {
     case 'hosts':
       switch (rest[0]) {
         case 'import':
-          await (await import('./cliCommands.js')).cmdHostsImport(rest.slice(1));
+          await (await import('./cli/commands/hosts.js')).cmdHostsImport(rest.slice(1));
           return;
         case 'add':
-          await (await import('./cliCommands.js')).cmdHostsAdd(rest.slice(1));
+          await (await import('./cli/commands/hosts.js')).cmdHostsAdd(rest.slice(1));
           return;
         case 'remove':
         case 'rm':
-          await (await import('./cliCommands.js')).cmdHostsRemove(rest.slice(1));
+          await (await import('./cli/commands/hosts.js')).cmdHostsRemove(rest.slice(1));
           return;
         case 'list':
         case undefined:
-          await (await import('./cliCommands.js')).cmdHostsList();
+          await (await import('./cli/commands/hosts.js')).cmdHostsList();
           return;
         default:
           fail(`opsh: unknown hosts subcommand "${rest[0]}". See "opsh --help".`);
       }
       break;
     case 'models':
-      await (await import('./cliCommands.js')).cmdModels(rest);
+      await (await import('./cli/commands/models.js')).cmdModels(rest);
       return;
     case 'audit':
-      await (await import('./cliCommands.js')).cmdAudit(rest);
+      await (await import('./cli/commands/audit.js')).cmdAudit(rest);
       return;
     case 'config':
-      await (await import('./cliCommands.js')).cmdConfig(rest);
+      await (await import('./cli/commands/config.js')).cmdConfig(rest);
       return;
     case 'sessions':
-      await (await import('./cliCommands.js')).cmdSessions(rest);
+      await (await import('./cli/commands/sessions.js')).cmdSessions(rest);
       return;
     case 'runs':
-      await (await import('./cliCommands.js')).cmdRuns(rest);
+      await (await import('./cli/commands/runs.js')).cmdRuns(rest);
       return;
     case 'exec':
-      await (await import('./cliCommands.js')).cmdExec(rest);
+      await (await import('./cli/commands/exec.js')).cmdExec(rest);
       return;
     case 'attach':
-      await (await import('./cliCommands.js')).cmdAttach(rest);
+      await (await import('./cli/commands/attach.js')).cmdAttach(rest);
       return;
     default:
       fail(`opsh: unknown command "${command}". See "opsh --help".`);

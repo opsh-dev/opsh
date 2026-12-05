@@ -75,8 +75,10 @@ function violations(
 }
 
 /**
- * Engine folders from the bottom up. A folder may import itself and the folders
+ * Source folders from the bottom up. A folder may import itself and the folders
  * listed before it; `ssh` and `safety` share a level and stay independent.
+ * `cli` is the entry layer above the engine; root modules such as `startup`
+ * are entry helpers, not layers, and any layer may import them.
  */
 const ENGINE_LAYERS: readonly (readonly string[])[] = [
   ['util'],
@@ -86,6 +88,7 @@ const ENGINE_LAYERS: readonly (readonly string[])[] = [
   ['safety', 'ssh'],
   ['tools'],
   ['agent'],
+  ['cli'],
 ];
 
 function folderOf(id: string): string {
@@ -102,7 +105,6 @@ const FACADE_CLIENTS = ['ui/App', 'ui/input/keys'];
 /** Stateful UI modules besides `*Controller`. Only the facade constructs them. */
 const STATEFUL_MODULES = [
   'ui/agentRuntime',
-  'ui/bootstrap',
   'ui/input/commands',
   'ui/menu/menuDefinitions',
   'ui/preferences',
@@ -161,10 +163,14 @@ describe('architecture boundaries', () => {
   it('keeps engine folders layered and independent of the UI', async () => {
     const sources = await scanSources();
     const found = violations(sources, (source, target) => {
+      // Root entry modules (`cli.ts`, `startup.ts`) are not layers.
+      if (!source.id.includes('/')) return false;
       const from = folderOf(source.id);
       const to = folderOf(target);
       const level = engineLevel(from);
       if (level < 0 || from === to) return false;
+      // Root entry modules such as `startup` are helpers, not layers.
+      if (!target.includes('/')) return false;
       const targetLevel = engineLevel(to);
       return targetLevel < 0 || targetLevel >= level;
     });

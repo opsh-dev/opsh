@@ -45,7 +45,10 @@ If the environment runs Node.js older than the project requires, say so explicit
 ```text
 src/
   cli.ts              CLI entry point and TUI launcher
-  cliCommands.ts      non-interactive subcommands, loaded on demand
+  cli/                non-interactive subcommands, loaded on demand
+    commands/         hosts, models, audit, config, sessions, runs, exec, attach
+    args.ts           flag parsing
+    services.ts       one-shot config and host assembly
   startup.ts          code cache and lazy native bindings
   util/ llm/ config/ core/ safety/ ssh/ tools/ agent/   engine, lowest layer first
   ui/

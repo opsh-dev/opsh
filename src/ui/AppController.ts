@@ -29,7 +29,7 @@ import { MenuController } from './menu/menuController.js';
 import { ModelController } from './models/modelController.js';
 import { UiPreferences } from './preferences.js';
 import { loadCustomThemes } from './theme.js';
-import { createServices } from './bootstrap.js';
+import { createServices } from '../agent/services.js';
 import type { HostFormValues } from './hosts/hostForm.js';
 import type { TranscriptItem } from './transcript/types.js';
 import type {

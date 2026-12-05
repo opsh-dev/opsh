@@ -27,6 +27,10 @@ Node.js 26.4 or newer is required; OpenTUI uses Node's FFI. The TUI requires an 
 ```text
 src/
   cli.ts          CLI entry point and TUI launcher
+  cli/            non-interactive subcommands, loaded on demand
+    args.ts       flag parsing
+    services.ts   one-shot config and host assembly
+    commands/     hosts, models, audit, config, sessions, runs, exec, attach
   util/           XDG paths, errors, small shared helpers
   llm/            provider interface, model config, registry, catalog
   config/         config/hosts validation, SSH import, rules
@@ -37,7 +41,7 @@ src/
     executor/     run_command, read/write file, ask/plan/summarize handlers
     runs/         run supervisor (ids, lifecycle, stop) and durable run journal
   agent/          agent facade, task loop, direct commands, system prompt, context, sessions
-    host.ts       config/SSH/tool assembly shared by the TUI and headless runs
+    services.ts   config/SSH/tool assembly shared by the TUI and headless runs
     headless.ts   one non-interactive task with flag-based approvals
   ui/             OpenTUI components and controller facade
     theme.ts      facade for the v2 theme engine
