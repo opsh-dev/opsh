@@ -1,6 +1,6 @@
 {
   "name": "@opsh-dev/opsh",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Operator Shell - terminal AI assistant for remote Linux servers",
   "homepage": "https://opsh.dev",
   "repository": {
