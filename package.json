@@ -16,6 +16,7 @@
     "test": "vitest run",
     "build": "tsc -p tsconfig.json && chmod +x dist/cli.js",
     "build:binary": "bun build src/cli.ts --compile --minify --outfile dist/opsh",
+    "release": "node scripts/release.mjs",
     "dev": "tsx src/cli.ts",
     "test:unit": "vitest run test/unit",
     "test:integration": "vitest run test/integration",

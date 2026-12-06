@@ -128,7 +128,15 @@ npm run build:binary
 ./dist/opsh --version
 ```
 
-Releases are tag-driven. `npm version patch|minor|major` bumps `package.json`, runs `scripts/sync-version.mjs` to update `OPSH_VERSION`, and commits both. Pushing the `v*` tag runs `.github/workflows/release.yml`, which:
+Releases are tag-driven. The quickest path is:
+
+```bash
+npm run release -- minor
+```
+
+The script checks for a clean `main` branch that is not behind `origin`, runs typecheck, strict tsc, tests, and build, runs `npm version` (which updates `package.json`, the lockfile, and `OPSH_VERSION`), and pushes `main` plus the new tag. Use `--dry-run` to preview the steps, `--no-push` to stop after the local tag, `--skip-checks` only when CI already passed, and `--yes` for non-interactive use. The manual equivalent is `npm version patch|minor|major` followed by pushing `main` and the `v*` tag.
+
+Pushing the `v*` tag runs `.github/workflows/release.yml`, which:
 
 1. runs the CI workflow;
 2. builds and smoke-tests `opsh-<os>-<arch>.gz` for Linux, macOS, and Windows;
