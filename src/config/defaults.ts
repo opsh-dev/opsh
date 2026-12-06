@@ -1,7 +1,7 @@
 import type { OpshConfig, RiskRule } from './types.js';
 import { auditPath, defaultKnownHostsPath } from '../util/paths.js';
 
-export const OPSH_VERSION = '0.1.3';
+export const OPSH_VERSION = '0.1.4';
 
 export const DEFAULT_REDACTION_PATTERNS: string[] = [
   "(?i)(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|authorization)[\"']?\\s*[:=]\\s*(?:bearer\\s+)?(\"[^\"]*\"|'[^']*'|[^\\s,;]+)",
