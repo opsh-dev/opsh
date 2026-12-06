@@ -802,5 +802,37 @@ describe('session controller', () => {
     await Promise.resolve();
     expect(runtime.suggestTitle).not.toHaveBeenCalled();
     expect(state.sessionTabs.at(-1)?.title).toBe('New session');
+
+    expect(session.nameFromAction('ping -c 3 127.0.0.1')).toBe(false);
+    expect(state.sessionTabs.at(-1)?.title).toBe('New session');
+  });
+
+  it('names an untitled session from a local action without a model request', async () => {
+    const session = new SessionController(deps);
+    await session.initialize();
+    runtime.suggestTitle = vi.fn(async () => 'Generated title');
+
+    expect(session.nameFromAction('ping -c 3 127.0.0.1')).toBe(true);
+    expect(state.sessionTabs.at(-1)?.title).toBe('ping -c 3 127.0.0.1');
+    expect(runtime.suggestTitle).not.toHaveBeenCalled();
+
+    expect(session.nameFromAction('df -h')).toBe(false);
+    expect(state.sessionTabs.at(-1)?.title).toBe('ping -c 3 127.0.0.1');
+
+    snapshot = { summary: '', turns: [turn('ping')] };
+    await session.save();
+    const [summary] = await store.list();
+    expect(summary?.title).toBe('ping -c 3 127.0.0.1');
+    expect(summary?.titleSource).toBe('auto');
+  });
+
+  it('does not locally overwrite a manual title', async () => {
+    const session = new SessionController(deps);
+    await session.initialize();
+    const id = session.currentId()!;
+    expect(await session.rename(id, 'My session')).toBe(true);
+
+    expect(session.nameFromAction('df -h')).toBe(false);
+    expect(state.sessionTabs.at(-1)?.title).toBe('My session');
   });
 });

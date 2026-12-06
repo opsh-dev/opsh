@@ -50,6 +50,17 @@ import type {
 } from '../core/types.js';
 import type { SshSecretPrompts } from '../ssh/connection.js';
 
+/** Drop `/run` options so the tab title starts at the actual command. */
+function directCommandTitle(raw: string): string {
+  let rest = raw.trim();
+  for (;;) {
+    const flag = /^--(?:sudo|timeout)(?:\s+\S+)?(?:\s+|$)/.exec(rest);
+    if (!flag) break;
+    rest = rest.slice(flag[0].length);
+  }
+  return rest.trim();
+}
+
 export class AppController implements Approver, SshSecretPrompts {
   private store = new UIStore();
   private preferences = new UiPreferences();
@@ -517,6 +528,10 @@ export class AppController implements Approver, SshSecretPrompts {
 
   async runDirect(raw: string): Promise<void> {
     this.sessions.dismissWelcome();
+    const command = directCommandTitle(raw);
+    if (command && this.state.targetHosts.length > 0) {
+      this.sessions.nameFromAction(command);
+    }
     return this.runtime.runDirect(raw);
   }
 
@@ -710,6 +725,7 @@ export class AppController implements Approver, SshSecretPrompts {
       return false;
     }
     this.sessions.dismissWelcome();
+    this.sessions.nameFromAction(runbook.name);
     void this.runtime.runRunbook(
       runbook,
       variables,

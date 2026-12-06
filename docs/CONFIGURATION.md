@@ -141,7 +141,7 @@ Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, and op
 | `maxCaptureBytes` | `1048576` | Hard ceiling per stdout/stderr stream retained in memory and task history. Bytes beyond it are dropped (head and tail kept) and marked truncated. |
 | `maxToolResultChars` | `12000` | Aggregate characters of one tool result sent back to the model across all hosts. Full output remains in task history. |
 | `maxContextChars` | `80000` | Fallback character budget for the in-task history when the selected model has no `contextWindow`. With a known window, opsh uses token budgeting instead. |
-| `autoTitle` | `true` | Let the active model name a new session from its first agent prompt. The title request is separate, uses no tools, and forces low reasoning effort when the model supports it. `/run` does not make a title request. A manual rename always wins. |
+| `autoTitle` | `true` | Enable automatic session titles. Normal prompts use the active model in a separate tool-free request with low reasoning effort when supported. `/run` and `/runbooks` use a local title from the command or runbook name and make no model request. A manual rename always wins. |
 | `failFast` | `false` | Abort remaining hosts after the first failure. |
 | `reconnect.enabled` | `true` | Retry dropped connections. |
 | `reconnect.initialDelayMs` | `1000` | Initial retry delay. |

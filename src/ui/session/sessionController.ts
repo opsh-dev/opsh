@@ -480,6 +480,24 @@ export class SessionController {
       });
   }
 
+  /**
+   * Name an untitled tab from the first meaningful local action, without a
+   * model request. `/run` and `/runbooks` use this so a tab that has already
+   * executed something does not stay `New session`.
+   */
+  nameFromAction(text: string): boolean {
+    const tab = this.activeTab;
+    if (!tab || tab.titleInFlight) return false;
+    if (this.deps.autoTitle?.() === false) return false;
+    if (tab.file.meta.title !== DEFAULT_SESSION_TITLE || tab.file.meta.titleSource === 'manual') {
+      return false;
+    }
+    const title = titleFromPrompt(this.deps.redactor().redact(text), MAX_SESSION_TITLE_CHARS);
+    if (!title || title === DEFAULT_SESSION_TITLE) return false;
+    this.applyAutoTitle(tab, title);
+    return true;
+  }
+
   /** Apply a generated title unless the operator renamed the session first. */
   private applyGeneratedTitle(id: string, expectedTitle: string, raw: string): void {
     const tab = this.tabs.get(id);
@@ -487,12 +505,16 @@ export class SessionController {
     if (tab.file.meta.title !== expectedTitle || tab.file.meta.title !== DEFAULT_SESSION_TITLE) return;
     const title = titleFromPrompt(this.deps.redactor().redact(raw), MAX_SESSION_TITLE_CHARS);
     if (!title || title === DEFAULT_SESSION_TITLE) return;
+    this.applyAutoTitle(tab, title);
+  }
+
+  private applyAutoTitle(tab: OpenTab, title: string): void {
     tab.file.meta.title = title;
     tab.file.meta.titleSource = 'auto';
     const tabs = this.deps.getState().sessionTabs;
-    if (tabs.some((entry) => entry.id === id)) {
+    if (tabs.some((entry) => entry.id === tab.id)) {
       this.deps.update({
-        sessionTabs: tabs.map((entry) => (entry.id === id ? { ...entry, title } : entry)),
+        sessionTabs: tabs.map((entry) => (entry.id === tab.id ? { ...entry, title } : entry)),
       });
     }
     void this.saveTab(tab, true);
