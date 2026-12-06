@@ -44,8 +44,8 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",
-    "@opentui/core": "^0.9.13",
-    "@opentui/react": "^0.9.13",
+    "@opentui/core": "^0.9.15",
+    "@opentui/react": "^0.9.15",
     "diff": "^9.0.0",
     "react": "^19.3.1",
     "ssh2": "^1.17.0",
