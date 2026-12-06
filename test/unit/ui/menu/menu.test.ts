@@ -120,8 +120,6 @@ describe('minimal menu chrome', () => {
       {
         id: 'restart',
         name: 'Restart nginx',
-        description: 'Reload safely',
-        steps: 2,
         variables: [
           { name: 'service', default: 'nginx', required: false },
           { name: 'env', required: true },
@@ -130,6 +128,7 @@ describe('minimal menu chrome', () => {
     ];
     const menu = buildRunbooksMenu(runbooks);
     expect(menu.items[0]).toMatchObject({ id: 'restart', label: 'Restart nginx' });
+    expect(menu.items[0]?.description).toBeUndefined();
     const variables = buildRunbookVariablesMenu(runbooks[0]!);
     expect(variables.warning).toContain('env');
     expect(variables.input?.placeholder).toContain('service=nginx');

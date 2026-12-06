@@ -242,7 +242,7 @@ A `/run` command is shown as a prompt block containing the command and its per-h
 
 ## Runbooks
 
-`/runbooks` lists YAML procedures from `~/.config/opsh/runbooks/` and `.opsh/runbooks/`. Choosing one opens a **Variables** field when the runbook declares variables; leave it empty to use defaults, or enter `name=value` pairs with quotes around values that contain spaces. The operator then sees a **Run runbook?** preview with every resolved command, risk level, and host set.
+`/runbooks` lists the names of YAML procedures from `~/.config/opsh/runbooks/` and `.opsh/runbooks/`. Choosing one opens a **Variables** field when the runbook declares variables; leave it empty to use defaults, or enter `name=value` pairs with quotes around values that contain spaces. The operator then sees a **Run runbook?** preview with the description, every resolved command, risk level, and host set.
 
 Steps execute sequentially on the current target set. Each step appears as a normal tool block, and a modifying or destructive command still asks for approval. A step's `hosts` expression can narrow the current target but never expand it. `plan` mode refuses a runbook containing any change before the first step runs.
 

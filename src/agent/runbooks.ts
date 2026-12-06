@@ -61,8 +61,6 @@ export interface RenderedRunbookStep {
 export interface RunbookChoice {
   id: string;
   name: string;
-  description?: string;
-  steps: number;
   variables: Array<{ name: string; default?: string; required: boolean }>;
 }
 
@@ -255,8 +253,6 @@ export function runbookChoice(runbook: RunbookDocument): RunbookChoice {
   return {
     id: runbook.id,
     name: oneLine(runbook.name),
-    ...(runbook.description ? { description: oneLine(runbook.description) } : {}),
-    steps: runbook.steps.length,
     variables: Object.entries(runbook.variables).map(([name, variable]) => ({
       name,
       ...(variable.default !== undefined ? { default: variable.default } : {}),

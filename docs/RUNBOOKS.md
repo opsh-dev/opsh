@@ -61,7 +61,7 @@ steps:
 | --- | --- | --- |
 | `version` | No | Must be `1` when present. |
 | `name` | No | Display name. Defaults to the id. |
-| `description` | No | One-line summary shown in the picker and preview. |
+| `description` | No | One-line summary shown in the runbook preview. The picker lists names only. |
 | `variables` | No | Map of variable name to variable settings. |
 | `steps` | Yes | Non-empty ordered list of steps. |
 
@@ -169,7 +169,7 @@ If you have an older runbook with a top-level `target:`, remove that line and se
 
 ## Running from the TUI
 
-Type `/runbooks` and choose a runbook. The run uses the session's current target, so select it with `/target` or the sidebar first. If the runbook declares variables, a **Variables** field opens:
+Type `/runbooks` and choose a runbook by name. The run uses the session's current target, so select it with `/target` or the sidebar first. The full description and resolved commands appear in the **Run runbook?** preview. If the runbook declares variables, a **Variables** field opens:
 
 ```text
 service=nginx health_url="http://127.0.0.1/health"

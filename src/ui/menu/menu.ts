@@ -50,8 +50,6 @@ export interface ProviderChoice {
 export interface RunbookChoice {
   id: string;
   name: string;
-  description?: string;
-  steps: number;
   variables: Array<{ name: string; default?: string; required: boolean }>;
 }
 
@@ -471,8 +469,6 @@ export function buildRunbooksMenu(runbooks: readonly RunbookChoice[]): MenuState
     runbooks.map((runbook) => ({
       id: runbook.id,
       label: runbook.name,
-      description:
-        runbook.description ?? `${runbook.steps} step${runbook.steps === 1 ? '' : 's'}`,
     })),
   );
 }
