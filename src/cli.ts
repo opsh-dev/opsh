@@ -2,6 +2,7 @@
 import process from 'node:process';
 import { OPSH_VERSION } from './config/defaults.js';
 import { configDir, auditPath, sessionsDir } from './util/paths.js';
+import { isMusl } from './util/platform.js';
 import { enableCodeCache, fail, lazyNativeBindings, saveCodeCacheWhenIdle } from './startup.js';
 
 const HELP = `opsh ${OPSH_VERSION} — Operator Shell
@@ -102,6 +103,10 @@ async function startTui(options: { resume?: string } = {}): Promise<void> {
   // React picks its build when it is first imported. The development build
   // re-renders several times slower, so it must be requested explicitly.
   process.env.NODE_ENV ??= 'production';
+  // OpenTUI loads a glibc native library unless OPENTUI_LIBC says otherwise.
+  // The musl build bundles the musl variant, so select it on Alpine-style
+  // systems before OpenTUI is imported.
+  if (isMusl()) process.env.OPENTUI_LIBC ||= 'musl';
   const restoreBindings = await lazyNativeBindings();
   const [{ createCliRenderer }, React, { createRoot }, { App }, { AppController }, { installResizeFastPath }] =
     await Promise.all([

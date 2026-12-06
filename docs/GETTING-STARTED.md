@@ -2,7 +2,7 @@
 
 ## Requirements
 
-The prebuilt binaries have no runtime dependencies beyond `ssh-agent` (or key files). The npm package requires Node.js 26.4 or newer, because OpenTUI uses Node's FFI. A terminal at least 80 columns wide is recommended.
+The prebuilt glibc binaries have no runtime dependencies beyond `ssh-agent` (or key files). Alpine and other musl-based distributions use the `-musl` build, which needs the `libstdc++` runtime (`apk add libstdc++`, or the equivalent for your distribution); the installer checks for it. The npm package requires Node.js 26.4 or newer, because OpenTUI uses Node's FFI. A terminal at least 80 columns wide is recommended.
 
 `opsh` never stores SSH passwords, key passphrases, or sudo passwords on disk. Model API keys come from environment variables or `~/.local/share/opsh/auth.json`, which `/models` writes with mode `0600`.
 
@@ -14,7 +14,7 @@ Linux and macOS:
 curl -fsSL https://opsh.dev/install.sh | sh
 ```
 
-The installer places a verified, self-contained binary in `~/.local/bin` and adds that directory to your shell profile (Linux/macOS) or user PATH (Windows). Open a new shell or run the `source` command it prints. Set `OPSH_INSTALL_DIR` to choose another directory, `OPSH_VERSION` to install a specific release, or `OPSH_NO_MODIFY_PATH=1` to skip the profile change.
+The installer places a verified, self-contained binary in `~/.local/bin` and adds that directory to your shell profile (Linux/macOS) or user PATH (Windows). On musl-based Linux it downloads the `-musl` build. Open a new shell or run the `source` command it prints. Set `OPSH_INSTALL_DIR` to choose another directory, `OPSH_VERSION` to install a specific release, or `OPSH_NO_MODIFY_PATH=1` to skip the profile change.
 
 Windows (PowerShell):
 

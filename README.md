@@ -37,7 +37,7 @@ Windows (PowerShell):
 irm https://opsh.dev/install.ps1 | iex
 ```
 
-The installer downloads a self-contained binary into `~/.local/bin` (no sudo), verifies its SHA-256 checksum, and adds that directory to your shell profile (Linux/macOS) or user PATH (Windows) so future shells can find `opsh`. Open a new shell, or run the `source` command it prints.
+The installer downloads a self-contained binary into `~/.local/bin` (no sudo), verifies its SHA-256 checksum, and adds that directory to your shell profile (Linux/macOS) or user PATH (Windows) so future shells can find `opsh`. Open a new shell, or run the `source` command it prints. On Alpine and other musl-based Linux distributions it fetches the `-musl` build, which needs the `libstdc++` runtime (`apk add libstdc++`).
 
 With npm (requires Node.js 26.4+):
 

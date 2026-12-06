@@ -6,6 +6,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { pipeline } from 'node:stream/promises';
 import { createGunzip } from 'node:zlib';
+import { detectLibc, type Libc } from '../util/platform.js';
 
 const REPO = 'opsh-dev/opsh';
 const PACKAGE = '@opsh-dev/opsh';
@@ -18,10 +19,13 @@ const VERIFY_TIMEOUT_MS = 15_000;
 
 export type TargetOs = 'linux' | 'darwin' | 'windows';
 export type TargetArch = 'x64' | 'arm64';
+export type TargetLibc = Libc;
 
 export interface Target {
   os: TargetOs;
   arch: TargetArch;
+  /** Linux only; the prebuilt glibc binary is used when absent. */
+  libc?: TargetLibc;
 }
 
 export interface UpgradeOptions {
@@ -31,6 +35,7 @@ export interface UpgradeOptions {
   execPath?: string;
   platform?: string;
   arch?: string;
+  libc?: TargetLibc;
   fetchImpl?: typeof fetch;
   log?: (line: string) => void;
 }
@@ -46,7 +51,11 @@ export function normalizeVersion(version: string): string {
   return version.trim().replace(/^v/i, '');
 }
 
-export function detectTarget(platform: string = process.platform, arch: string = process.arch): Target {
+export function detectTarget(
+  platform: string = process.platform,
+  arch: string = process.arch,
+  libc?: TargetLibc,
+): Target {
   const os = platform === 'win32' ? 'windows' : platform;
   if (os !== 'linux' && os !== 'darwin' && os !== 'windows') {
     throw new Error(`opsh does not ship prebuilt binaries for ${platform}`);
@@ -54,11 +63,14 @@ export function detectTarget(platform: string = process.platform, arch: string =
   if (arch !== 'x64' && arch !== 'arm64') {
     throw new Error(`opsh does not ship prebuilt binaries for the ${arch} architecture`);
   }
-  return { os, arch };
+  const target: Target = { os, arch };
+  if (os === 'linux' && (libc ?? detectLibc(platform)) === 'musl') target.libc = 'musl';
+  return target;
 }
 
 export function assetName(target: Target): string {
-  return `opsh-${target.os}-${target.arch}.gz`;
+  const musl = target.os === 'linux' && target.libc === 'musl' ? '-musl' : '';
+  return `opsh-${target.os}-${target.arch}${musl}.gz`;
 }
 
 export function releaseAssetUrl(tag: string, file: string): string {
@@ -152,7 +164,7 @@ export async function upgrade(options: UpgradeOptions): Promise<UpgradeResult> {
     return { current, latest, outdated, updated: true };
   }
 
-  const target = detectTarget(options.platform, options.arch);
+  const target = detectTarget(options.platform, options.arch, options.libc);
   log(`Upgrading opsh ${current} to ${latest}...`);
   await installStandaloneBinary({ fetchImpl, userAgent, tag, target, execPath });
   log(`opsh ${latest} installed at ${execPath}.`);

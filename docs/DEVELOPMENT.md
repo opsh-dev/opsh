@@ -139,7 +139,7 @@ The script checks for a clean `main` branch that is not behind `origin`, runs ty
 Pushing the `v*` tag runs `.github/workflows/release.yml`, which:
 
 1. runs the CI workflow;
-2. builds and smoke-tests `opsh-<os>-<arch>.gz` for Linux, macOS, and Windows;
+2. builds and smoke-tests `opsh-<os>-<arch>[-musl].gz` for Linux (glibc and musl), macOS, and Windows; musl binaries are tested inside an Alpine container;
 3. publishes `@opsh-dev/opsh` to npm with provenance (trusted publishing, no `NPM_TOKEN`);
 4. creates the GitHub release with the binaries and `SHA256SUMS`.
 

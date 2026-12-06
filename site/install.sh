@@ -30,14 +30,41 @@ detect_arch() {
   esac
 }
 
-check_libc() {
-  [ "$1" = "linux" ] || return 0
+detect_libc() {
+  case "$1" in
+    linux) ;;
+    *)
+      printf 'glibc'
+      return
+      ;;
+  esac
+  # A glibc system can also have the musl loader installed (for example
+  # Debian's musl package), so ask ldd which libc is actually running first.
+  if command -v ldd >/dev/null 2>&1; then
+    if ldd --version 2>&1 | grep -qi musl; then
+      printf 'musl'
+    else
+      printf 'glibc'
+    fi
+    return
+  fi
   if [ -e /lib/ld-musl-x86_64.so.1 ] || [ -e /lib/ld-musl-aarch64.so.1 ]; then
-    err "musl libc is not supported by the prebuilt binaries. Install Node.js 26.4+ and run: npm install -g @opsh-dev/opsh"
+    printf 'musl'
+    return
   fi
-  if command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl; then
-    err "musl libc is not supported by the prebuilt binaries. Install Node.js 26.4+ and run: npm install -g @opsh-dev/opsh"
-  fi
+  printf 'glibc'
+}
+
+check_musl_runtime() {
+  [ "$1" = "musl" ] || return 0
+  found=0
+  for lib in /usr/lib/libstdc++.so.6 /usr/lib64/libstdc++.so.6 /lib/libstdc++.so.6; do
+    if [ -e "$lib" ]; then
+      found=1
+      break
+    fi
+  done
+  [ "$found" = "1" ] || err "the musl build needs the libstdc++ runtime. Install it with \"apk add libstdc++\" (or your distribution's equivalent), then rerun this installer"
 }
 
 download() {
@@ -162,7 +189,8 @@ main() {
 
   os="$(detect_os)"
   arch="$(detect_arch)"
-  check_libc "$os"
+  libc="$(detect_libc "$os")"
+  check_musl_runtime "$libc"
 
   version="${OPSH_VERSION:-}"
   if [ -n "$version" ]; then
@@ -172,7 +200,10 @@ main() {
     base="https://github.com/$REPO/releases/latest/download"
   fi
 
-  asset="opsh-$os-$arch.gz"
+  case "$libc" in
+    musl) asset="opsh-$os-$arch-musl.gz" ;;
+    *) asset="opsh-$os-$arch.gz" ;;
+  esac
   install_dir="${OPSH_INSTALL_DIR:-$HOME/.local/bin}"
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/opsh-install.XXXXXX")"
   trap 'rm -rf "$tmp"' EXIT

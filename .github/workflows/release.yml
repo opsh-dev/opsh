@@ -21,7 +21,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   binaries:
-    name: Build ${{ matrix.os }}-${{ matrix.arch }}
+    name: Build ${{ matrix.os }}-${{ matrix.arch }}${{ matrix.suffix }}
     needs: verify
     strategy:
       fail-fast: false
@@ -30,26 +30,43 @@ jobs:
           - runner: ubuntu-latest
             os: linux
             arch: x64
+            suffix: ''
             target: bun-linux-x64
             out: opsh
           - runner: ubuntu-24.04-arm
             os: linux
             arch: arm64
+            suffix: ''
             target: bun-linux-arm64
+            out: opsh
+          - runner: ubuntu-latest
+            os: linux
+            arch: x64
+            suffix: '-musl'
+            target: bun-linux-x64-musl
+            out: opsh
+          - runner: ubuntu-24.04-arm
+            os: linux
+            arch: arm64
+            suffix: '-musl'
+            target: bun-linux-arm64-musl
             out: opsh
           - runner: macos-15-intel
             os: darwin
             arch: x64
+            suffix: ''
             target: bun-darwin-x64
             out: opsh
           - runner: macos-15
             os: darwin
             arch: arm64
+            suffix: ''
             target: bun-darwin-arm64
             out: opsh
           - runner: windows-latest
             os: windows
             arch: x64
+            suffix: ''
             target: bun-windows-x64
             out: opsh.exe
     runs-on: ${{ matrix.runner }}
@@ -66,6 +83,18 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: npm ci
+      - name: Add the musl OpenTUI native library
+        if: matrix.suffix == '-musl'
+        shell: bash
+        run: |
+          version="$(node -p "require('./node_modules/@opentui/core/package.json').version")"
+          package="@opentui/core-linux-${{ matrix.arch }}-musl"
+          mkdir -p dist
+          npm pack "${package}@${version}" --pack-destination dist
+          mkdir -p "node_modules/${package}"
+          tar -xzf "dist/opentui-core-linux-${{ matrix.arch }}-musl-${version}.tgz" \
+            --strip-components=1 -C "node_modules/${package}"
+          rm "dist/opentui-core-linux-${{ matrix.arch }}-musl-${version}.tgz"
       - name: Build binary
         shell: bash
         run: |
@@ -78,15 +107,24 @@ jobs:
         shell: bash
         run: codesign --force --sign - "dist/${{ matrix.out }}"
       - name: Smoke test
+        if: matrix.suffix != '-musl'
         shell: bash
         run: '"dist/${{ matrix.out }}" --version'
+      - name: Smoke test on Alpine
+        if: matrix.suffix == '-musl'
+        shell: bash
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" alpine:3.20 \
+            sh -c 'apk add --no-cache libstdc++ >/dev/null && /dist/${{ matrix.out }} --version'
       - name: Compress
         shell: bash
-        run: node scripts/gzip-file.mjs "dist/${{ matrix.out }}" "dist/opsh-${{ matrix.os }}-${{ matrix.arch }}.gz"
+        run: |
+          node scripts/gzip-file.mjs "dist/${{ matrix.out }}" \
+            "dist/opsh-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.suffix }}.gz"
       - uses: actions/upload-artifact@v4
         with:
-          name: opsh-${{ matrix.os }}-${{ matrix.arch }}
-          path: dist/opsh-${{ matrix.os }}-${{ matrix.arch }}.gz
+          name: opsh-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.suffix }}
+          path: dist/opsh-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.suffix }}.gz
           if-no-files-found: error
 
   publish-npm:

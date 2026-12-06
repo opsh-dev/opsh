@@ -34,10 +34,19 @@ afterEach(async () => {
 
 describe('upgrade target selection', () => {
   it('maps node platform names to release asset names', () => {
-    expect(detectTarget('linux', 'x64')).toEqual({ os: 'linux', arch: 'x64' });
-    expect(detectTarget('darwin', 'arm64')).toEqual({ os: 'darwin', arch: 'arm64' });
-    expect(detectTarget('win32', 'x64')).toEqual({ os: 'windows', arch: 'x64' });
+    expect(detectTarget('linux', 'x64', 'glibc')).toEqual({ os: 'linux', arch: 'x64' });
+    expect(detectTarget('darwin', 'arm64', 'glibc')).toEqual({ os: 'darwin', arch: 'arm64' });
+    expect(detectTarget('win32', 'x64', 'glibc')).toEqual({ os: 'windows', arch: 'x64' });
     expect(assetName({ os: 'windows', arch: 'x64' })).toBe('opsh-windows-x64.gz');
+  });
+
+  it('selects the musl asset on musl Linux', () => {
+    const target = detectTarget('linux', 'arm64', 'musl');
+    expect(target).toEqual({ os: 'linux', arch: 'arm64', libc: 'musl' });
+    expect(assetName(target)).toBe('opsh-linux-arm64-musl.gz');
+    expect(assetName({ os: 'linux', arch: 'x64', libc: 'glibc' })).toBe('opsh-linux-x64.gz');
+    // libc only applies to Linux.
+    expect(assetName({ os: 'darwin', arch: 'x64', libc: 'musl' })).toBe('opsh-darwin-x64.gz');
   });
 
   it('rejects platforms without prebuilt binaries', () => {
@@ -133,6 +142,7 @@ describe('upgrade install', () => {
       execPath,
       platform: 'linux',
       arch: 'x64',
+      libc: 'glibc',
       fetchImpl,
       log: () => {},
     };
@@ -154,6 +164,22 @@ describe('upgrade install', () => {
     expect(await fs.readFile(execPath, 'utf8')).toContain('opsh 0.2.0');
     const leftovers = (await fs.readdir(path.dirname(execPath))).filter((name) => name.startsWith('.opsh-'));
     expect(leftovers).toEqual([]);
+  });
+
+  it('downloads the musl asset on musl Linux', async () => {
+    const execPath = await setup(binaryScript('0.1.0'));
+    const compressed = gzipSync(binaryScript('0.2.0'));
+    const hash = createHash('sha256').update(compressed).digest('hex');
+    const muslAsset = 'opsh-linux-x64-musl.gz';
+    const fetchImpl = fakeFetch({
+      'https://github.com/opsh-dev/opsh/releases/latest': redirect,
+      [downloadUrl(muslAsset)]: () => new Response(new Uint8Array(compressed)),
+      [downloadUrl('SHA256SUMS')]: () => new Response(`${hash}  ${muslAsset}\n`),
+    });
+
+    const result = await upgrade({ ...baseOptions(execPath, fetchImpl), libc: 'musl' });
+    expect(result).toMatchObject({ outdated: true, updated: true });
+    expect(await fs.readFile(execPath, 'utf8')).toContain('opsh 0.2.0');
   });
 
   it('restores the old binary when the new one fails its smoke test', async () => {
