@@ -10,8 +10,7 @@
     />
     <link rel="canonical" href="https://opsh.dev/" />
     <link rel="icon" href="assets/opsh-logo-square.svg" />
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f7f5" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#14161a" />
+    <meta name="theme-color" content="#14161a" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="opsh" />
     <meta property="og:title" content="opsh — Operator Shell" />
@@ -30,23 +29,13 @@
     <meta name="twitter:image" content="https://opsh.dev/assets/opsh-terminal.png" />
     <style>
       :root {
-        color-scheme: light dark;
-        --background: #f7f7f5;
-        --foreground: #1d1f21;
-        --muted: #5f6368;
-        --card: #ffffff;
-        --border: #d9dbdf;
-        --accent: #2f6f4f;
-      }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --background: #14161a;
-          --foreground: #e6e8eb;
-          --muted: #a2a8b0;
-          --card: #1b1e24;
-          --border: #2c313a;
-          --accent: #7cc79c;
-        }
+        color-scheme: dark;
+        --background: #14161a;
+        --foreground: #e6e8eb;
+        --muted: #a2a8b0;
+        --card: #1b1e24;
+        --border: #2c313a;
+        --accent: #7cc79c;
       }
       * { box-sizing: border-box; }
       body {
@@ -231,10 +220,7 @@
     <div class="page">
       <main>
         <header>
-          <picture>
-            <source media="(prefers-color-scheme: dark)" srcset="assets/opsh-logo.svg" />
-            <img class="logo" src="assets/opsh-logo-light.svg" alt="" width="72" height="72" />
-          </picture>
+          <img class="logo" src="assets/opsh-logo.svg" alt="" width="72" height="72" />
           <h1>opsh</h1>
           <p class="tagline">
             Operator Shell — describe an operational task, choose the hosts it may touch, and watch it run over SSH.
