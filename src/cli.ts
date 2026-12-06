@@ -18,6 +18,9 @@ Usage:
   opsh runs kill <id> --yes    kill an orphaned run on its host
   opsh exec --target <expr> [options] "<prompt>"
                                run one agent task without the TUI
+  opsh runbook list            list saved runbooks
+  opsh runbook show <id>       print one runbook
+  opsh runbook run <id> --target <expr> [options]   run a saved procedure
   opsh attach <host> [command] open an interactive terminal on a host
   opsh hosts import [--update] import concrete hosts from ~/.ssh/config
   opsh hosts list              list configured hosts and status
@@ -47,6 +50,16 @@ exec options:
   --allow-destructive    approve destructive commands
   --allow-plan           approve plans and multi-host target sets
   --json                 print agent events as JSON lines
+
+runbook run options:
+  --target <expr>        hosts to act on (required)
+  --set name=value       set a runbook variable (repeatable)
+  --mode plan|build      approval mode (defaults to approval.profile)
+  --dry-run              print resolved steps and risks without executing
+  --allow-modifying      approve modifying commands
+  --allow-destructive    approve destructive commands
+  --allow-plan           approve multi-host target sets
+  --json                 print events as JSON lines
 
 Config: ${configDir()}/config.yaml, hosts.yaml, rules/
 Audit:  ${auditPath()}
@@ -235,6 +248,9 @@ async function main(): Promise<void> {
       return;
     case 'exec':
       await (await import('./cli/commands/exec.js')).cmdExec(rest);
+      return;
+    case 'runbook':
+      await (await import('./cli/commands/runbook.js')).cmdRunbook(rest);
       return;
     case 'attach':
       await (await import('./cli/commands/attach.js')).cmdAttach(rest);

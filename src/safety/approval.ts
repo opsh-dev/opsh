@@ -194,6 +194,26 @@ export class ApprovalManager {
     );
   }
 
+  /** Whole-runbook preview before the first step runs. */
+  async approveRunbook(
+    preview: string,
+    hosts: string[],
+    signal?: AbortSignal,
+  ): Promise<ApprovalDecision> {
+    if (!this.approver) throw new UserError('opsh: runbook approval requires an interactive approver.');
+    return this.approver.requestApproval(
+      {
+        id: `approval-${++this.requestCounter}`,
+        kind: 'runbook',
+        title: 'Run runbook?',
+        detail: this.redactor.redact(preview),
+        hosts,
+        command: this.redactor.redact(preview),
+      },
+      signal,
+    );
+  }
+
   async approveWrite(
     host: string,
     path: string,

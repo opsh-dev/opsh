@@ -11,6 +11,8 @@ import {
   buildProviderMenu,
   buildProviderModelMenu,
   buildRunMenu,
+  buildRunbookVariablesMenu,
+  buildRunbooksMenu,
   buildSessionsMenu,
   buildRenameSessionMenu,
   buildTabActionsMenu,
@@ -111,6 +113,27 @@ describe('minimal menu chrome', () => {
     expect(long.title.endsWith('…')).toBe(true);
     expect(long.title.length).toBeLessThanOrEqual(OVERLAY.menuMinWidth - 4);
     expect(menuWidth(120, menuColumns(long))).toBe(menuWidth(120, menuColumns(short)));
+  });
+
+  it('lists runbooks and exposes variable defaults', () => {
+    const runbooks = [
+      {
+        id: 'restart',
+        name: 'Restart nginx',
+        description: 'Reload safely',
+        steps: 2,
+        variables: [
+          { name: 'service', default: 'nginx', required: false },
+          { name: 'env', required: true },
+        ],
+      },
+    ];
+    const menu = buildRunbooksMenu(runbooks);
+    expect(menu.items[0]).toMatchObject({ id: 'restart', label: 'Restart nginx' });
+    const variables = buildRunbookVariablesMenu(runbooks[0]!);
+    expect(variables.warning).toContain('env');
+    expect(variables.input?.placeholder).toContain('service=nginx');
+    expect(menuEmptyMessage({ kind: 'runbook' })).toBe('No runbooks available');
   });
 
   it('hints deletion when any session is listed', () => {

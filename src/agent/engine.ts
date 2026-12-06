@@ -8,12 +8,14 @@ import type { TaskRecord } from '../core/types.js';
 import { runDirectCommand } from './direct.js';
 import { ConversationContext } from './context.js';
 import type { AgentRuntime } from './runtime.js';
+import { runRunbook } from './runbookRunner.js';
 import { runTask } from './runTask.js';
 import { executeTool } from './tools.js';
 import type {
   AgentEngineOptions,
   AgentEvent,
   DirectCommandOptions,
+  RunbookRunOptions,
   RunTaskOptions,
 } from './types.js';
 
@@ -21,6 +23,7 @@ export type {
   AgentEngineOptions,
   AgentEvent,
   DirectCommandOptions,
+  RunbookRunOptions,
   RunTaskOptions,
 } from './types.js';
 
@@ -136,6 +139,10 @@ export class AgentEngine implements AgentRuntime {
 
   runDirectCommand(run: DirectCommandOptions): Promise<TaskRecord> {
     return runDirectCommand(this, run);
+  }
+
+  runRunbook(run: RunbookRunOptions): Promise<TaskRecord> {
+    return runRunbook(this, run);
   }
 
   executeTool(

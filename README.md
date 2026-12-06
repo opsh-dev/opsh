@@ -72,6 +72,7 @@ opsh
 ## What it does
 
 - Runs commands over SSH on one host or many, with per-host output and timeouts.
+- Saves repeatable procedures as runbooks: reviewed steps, variables, optional per-step host subsets, and `--dry-run`, all through the same safety gates.
 - Constrains every tool call to the selected target set and classifies command risk before execution.
 - Asks for approval before modifying or destructive actions; `plan` mode blocks them entirely.
 - Redacts secrets before transcripts, history, audit entries, and LLM requests, and records every command in an append-only audit log.
@@ -86,6 +87,7 @@ opsh
 | [Hosts and targets](docs/HOSTS.md) | Inventory, SSH auth, import, and target expressions |
 | [Models](docs/MODELS.md) | Providers, local inference, selection, and troubleshooting |
 | [TUI](docs/TUI.md) | Full-screen UI, scrolling, keys, slash commands, and `/run` |
+| [Runbooks](docs/RUNBOOKS.md) | Saved procedures, variables, targets, and CLI/TUI execution |
 | [Security model](SECURITY.md) | Enforced controls, threat model, and known limits |
 | [Architecture](docs/DESIGN.md) | Layers, state model, agent loop, and SSH internals |
 

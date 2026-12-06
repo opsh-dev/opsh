@@ -47,11 +47,12 @@ If the environment runs Node.js older than the project requires, say so explicit
 src/
   cli.ts              CLI entry point and TUI launcher
   cli/                non-interactive subcommands, loaded on demand
-    commands/         hosts, models, audit, config, sessions, runs, exec, attach, upgrade, uninstall
+    commands/         hosts, models, audit, config, sessions, runs, runbook, exec, attach, upgrade, uninstall
     args.ts           flag parsing
     services.ts       one-shot config and host assembly
   startup.ts          code cache and lazy native bindings
   util/ llm/ config/ core/ safety/ ssh/ tools/ agent/   engine, lowest layer first
+    agent/runbooks.ts, agent/runbookRunner.ts           schema, variables, target narrowing, execution
   ui/
     App.tsx  AppController.ts  state.ts  store.ts  shell and shared state
     theme.ts          facade for the v2 theme engine
@@ -103,7 +104,7 @@ docs/                 user and developer documentation
 
 The safety layer is core. Do not weaken it to simplify UI work.
 
-- All remote actions go through `ToolExecutor` and `ApprovalManager`.
+- All remote actions go through `ToolExecutor` and `ApprovalManager`, including every runbook step.
 - Target containment is enforced in the engine, not only in prompts.
 - Risk levels are `read-only`, `modifying`, and `destructive`. Unknown commands default to `modifying` and are marked `known: false`.
 - Approval modes are `plan` and `build` (default), defined in `src/safety/modes.ts`.

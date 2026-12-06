@@ -63,6 +63,7 @@ For an edit-run loop, use `npm run dev` instead of building and linking.
 | `~/.config/opsh/config.yaml` | Main configuration |
 | `~/.config/opsh/hosts.yaml` | Host inventory; never contains secrets |
 | `~/.config/opsh/rules/*.yaml` | Editable command risk rules |
+| `~/.config/opsh/runbooks/*.yaml` | Saved procedures for `/runbooks` and `opsh runbook` |
 | `~/.local/share/opsh/audit.jsonl` | Append-only command audit log |
 | `~/.local/share/opsh/tasks/<task_id>.json` | Redacted task history and full command output |
 | `~/.local/share/opsh/sessions/<session_id>.json` | Redacted conversation context, title, target, and UI metadata for `/sessions` and `opsh --continue`; mode `0600` |
@@ -116,6 +117,7 @@ Known providers are `anthropic`, `openai`, and `openai-compatible`. See [Models]
 5. Review each modifying or destructive command before approving it.
 6. Press `Ctrl+O` to collapse or expand the newest agent turn's thinking and tool trace. Use the mouse wheel, `PgUp`/`PgDn`, or `Home`/`End` to scroll the transcript. Drag across the transcript or the prompt to select text; the selection is copied on release and stays highlighted until you click or press `Esc`.
 7. Use `/run` when you already know the exact command and do not need the model; enter the command in the picker.
+8. Use `/runbooks` for a saved procedure that should run the same way each time, with variables, a preview, and per-step approvals. See [Runbooks](RUNBOOKS.md).
 
 Useful first commands:
 
@@ -131,4 +133,5 @@ opsh config validate
 - [Configuration](CONFIGURATION.md) — every setting and how files are merged.
 - [Hosts and targets](HOSTS.md) — inventory, SSH auth, jump hosts, and target expressions.
 - [TUI](TUI.md) — full-screen UI, keys, slash commands, and `/run`.
+- [Runbooks](RUNBOOKS.md) — saved procedures, variables, and CLI execution.
 - [Security model](../SECURITY.md) — what is enforced and what is not.

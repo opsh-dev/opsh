@@ -1,0 +1,247 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  formatRunbookPreview,
+  loadRunbooks,
+  parseRunbook,
+  parseVariableAssignment,
+  parseVariableAssignments,
+  renderCommand,
+  resolveInvocationTarget,
+  resolveStepHosts,
+  resolveVariables,
+  shellQuote,
+} from '../../../src/agent/runbooks.js';
+import { hosts } from '../../support/fixtures.js';
+
+function document(patch: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    name: 'Restart nginx',
+    variables: {
+      service: { default: 'nginx' },
+    },
+    steps: [{ name: 'restart', command: 'systemctl restart {{service}}' }],
+    ...patch,
+  };
+}
+
+describe('runbook documents', () => {
+  it('parses a runbook and fills defaults', () => {
+    const runbook = parseRunbook(document(), {
+      id: 'restart-nginx',
+      path: '/tmp/restart-nginx.yaml',
+      source: 'user',
+    });
+    expect(runbook).toMatchObject({
+      id: 'restart-nginx',
+      name: 'Restart nginx',
+      source: 'user',
+      variables: { service: { default: 'nginx' } },
+    });
+    expect(runbook.steps).toHaveLength(1);
+  });
+
+  it('rejects a stale top-level target with a migration hint', () => {
+    expect(() =>
+      parseRunbook(document({ target: 'tag:web' }), {
+        id: 'stale',
+        path: '/tmp/stale.yaml',
+        source: 'user',
+      }),
+    ).toThrow(/not supported in runbooks/);
+  });
+
+  it('accepts scalar variable shorthand and normalizes values', () => {
+    const runbook = parseRunbook(
+      {
+        variables: {
+          service: 'nginx',
+          port: 8080,
+          debug: false,
+          version: null,
+          environment: {
+            default: 'prod',
+            description: 'Deployment environment',
+            required: false,
+          },
+        },
+        steps: [{ name: 'restart', command: 'systemctl restart {{service}}' }],
+      },
+      { id: 'shorthand', path: '/tmp/shorthand.yaml', source: 'user' },
+    );
+    expect(runbook.variables).toEqual({
+      service: { default: 'nginx' },
+      port: { default: '8080' },
+      debug: { default: 'false' },
+      version: {},
+      environment: {
+        default: 'prod',
+        description: 'Deployment environment',
+        required: false,
+      },
+    });
+    expect(() => resolveVariables(runbook)).toThrow(/requires variable "version"/);
+  });
+
+  it('rejects unknown keys and invalid steps', () => {
+    expect(() =>
+      parseRunbook(document({ unexpected: true }), {
+        id: 'bad',
+        path: '/tmp/bad.yaml',
+        source: 'user',
+      }),
+    ).toThrow(/invalid runbook/);
+    expect(() =>
+      parseRunbook(document({ steps: [] }), {
+        id: 'bad',
+        path: '/tmp/bad.yaml',
+        source: 'user',
+      }),
+    ).toThrow(/steps/);
+  });
+
+  it('rejects unsafe variable defaults', () => {
+    expect(() =>
+      parseRunbook(
+        document({ variables: { service: { default: 'nginx\nrm -rf /' } } }),
+        { id: 'bad', path: '/tmp/bad.yaml', source: 'user' },
+      ),
+    ).toThrow(/newline or NUL/);
+  });
+});
+
+describe('runbook variables', () => {
+  it('quotes literal values', () => {
+    expect(shellQuote('nginx')).toBe("'nginx'");
+    expect(shellQuote("it's")).toBe("'it'\\''s'");
+    expect(shellQuote('')).toBe("''");
+    expect(() => shellQuote('two\nlines')).toThrow(/newlines or NUL/);
+  });
+
+  it('renders only declared placeholders', () => {
+    const rendered = renderCommand('restart {{ service }} and {{ .Values.other }}', {
+      service: 'nginx',
+    });
+    expect(rendered).toBe("restart 'nginx' and {{ .Values.other }}");
+  });
+
+  it('resolves defaults and required values', () => {
+    const runbook = {
+      id: 'deploy',
+      variables: {
+        service: { default: 'nginx' },
+        env: { required: false },
+      },
+    };
+    expect(resolveVariables(runbook)).toEqual({ service: 'nginx', env: '' });
+    expect(resolveVariables(runbook, { env: 'prod' })).toEqual({
+      service: 'nginx',
+      env: 'prod',
+    });
+    expect(() =>
+      resolveVariables({ id: 'deploy', variables: { env: { default: undefined } } }),
+    ).toThrow(/requires variable "env"/);
+    expect(() => resolveVariables(runbook, { nope: 'x' })).toThrow(/no variable "nope"/);
+  });
+
+  it('parses quoted assignments for the TUI and one value for --set', () => {
+    expect(
+      parseVariableAssignments(`service=nginx env="prod west" note='a b'`),
+    ).toEqual({ service: 'nginx', env: 'prod west', note: 'a b' });
+    expect(parseVariableAssignment('service=nginx web')).toEqual({
+      name: 'service',
+      value: 'nginx web',
+    });
+    expect(() => parseVariableAssignments('service')).toThrow(/name=value/);
+    expect(() => parseVariableAssignments('service=a service=b')).toThrow(/more than once/);
+  });
+});
+
+describe('runbook target containment', () => {
+  it('resolves the current target expression', () => {
+    const resolved = resolveInvocationTarget(hosts, {
+      expression: 'tag:web AND NOT tag:staging',
+    });
+    expect(resolved.hosts.map((host) => host.name)).toEqual(['web-01', 'web-02']);
+  });
+
+  it('accepts a manual target set', () => {
+    const resolved = resolveInvocationTarget(hosts, {
+      expression: 'manual',
+      hosts: ['web-01'],
+    });
+    expect(resolved).toMatchObject({ expression: 'manual' });
+    expect(resolved.hosts.map((host) => host.name)).toEqual(['web-01']);
+  });
+
+  it('rejects an empty target', () => {
+    expect(() => resolveInvocationTarget(hosts, { expression: 'manual', hosts: [] })).toThrow(
+      /target set is empty/,
+    );
+  });
+
+  it('narrows a step but never expands it', () => {
+    expect(resolveStepHosts({ name: 'db', hosts: 'db-01' }, hosts, ['web-01', 'db-01'])).toEqual([
+      'db-01',
+    ]);
+    expect(() =>
+      resolveStepHosts({ name: 'all', hosts: 'all' }, hosts, ['web-01']),
+    ).toThrow(/outside the current target/);
+  });
+});
+
+describe('runbook loading', () => {
+  it('loads user files and lets a project file override the same id', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-runbooks-'));
+    const previousConfig = process.env.XDG_CONFIG_HOME;
+    process.env.XDG_CONFIG_HOME = path.join(root, 'config');
+    try {
+      const userDir = path.join(root, 'config', 'opsh', 'runbooks');
+      const projectDir = path.join(root, 'project', '.opsh', 'runbooks');
+      await fs.mkdir(userDir, { recursive: true });
+      await fs.mkdir(projectDir, { recursive: true });
+      await fs.writeFile(
+        path.join(userDir, 'deploy.yaml'),
+        'name: User deploy\nsteps:\n  - name: check\n    command: uptime\n',
+      );
+      await fs.writeFile(
+        path.join(projectDir, 'deploy.yaml'),
+        'name: Project deploy\nsteps:\n  - name: check\n    command: uptime\n',
+      );
+      const { runbooks, warnings } = await loadRunbooks(path.join(root, 'project'));
+      expect(warnings).toEqual([]);
+      expect(runbooks).toHaveLength(1);
+      expect(runbooks[0]).toMatchObject({
+        id: 'deploy',
+        name: 'Project deploy',
+        source: 'project',
+      });
+    } finally {
+      if (previousConfig === undefined) delete process.env.XDG_CONFIG_HOME;
+      else process.env.XDG_CONFIG_HOME = previousConfig;
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('formats a readable preview with risks and host sets', () => {
+    const preview = formatRunbookPreview(
+      { id: 'restart', name: 'Restart nginx', description: 'Reload safely' },
+      'tag:web',
+      ['web-01', 'web-02'],
+      [
+        {
+          name: 'validate',
+          command: "nginx -t",
+          hosts: ['web-01', 'web-02'],
+          risk: 'read-only',
+          sudo: false,
+        },
+      ],
+    );
+    expect(preview).toContain('Runbook: Restart nginx (restart)');
+    expect(preview).toContain('Target: tag:web -> web-01, web-02');
+    expect(preview).toContain('1. validate  read-only  [web-01, web-02]');
+  });
+});

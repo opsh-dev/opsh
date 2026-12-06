@@ -1,0 +1,480 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import YAML from 'yaml';
+import { z } from 'zod';
+import type { HostConfig, RiskLevel } from '../config/types.js';
+import { resolveTarget } from '../core/target.js';
+import { projectRunbooksDir, runbooksDir } from '../util/paths.js';
+import { UserError } from '../util/errors.js';
+
+export type RunbookSource = 'user' | 'project';
+
+export interface RunbookVariable {
+  /** Value used when the operator does not pass `--set name=value`. */
+  default?: string;
+  description?: string;
+  /** Defaults to true when there is no default value. */
+  required?: boolean;
+}
+
+export interface RunbookStep {
+  name: string;
+  command: string;
+  /** Optional target expression; it may only narrow the current target set. */
+  hosts?: string;
+  sudo?: boolean;
+  /** Step timeout in seconds. */
+  timeout?: number;
+  /** Keep going after this step fails. Defaults to false. */
+  continueOnError?: boolean;
+}
+
+export interface RunbookDocument {
+  /** File basename without the extension. */
+  id: string;
+  name: string;
+  description?: string;
+  variables: Record<string, RunbookVariable>;
+  steps: RunbookStep[];
+  path: string;
+  source: RunbookSource;
+}
+
+export interface LoadedRunbooks {
+  runbooks: RunbookDocument[];
+  warnings: string[];
+}
+
+export interface RunbookTarget {
+  expression: string;
+  hosts: HostConfig[];
+}
+
+export interface RenderedRunbookStep {
+  name: string;
+  command: string;
+  hosts: string[];
+  risk: RiskLevel;
+  sudo: boolean;
+}
+
+export interface RunbookChoice {
+  id: string;
+  name: string;
+  description?: string;
+  steps: number;
+  variables: Array<{ name: string; default?: string; required: boolean }>;
+}
+
+const RUNBOOK_ID = /^[A-Za-z0-9._-]+$/;
+const PLACEHOLDER = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
+const SHELL_UNSAFE = /[\u0000\r\n]/;
+
+const variableDetailsSchema = z
+  .object({
+    default: z.string().optional(),
+    description: z.string().min(1).optional(),
+    required: z.boolean().optional(),
+  })
+  .strict();
+
+/**
+ * A scalar is a default value. `null` (for example `version:` with no value)
+ * means a required variable with no default.
+ */
+const variableSchema = z.union([
+  z.string(),
+  z.number(),
+  z.boolean(),
+  z.null(),
+  variableDetailsSchema,
+]);
+
+const stepSchema = z
+  .object({
+    name: z.string().min(1),
+    command: z.string().min(1),
+    hosts: z.string().min(1).optional(),
+    sudo: z.boolean().optional(),
+    timeout: z.number().int().positive().optional(),
+    continueOnError: z.boolean().optional(),
+  })
+  .strict();
+
+const documentSchema = z
+  .object({
+    version: z.literal(1).optional(),
+    name: z.string().min(1).optional(),
+    description: z.string().min(1).optional(),
+    variables: z.record(z.string(), variableSchema).optional(),
+    steps: z.array(stepSchema).min(1),
+  })
+  .strict();
+
+/** One-line text safe for menus, reports, and task summaries. */
+export function oneLine(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+export function isRunbookId(id: string): boolean {
+  return RUNBOOK_ID.test(id);
+}
+
+export function parseRunbook(
+  raw: unknown,
+  meta: { id: string; path: string; source: RunbookSource },
+): RunbookDocument {
+  if (!isRunbookId(meta.id)) {
+    throw new UserError(
+      `runbook id "${meta.id}" is invalid; use only letters, numbers, dot, underscore, or dash`,
+    );
+  }
+  if (raw && typeof raw === 'object' && !Array.isArray(raw) && 'target' in raw) {
+    throw new UserError(
+      `${meta.path}: "target" is not supported in runbooks; select the target in the session or pass --target <expr> to "opsh runbook run"`,
+    );
+  }
+  const parsed = documentSchema.safeParse(raw);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const at = issue?.path.length ? ` at ${issue.path.join('.')}` : '';
+    throw new UserError(
+      `${meta.path}: invalid runbook${at}: ${issue?.message ?? 'invalid document'}`,
+    );
+  }
+  const data = parsed.data;
+  const variables: Record<string, RunbookVariable> = {};
+  for (const [name, rawVariable] of Object.entries(data.variables ?? {})) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+      throw new UserError(
+        `${meta.path}: invalid variable name "${name}"; use letters, numbers, and underscore, starting with a letter or underscore`,
+      );
+    }
+    const variable: RunbookVariable =
+      rawVariable === null
+        ? {}
+        : typeof rawVariable === 'object'
+          ? rawVariable
+          : { default: String(rawVariable) };
+    if (variable.default !== undefined && SHELL_UNSAFE.test(variable.default)) {
+      throw new UserError(`${meta.path}: variable "${name}" default contains a newline or NUL`);
+    }
+    variables[name] = variable;
+  }
+  return {
+    id: meta.id,
+    name: data.name ?? meta.id,
+    ...(data.description ? { description: data.description } : {}),
+    variables,
+    steps: data.steps,
+    path: meta.path,
+    source: meta.source,
+  };
+}
+
+function isMissing(error: unknown): boolean {
+  return (error as { code?: unknown } | undefined)?.code === 'ENOENT';
+}
+
+async function readDirectory(
+  dir: string,
+  source: RunbookSource,
+  found: Map<string, RunbookDocument>,
+  warnings: string[],
+): Promise<void> {
+  let entries;
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch (error) {
+    if (isMissing(error) || (error as NodeJS.ErrnoException).code === 'ENOTDIR') return;
+    throw error;
+  }
+  for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
+    if (!entry.isFile() || !/\.ya?ml$/i.test(entry.name)) continue;
+    const id = entry.name.replace(/\.ya?ml$/i, '');
+    const file = path.join(dir, entry.name);
+    try {
+      const raw = YAML.parse(await fs.readFile(file, 'utf8'));
+      found.set(id, parseRunbook(raw, { id, path: file, source }));
+    } catch (error) {
+      const message = (error as Error).message.replace(/^opsh:\s*/, '');
+      warnings.push(
+        `opsh: skipped runbook ${file}: ${
+          message.startsWith(`${file}: `) ? message.slice(file.length + 2) : message
+        }`,
+      );
+    }
+  }
+}
+
+/** Load user runbooks, then project runbooks; a project file overrides the same id. */
+export async function loadRunbooks(cwd = process.cwd()): Promise<LoadedRunbooks> {
+  const found = new Map<string, RunbookDocument>();
+  const warnings: string[] = [];
+  await readDirectory(runbooksDir(), 'user', found, warnings);
+  await readDirectory(projectRunbooksDir(cwd), 'project', found, warnings);
+  return {
+    runbooks: [...found.values()].sort(
+      (left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id),
+    ),
+    warnings,
+  };
+}
+
+async function findRunbookFile(id: string, cwd: string): Promise<{ path: string; source: RunbookSource }> {
+  if (!isRunbookId(id)) {
+    throw new UserError(
+      `runbook id "${id}" is invalid; use only letters, numbers, dot, underscore, or dash`,
+    );
+  }
+  for (const [dir, source] of [
+    [projectRunbooksDir(cwd), 'project'],
+    [runbooksDir(), 'user'],
+  ] as const) {
+    for (const extension of ['yaml', 'yml']) {
+      const file = path.join(dir, `${id}.${extension}`);
+      try {
+        await fs.access(file);
+        return { path: file, source };
+      } catch {
+        // Try the next candidate.
+      }
+    }
+  }
+  throw new UserError(`opsh: runbook "${id}" was not found. Run "opsh runbook list".`);
+}
+
+/** Load one runbook by id, preferring the project copy. */
+export async function loadRunbook(id: string, cwd = process.cwd()): Promise<RunbookDocument> {
+  const file = await findRunbookFile(id, cwd);
+  const raw = YAML.parse(await fs.readFile(file.path, 'utf8'));
+  return parseRunbook(raw, { id, path: file.path, source: file.source });
+}
+
+export function runbookChoice(runbook: RunbookDocument): RunbookChoice {
+  return {
+    id: runbook.id,
+    name: oneLine(runbook.name),
+    ...(runbook.description ? { description: oneLine(runbook.description) } : {}),
+    steps: runbook.steps.length,
+    variables: Object.entries(runbook.variables).map(([name, variable]) => ({
+      name,
+      ...(variable.default !== undefined ? { default: variable.default } : {}),
+      required: variable.required ?? variable.default === undefined,
+    })),
+  };
+}
+
+/** Shell-quote one literal value. Variables are values, never command fragments. */
+export function shellQuote(value: string): string {
+  if (SHELL_UNSAFE.test(value)) {
+    throw new UserError('runbook variable values cannot contain newlines or NUL');
+  }
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/** Replace only declared `{{name}}` placeholders; other template syntax is left intact. */
+export function renderCommand(command: string, variables: Readonly<Record<string, string>>): string {
+  return command.replace(PLACEHOLDER, (_match, name: string) =>
+    name in variables ? shellQuote(variables[name]!) : `{{${name}}}`,
+  );
+}
+
+/** Resolve defaults and overrides, rejecting unknown and missing required variables. */
+export function resolveVariables(
+  runbook: Pick<RunbookDocument, 'id' | 'variables'>,
+  overrides: Readonly<Record<string, string>> = {},
+): Record<string, string> {
+  for (const name of Object.keys(overrides)) {
+    if (!(name in runbook.variables)) {
+      throw new UserError(
+        `runbook "${runbook.id}" has no variable "${name}". Declared: ${
+          Object.keys(runbook.variables).join(', ') || '(none)'
+        }`,
+      );
+    }
+  }
+  const values: Record<string, string> = {};
+  for (const [name, variable] of Object.entries(runbook.variables)) {
+    const value = overrides[name] ?? variable.default;
+    const required = variable.required ?? variable.default === undefined;
+    if (value === undefined) {
+      if (required) {
+        throw new UserError(
+          `runbook "${runbook.id}" requires variable "${name}"; pass --set ${name}=value`,
+        );
+      }
+      values[name] = '';
+      continue;
+    }
+    if (SHELL_UNSAFE.test(value)) {
+      throw new UserError(`runbook variable "${name}" contains a newline or NUL`);
+    }
+    values[name] = value;
+  }
+  return values;
+}
+
+function splitAssignments(input: string): string[] {
+  const tokens: string[] = [];
+  let token = '';
+  let quote: '"' | "'" | undefined;
+  let escaped = false;
+  let started = false;
+  for (const char of input) {
+    if (escaped) {
+      token += char;
+      escaped = false;
+      started = true;
+      continue;
+    }
+    if (char === '\\' && quote !== "'") {
+      escaped = true;
+      started = true;
+      continue;
+    }
+    if (quote) {
+      if (char === quote) quote = undefined;
+      else token += char;
+      started = true;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      started = true;
+      continue;
+    }
+    if (/\s/.test(char)) {
+      if (started) {
+        tokens.push(token);
+        token = '';
+        started = false;
+      }
+      continue;
+    }
+    token += char;
+    started = true;
+  }
+  if (quote) throw new UserError('unterminated quote in runbook variables');
+  if (escaped) token += '\\';
+  if (started) tokens.push(token);
+  return tokens;
+}
+
+function assignmentFromToken(token: string): [name: string, value: string] {
+  const equals = token.indexOf('=');
+  if (equals <= 0) {
+    throw new UserError(`runbook variable "${token}" must use name=value`);
+  }
+  const name = token.slice(0, equals);
+  const value = token.slice(equals + 1);
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+    throw new UserError(`invalid runbook variable name "${name}"`);
+  }
+  if (SHELL_UNSAFE.test(value)) {
+    throw new UserError(`runbook variable "${name}" contains a newline or NUL`);
+  }
+  return [name, value];
+}
+
+/** Parse one `--set name=value` argument. The value may contain spaces. */
+export function parseVariableAssignment(input: string): { name: string; value: string } {
+  const [name, value] = assignmentFromToken(input);
+  return { name, value };
+}
+
+/**
+ * Parse `name=value name2="two words"` for the TUI.
+ * Values are literals; quotes group whitespace and backslash escapes the next char.
+ */
+export function parseVariableAssignments(input: string): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const token of splitAssignments(input)) {
+    const [name, value] = assignmentFromToken(token);
+    if (Object.hasOwn(values, name)) {
+      throw new UserError(`runbook variable "${name}" was set more than once`);
+    }
+    values[name] = value;
+  }
+  return values;
+}
+
+/**
+ * Resolve the operator's target. Runbooks do not store a target; this is the
+ * only scope a runbook can execute on. Step `hosts` expressions may narrow it.
+ */
+export function resolveInvocationTarget(
+  hosts: HostConfig[],
+  invocation: { expression: string; hosts?: string[] },
+): RunbookTarget {
+  if (invocation.expression === 'manual') {
+    if (!invocation.hosts || invocation.hosts.length === 0) {
+      throw new UserError('the current target set is empty');
+    }
+    const selected = new Set(invocation.hosts);
+    return {
+      expression: invocation.expression,
+      hosts: hosts.filter((host) => selected.has(host.name)),
+    };
+  }
+  const resolved = resolveTarget(invocation.expression, hosts);
+  if (resolved.missingTerms.length > 0) {
+    throw new UserError(
+      `target "${invocation.expression}" did not match: ${resolved.missingTerms.join(', ')}`,
+    );
+  }
+  if (resolved.hosts.length === 0) {
+    throw new UserError(`target "${invocation.expression}" resolved to zero hosts`);
+  }
+  return { expression: resolved.expression, hosts: resolved.hosts };
+}
+
+/** Resolve a step's optional host narrow expression against the current target set. */
+export function resolveStepHosts(
+  step: Pick<RunbookStep, 'name' | 'hosts'>,
+  hosts: HostConfig[],
+  runbookHosts: readonly string[],
+): string[] {
+  if (!step.hosts) return [...runbookHosts];
+  const resolved = resolveTarget(step.hosts, hosts);
+  if (resolved.missingTerms.length > 0) {
+    throw new UserError(
+      `step "${step.name}" target "${step.hosts}" did not match: ${resolved.missingTerms.join(', ')}`,
+    );
+  }
+  if (resolved.hosts.length === 0) {
+    throw new UserError(`step "${step.name}" target resolved to zero hosts`);
+  }
+  const allowed = new Set(runbookHosts);
+  const outside = resolved.hosts.filter((host) => !allowed.has(host.name));
+  if (outside.length > 0) {
+    throw new UserError(
+      `step "${step.name}" target includes hosts outside the current target: ${outside
+        .map((host) => host.name)
+        .join(', ')}`,
+    );
+  }
+  return resolved.hosts.map((host) => host.name);
+}
+
+/** Text shown in the runbook confirmation and in `--dry-run` output. */
+export function formatRunbookPreview(
+  runbook: Pick<RunbookDocument, 'id' | 'name' | 'description'>,
+  targetExpression: string,
+  targetHosts: readonly string[],
+  steps: readonly RenderedRunbookStep[],
+): string {
+  const lines = [
+    `Runbook: ${oneLine(runbook.name)}${runbook.name === runbook.id ? '' : ` (${runbook.id})`}`,
+    ...(runbook.description ? [`Description: ${oneLine(runbook.description)}`] : []),
+    `Target: ${targetExpression} -> ${targetHosts.join(', ') || '(none)'}`,
+    '',
+  ];
+  steps.forEach((step, index) => {
+    const flags = [`${index + 1}. ${oneLine(step.name)}`, step.risk];
+    if (step.sudo) flags.push('sudo');
+    lines.push(`${flags.join('  ')}  [${step.hosts.join(', ')}]`);
+    lines.push(`   $ ${step.command}`);
+  });
+  return lines.join('\n');
+}

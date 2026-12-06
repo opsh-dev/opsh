@@ -31,7 +31,7 @@ src/
   cli/            non-interactive subcommands, loaded on demand
     args.ts       flag parsing
     services.ts   one-shot config and host assembly
-    commands/     hosts, models, audit, config, sessions, runs, exec, attach, upgrade, uninstall
+    commands/     hosts, models, audit, config, sessions, runs, runbook, exec, attach, upgrade, uninstall
   util/           XDG paths, errors, small shared helpers
   llm/            provider interface, model config, registry, catalog
   config/         config/hosts validation, SSH import, rules
@@ -41,9 +41,11 @@ src/
   tools/          tool facade, target enforcement
     executor/     run_command, read/write file, ask/plan/summarize handlers
     runs/         run supervisor (ids, lifecycle, stop) and durable run journal
-  agent/          agent facade, task loop, direct commands, system prompt, context, sessions
+  agent/          agent facade, task loop, direct commands, runbooks, system prompt, context, sessions
     services.ts   config/SSH/tool assembly shared by the TUI and headless runs
     headless.ts   one non-interactive task with flag-based approvals
+    runbooks.ts   runbook schema, loader, variables, target containment, preview
+    runbookRunner.ts  sequential runbook execution through the normal executor
   ui/             OpenTUI components and controller facade
     theme.ts      facade for the v2 theme engine
     theme/        schema, resolver, registry, system palettes, JSON assets
@@ -79,7 +81,8 @@ Unit tests cover:
 - reconnect backoff;
 - known-hosts and SSH config parsing;
 - model registry, provider presets, OpenAI-compatible/Responses/Gemini providers, retry and usage accounting, native Markdown rendering, prompt and modal editor state, and transcript grouping;
-- the agent loop with a scripted provider, including target escapes, plan gating, denials, skipped hosts, and secret leakage.
+- the agent loop with a scripted provider, including target escapes, plan gating, denials, skipped hosts, and secret leakage;
+- runbook parsing, variables, target containment, previews, and stop-on-failure behavior.
 
 Integration tests start real `sshd` processes with generated keys. They verify key auth, concurrent channels, multiple hosts, jump hosts, host-key refusal, auth failure, SFTP read/write, and remote timeout kills.
 

@@ -209,6 +209,15 @@ Secrets are redacted before the line is written. The file is append-only by conv
 | `color` | `true` | Accepted by the schema but currently unused; color output follows the terminal's capabilities. |
 | `terminalTitle` | `true` | Set the terminal tab/window title to `opsh · <target>` while the TUI runs, update it when the target changes, and clear it on exit. Set to `false` to leave the title alone. Uses the standard OSC 0 sequence. |
 
+## Runbooks
+
+Runbooks are YAML procedures stored outside `config.yaml`:
+
+- `~/.config/opsh/runbooks/*.yaml` for user procedures;
+- `<project>/.opsh/runbooks/*.yaml` for project procedures. A project file overrides a user file with the same id.
+
+They are not part of the configuration schema and do not need a restart. `/runbooks` reloads the directory when it opens; the CLI reads it on each invocation. See [Runbooks](RUNBOOKS.md) for the schema, variables, execution, and safety behavior.
+
 ## Themes
 
 Themes are JSON documents. Built-ins ship with opsh; custom themes are discovered at startup from:

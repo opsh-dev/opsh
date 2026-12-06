@@ -48,6 +48,16 @@ export function rulesDir(): string {
   return path.join(configDir(), 'rules');
 }
 
+/** User runbooks, one YAML document per procedure. */
+export function runbooksDir(): string {
+  return path.join(configDir(), 'runbooks');
+}
+
+/** Project-local runbooks; same ids override the user directory. */
+export function projectRunbooksDir(cwd = process.cwd()): string {
+  return path.join(cwd, '.opsh', 'runbooks');
+}
+
 export function auditPath(): string {
   return path.join(dataDir(), 'audit.jsonl');
 }

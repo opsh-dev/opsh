@@ -49,6 +49,14 @@ describe.skipIf(!sshdAvailable)('real OpenSSH integration', () => {
     await manager.shutdown();
   });
 
+  it('preserves a non-zero remote exit code', async () => {
+    const manager = managerFor([target.hostConfig()], target.knownHostsFile);
+    await manager.connect('local');
+    const result = await manager.exec('local', 'sh -c "exit 127"', { timeoutMs: 5000 });
+    expect(result.exitCode).toBe(127);
+    await manager.shutdown();
+  });
+
   it('bounds captured output and reports truncation', async () => {
     const manager = managerFor([target.hostConfig()], target.knownHostsFile);
     await manager.connect('local');
@@ -92,37 +100,51 @@ describe.skipIf(!sshdAvailable)('real OpenSSH integration', () => {
     await fs.unlink(combined).catch(() => undefined);
   });
 
-  it('kills a timed-out command remotely', async () => {
-    const manager = managerFor([target.hostConfig()], target.knownHostsFile);
-    await manager.connect('local');
-    const pidFile = path.join(os.tmpdir(), `opsh-timeout-${process.pid}-${Date.now()}`);
-    const result = await manager.exec('local', `echo $$ > ${pidFile}; sleep 30`, { timeoutMs: 700 });
-    expect(result.timedOut).toBe(true);
-    expect(result.remoteKilled).toBe(true);
-    let pid: number | undefined;
+  async function readPid(file: string): Promise<number | undefined> {
     for (let i = 0; i < 20; i++) {
       try {
-        pid = Number((await fs.readFile(pidFile, 'utf8')).trim());
-        if (Number.isFinite(pid) && pid > 0) break;
+        const pid = Number((await fs.readFile(file, 'utf8')).trim());
+        if (Number.isFinite(pid) && pid > 0) return pid;
       } catch {
         // Wait for the remote shell to write its pid.
       }
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    expect(pid).toBeGreaterThan(0);
-    let alive = true;
+    return undefined;
+  }
+
+  async function waitForExit(pid: number): Promise<boolean> {
     for (let i = 0; i < 30; i++) {
       try {
-        process.kill(pid!, 0);
-        alive = true;
+        process.kill(pid, 0);
       } catch {
-        alive = false;
-        break;
+        return true;
       }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    expect(alive).toBe(false);
+    return false;
+  }
+
+  it('kills a timed-out command remotely, including its children', async () => {
+    const manager = managerFor([target.hostConfig()], target.knownHostsFile);
+    await manager.connect('local');
+    const pidFile = path.join(os.tmpdir(), `opsh-timeout-${process.pid}-${Date.now()}`);
+    const childPidFile = `${pidFile}.child`;
+    const result = await manager.exec(
+      'local',
+      `echo $$ > ${pidFile}; sleep 30 & echo $! > ${childPidFile}; wait`,
+      { timeoutMs: 700 },
+    );
+    expect(result.timedOut).toBe(true);
+    expect(result.remoteKilled).toBe(true);
+    const pid = await readPid(pidFile);
+    const childPid = await readPid(childPidFile);
+    expect(pid).toBeGreaterThan(0);
+    expect(childPid).toBeGreaterThan(0);
+    expect(await waitForExit(pid!)).toBe(true);
+    expect(await waitForExit(childPid!)).toBe(true);
     await fs.unlink(pidFile).catch(() => undefined);
+    await fs.unlink(childPidFile).catch(() => undefined);
     await manager.shutdown();
   });
 

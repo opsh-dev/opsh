@@ -46,6 +46,15 @@ export interface ProviderChoice {
   models: ModelChoice[];
 }
 
+/** One runbook row; the variables are shown by the follow-up input step. */
+export interface RunbookChoice {
+  id: string;
+  name: string;
+  description?: string;
+  steps: number;
+  variables: Array<{ name: string; default?: string; required: boolean }>;
+}
+
 /** Section heading for models declared under `llm.models`. */
 export const CUSTOM_MODEL_SECTION = 'Custom';
 /** Root-menu row that opens the provider preset picker. */
@@ -122,6 +131,8 @@ export function menuEmptyMessage(menu: Pick<MenuState, 'kind'>): string {
       return 'No providers available';
     case 'sessions':
       return 'No saved sessions';
+    case 'runbook':
+      return 'No runbooks available';
     case 'host-pick':
       return 'No hosts available';
     case 'group-pick':
@@ -449,6 +460,45 @@ export function buildRunMenu(): MenuState {
   return buildMenu('run', 'Run command', [], {
     listHidden: true,
     input: { label: 'Command', value: '', placeholder: '[--sudo] [--timeout 30] df -h' },
+    inputFocused: true,
+  });
+}
+
+export function buildRunbooksMenu(runbooks: readonly RunbookChoice[]): MenuState {
+  return buildMenu(
+    'runbook',
+    'Runbooks',
+    runbooks.map((runbook) => ({
+      id: runbook.id,
+      label: runbook.name,
+      description:
+        runbook.description ?? `${runbook.steps} step${runbook.steps === 1 ? '' : 's'}`,
+    })),
+  );
+}
+
+/** One free-form field for `name=value` overrides, with defaults in the hint. */
+export function buildRunbookVariablesMenu(runbook: RunbookChoice): MenuState {
+  const hint = runbook.variables
+    .map((variable) =>
+      variable.default !== undefined
+        ? `${variable.name}=${variable.default}`
+        : `${variable.name}=…`,
+    )
+    .join(' ');
+  const required = runbook.variables.filter(
+    (variable) => variable.required && variable.default === undefined,
+  );
+  return buildMenu('runbook-vars', runbook.name, [], {
+    listHidden: true,
+    ...(required.length > 0
+      ? { warning: `Required: ${required.map((variable) => variable.name).join(', ')}` }
+      : {}),
+    input: {
+      label: 'Variables',
+      value: '',
+      placeholder: hint || 'name=value',
+    },
     inputFocused: true,
   });
 }

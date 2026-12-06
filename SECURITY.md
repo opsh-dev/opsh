@@ -96,6 +96,10 @@ Conversation sessions are stored under `~/.local/share/opsh/sessions/` as JSON w
 
 `/run` lets the operator execute a command without the LLM. It is not a bypass: target containment, multi-host confirmation, risk classification, approvals, sudo prompting, timeouts, remote kill, redaction, and audit all still apply. Only the model request and the plan gate are skipped.
 
+### Runbooks
+
+A runbook is a YAML file of sequential commands and variables. It does not store a target; every run uses the operator's current target, and the CLI requires an explicit `--target`. A step may narrow that target with `hosts` but can never expand it. A runbook is not a new execution path: every step goes through `ToolExecutor` and `ApprovalManager`, so target containment, risk classification, approvals, sudo prompting, timeout/kill, redaction, audit, and the run journal still apply. A configured `plan` profile refuses a runbook containing any modifying or destructive step before the first step executes. The TUI shows a whole-runbook preview before the first step; each changing command still asks for approval. `opsh runbook run` is non-interactive and fails closed with the same `--allow-modifying`, `--allow-destructive`, and `--allow-plan` flags as `opsh exec`. Runbook variables are shell-quoted literals, not command fragments, and are not a secret store.
+
 ### Headless execution
 
 `opsh exec --target <expr> "<prompt>"` runs the same engine without a TUI. It uses the same target containment, risk classification, audit, redaction, timeouts, and remote kill. It never prompts: read-only commands run normally, and modifying, destructive, write, and plan/multi-host approvals are denied unless the operator passes `--allow-modifying`, `--allow-destructive`, or `--allow-plan`. A configured `plan` profile remains a hard lock; `--mode build` is refused. SSH password, key passphrase, and sudo prompts fail instead of waiting. `--json` emits the same agent events as JSON lines. Exit status is `0` for completed, `1` for failed, and `130` for cancelled.
@@ -125,6 +129,7 @@ Prebuilt binaries are published on GitHub Releases with a `SHA256SUMS` file. The
 13. **Local inference trust.** A local or remote model server sees the same prompts, host metadata, command text, and redacted output as a hosted provider. If it is untrusted, it can log or leak that data.
 14. **Denylist lifetime.** A denied command is remembered for the current process only. Restarting `opsh` clears it. This keeps policy operator-controlled.
 15. **No OS sandbox.** Commands run with the remote user's (or sudo's) full privileges. `opsh` does not use containers, seccomp, or least-privilege wrappers on the remote side.
+16. **Runbook variables are not secrets.** They are shell-quoted literals and may appear in approvals, task history, and audit prompts. Do not put credentials in runbook YAML or `--set` values. Runbooks are sequential procedures, not a state manager or rollback engine.
 
 ## Reporting
 

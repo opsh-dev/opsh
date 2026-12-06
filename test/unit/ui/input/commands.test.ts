@@ -35,4 +35,10 @@ describe('slash command dispatch', () => {
     expect(commands.error).toHaveBeenCalledWith(expect.stringContaining('does not take arguments'));
     expect(commands.showRuns).not.toHaveBeenCalled();
   });
+
+  it('opens the runbook picker', async () => {
+    const commands = host();
+    await dispatchSlash('/runbooks', commands);
+    expect(commands.openMenu).toHaveBeenCalledWith('runbook');
+  });
 });

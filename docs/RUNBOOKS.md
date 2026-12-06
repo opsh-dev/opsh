@@ -1,0 +1,240 @@
+# Runbooks
+
+A runbook is a saved, parameterized sequence of shell commands for a target set. It is for procedures you already know and want to repeat without asking the model each time.
+
+A runbook is not a second execution path. Every step still goes through `ToolExecutor` and `ApprovalManager`, so target containment, risk classification, approvals, sudo prompts, timeouts, redaction, audit, and the run journal all apply.
+
+Use a runbook when:
+
+- the same sequence is run regularly (restart a service, rotate a log, check a health endpoint);
+- the steps should be reviewed as a unit before anything runs;
+- one step needs a narrower host set than the rest;
+- the commands should be auditable without an LLM in the loop.
+
+Use `/run` for one command, a session for a conversation, and a configuration-management tool for desired-state automation.
+
+## Files and precedence
+
+Runbooks are YAML files, one runbook per file:
+
+| Layer | Location |
+| --- | --- |
+| User runbooks | `~/.config/opsh/runbooks/*.yaml` |
+| Project runbooks | `<project>/.opsh/runbooks/*.yaml` |
+
+`$XDG_CONFIG_HOME` replaces `~/.config`. A project file overrides a user file with the same id. The id is the filename without `.yaml` or `.yml` and must contain only letters, numbers, dot, underscore, or dash.
+
+Invalid files are skipped by `/runbooks` and `opsh runbook list` with a warning. `opsh runbook run` and `opsh runbook show` report the validation error for the requested file.
+
+## A complete example
+
+`~/.config/opsh/runbooks/restart-nginx.yaml`:
+
+```yaml
+version: 1
+
+name: Restart nginx
+description: Validate the config, restart nginx, and verify it responds
+
+variables:
+  service: nginx
+  health_url: http://127.0.0.1/health
+
+steps:
+  - name: Validate config
+    command: "{{service}} -t"
+
+  - name: Restart service
+    command: "systemctl restart {{service}}"
+    sudo: true
+
+  - name: Verify service
+    command: "systemctl is-active {{service}} && curl -fsS {{health_url}}"
+    timeout: 15
+```
+
+## Schema
+
+### Top level
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `version` | No | Must be `1` when present. |
+| `name` | No | Display name. Defaults to the id. |
+| `description` | No | One-line summary shown in the picker and preview. |
+| `variables` | No | Map of variable name to variable settings. |
+| `steps` | Yes | Non-empty ordered list of steps. |
+
+Unknown keys are rejected. A runbook does not store a target: it runs on the target selected in the session, or the `--target` expression passed to the CLI.
+
+### Variables
+
+A scalar is shorthand for a default value:
+
+```yaml
+variables:
+  service: nginx
+  port: 8080
+  debug: false
+```
+
+That is equivalent to:
+
+```yaml
+variables:
+  service:
+    default: nginx
+  port:
+    default: "8080"
+  debug:
+    default: "false"
+```
+
+Strings, numbers, and booleans are converted to strings because variables are literal shell values. Use the object form when you need help text or a required value:
+
+```yaml
+variables:
+  service: nginx
+  environment:
+    default: prod
+    description: Deployment environment
+    required: false
+  version:
+    required: true
+```
+
+An empty value is also a required variable with no default:
+
+```yaml
+variables:
+  version:
+```
+
+| Field | Meaning |
+| --- | --- |
+| scalar | Shorthand for `default: <value>`. Never required. |
+| `default` | Value used when no override is supplied. |
+| `description` | Operator-facing help. |
+| `required` | Defaults to `true` when there is no default, `false` otherwise. A required variable without a value fails before anything runs. |
+
+Variables are **literal values**. They are shell-quoted before substitution:
+
+```yaml
+command: "systemctl restart {{service}}"   # becomes: systemctl restart 'nginx'
+```
+
+Do not wrap a placeholder in quotes yourself. A value containing a single quote is escaped correctly. Newlines and NUL bytes are rejected.
+
+Only declared placeholders are replaced. Other `{{...}}` text is left alone, so a command that contains a Helm template such as `{{ .Values.image }}` is not modified unless it also declares a variable with that exact simple name.
+
+### Steps
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `name` | Yes | Short label shown in the preview and transcript. |
+| `command` | Yes | Shell command with optional `{{variable}}` placeholders. |
+| `hosts` | No | Target expression that narrows the current target. It cannot add hosts. |
+| `sudo` | No | Run through sudo. This always prompts for the sudo password and raises the risk to at least `modifying`. |
+| `timeout` | No | Timeout in seconds. The configured timeout ceiling still applies. |
+| `continueOnError` | No | Run the remaining steps after this one fails. Defaults to `false`. |
+
+Steps run sequentially, in file order.
+
+## Targets
+
+Runbooks have no top-level target. They execute on the target set selected in the session, or the `--target` expression passed to `opsh runbook run`. The operator's selection is the single source of truth, so inventory changes cannot silently expand a saved procedure.
+
+A step can narrow that target with its own `hosts` expression:
+
+```yaml
+steps:
+  - name: Restart web tier
+    hosts: tag:web
+    command: systemctl restart nginx
+
+  - name: Check database
+    hosts: tag:db
+    command: pg_isready
+```
+
+The step expression must resolve to a subset of the current target. It cannot add hosts, and a run is refused before any command executes if a step selects hosts outside the current target.
+
+From the TUI, select the target with `/target` or the sidebar first. From the CLI, `--target` is required:
+
+```bash
+opsh runbook run restart-nginx --target 'tag:web AND NOT tag:staging'
+```
+
+If you have an older runbook with a top-level `target:`, remove that line and select the target for each run. The file is rejected with a migration message until it is removed.
+
+## Running from the TUI
+
+Type `/runbooks` and choose a runbook. The run uses the session's current target, so select it with `/target` or the sidebar first. If the runbook declares variables, a **Variables** field opens:
+
+```text
+service=nginx health_url="http://127.0.0.1/health"
+```
+
+Leave the field empty to use the declared defaults. Values with spaces must be quoted. Required variables without defaults are listed as a warning and must be supplied.
+
+Before the first step, a **Run runbook?** dialog shows every resolved command, its risk, and its host set. Approve it to start. Each modifying or destructive command still goes through the normal approval dialog. `Esc` twice or `/stop` cancels the run and in-flight commands.
+
+During the run:
+
+- each step appears as a normal tool block with per-host output;
+- `Ctrl+O` expands or collapses the turn's execution trace;
+- the final summary lists step outcomes and the failing step, when there is one.
+
+`plan` mode is a hard ceiling. A runbook that contains any modifying or destructive step is refused as a whole before its first step, rather than partially executing its read-only prefix. A runbook containing only read-only steps can run in `plan` mode.
+
+## Running from the CLI
+
+```bash
+opsh runbook list
+opsh runbook show restart-nginx
+opsh runbook run restart-nginx --target tag:web
+opsh runbook run restart-nginx --target tag:web --set service=nginx
+opsh runbook run restart-nginx --target tag:web --set service=nginx --set health_url=http://127.0.0.1/health
+opsh runbook run restart-nginx --target tag:web --dry-run
+```
+
+`--set` takes one assignment per flag, so shell quoting preserves spaces in a value:
+
+```bash
+opsh runbook run deploy --target tag:web --set "message=hello world"
+```
+
+`--dry-run` resolves variables and the target, classifies every step, and prints the commands and risks without connecting or executing. `--target` is required for every `runbook run` invocation.
+
+`opsh runbook run` is non-interactive and fails closed, like `opsh exec`:
+
+| Flag | Approves |
+| --- | --- |
+| `--allow-modifying` | Modifying commands. |
+| `--allow-destructive` | Destructive commands. |
+| `--allow-plan` | Multi-host target sets. |
+| `--mode plan` | Read-only mode; change runbooks are refused. |
+
+Sudo and SSH password prompts fail instead of waiting. A configured `plan` profile remains a hard lock. `--json` emits agent events and a final result as JSON lines. Exit status is `0` for completed, `1` for failed, and `130` for cancelled.
+
+## Safety and audit
+
+Every step is a normal opsh command:
+
+- target containment is enforced by `ToolExecutor`, not by the runbook file;
+- the risk classifier is authoritative; a runbook cannot lower a command's risk;
+- multi-host confirmation, command approvals, writes, and sudo prompts use the active mode;
+- output and commands are redacted before transcripts, task history, and audit entries;
+- each step writes the normal audit line and run-journal record;
+- the runbook turn is recorded in the session context and task history.
+
+Do not put secrets in runbook YAML or variable values. Redaction is pattern-based and may not recognize every secret. Use interactive SSH and sudo prompts, or have the command read a secret from a protected file on the host.
+
+## Limitations
+
+- Sequential only: no parallel groups, conditions, loops, or dependency graph.
+- No desired-state management and no automatic idempotency. A restart step runs every time.
+- No rollback engine. File writes keep their normal `.opsh.bak` behavior, but runbooks do not coordinate multi-step rollback.
+- Variables are literal shell values. If a command needs a variable to be a command fragment or a list of options, keep that fixed in the runbook.
+- A step has one command. Use a pipeline when the output needs shaping; do not join independent steps with `;`.
+- There is no secret-variable type yet. Treat runbook variables as non-secret configuration.

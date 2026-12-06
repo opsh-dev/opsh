@@ -120,13 +120,13 @@ Typing `/` at the start of the prompt shows matching commands. The menu renders 
 
 Commands never take inline arguments. A command either performs an immediate action, prints a report, or opens a picker:
 
-- **Pickers**: `/target`, `/run`, `/models`, `/themes`, `/effort`, `/policy`, `/hosts`, and `/sessions`.
+- **Pickers**: `/target`, `/run`, `/runbooks`, `/models`, `/themes`, `/effort`, `/policy`, `/hosts`, and `/sessions`.
 - **Reports**: `/status`, `/audit`, `/context`, and `/runs`.
 - **Immediate actions**: `/sidebar`, `/stop`, `/new`, `/clear`, `/help`, `/quit`, and `/exit`.
 
 Every menu — pickers, the command palette, themes, right-click menus, and `/hosts` steps — is the same component with the same keys:
 
-- A menu shows a title and its options, and is as wide as its content. Descriptions appear only where a label is not enough (`/policy` and the command palette), and a second line appears only for a warning, such as a locked policy.
+- A menu shows a title and its options, and is as wide as its content. Descriptions appear only where a label is not enough (`/policy`, `/runbooks`, and the command palette), and a second line appears only for a warning, such as a locked policy.
 - The cursor is `›`. The current value is marked with `●` to the left of its label; multi-select menus show `[x]` in the same place. Hosts show the same status glyph as the sidebar.
 - `↑`/`↓` move one row and wrap; `PgUp`/`PgDn` move several and stop at the ends; the mouse wheel scrolls without moving the cursor. `Enter` or a click chooses. `Esc` steps back to the parent menu, then closes. The footer lists only other keys, such as `Space toggle`, `Tab edit`, or `Tab switch`.
 - Nested steps name where they started: `Models › Anthropic`, `Groups › prod`. Stepping back keeps the cursor on the row you came from.
@@ -153,6 +153,7 @@ Report commands use the same shape: a `You` prompt box followed by a neutral res
 | --- | --- |
 | `/target` | Choose the target hosts, tags, groups, or a custom expression |
 | `/run` | Enter a command to run directly without the LLM |
+| `/runbooks` | Run a saved procedure with variables and a preview |
 | `/models` | Choose the active model from your configured entries or connected providers, remove a configured entry, or connect/disconnect a provider preset; model and provider lists are searchable |
 | `/themes` | Preview and apply a color theme |
 | `/effort` | Choose reasoning effort: `default`, `low`, `medium`, `high` (saved per model) |
@@ -238,6 +239,14 @@ Options go at the start of the field, before the command:
 A `/run` command is shown as a prompt block containing the command and its per-host results, instead of a separate user message followed by a tool block. Its label is the mode it ran in (`Plan` or `Build`).
 
 `/run` skips the LLM and plan gate, but not the safety gate. Target containment, risk classification, approvals, multi-host confirmation, sudo prompting, timeout/kill, redaction, audit, and task history still apply.
+
+## Runbooks
+
+`/runbooks` lists YAML procedures from `~/.config/opsh/runbooks/` and `.opsh/runbooks/`. Choosing one opens a **Variables** field when the runbook declares variables; leave it empty to use defaults, or enter `name=value` pairs with quotes around values that contain spaces. The operator then sees a **Run runbook?** preview with every resolved command, risk level, and host set.
+
+Steps execute sequentially on the current target set. Each step appears as a normal tool block, and a modifying or destructive command still asks for approval. A step's `hosts` expression can narrow the current target but never expand it. `plan` mode refuses a runbook containing any change before the first step runs.
+
+The full schema, variable rules, CLI commands, and safety model are in [Runbooks](RUNBOOKS.md).
 
 ## Output blocks
 

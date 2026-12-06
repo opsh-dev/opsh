@@ -35,6 +35,7 @@ export class HeadlessApprover implements Approver {
         };
       case 'plan':
       case 'multi-host':
+      case 'runbook':
         return this.decide(this.allow.allowPlan);
       case 'write-file':
         return this.decide(this.allow.allowModifying);

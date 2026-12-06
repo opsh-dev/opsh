@@ -2,6 +2,7 @@ import type { HostConfig, OpshConfig } from '../config/types.js';
 import type { LlmModelConfig } from '../llm/config.js';
 import { tasksDir } from '../util/paths.js';
 import { AgentEngine, type AgentEvent } from '../agent/engine.js';
+import type { RunbookDocument } from '../agent/runbooks.js';
 import { generateSessionTitle } from '../agent/title.js';
 import { discoverContextWindow } from '../llm/contextWindow.js';
 import { ConversationContext, type ConversationContextSnapshot } from '../agent/context.js';
@@ -71,7 +72,17 @@ interface QueuedDirectRun {
   mode: ApprovalMode;
 }
 
-type QueuedRun = QueuedPromptRun | QueuedDirectRun;
+interface QueuedRunbookRun {
+  kind: 'runbook';
+  id: string;
+  runbook: RunbookDocument;
+  variables: Record<string, string>;
+  targetExpression: string;
+  targetHosts: string[];
+  mode: ApprovalMode;
+}
+
+type QueuedRun = QueuedPromptRun | QueuedDirectRun | QueuedRunbookRun;
 
 /**
  * Owns the agent, provider, active model, reasoning-effort persistence, and
@@ -242,6 +253,31 @@ export class AgentRuntime {
     await this.drain();
   }
 
+  async runRunbook(
+    runbook: RunbookDocument,
+    variables: Record<string, string>,
+    targetExpression: string,
+    targetHosts: string[],
+  ): Promise<void> {
+    const state = this.deps.getState();
+    if (targetHosts.length === 0) {
+      this.deps.error('Target set is empty. Use /target or select hosts in the sidebar.');
+      return;
+    }
+    const busy = state.taskRunning || this.draining || this.queue.length > 0;
+    const id = this.addRunItem(`/runbook ${runbook.name}`, state.approvalMode, busy);
+    this.queue.push({
+      kind: 'runbook',
+      id,
+      runbook,
+      variables,
+      targetExpression,
+      targetHosts: [...targetHosts],
+      mode: state.approvalMode,
+    });
+    await this.drain();
+  }
+
   async runDirect(raw: string): Promise<void> {
     const state = this.deps.getState();
     let rest = raw.trim();
@@ -328,6 +364,7 @@ export class AgentRuntime {
   private async startRun(run: QueuedRun): Promise<void> {
     this.setActiveApprovalMode(run.mode);
     if (run.kind === 'prompt') await this.startPrompt(run);
+    else if (run.kind === 'runbook') await this.startRunbook(run);
     else await this.startDirect(run);
   }
 
@@ -362,6 +399,45 @@ export class AgentRuntime {
         onEvent: (event) => this.handleEvent(event),
       });
       this.deps.stream().setCurrentTask(task);
+    } catch (error) {
+      this.deps.error(this.deps.redactor().redact((error as Error).message));
+    } finally {
+      this.deps.stream().finishTurn();
+      this.deps.update({ taskRunning: false, cancelArmed: false });
+      this.abortController = undefined;
+    }
+  }
+
+  private async startRunbook(run: QueuedRunbookRun): Promise<void> {
+    let agent: AgentEngine;
+    try {
+      agent = await this.ensureAgent(run.mode);
+    } catch (error) {
+      this.removeRunItem(run.id);
+      this.deps.error((error as Error).message);
+      return;
+    }
+    const controller = new AbortController();
+    this.abortController = controller;
+    this.deps.stream().resetStreaming();
+    this.deps.stream().setDirectUserItem(undefined);
+    const turnId = this.deps.stream().beginTurn();
+    this.activateRunItem(run.id, turnId);
+    this.deps.update({
+      taskRunning: true,
+      cancelArmed: false,
+      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+    });
+    try {
+      await agent.runRunbook({
+        runbook: run.runbook,
+        variables: run.variables,
+        targetExpression: run.targetExpression,
+        targetHosts: run.targetHosts,
+        signal: controller.signal,
+        confirmRunbook: true,
+        onEvent: (event) => this.handleEvent(event),
+      });
     } catch (error) {
       this.deps.error(this.deps.redactor().redact((error as Error).message));
     } finally {

@@ -1,5 +1,6 @@
 import type { HostConfig } from '../config/types.js';
 import type { ConnectionStatus, TaskPlan, TaskRecord } from '../core/types.js';
+import type { RunbookDocument } from './runbooks.js';
 import type { LLMProvider } from '../llm/types.js';
 import type { LLMFailureKind } from '../llm/errors.js';
 import type { LlmRetryConfig } from '../llm/retry.js';
@@ -90,4 +91,16 @@ export interface DirectCommandOptions {
   timeout?: number;
   signal?: AbortSignal;
   onEvent?: (event: AgentEvent) => void;
+}
+
+export interface RunbookRunOptions {
+  runbook: RunbookDocument;
+  /** Resolved variable values, including defaults. */
+  variables: Record<string, string>;
+  targetExpression: string;
+  targetHosts: string[];
+  signal?: AbortSignal;
+  onEvent?: (event: AgentEvent) => void;
+  /** Ask for a whole-runbook preview before executing any step. */
+  confirmRunbook?: boolean;
 }

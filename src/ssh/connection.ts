@@ -305,7 +305,16 @@ export class SshConnection {
     });
 
     const encodedCommand = shellQuote(command);
-    const wrapper = `setsid sh -c 'printf "__OPSH_PID__=%s\\n" "$$"; exec sh -c "$1"' sh ${encodedCommand}`;
+    // The remote shell is normally a process-group leader, which makes
+    // `setsid` fork and return 0 to sshd before the command finishes. Run it
+    // from a child shell that is not a leader, then wait for the session leader
+    // so the command's exit status reaches the channel.
+    const insideSession = `printf "__OPSH_PID__=%s\\n" "$$"; exec sh -c "$1"`;
+    // The no-op makes the shell fork `setsid` instead of exec'ing it. `setsid`
+    // only forks when its caller is a process-group leader, and that would lose
+    // the command's exit status.
+    const session = `:; setsid sh -c ${shellQuote(insideSession)} sh "$1"; exit $?`;
+    const wrapper = `sh -c ${shellQuote(session)} sh ${encodedCommand}`;
     const remote = options.sudoPassword ? `sudo -S -p '' ${wrapper}` : wrapper;
 
     const finalize = (error?: Error): void => {

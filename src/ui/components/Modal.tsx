@@ -97,7 +97,11 @@ export function Modal(props: {
     // Plans are operator edits; questions and target-set confirmations carry
     // no command risk and read as informational.
     const tone: OverlayTone =
-      request.kind === 'plan' ? 'accent' : risk ? riskTone(risk) : 'info';
+      request.kind === 'plan' || request.kind === 'runbook'
+        ? 'accent'
+        : risk
+          ? riskTone(risk)
+          : 'info';
     const editing = interaction.mode === 'edit-plan';
     const multiHost = request.kind === 'multi-host';
     const answer = interaction.mode === 'answer';

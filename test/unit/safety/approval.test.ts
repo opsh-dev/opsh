@@ -107,6 +107,16 @@ describe('approval policy', () => {
     expect(build.approver.requests.map((request) => request.kind)).toEqual(['plan']);
   });
 
+  it('asks for a whole-runbook preview', async () => {
+    const { approvals, approver } = manager();
+    expect(await approvals.approveRunbook('Runbook: x', ['web-01'])).toMatchObject({
+      approved: true,
+      source: 'user',
+    });
+    expect(approver.requests.map((request) => request.kind)).toEqual(['runbook']);
+    expect(approver.requests[0]!.detail).toBe('Runbook: x');
+  });
+
   it('asks questions in both modes', async () => {
     for (const profile of ['plan', 'build'] as const) {
       const { approvals, approver } = manager({ profile });

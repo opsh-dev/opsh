@@ -130,7 +130,7 @@ type ApprovalSource = 'auto' | 'user' | 'policy';
 
 export interface ApprovalRequest {
   id: string;
-  kind: 'command' | 'plan' | 'multi-host' | 'write-file' | 'sudo' | 'question';
+  kind: 'command' | 'plan' | 'multi-host' | 'write-file' | 'sudo' | 'question' | 'runbook';
   title: string;
   detail: string;
   hosts: string[];

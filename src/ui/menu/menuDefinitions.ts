@@ -18,6 +18,8 @@ import {
   buildProviderModelMenu,
   buildRemoveConfiguredModelMenu,
   buildRunMenu,
+  buildRunbookVariablesMenu,
+  buildRunbooksMenu,
   buildSessionsMenu,
   buildRenameSessionMenu,
   buildSidebarActionsMenu,
@@ -32,6 +34,7 @@ import {
   SET_KEY_MENU_ITEM,
   type ModelChoice,
   type ProviderChoice,
+  type RunbookChoice,
 } from './menu.js';
 import type { MenuArgs, MenuItem, MenuKind, MenuState } from './types.js';
 import type { UIState } from '../state.js';
@@ -44,6 +47,8 @@ export interface MenuDeps {
   error: (text: string) => void;
   models: () => ModelChoice[];
   removableModels: () => ModelChoice[];
+  runbooks: () => readonly RunbookChoice[];
+  runRunbook: (id: string, variables: string) => Promise<boolean>;
   sessions: () => SessionSummary[];
   currentSessionId: () => string | undefined;
   newSession: () => void;
@@ -397,6 +402,42 @@ export function menuDefinitions(
         }
         nav.close();
         void deps.runDirect(value);
+      },
+    },
+    runbook: {
+      build: () => {
+        const runbooks = deps.runbooks();
+        if (runbooks.length > 0) return buildRunbooksMenu(runbooks);
+        deps.notice(
+          'No runbooks found. Add YAML files under ~/.config/opsh/runbooks/ or .opsh/runbooks/.',
+          'warn',
+        );
+        return undefined;
+      },
+      choose: (item) => {
+        const runbook = deps.runbooks().find((entry) => entry.id === item.id);
+        if (!runbook) return;
+        if (runbook.variables.length > 0) {
+          nav.push('runbook-vars', { runbookId: runbook.id });
+          return;
+        }
+        nav.close();
+        void deps.runRunbook(runbook.id, '');
+      },
+    },
+    'runbook-vars': {
+      build: (args) => {
+        const runbook = deps.runbooks().find((entry) => entry.id === args.runbookId);
+        if (runbook) return buildRunbookVariablesMenu(runbook);
+        deps.error(`Runbook "${args.runbookId ?? ''}" is no longer available.`);
+        return undefined;
+      },
+      submit: (value, menu) => {
+        const id = menu.args?.runbookId;
+        if (!id) return;
+        void deps.runRunbook(id, value).then((started) => {
+          if (started) nav.close();
+        });
       },
     },
     hosts: {

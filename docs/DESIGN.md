@@ -24,11 +24,13 @@ Non-goals: a shell sandbox, full shell-language semantic analysis, or protection
 CLI (src/cli.ts → src/cli/commands/)
   ├─ subcommands: hosts import/list/add/remove, models list/use/remove,
   │               sessions list/export/remove, runs list/show/kill,
-  │               exec, attach, audit tail, config validate
+  │               runbook list/show/run, exec, attach, audit tail, config validate
   └─ TUI (src/ui/App.tsx → AppController.ts)
         │
         ├─ agent/services.ts    config/SSH/tool assembly shared by TUI and CLI
         ├─ agent/headless.ts    one non-interactive task, flag-based approvals
+        ├─ agent/runbooks.ts    runbook schema, loading, variables, step target narrowing
+        ├─ agent/runbookRunner.ts  sequential runbook execution through ToolExecutor
         ├─ core/agent.ts        agent facade: provider, context, persistence
         │    └─ core/agent/     task loop, direct path, tool dispatch, system prompt
         ├─ core/target.ts       target expression parser/resolver
@@ -179,6 +181,8 @@ model tool call
 There is no alternate execution path in the TUI or CLI. `opsh exec` runs the same `AgentEngine`, `ToolExecutor`, and `ApprovalManager`; only the approver and event printer differ, and it fails closed instead of prompting.
 
 `/run` skips the LLM and plan gate, but calls the same command path with the same target set, classifier, approval manager, concurrency, timeout, redaction, audit, and task history. It is implemented by `AgentEngine.runDirectCommand` and is not a safety bypass.
+
+Runbooks are a coordinator, not a second executor. `AgentEngine.runRunbook` resolves variables and step targets, classifies every step, optionally takes a whole-runbook preview approval, then calls `ToolExecutor.runCommand` once per step. Runbooks do not store a target: they execute on the current target, and a step can narrow it but never expand it. The CLI requires `--target` explicitly. Plan mode refuses a runbook containing any modifying or destructive step before the first step executes. The TUI and `opsh runbook run` share the same runner and safety path.
 
 ## Process ownership
 

@@ -50,14 +50,16 @@ describe('HeadlessApprover', () => {
     expect(allowed.approved).toBe(true);
   });
 
-  it('gates plans and multi-host sets on the plan flag', async () => {
+  it('gates plans, runbooks, and multi-host sets on the plan flag', async () => {
     const denied = await approver().requestApproval(request({ kind: 'plan' }));
     expect(denied.approved).toBe(false);
+    expect((await approver().requestApproval(request({ kind: 'runbook' }))).approved).toBe(false);
 
     const allowed = await approver({ allowPlan: true }).requestApproval(
       request({ kind: 'multi-host', hosts: ['a', 'b'] }),
     );
     expect(allowed.approved).toBe(true);
+    expect((await approver({ allowPlan: true }).requestApproval(request({ kind: 'runbook' }))).approved).toBe(true);
   });
 
   it('gates writes and never approves sudo', async () => {

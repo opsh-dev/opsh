@@ -30,6 +30,16 @@ import { ModelController } from './models/modelController.js';
 import { UiPreferences } from './preferences.js';
 import { loadCustomThemes } from './theme.js';
 import { createServices } from '../agent/services.js';
+import {
+  loadRunbook,
+  loadRunbooks,
+  parseVariableAssignments,
+  resolveInvocationTarget,
+  resolveVariables,
+  runbookChoice,
+  type RunbookDocument,
+} from '../agent/runbooks.js';
+import type { RunbookChoice } from './menu/menu.js';
 import type { HostFormValues } from './hosts/hostForm.js';
 import type { TranscriptItem } from './transcript/types.js';
 import type {
@@ -182,6 +192,8 @@ export class AppController implements Approver, SshSecretPrompts {
     error: (text) => this.error(text),
     models: () => this.models.choices(),
     removableModels: () => this.models.removable(),
+    runbooks: () => this.runbookChoices(),
+    runRunbook: (id, variables) => this.runRunbook(id, variables),
     providers: () => this.models.providers(),
     sessions: () => [...this.sessions.choices()],
     currentSessionId: () => this.sessions.currentId(),
@@ -235,6 +247,7 @@ export class AppController implements Approver, SshSecretPrompts {
   private journal!: RunJournal;
   private hostConfigs: HostConfig[] = [];
   private groups: string[] = [];
+  private runbooks: RunbookDocument[] = [];
   private privateKeys: string[] = [];
   private projectHostNames = new Set<string>();
   private seenHostErrors = new Set<string>();
@@ -641,8 +654,69 @@ export class AppController implements Approver, SshSecretPrompts {
       void this.openSessionsMenu();
       return;
     }
+    if (kind === 'runbook') {
+      void this.openRunbooksMenu();
+      return;
+    }
     if (kind === 'model') refreshModelCatalogIfStale();
     this.menu.open(kind, args, anchor);
+  }
+
+  private runbookChoices(): RunbookChoice[] {
+    return this.runbooks.map(runbookChoice);
+  }
+
+  private async openRunbooksMenu(): Promise<void> {
+    try {
+      const loaded = await loadRunbooks();
+      this.runbooks = loaded.runbooks;
+      for (const warning of loaded.warnings) this.notice(warning, 'warn');
+      if (loaded.runbooks.length === 0) {
+        this.notice(
+          'No runbooks found. Add YAML files under ~/.config/opsh/runbooks/ or .opsh/runbooks/.',
+          'warn',
+        );
+        return;
+      }
+      this.menu.open('runbook');
+    } catch (error) {
+      this.error(`Could not load runbooks: ${(error as Error).message}`);
+    }
+  }
+
+  private async runRunbook(id: string, rawVariables: string): Promise<boolean> {
+    let runbook = this.runbooks.find((entry) => entry.id === id);
+    try {
+      runbook ??= await loadRunbook(id);
+    } catch (error) {
+      this.error((error as Error).message);
+      return false;
+    }
+    let variables: Record<string, string>;
+    try {
+      variables = resolveVariables(runbook, parseVariableAssignments(rawVariables));
+    } catch (error) {
+      this.error((error as Error).message);
+      return false;
+    }
+    let target;
+    try {
+      target = resolveInvocationTarget(this.hostConfigs, {
+        expression: this.state.targetExpression,
+        hosts: this.state.targetHosts,
+      });
+    } catch (error) {
+      this.error((error as Error).message);
+      return false;
+    }
+    this.sessions.dismissWelcome();
+    void this.runtime.runRunbook(
+      runbook,
+      variables,
+      target.expression,
+      target.hosts.map((host) => host.name),
+    );
+    return true;
   }
 
   backMenu(): void {

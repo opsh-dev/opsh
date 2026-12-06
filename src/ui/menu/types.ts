@@ -14,6 +14,8 @@ export type MenuKind =
   | 'target'
   | 'sessions'
   | 'run'
+  | 'runbook'
+  | 'runbook-vars'
   | 'tab-actions'
   | 'rename-session'
   | 'hosts'
@@ -59,6 +61,8 @@ export interface MenuArgs {
   /** Session tab targeted by a tab context menu. */
   sessionId?: string;
   sessionTitle?: string;
+  /** Runbook whose variables are being entered. */
+  runbookId?: string;
   /** Return to the parent menu after a successful rename instead of closing. */
   returnToParent?: boolean;
 }
