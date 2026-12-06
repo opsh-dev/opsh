@@ -20,6 +20,8 @@ Usage:
                                run one agent task without the TUI
   opsh runbook list            list saved runbooks
   opsh runbook show <id>       print one runbook
+  opsh runbook validate [id] [--json]
+                               check runbook files without running them
   opsh runbook run <id> --target <expr> [options]   run a saved procedure
   opsh attach <host> [command] open an interactive terminal on a host
   opsh hosts import [--update] import concrete hosts from ~/.ssh/config

@@ -24,7 +24,7 @@ Non-goals: a shell sandbox, full shell-language semantic analysis, or protection
 CLI (src/cli.ts → src/cli/commands/)
   ├─ subcommands: hosts import/list/add/remove, models list/use/remove,
   │               sessions list/export/remove, runs list/show/kill,
-  │               runbook list/show/run, exec, attach, audit tail, config validate
+  │               runbook list/show/validate/run, exec, attach, audit tail, config validate
   └─ TUI (src/ui/App.tsx → AppController.ts)
         │
         ├─ agent/services.ts    config/SSH/tool assembly shared by TUI and CLI

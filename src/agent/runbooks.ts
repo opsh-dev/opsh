@@ -40,9 +40,26 @@ export interface RunbookDocument {
   source: RunbookSource;
 }
 
+/** One file that could not be parsed; used by `opsh runbook validate`. */
+export interface RunbookIssue {
+  /** Runbook id derived from the filename, when it was available. */
+  id?: string;
+  /** File that failed validation. Missing when the id itself was not found. */
+  path?: string;
+  /** Error text without the `opsh:` prefix or the leading file path. */
+  message: string;
+}
+
 export interface LoadedRunbooks {
   runbooks: RunbookDocument[];
   warnings: string[];
+  issues: RunbookIssue[];
+}
+
+export interface RunbookValidation {
+  ok: boolean;
+  runbooks: RunbookDocument[];
+  issues: RunbookIssue[];
 }
 
 export interface RunbookTarget {
@@ -174,11 +191,18 @@ function isMissing(error: unknown): boolean {
   return (error as { code?: unknown } | undefined)?.code === 'ENOENT';
 }
 
+/** Strip the `opsh:` prefix and a leading file path from a loader error. */
+function issueText(error: unknown, file: string): string {
+  const message = (error as Error).message.replace(/^opsh:\s*/, '');
+  return message.startsWith(`${file}: `) ? message.slice(file.length + 2) : message;
+}
+
 async function readDirectory(
   dir: string,
   source: RunbookSource,
   found: Map<string, RunbookDocument>,
   warnings: string[],
+  issues: RunbookIssue[],
 ): Promise<void> {
   let entries;
   try {
@@ -195,12 +219,9 @@ async function readDirectory(
       const raw = YAML.parse(await fs.readFile(file, 'utf8'));
       found.set(id, parseRunbook(raw, { id, path: file, source }));
     } catch (error) {
-      const message = (error as Error).message.replace(/^opsh:\s*/, '');
-      warnings.push(
-        `opsh: skipped runbook ${file}: ${
-          message.startsWith(`${file}: `) ? message.slice(file.length + 2) : message
-        }`,
-      );
+      const message = issueText(error, file);
+      warnings.push(`opsh: skipped runbook ${file}: ${message}`);
+      issues.push({ id, path: file, message });
     }
   }
 }
@@ -209,13 +230,15 @@ async function readDirectory(
 export async function loadRunbooks(cwd = process.cwd()): Promise<LoadedRunbooks> {
   const found = new Map<string, RunbookDocument>();
   const warnings: string[] = [];
-  await readDirectory(runbooksDir(), 'user', found, warnings);
-  await readDirectory(projectRunbooksDir(cwd), 'project', found, warnings);
+  const issues: RunbookIssue[] = [];
+  await readDirectory(runbooksDir(), 'user', found, warnings, issues);
+  await readDirectory(projectRunbooksDir(cwd), 'project', found, warnings, issues);
   return {
     runbooks: [...found.values()].sort(
       (left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id),
     ),
     warnings,
+    issues,
   };
 }
 
@@ -247,6 +270,50 @@ export async function loadRunbook(id: string, cwd = process.cwd()): Promise<Runb
   const file = await findRunbookFile(id, cwd);
   const raw = YAML.parse(await fs.readFile(file.path, 'utf8'));
   return parseRunbook(raw, { id, path: file.path, source: file.source });
+}
+
+/** Validate every runbook file, reporting invalid files instead of skipping them silently. */
+export async function validateRunbooks(cwd = process.cwd()): Promise<RunbookValidation> {
+  const loaded = await loadRunbooks(cwd);
+  return {
+    ok: loaded.issues.length === 0,
+    runbooks: loaded.runbooks,
+    issues: loaded.issues,
+  };
+}
+
+/**
+ * Validate the effective file for one id. Project files take precedence, matching
+ * `opsh runbook run`; a missing or invalid id is returned as an issue.
+ */
+export async function validateRunbook(
+  id: string,
+  cwd = process.cwd(),
+): Promise<RunbookValidation> {
+  let file: { path: string; source: RunbookSource };
+  try {
+    file = await findRunbookFile(id, cwd);
+  } catch (error) {
+    return {
+      ok: false,
+      runbooks: [],
+      issues: [{ id, message: issueText(error, id) }],
+    };
+  }
+  try {
+    const raw = YAML.parse(await fs.readFile(file.path, 'utf8'));
+    return {
+      ok: true,
+      runbooks: [parseRunbook(raw, { id, path: file.path, source: file.source })],
+      issues: [],
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      runbooks: [],
+      issues: [{ id, path: file.path, message: issueText(error, file.path) }],
+    };
+  }
 }
 
 export function runbookChoice(runbook: RunbookDocument): RunbookChoice {

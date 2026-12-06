@@ -31,7 +31,7 @@ src/
   cli/            non-interactive subcommands, loaded on demand
     args.ts       flag parsing
     services.ts   one-shot config and host assembly
-    commands/     hosts, models, audit, config, sessions, runs, runbook, exec, attach, upgrade, uninstall
+    commands/     hosts, models, audit, config, sessions, runs, runbook (list/show/validate/run), exec, attach, upgrade, uninstall
   util/           XDG paths, errors, small shared helpers
   llm/            provider interface, model config, registry, catalog
   config/         config/hosts validation, SSH import, rules

@@ -13,6 +13,8 @@ import {
   resolveStepHosts,
   resolveVariables,
   shellQuote,
+  validateRunbook,
+  validateRunbooks,
 } from '../../../src/agent/runbooks.js';
 import { hosts } from '../../support/fixtures.js';
 
@@ -24,6 +26,42 @@ function document(patch: Record<string, unknown> = {}): Record<string, unknown> 
     },
     steps: [{ name: 'restart', command: 'systemctl restart {{service}}' }],
     ...patch,
+  };
+}
+
+interface RunbookDirs {
+  project: string;
+  userDir: string;
+  projectDir: string;
+  cleanup: () => Promise<void>;
+}
+
+async function withRunbookDirs(
+  userFiles: Record<string, string>,
+  projectFiles: Record<string, string> = {},
+): Promise<RunbookDirs> {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-runbooks-'));
+  const previousConfig = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = path.join(root, 'config');
+  const userDir = path.join(root, 'config', 'opsh', 'runbooks');
+  const projectDir = path.join(root, 'project', '.opsh', 'runbooks');
+  await fs.mkdir(userDir, { recursive: true });
+  await fs.mkdir(projectDir, { recursive: true });
+  for (const [name, content] of Object.entries(userFiles)) {
+    await fs.writeFile(path.join(userDir, name), content);
+  }
+  for (const [name, content] of Object.entries(projectFiles)) {
+    await fs.writeFile(path.join(projectDir, name), content);
+  }
+  return {
+    project: path.join(root, 'project'),
+    userDir,
+    projectDir,
+    cleanup: async () => {
+      if (previousConfig === undefined) delete process.env.XDG_CONFIG_HOME;
+      else process.env.XDG_CONFIG_HOME = previousConfig;
+      await fs.rm(root, { recursive: true, force: true });
+    },
   };
 }
 
@@ -210,8 +248,9 @@ describe('runbook loading', () => {
         path.join(projectDir, 'deploy.yaml'),
         'name: Project deploy\nsteps:\n  - name: check\n    command: uptime\n',
       );
-      const { runbooks, warnings } = await loadRunbooks(path.join(root, 'project'));
+      const { runbooks, warnings, issues } = await loadRunbooks(path.join(root, 'project'));
       expect(warnings).toEqual([]);
+      expect(issues).toEqual([]);
       expect(runbooks).toHaveLength(1);
       expect(runbooks[0]).toMatchObject({
         id: 'deploy',
@@ -243,5 +282,88 @@ describe('runbook loading', () => {
     expect(preview).toContain('Runbook: Restart nginx (restart)');
     expect(preview).toContain('Target: tag:web -> web-01, web-02');
     expect(preview).toContain('1. validate  read-only  [web-01, web-02]');
+  });
+});
+
+describe('runbook validation', () => {
+  it('reports invalid files as issues while keeping valid runbooks', async () => {
+    const fixture = await withRunbookDirs({
+      'good.yaml': 'steps:\n  - name: check\n    command: uptime\n',
+      'bad.yaml': 'steps: []\n',
+    });
+    try {
+      const loaded = await loadRunbooks(fixture.project);
+      expect(loaded.runbooks.map((runbook) => runbook.id)).toEqual(['good']);
+      expect(loaded.warnings).toHaveLength(1);
+      expect(loaded.issues).toHaveLength(1);
+      expect(loaded.issues[0]).toMatchObject({
+        id: 'bad',
+        path: path.join(fixture.userDir, 'bad.yaml'),
+      });
+      expect(loaded.issues[0]!.message).toMatch(/steps/);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('validates every runbook and reports ok only when all files parse', async () => {
+    const fixture = await withRunbookDirs({
+      'good.yaml': 'steps:\n  - name: check\n    command: uptime\n',
+      'bad.yaml': 'steps: []\n',
+    });
+    try {
+      const validation = await validateRunbooks(fixture.project);
+      expect(validation.ok).toBe(false);
+      expect(validation.runbooks.map((runbook) => runbook.id)).toEqual(['good']);
+      expect(validation.issues).toHaveLength(1);
+      expect(validation.issues[0]).toMatchObject({ id: 'bad' });
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('validates the effective file for one id and prefers the project copy', async () => {
+    const fixture = await withRunbookDirs(
+      { 'deploy.yaml': 'steps:\n  - name: user\n    command: uptime\n' },
+      { 'deploy.yaml': 'steps: []\n' },
+    );
+    try {
+      const validation = await validateRunbook('deploy', fixture.project);
+      expect(validation.ok).toBe(false);
+      expect(validation.issues[0]).toMatchObject({
+        id: 'deploy',
+        path: path.join(fixture.projectDir, 'deploy.yaml'),
+      });
+      expect(validation.issues[0]!.message).toMatch(/steps/);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('validates a valid runbook by id', async () => {
+    const fixture = await withRunbookDirs({
+      'deploy.yaml': 'name: Deploy\nsteps:\n  - name: check\n    command: uptime\n',
+    });
+    try {
+      const validation = await validateRunbook('deploy', fixture.project);
+      expect(validation).toMatchObject({ ok: true, issues: [] });
+      expect(validation.runbooks[0]).toMatchObject({ id: 'deploy', name: 'Deploy', source: 'user' });
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('reports a missing id as an issue instead of throwing', async () => {
+    const fixture = await withRunbookDirs({});
+    try {
+      const validation = await validateRunbook('missing', fixture.project);
+      expect(validation.ok).toBe(false);
+      expect(validation.issues).toHaveLength(1);
+      expect(validation.issues[0]).toMatchObject({ id: 'missing' });
+      expect(validation.issues[0]!.message).toMatch(/was not found/);
+      expect(validation.issues[0]!.path).toBeUndefined();
+    } finally {
+      await fixture.cleanup();
+    }
   });
 });

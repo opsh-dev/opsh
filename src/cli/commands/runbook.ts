@@ -11,8 +11,11 @@ import {
   resolveInvocationTarget,
   resolveStepHosts,
   resolveVariables,
+  validateRunbook,
+  validateRunbooks,
   type RenderedRunbookStep,
   type RunbookDocument,
+  type RunbookValidation,
 } from '../../agent/runbooks.js';
 import { createServices } from '../../agent/services.js';
 import { APPROVAL_MODES, isApprovalMode } from '../../safety/modes.js';
@@ -78,6 +81,108 @@ function classifySteps(
   });
 }
 
+function stepLabel(count: number): string {
+  return `${count} step${count === 1 ? '' : 's'}`;
+}
+
+export interface RunbookValidationJson {
+  type: 'runbook-validate';
+  ok: boolean;
+  runbooks: Array<{
+    id: string;
+    name: string;
+    path: string;
+    source: RunbookDocument['source'];
+    steps: number;
+    variables: string[];
+  }>;
+  issues: Array<{ id?: string; path?: string; message: string }>;
+}
+
+export function runbookValidationJson(
+  validation: RunbookValidation,
+): RunbookValidationJson {
+  return {
+    type: 'runbook-validate',
+    ok: validation.ok,
+    runbooks: validation.runbooks.map((runbook) => ({
+      id: runbook.id,
+      name: runbook.name,
+      path: runbook.path,
+      source: runbook.source,
+      steps: runbook.steps.length,
+      variables: Object.keys(runbook.variables),
+    })),
+    issues: validation.issues.map((issue) => ({
+      ...(issue.id !== undefined ? { id: issue.id } : {}),
+      ...(issue.path !== undefined ? { path: issue.path } : {}),
+      message: issue.message,
+    })),
+  };
+}
+
+export function formatRunbookValidation(
+  validation: RunbookValidation,
+  scoped = false,
+): { stdout: string[]; stderr: string[] } {
+  if (scoped) {
+    const runbook = validation.runbooks[0];
+    if (runbook) {
+      return {
+        stdout: [
+          `opsh: runbook "${runbook.id}" is valid (${stepLabel(runbook.steps.length)}).`,
+        ],
+        stderr: [],
+      };
+    }
+    return {
+      stdout: [],
+      stderr: validation.issues.map((issue) => {
+        const detail = issue.path ? `${issue.path}: ${issue.message}` : issue.message;
+        return `opsh: runbook "${issue.id ?? ''}" could not be validated: ${detail}`;
+      }),
+    };
+  }
+
+  if (validation.runbooks.length === 0 && validation.issues.length === 0) {
+    return {
+      stdout: [`opsh: no runbooks found (${runbooksDir()} or ${projectRunbooksDir()}).`],
+      stderr: [],
+    };
+  }
+
+  const idWidth = Math.max(0, ...validation.runbooks.map((runbook) => runbook.id.length));
+  const stdout = validation.runbooks.map(
+    (runbook) =>
+      `valid    ${runbook.id.padEnd(idWidth)}  ${stepLabel(runbook.steps.length)}  ${runbook.path}`,
+  );
+  const stderr = validation.issues.map((issue) => {
+    const label = issue.id ?? '(unknown)';
+    const where = issue.path ? `${issue.path}: ` : '';
+    return `invalid  ${label}  ${where}${issue.message}`;
+  });
+  const valid = validation.runbooks.length;
+  const invalid = validation.issues.length;
+  const summary = [`${valid} runbook${valid === 1 ? '' : 's'} valid`];
+  if (invalid > 0) summary.push(`${invalid} invalid`);
+  stdout.push(`opsh: ${summary.join(', ')}`);
+  return { stdout, stderr };
+}
+
+function writeRunbookValidation(
+  validation: RunbookValidation,
+  json: boolean,
+  scoped: boolean,
+): void {
+  if (json) {
+    process.stdout.write(`${JSON.stringify(runbookValidationJson(validation))}\n`);
+    return;
+  }
+  const report = formatRunbookValidation(validation, scoped);
+  for (const line of report.stderr) process.stderr.write(`${line}\n`);
+  for (const line of report.stdout) process.stdout.write(`${line}\n`);
+}
+
 export async function cmdRunbook(args: string[]): Promise<void> {
   const sub = args[0] ?? 'list';
   if (sub === 'list') {
@@ -102,6 +207,20 @@ export async function cmdRunbook(args: string[]): Promise<void> {
     return;
   }
 
+  if (sub === 'validate') {
+    const rest = args.slice(1);
+    const json = rest.includes('--json');
+    const unknown = rest.find((arg) => arg.startsWith('--') && arg !== '--json');
+    if (unknown) fail(`opsh: unknown validate option "${unknown}".`);
+    const positional = rest.filter((arg) => !arg.startsWith('--'));
+    if (positional.length > 1) fail('opsh: usage: opsh runbook validate [id] [--json]');
+    const id = positional[0];
+    const validation = id ? await validateRunbook(id) : await validateRunbooks();
+    writeRunbookValidation(validation, json, Boolean(id));
+    process.exitCode = validation.ok ? 0 : 1;
+    return;
+  }
+
   if (sub === 'show') {
     const id = args[1];
     if (!id) fail('opsh: usage: opsh runbook show <id>');
@@ -111,7 +230,7 @@ export async function cmdRunbook(args: string[]): Promise<void> {
   }
 
   if (sub !== 'run') {
-    fail('opsh: usage: opsh runbook [list|show <id>|run <id> [options]]');
+    fail('opsh: usage: opsh runbook [list|show <id>|validate [id]|run <id> [options]]');
   }
 
   const id = args[1];

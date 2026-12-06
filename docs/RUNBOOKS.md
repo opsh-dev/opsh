@@ -192,11 +192,18 @@ During the run:
 ```bash
 opsh runbook list
 opsh runbook show restart-nginx
+opsh runbook validate
+opsh runbook validate restart-nginx
+opsh runbook validate --json
 opsh runbook run restart-nginx --target tag:web
 opsh runbook run restart-nginx --target tag:web --set service=nginx
 opsh runbook run restart-nginx --target tag:web --set service=nginx --set health_url=http://127.0.0.1/health
 opsh runbook run restart-nginx --target tag:web --dry-run
 ```
+
+`opsh runbook validate` checks every runbook file under both directories. With an id, it checks the effective file — the project copy when one exists, otherwise the user copy, matching `opsh runbook run`. It verifies the schema, variable declarations and defaults, and step fields, but does not connect to hosts or resolve `hosts` expressions; use `runbook run --dry-run` for resolved commands and risks.
+
+Validation exits `0` when everything is valid and `1` when any file is invalid or the requested id is missing. Invalid files are already skipped by `/runbooks` and `opsh runbook list` with a warning; `validate` reports the same errors explicitly for editors and CI. `--json` emits one object with `ok`, the valid `runbooks`, and the invalid `issues`.
 
 `--set` takes one assignment per flag, so shell quoting preserves spaces in a value:
 
