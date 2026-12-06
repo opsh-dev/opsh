@@ -1,9 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/opsh-logo.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/opsh-logo-light.svg">
-    <img src="docs/assets/opsh-logo-light.svg" width="75" alt="opsh">
-  </picture>
+  <img src="docs/assets/opsh-logo.svg" width="75" alt="opsh">
 </p>
 
 <p align="center">
@@ -14,8 +10,10 @@
 
 <p align="center">
   <a href="https://github.com/opsh-dev/opsh/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/opsh-dev/opsh?style=flat-square"></a>
+  <a href="https://www.npmjs.com/package/@opsh-dev/opsh"><img alt="npm" src="https://img.shields.io/npm/v/@opsh-dev/opsh?style=flat-square&color=cb3837"></a>
+  <a href="https://github.com/opsh-dev/opsh/actions"><img alt="CI Status" src="https://img.shields.io/github/actions/workflow/status/opsh-dev/opsh/ci.yml?style=flat-square&label=build"></a>
   <img alt="Platforms: Linux, macOS, Windows" src="https://img.shields.io/badge/platforms-linux%20%7C%20macOS%20%7C%20windows-blue?style=flat-square">
-  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square"></a>
 </p>
 
 <p align="center">
