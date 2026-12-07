@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { LLMContentBlock, LLMMessage, LLMResponse, LLMToolUseBlock, LLMUsage } from '../llm/types.js';
 import { LLMError, describeFailure } from '../llm/errors.js';
 import { debugLog } from '../llm/http.js';
@@ -529,12 +530,16 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
           if (plan?.status === 'approved' || plan?.status === 'edited') planApproved = true;
           if (plan?.status === 'rejected') {
             task.plan = plan;
+            task.planHash = createHash('sha256').update(plan.text, 'utf8').digest('hex');
             task.status = 'cancelled';
             task.summary = 'Plan rejected by the operator.';
             shouldStop = true;
             break;
           }
-          if (plan) task.plan = plan;
+          if (plan) {
+            task.plan = plan;
+            task.planHash = createHash('sha256').update(plan.text, 'utf8').digest('hex');
+          }
         }
         if (toolUse.name === 'summarize' && result.ok) {
           finalSummary = result.summary;

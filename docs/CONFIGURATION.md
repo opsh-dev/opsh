@@ -172,14 +172,15 @@ Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, and op
 
 The mode is the single source of truth. There are no separate switches for command approval, multi-host confirmation, or planning.
 
-| Mode | Read-only commands | Modifying / destructive | `write_file` / `edit_file` | Multi-host confirmation | Plan before multi-host run/write |
-| --- | --- | --- | --- | --- | --- |
-| `plan` | auto | block | block | off | off |
-| `build` | auto | ask | ask | on | on |
+| Mode | Read-only commands | Modifying / destructive | Sensitive read | `write_file` / `edit_file` | Critical write | Multi-host confirmation | Plan before multi-host run/write |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `plan` | auto | block | ask | block | block | off | off |
+| `build` | auto | ask | ask | ask | ask + typed confirm | on | on |
 
-- `build` is the default. It asks before modifying or destructive commands, file writes, and multi-host targets.
+- `build` is the default. It asks before modifying or destructive commands, file writes, sensitive reads, and multi-host targets. Destructive commands require typing `DESTROY`; writes to `/etc`, `/boot`, system executables, account databases, or SSH trust files require typing `WRITE`.
 - `plan` is a hard read-only ceiling. The model is told not to modify anything, `write_file`, `edit_file`, and `propose_plan` are removed from the offered tools, and `ApprovalManager` rejects every write and modifying/destructive command even if the model still attempts them. Read-only diagnostics run normally. Plans are informational in this mode: the model writes the plan as its normal reply, and opsh does not ask the operator to approve it, because nothing can execute.
-- Plans are retained in agent context, so switching to `build` and asking to execute the plan works without repeating the investigation.
+- Plans are retained in agent context, so switching to `build` and asking to execute the plan works without repeating the investigation. An approved plan is hashed into the task and every later audit record.
+- A read-only command that mentions a private key, credential file, account database, or process secret asks for approval even though it cannot modify the host. This includes `read_file` and commands such as `cat /etc/shadow` or `grep x /root/.ssh/id_ed25519`.
 
 In the TUI, `/policy` switches between `plan` and `build`. The prompt box shows the mode for the next prompt, so it can differ from the mode of a running task. Mode changes are operator-only and saved with the session; a fresh launch uses the configured profile.
 
@@ -205,6 +206,8 @@ safety:
 
 Loopback (`localhost`, `127.0.0.0/8`, and `::1`) is always allowed. The check covers `curl`, `wget`, `dig`, `host`, `nslookup`, `ping`, `traceroute`, `tracepath`, `nc`, `pg_isready`, `getent` network databases, `resolvectl query`, `mysql`/`mariadb`/`psql` host connections, and `openssl s_client`. It does not inspect redirects or endpoints read from a client configuration file, such as `kubectl` or package-manager repositories. See [Network egress](../SECURITY.md#network-egress).
 
+Path sensitivity is separate from destination policy. Reads of private keys, credential files, account databases, and process secrets ask for approval. Writes to system configuration, boot files, account databases, and executables are critical and require typed confirmation. There is no configuration switch for these classes; they are part of the safety policy and are covered by the mode table above.
+
 ## `audit`
 
 | Key | Default | Meaning |
@@ -212,20 +215,22 @@ Loopback (`localhost`, `127.0.0.0/8`, and `::1`) is always allowed. The check co
 | `enabled` | `true` | Must be `true`; auditing cannot be disabled. |
 | `path` | `~/.local/share/opsh/audit.jsonl` | Append-only JSON Lines audit log. Relative paths resolve from the config directory. |
 
-Each line is standalone JSON:
+Each line is standalone JSON. Gated actions are recorded, including denials and file reads:
 
 ```json
-{"ts":"2026-11-14T12:00:00.000Z","taskId":"task_...","host":"web-01","command":"df -P -h","risk":"read-only","approvalSource":"auto","exitCode":0,"durationMs":42,"timedOut":false,"userPrompt":"check disk usage","cwd":"/home/ops"}
+{"ts":"2026-11-14T12:00:00.000Z","taskId":"task_...","host":"web-01","command":"df -P -h","risk":"read-only","approvalSource":"auto","exitCode":0,"durationMs":42,"timedOut":false,"userPrompt":"check disk usage","cwd":"/home/ops","action":"command","decision":"allow","rule":"safe-command","policyRule":"readonly.allow","capabilities":["exec.readonly"],"prevHash":"","hash":"..."}
 ```
 
-Read it with:
+Records are hash-chained. Read and verify them with:
 
 ```bash
 opsh audit tail
 opsh audit tail --follow --json
+opsh audit verify
+opsh audit verify --json
 ```
 
-Secrets are redacted before the line is written. The file is append-only by convention; `opsh` does not rotate or truncate it.
+Secrets are redacted before the line is written. The file is append-only; `opsh` does not rotate or truncate it. `verify` reports a missing file as an empty valid chain, accepts older unsigned records before the first signed record, and exits `1` on a broken chain.
 
 ## `ui`
 

@@ -139,6 +139,14 @@ export const DEFAULT_RISK_RULES: RiskRule[] = [
     reason: 'Changes to /etc or /boot can make a host unbootable or inaccessible.',
   },
   {
+    id: 'ssh-trust-write',
+    description: 'Write to SSH trust files',
+    risk: 'destructive',
+    pattern:
+      '(?:(?:>|>>)\\s*|\\btee\\s+(?:-a\\s+)?|\\bsed\\s+-i\\b[^\\n]*|\\b(?:cp|mv|install|rm|ln|chmod|chown)\\b[^\\n]*)\\s*(?:(?:/root|/home/[^/\\s]+|~)/\\.ssh/|authorized_keys)',
+    reason: 'Changes to SSH authorization can grant or remove access.',
+  },
+  {
     id: 'package-remove',
     description: 'Package removal',
     risk: 'destructive',

@@ -135,6 +135,10 @@ export function useKeyBindings(
         const answerSelecting =
           interaction.mode === 'answer' && !interaction.answerCustom && answerOptions > 0;
         const multiHost = interaction.request.kind === 'multi-host';
+        const confirming =
+          Boolean(interaction.request.confirmation) &&
+          interaction.mode !== 'edit-plan' &&
+          interaction.mode !== 'answer';
         const subtitle = Boolean(interaction.sessionTitle?.trim()) || multiHost;
         const answerRows =
           interaction.mode === 'answer'
@@ -152,7 +156,7 @@ export function useKeyBindings(
           transcriptWidth,
           contentHeight,
           approvalDetailText(interaction.request),
-          { multiHost, answerRows, subtitle },
+          { multiHost, answerRows, subtitle, confirmation: confirming },
         );
         if (interaction.mode !== 'edit-plan' && !answerSelecting) {
           const maxScroll = layout.maxScroll;
@@ -226,6 +230,17 @@ export function useKeyBindings(
             else controller.respondApproval(false);
           }
           // Custom answer editing belongs to the native <input>.
+          return;
+        }
+        if (confirming) {
+          if (key.escape) {
+            consume();
+            controller.respondApproval(false);
+          } else if (isEnter(key, input)) {
+            consume();
+            controller.submitApprovalConfirmation();
+          }
+          // Confirmation text editing belongs to the native <input>.
           return;
         }
         if (input === 'y' || input === 'Y') controller.respondApproval(true);

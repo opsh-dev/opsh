@@ -218,7 +218,8 @@ opsh runbook run deploy --target tag:web --set "message=hello world"
 | Flag | Approves |
 | --- | --- |
 | `--allow-modifying` | Modifying commands. |
-| `--allow-destructive` | Destructive commands. |
+| `--allow-destructive` | Destructive commands and writes to critical paths. |
+| `--allow-sensitive-read` | Reads of private keys, credentials, and process secrets. |
 | `--allow-plan` | Multi-host target sets. |
 | `--mode plan` | Read-only mode; change runbooks are refused. |
 

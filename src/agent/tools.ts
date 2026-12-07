@@ -20,6 +20,7 @@ export function executeTool(
     targetSet,
     signal,
     ...(task.plan ? { plan: task.plan } : {}),
+    ...(task.planHash ? { planHash: task.planHash } : {}),
   };
   const executor = runtime.options.executor;
   switch (toolUse.name) {

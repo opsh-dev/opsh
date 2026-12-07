@@ -1,13 +1,22 @@
 import type { RiskLevel } from '../../config/types.js';
 import type { CommandResult } from '../../core/types.js';
+import { commandCapabilities } from '../../safety/capabilities.js';
+import { findSensitiveReadPath } from '../../safety/paths.js';
 import type { RiskAssessment } from '../../safety/risk.js';
 import { mapLimit } from '../../util/mapLimit.js';
 import type { ToolRuntime } from './runtime.js';
 import type { ToolContext, ToolResult, ToolHostResult } from './types.js';
 
 /** Why the operator is asked to approve a command. */
-function approvalReason(assessment: RiskAssessment, sudo: boolean): string {
-  if (sudo && assessment.level === 'read-only') return 'Runs with sudo';
+function approvalReason(
+  assessment: RiskAssessment,
+  sudo: boolean,
+  sensitivePath: string | undefined,
+): string {
+  const reasons: string[] = [];
+  if (sudo && assessment.level === 'read-only') reasons.push('Runs with sudo');
+  if (sensitivePath) reasons.push(`Reads a sensitive file: ${sensitivePath}`);
+  if (reasons.length > 0) return reasons.join('; ');
   return (assessment.known ? undefined : assessment.reason) ?? assessment.description;
 }
 
@@ -19,8 +28,33 @@ export async function runCommand(
   const { options } = runtime;
   const validation = runtime.validateHosts(input.hosts, context);
   if (validation.blocked) {
+    const malformed = validation.blocked[0]?.startsWith('hosts must') === true;
+    if (!malformed) {
+      const attempted = typeof input.command === 'string' ? input.command.trim() : '';
+      const attemptedRisk = attempted ? options.classifier.classify(attempted).level : 'modifying';
+      for (const host of validation.blocked) {
+        await runtime.writeAudit({
+          ts: new Date().toISOString(),
+          taskId: context.taskId,
+          host,
+          command: options.redactor.redact(attempted),
+          risk: attemptedRisk,
+          approvalSource: 'policy',
+          exitCode: null,
+          durationMs: 0,
+          timedOut: false,
+          userPrompt: options.redactor.redact(context.prompt),
+          cwd: process.cwd(),
+          action: 'command',
+          decision: 'deny',
+          rule: 'target.containment',
+          capabilities: commandCapabilities(attemptedRisk),
+          ...(context.planHash ? { planHash: context.planHash } : {}),
+        });
+      }
+    }
     const reason =
-      validation.hosts.length === 0 && validation.blocked[0]?.startsWith('hosts must')
+      validation.hosts.length === 0 && malformed
         ? validation.blocked[0]!
         : `BLOCKED: attempted to run outside the current target set: ${validation.blocked.join(', ')}`;
     return runtime.blockedResult('run_command', validation.blocked, reason);
@@ -32,6 +66,12 @@ export async function runCommand(
   const timeoutMs = Math.max(1000, Math.min(requestedTimeout, Math.max(options.config.commandTimeoutMs, 1000) * 5));
   const baseRisk = options.classifier.classify(command);
   const risk: RiskLevel = sudo ? (baseRisk.level === 'read-only' ? 'modifying' : baseRisk.level) : baseRisk.level;
+  const sensitivePath = findSensitiveReadPath(command);
+  const capabilities = commandCapabilities(risk, {
+    sudo,
+    egress: baseRisk.ruleId === 'egress',
+    sensitiveRead: sensitivePath !== undefined,
+  });
 
   const connected: string[] = [];
   const skipped: string[] = [];
@@ -67,9 +107,31 @@ export async function runCommand(
     risk,
     connected,
     context.signal,
-    approvalReason(baseRisk, sudo),
+    approvalReason(baseRisk, sudo, sensitivePath),
+    capabilities,
   );
   if (!approval.approved) {
+    for (const host of connected) {
+      await runtime.writeAudit({
+        ts: new Date().toISOString(),
+        taskId: context.taskId,
+        host,
+        command: options.redactor.redact(command),
+        risk,
+        approvalSource: approval.source,
+        exitCode: null,
+        durationMs: 0,
+        timedOut: false,
+        userPrompt: options.redactor.redact(context.prompt),
+        cwd: process.cwd(),
+        action: 'command',
+        decision: 'deny',
+        rule: baseRisk.ruleId,
+        ...(approval.rule ? { policyRule: approval.rule } : {}),
+        capabilities,
+        ...(context.planHash ? { planHash: context.planHash } : {}),
+      });
+    }
     runtime.emit({
       type: 'blocked',
       name: 'run_command',
@@ -81,7 +143,7 @@ export async function runCommand(
       ok: false,
       summary: `Command was not executed: ${approval.reason ?? 'not approved'}`,
       results: runtime.skippedResults(validation.hosts, approval.reason ?? 'Approval denied'),
-      data: { risk, approvalSource: approval.source, classification: baseRisk },
+      data: { risk, approvalSource: approval.source, classification: baseRisk, capabilities },
     };
   }
 
@@ -161,6 +223,12 @@ export async function runCommand(
         timedOut: execResult.timedOut,
         userPrompt: options.redactor.redact(context.prompt),
         cwd: process.cwd(),
+        action: 'command',
+        decision: 'allow',
+        rule: baseRisk.ruleId,
+        ...(approval.rule ? { policyRule: approval.rule } : {}),
+        capabilities,
+        ...(context.planHash ? { planHash: context.planHash } : {}),
       });
       if (failFast && (execResult.exitCode !== 0 || execResult.timedOut)) {
         abortedForFailFast = true;
@@ -183,6 +251,12 @@ export async function runCommand(
         timedOut: false,
         userPrompt: options.redactor.redact(context.prompt),
         cwd: process.cwd(),
+        action: 'command',
+        decision: 'allow',
+        rule: baseRisk.ruleId,
+        ...(approval.rule ? { policyRule: approval.rule } : {}),
+        capabilities,
+        ...(context.planHash ? { planHash: context.planHash } : {}),
       });
       if (failFast) {
         abortedForFailFast = true;

@@ -36,6 +36,7 @@ export async function cmdExec(args: string[]): Promise<void> {
     allowModifying: flags.has('allow-modifying'),
     allowDestructive: flags.has('allow-destructive'),
     allowPlan: flags.has('allow-plan'),
+    allowSensitiveRead: flags.has('allow-sensitive-read'),
   });
   const services = await createServices({
     approver,

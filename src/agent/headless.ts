@@ -16,6 +16,8 @@ export interface HeadlessApprovalOptions {
   allowModifying: boolean;
   allowDestructive: boolean;
   allowPlan: boolean;
+  /** Approve reads of private keys, credentials, and process secrets. */
+  allowSensitiveRead?: boolean;
 }
 
 /**
@@ -37,13 +39,25 @@ export class HeadlessApprover implements Approver {
       case 'multi-host':
       case 'runbook':
         return this.decide(this.allow.allowPlan);
+      case 'read-file':
+        return this.decide(this.allow.allowSensitiveRead ?? false);
       case 'write-file':
-        return this.decide(this.allow.allowModifying);
+        return this.decide(
+          request.risk === 'destructive'
+            ? this.allow.allowDestructive
+            : this.allow.allowModifying,
+        );
       case 'sudo':
         return this.decide(false);
       case 'command': {
         const risk = request.risk ?? 'modifying';
-        if (risk === 'read-only') return { approved: true, source: 'auto' };
+        if (risk === 'read-only') {
+          // A proven read-only command that touches a private key or account
+          // database still needs the sensitive-read grant.
+          return request.capabilities?.includes('fs.read.sensitive')
+            ? this.decide(this.allow.allowSensitiveRead ?? false)
+            : { approved: true, source: 'auto' };
+        }
         if (risk === 'destructive') return this.decide(this.allow.allowDestructive);
         return this.decide(this.allow.allowModifying);
       }

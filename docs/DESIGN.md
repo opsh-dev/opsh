@@ -24,7 +24,8 @@ Non-goals: a shell sandbox, full shell-language semantic analysis, or protection
 CLI (src/cli.ts → src/cli/commands/)
   ├─ subcommands: hosts import/list/add/remove, models list/use/remove,
   │               sessions list/export/remove, runs list/show/kill,
-  │               runbook list/show/validate/run, exec, attach, audit tail, config validate
+  │               runbook list/show/validate/run, exec, attach, audit tail/verify,
+  │               config validate
   └─ TUI (src/ui/App.tsx → AppController.ts)
         │
         ├─ agent/services.ts    config/SSH/tool assembly shared by TUI and CLI
@@ -37,7 +38,8 @@ CLI (src/cli.ts → src/cli/commands/)
         ├─ tools/executor.ts    tool facade: validation, audit, events
         │    ├─ tools/executor/ per-tool handlers (commands, files, agent tools)
         │    └─ tools/runs/     run supervisor and durable run journal
-        ├─ safety/              classifier, approvals, redaction, audit, sudo
+        ├─ safety/              classifier, capability policy, path rules,
+        │                       approvals, redaction, hash-chained audit, sudo
         ├─ ssh/manager.ts       connection state, reconnect, sessions
         │    └─ ssh/terminal.ts operator-only PTY channel
         └─ llm/                 provider interface, registry, providers
@@ -146,7 +148,9 @@ The target set is resolved once per task from an expression and copied into the 
 
 `RiskClassifier` combines the configured pattern rules with a read-only proof: `shell.ts` lists every command in the line and `readOnly.ts` checks each against an argument-aware allowlist. Extend the allowlist there, and add both a read-only and a must-ask case to `test/unit/safety/readOnly.test.ts`. See [SECURITY.md](../SECURITY.md) for how the two interact.
 
-`ApprovalManager` is the central policy gate. Auto-approved read-only commands still pass through it. Multi-host confirmation is cached per task and target set. Denied commands are stored in a session-wide set of normalized command strings, so a retry cannot slip through later in the same process.
+`ApprovalManager` is the central policy gate. Auto-approved read-only commands still pass through it. It evaluates `PolicyEngine` with the capabilities attached by the tool handler, applies the mode preset as a hard ceiling, and returns `allow`, `deny`, or `ask` plus obligations. Multi-host confirmation is cached per task and target set. Denied commands are stored in a session-wide set of parsed, whitespace-normalized keys, so a cosmetic retry cannot slip through later in the same process.
+
+`PolicyEngine` (`safety/policy.ts`) composes capabilities instead of treating risk as a single scalar: `exec.readonly`, `host.mutate`, `host.destroy`, `fs.read`, `fs.read.sensitive`, `fs.write`, `fs.write.critical`, `net.egress`, and `priv.escalate`. `safety/paths.ts` classifies read and write paths independently: `/etc/nginx/nginx.conf` is an ordinary read but a critical write, while `/etc/shadow` is a sensitive read. `safety/capabilities.ts` derives the set from the classifier and caller context. Obligations drive the UI: `diff` and `snapshot` for writes, `typed-confirm` for destructive commands and critical writes, and `audit` for sensitive reads. The interactive dialog requires typing `DESTROY` or `WRITE`; the controller refuses to resolve an approval without it.
 
 The operator can switch the session between `plan` and `build` with `/policy`. The mode is the single source of truth for approval risk, writes, target confirmation, and plan-first behavior; configuration does not carry separate switches. Mode selection is operator-only and saved with the session.
 
@@ -169,12 +173,13 @@ Each task captures its mode when it is submitted. Changing `/policy` during a ru
 model tool call
   -> target subset validation
   -> risk classification
-  -> sudo risk escalation
-  -> denied-command check
-  -> mode + interactive approval
+  -> capability derivation (risk, sudo, egress, sensitive path, write path)
+  -> denied-command check (parsed key)
+  -> policy: allow | deny | ask + obligations
+  -> mode ceiling + interactive approval (typed confirmation when required)
   -> remote execution via ConnectionManager
   -> streaming redaction
-  -> audit append (redacted)
+  -> decision audit (allow or deny, rule, capabilities, plan hash)
   -> task result (full redacted) + truncated tool result
 ```
 
@@ -216,7 +221,10 @@ Defaults live in code. `config.yaml` and `./opsh.yaml` are deep-merged, then val
 - Approval: everything except read-only prompts by default.
 - Sudo commands: escalated to at least `modifying`; passwords never persisted.
 - Disconnected hosts: skipped, never silently executed elsewhere.
-- Denied commands: blocked for the session.
+- Denied commands: blocked for the session under a normalized key.
+- Sensitive reads: ask for approval in `plan` and `build`; headless denies without `--allow-sensitive-read`.
+- Destructive commands and critical writes: typed confirmation in the TUI; headless needs `--allow-destructive`.
+- Audit: every decision, including denials, is hash-chained; `opsh audit verify` checks it.
 - Project config can override user config, but redaction patterns can only be extended.
 - `read_file`, `write_file`, and `edit_file` are target-checked; writes always require approval, except that `plan` blocks them entirely. Writes preserve an existing file's mode and ownership, refuse truncated or unreadable old content, replace through a same-directory temporary file, keep a `.opsh.bak`, and verify the approved snapshot immediately before rename. `edit_file` replaces one exact unique text block.
 

@@ -23,7 +23,14 @@ export function approvalDialogLayout(
   modalWidth: number,
   modalHeight: number,
   detailText: string,
-  options: { editing?: boolean; multiHost?: boolean; answerRows?: number; subtitle?: boolean } = {},
+  options: {
+    editing?: boolean;
+    multiHost?: boolean;
+    answerRows?: number;
+    subtitle?: boolean;
+    /** One extra row for the typed-confirmation field. */
+    confirmation?: boolean;
+  } = {},
 ): { dialogWidth: number; viewport: ApprovalViewport; totalLines: number; maxScroll: number } {
   const dialogWidth = approvalDialogWidth(modalWidth);
   const viewportWidth = Math.max(10, dialogWidth - 8);
@@ -33,7 +40,8 @@ export function approvalDialogLayout(
         ? 1
         : 0
       : (options.editing ? 1 : 0) + (options.multiHost ? 1 : 0);
-  const extraRows = subtitleRows + (options.answerRows ?? 0);
+  const extraRows =
+    subtitleRows + (options.answerRows ?? 0) + (options.confirmation ? 1 : 0);
   const maxRows = Math.max(1, modalHeight - 6 - extraRows);
   const totalLines = Math.max(1, wrappedWordLineCount(detailText, viewportWidth));
   const rows = Math.min(maxRows, totalLines);

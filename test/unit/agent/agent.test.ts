@@ -593,6 +593,9 @@ describe('agent loop', () => {
     expect(setupResult.sessions.calls).toHaveLength(0);
     expect(JSON.stringify(setupResult.provider.requests[1])).toContain('outside the current target set');
     expect(task.status).toBe('completed');
+    const audit = await fs.readFile(path.join(setupResult.dir, 'audit.jsonl'), 'utf8');
+    expect(audit).toContain('"rule":"target.containment"');
+    expect(audit).toContain('"decision":"deny"');
   });
 
   it('holds a destructive command for approval before execution', async () => {
@@ -643,7 +646,10 @@ describe('agent loop', () => {
     expect(setupResult.sessions.calls).toHaveLength(0);
     expect(approver.requests.filter((request) => request.kind === 'command')).toHaveLength(1);
     expect(JSON.stringify(setupResult.provider.requests.at(-1))).toContain('denied earlier');
-    await expect(fs.readFile(path.join(setupResult.dir, 'audit.jsonl'), 'utf8')).rejects.toThrow();
+    const audit = await fs.readFile(path.join(setupResult.dir, 'audit.jsonl'), 'utf8');
+    expect(audit).toContain('"decision":"deny"');
+    expect(audit).toContain('"policyRule":"mutation.destructive"');
+    expect(audit).toContain('"policyRule":"deny.remembered"');
   });
 
   it('requires an approved plan before multi-host commands', async () => {
@@ -669,6 +675,8 @@ describe('agent loop', () => {
     expect(approver.requests.some((request) => request.kind === 'plan')).toBe(true);
     expect(JSON.stringify(setupResult.provider.requests[1])).toContain('plan is required');
     expect(setupResult.sessions.calls).toHaveLength(2);
+    const audit = await fs.readFile(path.join(setupResult.dir, 'audit.jsonl'), 'utf8');
+    expect(audit).toContain('"planHash":"');
   });
 
   it('does not duplicate the cancellation message when the provider aborts', async () => {

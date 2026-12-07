@@ -73,6 +73,8 @@ export function Modal(props: {
   onChooseAnswer?: (index: number) => void;
   onAnswerChange?: (value: string) => void;
   onSubmitAnswer?: () => void;
+  onConfirmationChange?: (value: string) => void;
+  onSubmitConfirmation?: () => void;
   /** Native scrollbox for a wrapped answer list, paged by the key handler. */
   answerScrollRef?: React.RefObject<ScrollBoxRenderable | null>;
   onHostValueChange?: (value: string) => void;
@@ -108,6 +110,7 @@ export function Modal(props: {
     const editing = interaction.mode === 'edit-plan';
     const multiHost = request.kind === 'multi-host';
     const answer = interaction.mode === 'answer';
+    const confirming = Boolean(request.confirmation) && !editing && !answer;
     const options = request.options ?? [];
     const answerSelecting = answer && !interaction.answerCustom && options.length > 0;
     const sessionTitle = interaction.sessionTitle?.trim();
@@ -132,6 +135,7 @@ export function Modal(props: {
       multiHost,
       answerRows,
       subtitle: Boolean(subtitle),
+      confirmation: confirming,
     });
     const viewport = layout.viewport;
     const scrollable = layout.maxScroll > 0;
@@ -152,11 +156,13 @@ export function Modal(props: {
                 ? HINTS.back
                 : { keys: KEY_LABELS.escape, label: HINTS.deny.label },
             ]
-          : request.kind === 'plan'
-            ? [HINTS.approve, HINTS.editPlan, HINTS.deny, ...page]
-            : request.kind === 'question'
-              ? [HINTS.submit, HINTS.deny, ...page]
-              : [HINTS.approve, HINTS.deny, ...page];
+          : confirming
+            ? [HINTS.submit, HINTS.deny, ...page]
+            : request.kind === 'plan'
+              ? [HINTS.approve, HINTS.editPlan, HINTS.deny, ...page]
+              : request.kind === 'question'
+                ? [HINTS.submit, HINTS.deny, ...page]
+                : [HINTS.approve, HINTS.deny, ...page];
     const fittedHints = fitHints(
       hints,
       contentWidth - (position ? position.length + GLYPHS.separator.length : 0),
@@ -263,6 +269,15 @@ export function Modal(props: {
             value={interaction.answer}
             onInput={(value) => props.onAnswerChange?.(value)}
             onSubmit={() => props.onSubmitAnswer?.()}
+          />
+        ) : confirming ? (
+          <FormField
+            label={`Type ${request.confirmation}`}
+            width={contentWidth}
+            focused
+            value={interaction.confirmation}
+            onInput={(value) => props.onConfirmationChange?.(value)}
+            onSubmit={() => props.onSubmitConfirmation?.()}
           />
         ) : null}
       </Dialog>

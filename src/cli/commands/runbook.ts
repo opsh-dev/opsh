@@ -264,6 +264,7 @@ export async function cmdRunbook(args: string[]): Promise<void> {
       allowModifying: flags.has('allow-modifying'),
       allowDestructive: flags.has('allow-destructive'),
       allowPlan: flags.has('allow-plan'),
+      allowSensitiveRead: flags.has('allow-sensitive-read'),
     }),
     prompts: {
       password: async (host: string): Promise<string> => {

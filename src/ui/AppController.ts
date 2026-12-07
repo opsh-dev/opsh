@@ -975,6 +975,14 @@ export class AppController implements Approver, SshSecretPrompts {
     this.dialogs.submitApprovalAnswer();
   }
 
+  setApprovalConfirmation(value: string): void {
+    this.dialogs.setApprovalConfirmation(value);
+  }
+
+  submitApprovalConfirmation(): void {
+    this.dialogs.submitApprovalConfirmation();
+  }
+
   setAnswerIndex(index: number): void {
     this.dialogs.setAnswerIndex(index);
   }

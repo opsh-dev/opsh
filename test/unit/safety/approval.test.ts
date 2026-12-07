@@ -36,7 +36,12 @@ describe('approval policy', () => {
   it('auto-approves read-only commands in build mode', async () => {
     const { approvals, approver } = manager();
     const result = await approvals.approveCommand('df -h', 'read-only', ['web-01']);
-    expect(result).toEqual({ approved: true, source: 'auto' });
+    expect(result).toMatchObject({
+      approved: true,
+      source: 'auto',
+      rule: 'readonly.allow',
+      capabilities: ['exec.readonly'],
+    });
     expect(approver.requests).toHaveLength(0);
   });
 
@@ -67,9 +72,11 @@ describe('approval policy', () => {
 
   it('auto-approves read-only commands and denies file writes in plan mode', async () => {
     const { approvals, approver } = manager({ profile: 'plan' });
-    expect(await approvals.approveCommand('df -h', 'read-only', ['web-01'])).toEqual({
+    expect(await approvals.approveCommand('df -h', 'read-only', ['web-01'])).toMatchObject({
       approved: true,
       source: 'auto',
+      rule: 'readonly.allow',
+      capabilities: ['exec.readonly'],
     });
     const write = await approvals.approveWrite('web-01', '/tmp/x', 'diff');
     expect(write.approved).toBe(false);
@@ -153,6 +160,42 @@ describe('approval policy', () => {
     const second = await approvals.confirmTargetSet('t', ['web-02', 'web-01'], 'tag:web');
     expect(first.approved).toBe(true);
     expect(second.approved).toBe(true);
+    expect(approver.requests).toHaveLength(1);
+  });
+
+  it('requires typed confirmation for destructive commands and critical writes', async () => {
+    const { approvals, approver } = manager();
+    await approvals.approveCommand('rm -rf /tmp/x', 'destructive', ['web-01']);
+    await approvals.approveWrite('web-01', '/etc/ssh/sshd_config', 'diff');
+
+    expect(approver.requests[0]).toMatchObject({ confirmation: 'DESTROY' });
+    expect(approver.requests[0]?.detail).toContain('Confirmation: type DESTROY');
+    expect(approver.requests[1]).toMatchObject({
+      confirmation: 'WRITE',
+      risk: 'destructive',
+      capabilities: ['fs.write', 'fs.write.critical'],
+    });
+  });
+
+  it('asks before reading a sensitive file and allows ordinary reads', async () => {
+    const { approvals, approver } = manager();
+    const sensitive = await approvals.approveRead(['web-01'], '/etc/shadow');
+    expect(sensitive.approved).toBe(true);
+    expect(approver.requests[0]).toMatchObject({
+      kind: 'read-file',
+      capabilities: ['fs.read', 'fs.read.sensitive'],
+    });
+
+    const ordinary = await approvals.approveRead(['web-01'], '/var/log/auth.log');
+    expect(ordinary).toMatchObject({ approved: true, source: 'auto', rule: 'read.allow' });
+    expect(approver.requests).toHaveLength(1);
+  });
+
+  it('remembers a denial across cosmetic whitespace changes', async () => {
+    const { approvals, approver } = manager({}, () => ({ approved: false, source: 'user' }));
+    expect((await approvals.approveCommand('rm -rf /tmp/x', 'destructive', ['web-01'])).approved).toBe(false);
+    const retry = await approvals.approveCommand('rm    -rf   /tmp/x', 'destructive', ['web-01']);
+    expect(retry).toMatchObject({ approved: false, source: 'policy', rule: 'deny.remembered' });
     expect(approver.requests).toHaveLength(1);
   });
 });

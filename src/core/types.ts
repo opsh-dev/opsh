@@ -128,9 +128,31 @@ export interface RunningCommand {
 
 type ApprovalSource = 'auto' | 'user' | 'policy';
 
+/**
+ * Composable operation classes used by the capability policy. A command can
+ * carry several: a sudo read is `exec.readonly` + `priv.escalate`, and a
+ * read-only command that touches a private key is also `fs.read.sensitive`.
+ */
+export type Capability =
+  | 'exec.readonly'
+  | 'host.mutate'
+  | 'host.destroy'
+  | 'fs.read'
+  | 'fs.read.sensitive'
+  | 'fs.write'
+  | 'fs.write.critical'
+  | 'net.egress'
+  | 'priv.escalate';
+
+/** What an audit record describes. */
+export type AuditAction = 'command' | 'read' | 'write' | 'plan' | 'target';
+
+/** The gate's outcome for one action. */
+export type AuditDecision = 'allow' | 'deny' | 'ask';
+
 export interface ApprovalRequest {
   id: string;
-  kind: 'command' | 'plan' | 'multi-host' | 'write-file' | 'sudo' | 'question' | 'runbook';
+  kind: 'command' | 'plan' | 'multi-host' | 'write-file' | 'read-file' | 'sudo' | 'question' | 'runbook';
   title: string;
   detail: string;
   hosts: string[];
@@ -139,6 +161,14 @@ export interface ApprovalRequest {
   diff?: string;
   options?: string[];
   defaultValue?: string;
+  /** Capabilities the policy attached to this request. */
+  capabilities?: Capability[];
+  /**
+   * When set, the operator must type this exact phrase before the dialog can
+   * approve. Interactive frontends enforce it; non-interactive approvers use
+   * their explicit flags instead.
+   */
+  confirmation?: string;
 }
 
 export interface ApprovalDecision {
@@ -194,6 +224,8 @@ export interface TaskRecord {
   /** Approval mode the task started with. */
   mode?: ApprovalMode;
   plan?: TaskPlan;
+  /** SHA-256 of the approved plan text, recorded with every subsequent action. */
+  planHash?: string;
   commandResults: CommandResult[];
   toolCalls: ToolCallRecord[];
   /** Visible retry attempts, persisted in the task history. */
@@ -224,4 +256,22 @@ export interface AuditEntry {
   timedOut: boolean;
   userPrompt: string;
   cwd: string;
+  /** What was acted on. Defaults to `command` for older records. */
+  action?: AuditAction;
+  /** The gate's outcome. Every executed command is `allow`; denials and asks are recorded too. */
+  decision?: AuditDecision;
+  /** Classifier rule that produced the risk, when there is one. */
+  rule?: string;
+  /** Capability-policy rule that produced allow/deny/ask. */
+  policyRule?: string;
+  /** Capabilities attached by the policy at decision time. */
+  capabilities?: Capability[];
+  /** Approved plan hash for the task, when one exists. */
+  planHash?: string;
+  /** File path for read/write actions. */
+  path?: string;
+  /** Hash of the previous record, or an empty string for the first signed record. */
+  prevHash?: string;
+  /** SHA-256 over the unsigned record, chaining it to `prevHash`. */
+  hash?: string;
 }

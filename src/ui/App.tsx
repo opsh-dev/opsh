@@ -560,6 +560,8 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 }}
                 onAnswerChange={(value) => controller.setApprovalAnswer(value)}
                 onSubmitAnswer={() => controller.submitApprovalAnswer()}
+                onConfirmationChange={(value) => controller.setApprovalConfirmation(value)}
+                onSubmitConfirmation={() => controller.submitApprovalConfirmation()}
                 answerScrollRef={answerScroll}
                 onHostValueChange={(value) => controller.hostFormSetValue(value)}
                 onGroupValueChange={(value) => controller.setGroupValue(value)}

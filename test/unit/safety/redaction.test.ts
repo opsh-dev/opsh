@@ -31,6 +31,19 @@ describe('secret redaction', () => {
     expect(input.nested[0]!.password).toBe('hunter2');
   });
 
+  it('redacts credential keys without hiding token accounting fields', () => {
+    const output = redactor.redactObject({
+      usage: { inputTokens: 5, outputTokens: 7, cacheReadTokens: 3 },
+      authToken: 'secret-value',
+      clientSecret: 'another-value',
+    });
+    expect(output.usage.inputTokens).toBe(5);
+    expect(output.usage.outputTokens).toBe(7);
+    expect(output.usage.cacheReadTokens).toBe(3);
+    expect(output.authToken).toBe('[REDACTED]');
+    expect(output.clientSecret).toBe('[REDACTED]');
+  });
+
   it('handles extra configured patterns', () => {
     const custom = new Redactor(['CUSTOMSECRET-[0-9]+']);
     expect(custom.redact('value CUSTOMSECRET-12345')).toBe('value [REDACTED]');

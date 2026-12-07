@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -6,7 +7,26 @@ import type { AuditConfig } from '../config/types.js';
 import type { AuditEntry } from '../core/types.js';
 import { Redactor } from './redaction.js';
 
+const TAIL_BYTES = 16 * 1024;
+
+/**
+ * SHA-256 over the unsigned record. `prevHash` is part of the hashed object, so
+ * rewriting, reordering, or deleting a middle record breaks the chain.
+ */
+export function auditRecordHash(record: object): string {
+  return createHash('sha256').update(JSON.stringify(record), 'utf8').digest('hex');
+}
+
+/**
+ * Append-only JSON Lines audit log with a hash chain. Writes are serialized
+ * within one process; the chain is verified with `opsh audit verify`. Multiple
+ * opsh processes appending to the same file can race, so the verifier treats a
+ * broken chain as a signal to investigate rather than proof of local tampering.
+ */
 export class AuditLog {
+  private writes: Promise<void> = Promise.resolve();
+  private lastHash?: string;
+
   constructor(
     private readonly config: AuditConfig,
     private readonly redactor: Redactor,
@@ -16,12 +36,120 @@ export class AuditLog {
     return this.config.path;
   }
 
-  async append(entry: AuditEntry): Promise<void> {
-    if (!this.config.enabled) return;
-    const safe = this.redactor.redactObject(entry);
-    await fs.mkdir(path.dirname(this.config.path), { recursive: true });
-    await fs.appendFile(this.config.path, `${JSON.stringify(safe)}\n`, { mode: 0o600 });
+  append(entry: AuditEntry): Promise<void> {
+    if (!this.config.enabled) return Promise.resolve();
+    const next = this.writes.then(() => this.appendOne(entry));
+    // Keep the queue usable after a failed write; the caller still sees the error.
+    this.writes = next.catch(() => undefined);
+    return next;
   }
+
+  private async appendOne(entry: AuditEntry): Promise<void> {
+    await fs.mkdir(path.dirname(this.config.path), { recursive: true });
+    this.lastHash ??= await readLastHash(this.config.path);
+    const prevHash = this.lastHash;
+    const safe = this.redactor.redactObject(entry);
+    const record = { ...safe, prevHash };
+    const hash = auditRecordHash(record);
+    await fs.appendFile(this.config.path, `${JSON.stringify({ ...record, hash })}\n`, {
+      mode: 0o600,
+    });
+    this.lastHash = hash;
+  }
+}
+
+async function readLastHash(file: string): Promise<string> {
+  try {
+    const stat = await fs.stat(file);
+    if (stat.size === 0) return '';
+    const start = Math.max(0, stat.size - TAIL_BYTES);
+    const length = stat.size - start;
+    const buffer = Buffer.alloc(length);
+    const handle = await fs.open(file, 'r');
+    try {
+      await handle.read(buffer, 0, length, start);
+    } finally {
+      await handle.close();
+    }
+    const tail = buffer.toString('utf8').split('\n').filter((line) => line.trim());
+    const last = tail.at(-1);
+    if (!last) return '';
+    // A single audit line can exceed the tail window. Fall back to the full
+    // file only when the boundary landed inside a record.
+    try {
+      return hashOfLine(last);
+    } catch {
+      const all = await fs.readFile(file, 'utf8');
+      const lines = all.split('\n').filter((line) => line.trim());
+      const final = lines.at(-1);
+      return final ? hashOfLine(final) : '';
+    }
+  } catch {
+    return '';
+  }
+}
+
+function hashOfLine(line: string): string {
+  const parsed = JSON.parse(line) as { hash?: unknown };
+  return typeof parsed.hash === 'string' ? parsed.hash : '';
+}
+
+export interface AuditVerification {
+  ok: boolean;
+  /** Signed records verified. */
+  entries: number;
+  /** Older records without a hash; accepted before the first signed record. */
+  legacy: number;
+  errors: string[];
+}
+
+/** Verify the hash chain and report the first structural problem per line. */
+export async function verifyAuditFile(file: string): Promise<AuditVerification> {
+  let text: string;
+  try {
+    text = await fs.readFile(file, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { ok: true, entries: 0, legacy: 0, errors: [] };
+    }
+    throw error;
+  }
+
+  let expectedPrev = '';
+  let entries = 0;
+  let legacy = 0;
+  let sawHashed = false;
+  const errors: string[] = [];
+  const lines = text.split('\n');
+
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!.trim();
+    if (!line) continue;
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      errors.push(`line ${index + 1}: not valid JSON`);
+      continue;
+    }
+    if (typeof parsed.hash !== 'string') {
+      legacy++;
+      if (sawHashed) errors.push(`line ${index + 1}: unsigned record after signed records`);
+      continue;
+    }
+    sawHashed = true;
+    if (parsed.prevHash !== expectedPrev) {
+      errors.push(`line ${index + 1}: previous hash does not match the chain`);
+    }
+    const { hash, ...rest } = parsed;
+    if (auditRecordHash(rest) !== hash) {
+      errors.push(`line ${index + 1}: hash does not match the record`);
+    }
+    expectedPrev = hash;
+    entries++;
+  }
+
+  return { ok: errors.length === 0, entries, legacy, errors };
 }
 
 async function alignToLineStart(file: string, offset: number): Promise<number> {

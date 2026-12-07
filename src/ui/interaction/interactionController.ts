@@ -148,6 +148,7 @@ export class InteractionController {
         answerIndex: 0,
         answerCustom: request.kind === 'question' && (request.options?.length ?? 0) === 0,
         answer: '',
+        confirmation: '',
       };
       const onAbort = (): void => {
         signal?.removeEventListener('abort', onAbort);
@@ -185,11 +186,28 @@ export class InteractionController {
       this.deps.notice('No pending approval.', 'warn');
       return;
     }
+    const required = interaction.request.confirmation;
+    if (approved && required && interaction.confirmation.trim() !== required) {
+      this.deps.notice(`Type ${required} to approve this action.`, 'warn');
+      return;
+    }
     this.finishInteraction({
       approved,
       ...(interaction.mode === 'edit-plan' ? { editedText: interaction.draft } : {}),
       ...(interaction.mode === 'answer' ? { answer: interaction.answer } : {}),
     });
+  }
+
+  setApprovalConfirmation(value: string): void {
+    const interaction = this.deps.getState().interaction;
+    if (!interaction || interaction.type !== 'approval') return;
+    const confirmation = value.replace(/\r?\n/g, '');
+    if (interaction.confirmation === confirmation) return;
+    this.deps.update({ interaction: { ...interaction, confirmation } });
+  }
+
+  submitApprovalConfirmation(): void {
+    this.respondApproval(true);
   }
 
   submitApprovalAnswer(): void {

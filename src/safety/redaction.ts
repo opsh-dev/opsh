@@ -3,6 +3,22 @@ import { UserError } from '../util/errors.js';
 
 const REDACTED = '[REDACTED]';
 
+/**
+ * Object keys whose value is a credential. Exact names, snake/kebab suffixes,
+ * and camelCase suffixes are covered, but plural token-count fields such as
+ * `inputTokens` are not: those are accounting data, not secrets.
+ */
+const SECRET_KEY =
+  /^(?:pass(?:word)?|passwd|pwd|secret|secrets|token|tokens|api[_-]?key|access[_-]?key|authorization|credentials?|private[_-]?key)$/i;
+const SECRET_KEY_SUFFIX =
+  /(?:^|[_-])(?:pass(?:word)?|passwd|pwd|secret|secrets|token|tokens|api[_-]?key|access[_-]?key|authorization|credentials?|private[_-]?key)$/i;
+const SECRET_KEY_CAMEL =
+  /(?:pass(?:word)?|passwd|secret|secrets|token(?!s)|apiKey|accessKey|authorization|credentials?|privateKey)$/i;
+
+function isSecretKey(key: string): boolean {
+  return SECRET_KEY.test(key) || SECRET_KEY_SUFFIX.test(key) || SECRET_KEY_CAMEL.test(key);
+}
+
 export class Redactor {
   private readonly patterns: RegExp[];
 
@@ -34,7 +50,7 @@ export class Redactor {
     if (value && typeof value === 'object') {
       const out: Record<string, unknown> = {};
       for (const [key, inner] of Object.entries(value as Record<string, unknown>)) {
-        if (/pass(word)?|passwd|pwd|secret|token|api[-_]?key|access[-_]?key|authorization|private[-_]?key/i.test(key)) {
+        if (isSecretKey(key)) {
           out[key] = REDACTED;
         } else {
           out[key] = this.redactObject(inner);

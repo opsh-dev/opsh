@@ -18,6 +18,7 @@ function context(): ToolContext {
 
 function setup(readFile: ReturnType<typeof vi.fn>) {
   const approveWrite = vi.fn(async () => ({ approved: true, source: 'user' as const }));
+  const approveRead = vi.fn(async () => ({ approved: true, source: 'user' as const }));
   const writeFileAtomic = vi.fn(async () => ({}));
   const append = vi.fn(async () => {});
   const sessions = {
@@ -30,7 +31,7 @@ function setup(readFile: ReturnType<typeof vi.fn>) {
   const executor = new ToolExecutor({
     sessions,
     classifier: {} as never,
-    approvals: { approveWrite } as never,
+    approvals: { approveWrite, approveRead } as never,
     audit: { append } as never,
     redactor: new Redactor(),
     sudo: {} as never,
@@ -43,10 +44,84 @@ function setup(readFile: ReturnType<typeof vi.fn>) {
     },
     hosts: [host('web-01')],
   });
-  return { executor, approveWrite, writeFileAtomic, append };
+  return { executor, approveWrite, approveRead, writeFileAtomic, append };
 }
 
 const hash = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
+
+describe('remote file reads', () => {
+  it('asks before reading a sensitive file and returns it when approved', async () => {
+    const readFile = vi.fn(async () => ({
+      content: 'root:x:0:0',
+      truncated: false,
+      size: 11,
+      mode: 0o640,
+    }));
+    const { executor, approveRead } = setup(readFile);
+
+    const result = await executor.readFile(
+      { hosts: ['web-01'], path: '/etc/shadow' },
+      context(),
+    );
+
+    expect(result.ok).toBe(true);
+    expect(approveRead).toHaveBeenCalledWith(
+      ['web-01'],
+      '/etc/shadow',
+      expect.anything(),
+      'sensitive',
+    );
+  });
+
+  it('blocks a sensitive read the operator denies', async () => {
+    const readFile = vi.fn(async () => ({ content: 'secret', truncated: false, size: 6 }));
+    const { executor, approveRead } = setup(readFile);
+    approveRead.mockResolvedValueOnce({ approved: false, source: 'user', reason: 'no' });
+
+    const result = await executor.readFile(
+      { hosts: ['web-01'], path: '/root/.ssh/id_ed25519' },
+      context(),
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.results[0]?.status).toBe('blocked');
+    expect(readFile).not.toHaveBeenCalled();
+  });
+
+  it('does not ask for ordinary readable files', async () => {
+    const readFile = vi.fn(async () => ({ content: 'log', truncated: false, size: 3 }));
+    const { executor, approveRead } = setup(readFile);
+
+    const result = await executor.readFile(
+      { hosts: ['web-01'], path: '/var/log/app.log' },
+      context(),
+    );
+
+    expect(result.ok).toBe(true);
+    expect(approveRead).not.toHaveBeenCalled();
+  });
+
+  it('audits a read blocked by target containment', async () => {
+    const readFile = vi.fn(async () => ({ content: 'x', truncated: false, size: 1 }));
+    const { executor, append } = setup(readFile);
+
+    const result = await executor.readFile(
+      { hosts: ['db-01'], path: '/etc/shadow' },
+      context(),
+    );
+
+    expect(result.ok).toBe(false);
+    expect(readFile).not.toHaveBeenCalled();
+    expect(append).toHaveBeenCalledWith(
+      expect.objectContaining({
+        host: 'db-01',
+        action: 'read',
+        decision: 'deny',
+        rule: 'target.containment',
+      }),
+    );
+  });
+});
 
 describe('remote file writes', () => {
   it('preserves the existing mode and sends the approved snapshot', async () => {
@@ -169,6 +244,7 @@ describe('remote file writes', () => {
       '/etc/app.conf',
       expect.stringContaining('-a=1'),
       expect.anything(),
+      'critical',
     );
     expect(writeFileAtomic).toHaveBeenCalledWith(
       'web-01',

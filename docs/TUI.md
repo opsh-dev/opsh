@@ -97,7 +97,7 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Ctrl+Home` / `Ctrl+End` | Transcript top / follow new output |
 | `Ctrl+C` | Clear the prompt |
 | `/exit`, `/quit` | Exit opsh |
-| `y` / `n` | Approve / deny a pending request |
+| `y` / `n` | Approve / deny a pending request (destructive and critical-write dialogs require typing the phrase first) |
 | `e` | Edit a proposed plan |
 | `Ctrl+S` | Approve an inline-edited plan |
 | `Esc` | Cancel a modal/menu, clear a selection, leave the sidebar, or press twice to cancel a running task |
@@ -106,7 +106,9 @@ Use `Ctrl+J` to insert a newline. `Shift+Enter` only works when the terminal rep
 
 A multiline prompt shows at most eight visual lines (fewer on short terminals). Long lines wrap at word boundaries. It scrolls to keep the cursor line visible and shows a `lines X-Y/Z` counter when lines are hidden. Use `↑`/`↓` to move between visual lines; when the prompt fits on one visual line, they navigate prompt history instead.
 
-Approval prompts show the exact target host list, the command or file detail, the reason a command needs approval, and a high-visibility risk badge (`read-only`, `modifying`, or `destructive`). The dialog also names the session that is asking; a question or approval from a background tab does not change the active session, its tab blinks while the dialog waits, and the dialog appears only while that session is active. The badge sits in the dialog header so it stays visible while long details scroll; file writes and edits are always presented as `modifying`. `write_file` and `edit_file` always show a diff and require approval. For very large or very different files, the inline diff is replaced with a bounded current/new preview and an explicit warning, so the approval cannot freeze the TUI. Once applied, the same bounded unified diff is kept in the transcript's write/edit host block, so the change remains visible after approval and when the session is resumed.
+Approval prompts show the exact target host list, the command or file detail, the capabilities and policy rule, the reason a command needs approval, and a high-visibility risk badge (`read-only`, `modifying`, or `destructive`). The dialog also names the session that is asking; a question or approval from a background tab does not change the active session, its tab blinks while the dialog waits, and the dialog appears only while that session is active. The badge sits in the dialog header so it stays visible while long details scroll. File writes and edits are presented as `modifying`, or `destructive` for critical paths such as `/etc`, `/boot`, executables, and SSH trust files. `write_file` and `edit_file` always show a diff and require approval. For very large or very different files, the inline diff is replaced with a bounded current/new preview and an explicit warning, so the approval cannot freeze the TUI. Once applied, the same bounded unified diff is kept in the transcript's write/edit host block, so the change remains visible after approval and when the session is resumed.
+
+Destructive commands and critical writes cannot be approved with `y`: the dialog adds a field labelled with the required phrase (`DESTROY` or `WRITE`) and a single Enter approves only after the exact phrase matches. Denying with `n` or `Esc` never needs the phrase. Sensitive reads (`/etc/shadow`, `~/.ssh/id_*`, `.env`, process secrets) use a normal approval dialog with an informational tone; the detail names the file and says that its contents are sent to the model and may be retained in task history.
 
 Approval dialogs, command pickers, and the command palette are centered panels inside the transcript pane. They grow with their content up to the available width and height, then scroll, so short prompts stay compact and long plans remain readable. Command pickers, the command palette, and the theme picker float over the transcript, which stays visible behind them, and the prompt stays visible too. Approval dialogs take over the pane and hide the prompt. Long lines wrap, and long details or plans scroll with `↑`/`↓`, `PgUp`/`PgDn`, or `Home`/`End`; the footer shows the visible line range. In plan edit mode, the text wraps and the view follows the cursor.
 
@@ -147,7 +149,7 @@ The `/hosts` picker is a persistent workspace. On wide terminals, its left side 
 
 Themes are v2 documents with hue scales (`accent`, `interactive`, `neutral`, plus categorical hues), semantic groups (`text`, `background`, `border`, `scrollbar`, `diff`, `syntax`, `markdown`), stateful action colors, and dialog surfaces. Every panel, dialog, transcript block, native control, and Markdown style reads the same resolved model, so switching themes updates mounted views without a restart. Custom themes are loaded from `~/.config/opsh/themes/*.json` and `<project>/.opsh/themes/*.json`; the project directory overrides a global theme with the same filename. Invalid files are skipped with a warning instead of blocking startup.
 
-Report commands use the same shape: a `You` prompt box followed by a neutral result rail. `/status` groups the active policy, model, effort, target, host count, context usage, and token spend; it shows `window unknown` when the model has no configured or discovered context window. `/audit` shows time, host, risk, approval source, exit status, duration, and command. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines. `/runs` lists the live registry plus recorded runs from previous processes, with status, exit code, duration, and command; completed records are kept under `~/.local/share/opsh/runs/` and runs whose owner process is gone are marked `interrupted` on the next start. The `/hosts` dialog shows host status directly, so it needs no separate list action. Immediate actions mostly change state without a result block; `/new` adds a one-line confirmation. Their effect appears in the status line, sidebar, or screen.
+Report commands use the same shape: a `You` prompt box followed by a neutral result rail. `/status` groups the active policy, model, effort, target, host count, context usage, and token spend; it shows `window unknown` when the model has no configured or discovered context window. `/audit` shows time, host, risk, approval source, exit status, duration, and command; `opsh audit verify` checks the hash chain outside the TUI. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines. `/runs` lists the live registry plus recorded runs from previous processes, with status, exit code, duration, and command; completed records are kept under `~/.local/share/opsh/runs/` and runs whose owner process is gone are marked `interrupted` on the next start. The `/hosts` dialog shows host status directly, so it needs no separate list action. Immediate actions mostly change state without a result block; `/new` adds a one-line confirmation. Their effect appears in the status line, sidebar, or screen.
 
 | Command | Purpose |
 | --- | --- |
@@ -186,10 +188,10 @@ Within a task, the agent sends the message/tool loop to the model on each iterat
 
 `/policy` switches the session between `plan` and `build`:
 
-| Mode | Read-only commands | Modifying / destructive | `write_file` / `edit_file` | Target confirmation | Plan first |
-| --- | --- | --- | --- | --- | --- |
-| `plan` | auto | block | block | No | No |
-| `build` (default) | auto | ask | ask | Yes | Yes |
+| Mode | Read-only commands | Modifying / destructive | Sensitive read | `write_file` / `edit_file` | Critical write | Target confirmation | Plan first |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `plan` | auto | block | ask | block | block | No | No |
+| `build` (default) | auto | ask | ask | ask | ask + typed confirm | Yes | Yes |
 
 A read-only command that contacts a host outside the inventory or `safety.egressAllowlist` is classified as `modifying`: `plan` blocks it and `build` asks. Loopback is always allowed. This covers network clients such as `curl -I`, `dig`, `ping`, and database clients; see [Configuration](CONFIGURATION.md#safety).
 

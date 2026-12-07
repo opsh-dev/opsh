@@ -72,9 +72,11 @@ opsh
 - Runs commands over SSH on one host or many, with per-host output and timeouts.
 - Saves repeatable procedures as runbooks: reviewed steps, variables, optional per-step host subsets, and `--dry-run`, all through the same safety gates.
 - Constrains every tool call to the selected target set and classifies command risk before execution.
+- Turns risk into composable capabilities (`fs.write.critical`, `net.egress`, `priv.escalate`, `fs.read.sensitive`, and more) and evaluates them with one capability policy.
 - Keeps read-only network probes (`curl -I`, `dig`, `ping`, database clients) on inventory hosts, loopback, or an explicit allowlist; other destinations need approval.
-- Asks for approval before modifying or destructive actions; `plan` mode blocks them entirely.
-- Redacts secrets before transcripts, history, audit entries, and LLM requests, and records every command in an append-only audit log.
+- Asks for approval before modifying or destructive actions; `plan` mode blocks them entirely. Destructive commands and writes to system paths require typing `DESTROY` or `WRITE`.
+- Asks before reading private keys, credentials, account databases, and process secrets, even through a proven read-only command.
+- Redacts secrets before transcripts, history, audit entries, and LLM requests, and records every decision — including denials — in a hash-chained audit log that `opsh audit verify` can check.
 - Works with Anthropic, OpenAI, Gemini, and OpenAI-compatible endpoints, including local models.
 
 ## Documentation

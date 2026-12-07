@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createTwoFilesPatch } from 'diff';
+import { classifyReadPath, classifyWritePath } from '../../safety/paths.js';
 import { mapLimit } from '../../util/mapLimit.js';
 import type { ToolRuntime } from './runtime.js';
 import type { ToolContext, ToolHostResult, ToolResult } from './types.js';
@@ -162,6 +163,37 @@ function failed(host: string, started: number, error: unknown): ToolHostResult {
   };
 }
 
+/** Record a file action rejected by target containment, before any I/O. */
+async function auditContainment(
+  runtime: ToolRuntime,
+  context: ToolContext,
+  action: 'read' | 'write',
+  hosts: string[],
+  path: string,
+): Promise<void> {
+  for (const host of hosts) {
+    await runtime.writeAudit({
+      ts: new Date().toISOString(),
+      taskId: context.taskId,
+      host,
+      command: runtime.options.redactor.redact(`${action === 'read' ? 'read_file' : 'write_file'} ${path} (target denied)`),
+      risk: action === 'read' ? 'read-only' : 'modifying',
+      approvalSource: 'policy',
+      exitCode: null,
+      durationMs: 0,
+      timedOut: false,
+      userPrompt: runtime.options.redactor.redact(context.prompt),
+      cwd: process.cwd(),
+      action,
+      decision: 'deny',
+      rule: 'target.containment',
+      path: runtime.options.redactor.redact(path),
+      capabilities: action === 'read' ? ['fs.read'] : ['fs.write'],
+      ...(context.planHash ? { planHash: context.planHash } : {}),
+    });
+  }
+}
+
 function countOccurrences(text: string, needle: string): number {
   let count = 0;
   let index = 0;
@@ -188,9 +220,35 @@ async function performWrite(
 ): Promise<ToolHostResult> {
   const { options } = runtime;
   const { tool, host, path, content, mode, previous, started, context } = args;
+  const sensitivity = classifyWritePath(path);
   const preview = buildWritePreview(previous.content, content, host, path);
-  const approval = await options.approvals.approveWrite(host, path, preview.diff, context.signal);
+  const approval = await options.approvals.approveWrite(
+    host,
+    path,
+    preview.diff,
+    context.signal,
+    sensitivity,
+  );
   if (!approval.approved) {
+    await runtime.writeAudit({
+      ts: new Date().toISOString(),
+      taskId: context.taskId,
+      host,
+      command: options.redactor.redact(`${tool} ${path} (denied)`),
+      risk: sensitivity === 'critical' ? 'destructive' : 'modifying',
+      approvalSource: approval.source,
+      exitCode: null,
+      durationMs: Date.now() - started,
+      timedOut: false,
+      userPrompt: options.redactor.redact(context.prompt),
+      cwd: process.cwd(),
+      action: 'write',
+      decision: 'deny',
+      path: options.redactor.redact(path),
+      ...(approval.rule ? { policyRule: approval.rule } : {}),
+      ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
+      ...(context.planHash ? { planHash: context.planHash } : {}),
+    });
     runtime.emit({ type: 'blocked', name: tool, reason: approval.reason ?? 'Write denied', hosts: [host] });
     return {
       host,
@@ -226,13 +284,19 @@ async function performWrite(
       command: options.redactor.redact(
         `${tool} ${path} (${bytes} bytes, mode ${mode.toString(8)}${backup})`,
       ),
-      risk: 'modifying',
+      risk: sensitivity === 'critical' ? 'destructive' : 'modifying',
       approvalSource: approval.source,
       exitCode: 0,
       durationMs: Date.now() - started,
       timedOut: false,
       userPrompt: options.redactor.redact(context.prompt),
       cwd: process.cwd(),
+      action: 'write',
+      decision: 'allow',
+      path: options.redactor.redact(path),
+      ...(approval.rule ? { policyRule: approval.rule } : {}),
+      ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
+      ...(context.planHash ? { planHash: context.planHash } : {}),
     });
     return {
       host,
@@ -259,23 +323,62 @@ export async function readFile(
   context: ToolContext,
 ): Promise<ToolResult> {
   const { options } = runtime;
+  const attemptedPath = typeof input.path === 'string' ? input.path.trim() : '';
   const validation = runtime.validateHosts(input.hosts, context);
   if (validation.blocked) {
+    const malformed = validation.blocked[0]?.startsWith('hosts must') === true;
+    if (!malformed) {
+      await auditContainment(runtime, context, 'read', validation.blocked, attemptedPath);
+    }
     return runtime.blockedResult(
       'read_file',
       validation.blocked,
-      validation.blocked[0]?.startsWith('hosts must')
+      malformed
         ? validation.blocked[0]!
         : `BLOCKED: attempted to read outside the current target set: ${validation.blocked.join(', ')}`,
     );
   }
-  const path = typeof input.path === 'string' ? input.path.trim() : '';
+  const path = attemptedPath;
   if (!path) return runtime.blockedResult('read_file', validation.hosts, 'path must be a non-empty string');
   const maxBytes =
     typeof input.max_bytes === 'number' && input.max_bytes > 0
       ? Math.min(input.max_bytes, options.config.maxOutputBytes)
       : options.config.maxOutputBytes;
   runtime.emit({ type: 'tool-start', name: 'read_file', summary: `read ${options.redactor.redact(path)}`, hosts: validation.hosts });
+
+  const sensitivity = classifyReadPath(path);
+  const approval =
+    sensitivity === 'sensitive'
+      ? await options.approvals.approveRead(validation.hosts, path, context.signal, sensitivity)
+      : undefined;
+  if (approval && !approval.approved) {
+    for (const host of validation.hosts) {
+      await runtime.writeAudit({
+        ts: new Date().toISOString(),
+        taskId: context.taskId,
+        host,
+        command: options.redactor.redact(`read_file ${path} (denied)`),
+        risk: 'read-only',
+        approvalSource: approval.source,
+        exitCode: null,
+        durationMs: 0,
+        timedOut: false,
+        userPrompt: options.redactor.redact(context.prompt),
+        cwd: process.cwd(),
+        action: 'read',
+        decision: 'deny',
+        path: options.redactor.redact(path),
+        ...(approval.rule ? { policyRule: approval.rule } : {}),
+        ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
+        ...(context.planHash ? { planHash: context.planHash } : {}),
+      });
+    }
+    return runtime.blockedResult(
+      'read_file',
+      validation.hosts,
+      approval.reason ?? 'Sensitive read denied',
+    );
+  }
 
   const results = await mapLimit(validation.hosts, options.config.concurrency, async (host): Promise<ToolHostResult> => {
     if (options.sessions.status(host) !== 'connected') return skipped(host);
@@ -294,6 +397,25 @@ export async function readFile(
         ...(file.truncated ? { truncated: true, originalBytes: file.size } : {}),
       };
       runtime.emit({ type: 'host-data', host, stream: 'stdout', chunk: content });
+      await runtime.writeAudit({
+        ts: new Date().toISOString(),
+        taskId: context.taskId,
+        host,
+        command: options.redactor.redact(`read_file ${path}`),
+        risk: 'read-only',
+        approvalSource: approval?.source ?? 'auto',
+        exitCode: 0,
+        durationMs: Date.now() - started,
+        timedOut: false,
+        userPrompt: options.redactor.redact(context.prompt),
+        cwd: process.cwd(),
+        action: 'read',
+        decision: 'allow',
+        path: options.redactor.redact(path),
+        policyRule: approval?.rule ?? 'read.allow',
+        capabilities: approval?.capabilities ?? ['fs.read'],
+        ...(context.planHash ? { planHash: context.planHash } : {}),
+      });
       return result;
     } catch (error) {
       return {
@@ -323,17 +445,22 @@ export async function writeFile(
   context: ToolContext,
 ): Promise<ToolResult> {
   const { options } = runtime;
+  const attemptedPath = typeof input.path === 'string' ? input.path.trim() : '';
   const validation = runtime.validateHosts(input.hosts, context);
   if (validation.blocked) {
+    const malformed = validation.blocked[0]?.startsWith('hosts must') === true;
+    if (!malformed) {
+      await auditContainment(runtime, context, 'write', validation.blocked, attemptedPath);
+    }
     return runtime.blockedResult(
       'write_file',
       validation.blocked,
-      validation.blocked[0]?.startsWith('hosts must')
+      malformed
         ? validation.blocked[0]!
         : `BLOCKED: attempted to write outside the current target set: ${validation.blocked.join(', ')}`,
     );
   }
-  const path = typeof input.path === 'string' ? input.path.trim() : '';
+  const path = attemptedPath;
   const content = typeof input.content === 'string' ? input.content : undefined;
   if (!path) return runtime.blockedResult('write_file', validation.hosts, 'path must be a non-empty string');
   if (content === undefined) return runtime.blockedResult('write_file', validation.hosts, 'content must be a string');
@@ -383,17 +510,22 @@ export async function editFile(
   context: ToolContext,
 ): Promise<ToolResult> {
   const { options } = runtime;
+  const attemptedPath = typeof input.path === 'string' ? input.path.trim() : '';
   const validation = runtime.validateHosts(input.hosts, context);
   if (validation.blocked) {
+    const malformed = validation.blocked[0]?.startsWith('hosts must') === true;
+    if (!malformed) {
+      await auditContainment(runtime, context, 'write', validation.blocked, attemptedPath);
+    }
     return runtime.blockedResult(
       'edit_file',
       validation.blocked,
-      validation.blocked[0]?.startsWith('hosts must')
+      malformed
         ? validation.blocked[0]!
         : `BLOCKED: attempted to edit outside the current target set: ${validation.blocked.join(', ')}`,
     );
   }
-  const path = typeof input.path === 'string' ? input.path.trim() : '';
+  const path = attemptedPath;
   const oldText = typeof input.old_text === 'string' ? input.old_text : undefined;
   const newText = typeof input.new_text === 'string' ? input.new_text : undefined;
   if (!path) return runtime.blockedResult('edit_file', validation.hosts, 'path must be a non-empty string');

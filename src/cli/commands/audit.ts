@@ -1,12 +1,30 @@
 import process from 'node:process';
 import { ensureInitialConfigFiles } from '../../config/loader.js';
 import { auditPath } from '../../util/paths.js';
-import { tailAuditFile } from '../../safety/audit.js';
+import { tailAuditFile, verifyAuditFile } from '../../safety/audit.js';
 import { fail } from '../../startup.js';
 
 export async function cmdAudit(args: string[]): Promise<void> {
   await ensureInitialConfigFiles();
-  if (args[0] !== 'tail') fail('opsh: usage: opsh audit tail [--follow] [--json]');
+  if (args[0] === 'verify') {
+    const json = args.includes('--json');
+    const result = await verifyAuditFile(auditPath());
+    if (json) {
+      process.stdout.write(`${JSON.stringify(result)}\n`);
+    } else if (result.ok) {
+      const legacy = result.legacy > 0 ? `, ${result.legacy} legacy record(s)` : '';
+      process.stdout.write(
+        `opsh: audit log verified (${result.entries} signed record(s)${legacy}).\n`,
+      );
+    } else {
+      process.stdout.write(
+        `opsh: audit verification failed:\n${result.errors.map((error) => `  ${error}`).join('\n')}\n`,
+      );
+    }
+    if (!result.ok) process.exitCode = 1;
+    return;
+  }
+  if (args[0] !== 'tail') fail('opsh: usage: opsh audit tail [--follow] [--json] | opsh audit verify [--json]');
   const follow = args.includes('--follow');
   const json = args.includes('--json');
   let count = 0;

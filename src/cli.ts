@@ -33,6 +33,7 @@ Usage:
   opsh models use <id>         persist the selected model id (configured or preset)
   opsh models remove <id>      remove a model from llm.models in config.yaml
   opsh audit tail [--follow] [--json]   show the append-only audit log
+  opsh audit verify [--json]            verify the audit hash chain
   opsh config init             create config, hosts, and default rule files
   opsh config validate         validate config and print paths
   opsh upgrade [--check]       update opsh to the latest release
@@ -52,6 +53,7 @@ exec options:
   --allow-modifying      approve modifying commands and file writes
   --allow-destructive    approve destructive commands
   --allow-plan           approve plans and multi-host target sets
+  --allow-sensitive-read  approve reads of keys, credentials, and secrets
   --json                 print agent events as JSON lines
 
 runbook run options:
@@ -62,6 +64,7 @@ runbook run options:
   --allow-modifying      approve modifying commands
   --allow-destructive    approve destructive commands
   --allow-plan           approve multi-host target sets
+  --allow-sensitive-read  approve reads of keys, credentials, and secrets
   --json                 print events as JSON lines
 
 Config: ${configDir()}/config.yaml, hosts.yaml, rules/

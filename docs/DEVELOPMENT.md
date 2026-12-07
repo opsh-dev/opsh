@@ -36,7 +36,7 @@ src/
   llm/            provider interface, model config, registry, catalog
   config/         config/hosts validation, SSH import, rules
   core/           target resolution, groups, shared task and approval types
-  safety/         risk classifier, approvals, redaction, audit, sudo
+  safety/         risk classifier, capability policy, path rules, approvals, redaction, hash-chained audit, sudo
   ssh/            ssh2 connection manager, jump hosts, known hosts, operator PTY
   tools/          tool facade, target enforcement
     executor/     run_command, read/write file, ask/plan/summarize handlers
@@ -76,8 +76,10 @@ In `src/ui`, keep the dependency direction one-way: `state.ts` and each feature'
 Unit tests cover:
 
 - target expressions and glob matching;
-- risk classification and approval policy;
-- secret redaction;
+- risk classification, capability policy, and approval behavior;
+- sensitive/critical path classification;
+- secret redaction and credential-key matching;
+- audit hash chaining and verification;
 - reconnect backoff;
 - known-hosts and SSH config parsing;
 - model registry, provider presets, OpenAI-compatible/Responses/Gemini providers, retry and usage accounting, native Markdown rendering, prompt and modal editor state, and transcript grouping;
