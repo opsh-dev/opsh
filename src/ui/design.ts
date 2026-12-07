@@ -176,6 +176,8 @@ export const HINTS = {
   page: { keys: KEY_LABELS.pageCompact, label: 'page' },
   approve: { keys: KEY_LABELS.yes, label: 'approve' },
   confirm: { keys: KEY_LABELS.yes, label: 'confirm' },
+  copy: { keys: 'c', label: 'copy' },
+  close: { keys: KEY_LABELS.escape, label: 'close' },
   editPlan: { keys: KEY_LABELS.edit, label: 'edit' },
   approveEdit: { keys: KEY_LABELS.ctrlS, label: 'approve' },
   deny: { keys: `${KEY_LABELS.no}/${KEY_LABELS.escape}`, label: 'deny' },

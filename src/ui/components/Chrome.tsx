@@ -115,6 +115,7 @@ export function InputBar(props: {
   effort: string;
   approvalMode: ApprovalMode;
   approvalLocked: boolean;
+  btwRunning?: boolean;
   suggestions: Suggestion[];
   suggestionIndex: number;
   maxSuggestionRows?: number;
@@ -300,6 +301,12 @@ export function InputBar(props: {
               <span fg={theme.text.base}>{props.targetLabel}</span>
               <span fg={theme.text.faint}>{GLYPHS.separator}</span>
               <span fg={theme.text.muted}>{props.modelLabel}</span>
+              {props.btwRunning ? (
+                <>
+                  <span fg={theme.text.faint}>{GLYPHS.separator}</span>
+                  <span fg={theme.hue.accent[200]}>/btw</span>
+                </>
+              ) : null}
               {props.effort !== 'default' && props.width >= BREAKPOINTS.transcriptTarget ? (
                 <>
                   <span fg={theme.text.faint}> (</span>

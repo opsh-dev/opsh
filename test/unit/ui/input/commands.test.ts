@@ -10,6 +10,7 @@ function host(): CommandsHost {
     finishCommand: vi.fn(),
     showStatus: vi.fn(),
     showContext: vi.fn(),
+    runBtw: vi.fn(async () => undefined),
     toggleSidebar: vi.fn(),
     showAudit: vi.fn(async () => undefined),
     cancelTask: vi.fn(),
@@ -21,6 +22,19 @@ function host(): CommandsHost {
 }
 
 describe('slash command dispatch', () => {
+  it('passes an inline /btw question to the runtime', async () => {
+    const commands = host();
+    await dispatchSlash('/btw why did step 2 fail?', commands);
+    expect(commands.runBtw).toHaveBeenCalledWith('why did step 2 fail?');
+    expect(commands.finishCommand).not.toHaveBeenCalled();
+  });
+
+  it('opens the /btw prompt when no question is supplied', async () => {
+    const commands = host();
+    await dispatchSlash('/btw', commands);
+    expect(commands.runBtw).toHaveBeenCalledWith('');
+  });
+
   it('rejects the removed /runs command', async () => {
     const commands = host();
     await dispatchSlash('/runs', commands);

@@ -17,6 +17,7 @@ import { SessionTabs } from './components/SessionTabs.js';
 import { Sidebar } from './components/Sidebar.js';
 import { Transcript } from './components/Transcript.js';
 import { TranscriptViewState } from './components/transcript/viewState.js';
+import { BtwDialog } from './components/BtwDialog.js';
 import { Modal } from './components/Modal.js';
 import { Toast } from './components/Toast.js';
 import { InfoBar } from './components/InfoBar.js';
@@ -148,11 +149,14 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   const modalMenu = Boolean(menu && !menu.anchor);
   const hostsWorkspace = Boolean(hostsInteraction || (hostMenu && !interaction));
   const normalInteraction = Boolean(interaction) && !hostsInteraction;
-  const dimOpacity = modalMenu || hostsInteraction ? DIM_OPACITY : 1;
-  const overlayOpen = Boolean(interaction) || modalMenu;
-  // Menus and the command palette float over the transcript; they do not
-  // replace it or hide the prompt. Non-host approval dialogs still take over
-  // the pane. Host forms and confirmations render inside the /hosts workspace.
+  const btwDialog = state.btw;
+  const btwRunning =
+    state.btw?.status === 'loading' || state.btw?.status === 'streaming';
+  const dimOpacity = modalMenu || hostsInteraction || Boolean(btwDialog) ? DIM_OPACITY : 1;
+  const overlayOpen = Boolean(interaction) || modalMenu || Boolean(btwDialog);
+  // Menus, the command palette, and `/btw` float over the transcript and keep
+  // the prompt visible. Non-host approval dialogs still take over the pane.
+  // Host forms and confirmations render inside the /hosts workspace.
   const promptHidden = normalInteraction;
   const suggestions = React.useMemo(
     () =>
@@ -389,6 +393,10 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   });
   const handleAppMouseDown = (event: OpenTuiMouseEvent): void => {
     if (interaction) return;
+    if (state.btw) {
+      controller.closeBtw();
+      return;
+    }
     if (menu?.anchor || event.button === 0) controller.closeMenu();
   };
   const handleSidebarResize = useStableCallback((width: number): void => {
@@ -566,6 +574,8 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 onHostValueChange={(value) => controller.hostFormSetValue(value)}
                 onGroupValueChange={(value) => controller.setGroupValue(value)}
                 onSubmitGroup={() => controller.submitGroupPrompt()}
+                onTextValueChange={(value) => controller.setTextPromptValue(value)}
+                onSubmitText={() => controller.submitTextPrompt()}
               />
             ) : (
               <scrollbox
@@ -641,6 +651,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 effort={state.effort}
                 approvalMode={state.approvalMode}
                 approvalLocked={state.approvalLocked}
+                btwRunning={btwRunning}
                 suggestions={suggestions}
                 suggestionIndex={Math.min(slashIndex, Math.max(0, suggestions.length - 1))}
                 maxSuggestionRows={maxSuggestionRows}
@@ -684,7 +695,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           opacity={dimOpacity}
         />
       </box>
-      {overlayOpen && !interaction ? (
+      {(modalMenu || Boolean(btwDialog)) && !interaction ? (
         <box
           position="absolute"
           top={0}
@@ -697,6 +708,21 @@ export function App(props: { controller: AppController; onExit: () => void }): R
             handleAppMouseDown(event);
           }}
         />
+      ) : null}
+      {btwDialog && !interaction && !hostsWorkspace ? (
+        <FloatingPanel
+          width={transcriptWidth}
+          height={visibleBodyHeight}
+          top={overlayTop}
+          left={overlayLeft}
+        >
+          <BtwDialog
+            btw={btwDialog}
+            width={transcriptWidth}
+            height={visibleBodyHeight}
+            onScroll={(offset) => controller.setBtwScroll(offset)}
+          />
+        </FloatingPanel>
       ) : null}
       {hostsWorkspace ? (
         <FloatingPanel width={transcriptWidth} height={contentHeight} top={overlayTop} left={overlayLeft}>

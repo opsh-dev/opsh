@@ -103,6 +103,9 @@ export class InteractionController {
       const title = this.deps.sessionTitle(pending.sessionId);
       if (title) pending.public.sessionTitle = title;
     }
+    if (pending.sessionId && pending.public.type === 'text-prompt') {
+      pending.public.sessionId = pending.sessionId;
+    }
     this.deps.update({
       interaction: pending.public,
     });
@@ -324,6 +327,61 @@ export class InteractionController {
     } else {
       this.finishInteraction({ approved: false });
     }
+  }
+
+  async requestText(
+    title: string,
+    label: string,
+    signal?: AbortSignal,
+    sessionId?: string,
+  ): Promise<string> {
+    if (signal?.aborted) throw new Error('opsh: prompt cancelled');
+    return new Promise<string>((resolve, reject) => {
+      const publicInteraction: Interaction = {
+        type: 'text-prompt',
+        title,
+        label,
+        value: '',
+      };
+      const onAbort = (): void => {
+        signal?.removeEventListener('abort', onAbort);
+        if (this.activeInteraction?.public === publicInteraction) {
+          this.finishInteraction({});
+        } else {
+          const index = this.pending.findIndex((item) => item.public === publicInteraction);
+          if (index >= 0) this.pending.splice(index, 1);
+          this.syncAttention();
+        }
+        reject(new Error('opsh: prompt cancelled'));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      this.enqueue(
+        publicInteraction,
+        (result) => {
+          signal?.removeEventListener('abort', onAbort);
+          const text = result.text?.trim();
+          if (!text) {
+            reject(new Error('opsh: prompt cancelled'));
+            return;
+          }
+          resolve(text);
+        },
+        sessionId,
+      );
+    });
+  }
+
+  setTextPromptValue(value: string): void {
+    const interaction = this.deps.getState().interaction;
+    if (!interaction || interaction.type !== 'text-prompt') return;
+    this.deps.update({ interaction: { ...interaction, value } });
+  }
+
+  submitTextPrompt(): void {
+    const interaction = this.deps.getState().interaction;
+    if (!interaction || interaction.type !== 'text-prompt') return;
+    if (!interaction.value.trim()) return;
+    this.finishInteraction({ text: interaction.value });
   }
 
   async requestSecret(

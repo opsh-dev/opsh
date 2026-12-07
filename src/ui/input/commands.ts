@@ -9,6 +9,7 @@ export interface CommandsHost {
   finishCommand: (command: string, start: number) => void;
   showStatus: () => void;
   showContext: () => void;
+  runBtw: (question: string) => Promise<void>;
   toggleSidebar: () => void;
   showAudit: () => Promise<void>;
   cancelTask: () => void;
@@ -30,6 +31,10 @@ export async function dispatchSlash(raw: string, host: CommandsHost): Promise<vo
   const start = host.getSnapshot().transcript.length;
   const autoWrap = REPORT_COMMANDS.has(command);
   try {
+    if (command === '/btw') {
+      await host.runBtw(arg);
+      return;
+    }
     if (arg) {
       // Commands are menus now. Keeping the old `/cmd value` form would leave
       // two interaction models and two sources of truth for each parameter.

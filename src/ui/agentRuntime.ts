@@ -3,6 +3,7 @@ import type { LlmModelConfig } from '../llm/config.js';
 import { tasksDir } from '../util/paths.js';
 import { AgentEngine, type AgentEvent } from '../agent/engine.js';
 import type { RunbookDocument } from '../agent/runbooks.js';
+import { BTW_SYSTEM_PROMPT, btwMessages } from '../agent/btw.js';
 import { generateSessionTitle } from '../agent/title.js';
 import { discoverContextWindow } from '../llm/contextWindow.js';
 import { ConversationContext, type ConversationContextSnapshot } from '../agent/context.js';
@@ -99,6 +100,7 @@ export class AgentRuntime {
   private contextWindowHint?: number;
   private effortByModel: Record<string, EffortSetting> = {};
   private abortController?: AbortController;
+  private btwAbort?: AbortController;
   private pendingContext?: ConversationContextSnapshot;
   private readonly queue: QueuedRun[] = [];
   private draining = false;
@@ -325,6 +327,96 @@ export class AgentRuntime {
       mode: state.approvalMode,
     });
     await this.drain();
+  }
+
+  /**
+   * Answer a side question with the current model and session context. The
+   * exchange is intentionally not recorded in the conversation, transcript,
+   * task history, or audit log.
+   */
+  async runBtw(question: string): Promise<void> {
+    const text = question.trim();
+    if (!text) return;
+    const active = this.deps.getState().btw;
+    if (active?.status === 'loading' || active?.status === 'streaming') {
+      this.deps.notice('A /btw answer is already in progress.', 'warn');
+      return;
+    }
+
+    const config = this.deps.config();
+    const redactor = this.deps.redactor();
+    const safeQuestion = redactor.redact(text);
+    const controller = new AbortController();
+    this.btwAbort?.abort();
+    this.btwAbort = controller;
+    // Open the panel before any provider/model setup so the operator sees the
+    // request immediately, then stream into it.
+    this.deps.update({
+      btw: { question: safeQuestion, answer: '', status: 'loading', scroll: 0 },
+    });
+
+    let raw = '';
+    const effort = toReasoningEffort(this.modelEffort);
+    try {
+      if (!this.provider) await this.ensureAgent();
+      if (controller.signal.aborted) return;
+      const provider = this.provider;
+      if (!provider) {
+        throw new Error('No AI model is configured. Add one with /models, then try /btw again.');
+      }
+      const response = await provider.stream(
+        {
+          system: BTW_SYSTEM_PROMPT,
+          messages: btwMessages(this.contextMessages(), safeQuestion),
+          tools: [],
+          maxTokens: Math.min(config.llm.maxTokens, 2_048),
+          temperature: config.llm.temperature,
+          ...(effort ? { reasoningEffort: effort } : {}),
+        },
+        (event) => {
+          if (event.type !== 'text-delta') return;
+          raw += event.text;
+          const state = this.deps.getState().btw;
+          if (!state) return;
+          this.deps.update({
+            btw: { ...state, answer: redactor.redact(raw), status: 'streaming' },
+          });
+        },
+        controller.signal,
+      );
+
+      const state = this.deps.getState().btw;
+      if (!state) return;
+      const responseText = response.content
+        .flatMap((block) => (block.type === 'text' ? [block.text] : []))
+        .join('\n');
+      this.deps.update({
+        btw: {
+          ...state,
+          answer: redactor.redact(raw || responseText || '(The model returned no text.)'),
+          status: 'done',
+        },
+      });
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      const state = this.deps.getState().btw;
+      if (!state) return;
+      this.deps.update({
+        btw: {
+          ...state,
+          status: 'error',
+          error: redactor.redact(error instanceof Error ? error.message : String(error)),
+        },
+      });
+    } finally {
+      if (this.btwAbort === controller) this.btwAbort = undefined;
+    }
+  }
+
+  cancelBtw(): void {
+    this.btwAbort?.abort();
+    this.btwAbort = undefined;
+    this.deps.update({ btw: undefined });
   }
 
   private addRunItem(text: string, mode: ApprovalMode, queued: boolean): string {

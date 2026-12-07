@@ -49,6 +49,14 @@ export type Interaction =
     }
   | { type: 'secret'; title: string; label: string; host: string; value: string; footer?: string }
   | {
+      type: 'text-prompt';
+      title: string;
+      label: string;
+      value: string;
+      /** Session that asked for this input, attached when the dialog is shown. */
+      sessionId?: string;
+    }
+  | {
       type: 'group-form';
       mode: 'create' | 'rename';
       title: string;
@@ -85,7 +93,8 @@ export function interactionForSession(
   sessionId: string | undefined,
 ): Interaction | undefined {
   if (!interaction) return undefined;
-  if (interaction.type !== 'approval' || !interaction.sessionId) return interaction;
+  if (interaction.type !== 'approval' && interaction.type !== 'text-prompt') return interaction;
+  if (!interaction.sessionId) return interaction;
   return interaction.sessionId === sessionId ? interaction : undefined;
 }
 

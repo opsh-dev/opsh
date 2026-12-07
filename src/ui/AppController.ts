@@ -533,6 +533,47 @@ export class AppController implements Approver, SshSecretPrompts {
     return this.runtime.runDirect(raw);
   }
 
+  async runBtw(question: string): Promise<void> {
+    let text = question.trim();
+    if (!text) {
+      try {
+        text = await this.dialogs.requestText(
+          '/btw',
+          'Question',
+          undefined,
+          this.state.sessionId,
+        );
+      } catch {
+        return;
+      }
+    }
+    if (!text.trim()) return;
+    await this.runtime.runBtw(text);
+  }
+
+  closeBtw(): void {
+    this.runtime.cancelBtw();
+  }
+
+  copyBtw(): void {
+    const answer = this.state.btw?.answer;
+    if (answer?.trim()) this.copySelection(answer);
+  }
+
+  setBtwScroll(offset: number): void {
+    const btw = this.state.btw;
+    if (!btw) return;
+    const scroll = Math.max(0, Math.trunc(offset));
+    if ((btw.scroll ?? 0) === scroll) return;
+    this.update({ btw: { ...btw, scroll } });
+  }
+
+  scrollBtw(delta: number): void {
+    const btw = this.state.btw;
+    if (!btw) return;
+    this.setBtwScroll((btw.scroll ?? 0) + delta);
+  }
+
   showContext(): void {
     this.reporter.showContext();
   }
@@ -1031,6 +1072,14 @@ export class AppController implements Approver, SshSecretPrompts {
 
   submitSecret(): void {
     this.dialogs.submitSecret();
+  }
+
+  setTextPromptValue(value: string): void {
+    this.dialogs.setTextPromptValue(value);
+  }
+
+  submitTextPrompt(): void {
+    this.dialogs.submitTextPrompt();
   }
 
   openHostForm(

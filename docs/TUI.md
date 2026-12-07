@@ -98,6 +98,7 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Ctrl+C` | Clear the prompt |
 | `/exit`, `/quit` | Exit opsh |
 | `y` / `n` | Approve / deny a pending request (destructive and critical-write dialogs require typing the phrase first) |
+| `c` | Copy the `/btw` answer |
 | `e` | Edit a proposed plan |
 | `Ctrl+S` | Approve an inline-edited plan |
 | `Esc` | Cancel a modal/menu, clear a selection, leave the sidebar, or press twice to cancel a running task |
@@ -151,10 +152,13 @@ Themes are v2 documents with hue scales (`accent`, `interactive`, `neutral`, plu
 
 Report commands use the same shape: a `You` prompt box followed by a neutral result rail. `/status` groups the active policy, model, effort, target, host count, context usage, and token spend; it shows `window unknown` when the model has no configured or discovered context window. `/audit` shows time, host, risk, approval source, exit status, duration, and command; `opsh audit verify` checks the hash chain outside the TUI. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines. The `/hosts` dialog shows host status directly, so it needs no separate list action. Immediate actions mostly change state without a result block; `/new` adds a one-line confirmation. Their effect appears in the status line, sidebar, or screen.
 
+`/btw <question>` asks a side question about the session so far. It uses the current model and the session context, but the question and answer are not added to the conversation, task history, or audit log, so later prompts are unaffected. With no inline question, `/btw` opens a question field. The `/btw` panel opens immediately and floats over the transcript like a picker, with the prompt still visible and dimmed; it shows `Waiting for the model…` and streams the answer as it arrives. The prompt footer also shows `/btw` while it runs. Press `c` to copy the answer, `Esc` or `Enter` to close it, and `PgUp`/`PgDn` to scroll a long answer.
+
 | Command | Purpose |
 | --- | --- |
 | `/target` | Choose the target hosts, tags, groups, or a custom expression |
 | `/run` | Enter a command to run directly without the LLM |
+| `/btw` | Ask a side question about the session; the answer is not added to the conversation |
 | `/runbooks` | Run a saved procedure with variables and a preview |
 | `/models` | Choose the active model from your configured entries or connected providers, remove a configured entry, or connect/disconnect a provider preset; model and provider lists are searchable |
 | `/themes` | Preview and apply a color theme |

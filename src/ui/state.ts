@@ -47,6 +47,16 @@ export interface SessionTabOpen {
 
 export type SessionTabTransition = SessionTabReplacement | SessionTabClose | SessionTabOpen;
 
+/** A side question answered outside the main conversation. */
+export interface BtwState {
+  question: string;
+  answer: string;
+  status: 'loading' | 'streaming' | 'done' | 'error';
+  error?: string;
+  /** First visible line in the answer dialog. */
+  scroll?: number;
+}
+
 export interface UIState {
   ready: boolean;
   startupError?: string;
@@ -81,6 +91,8 @@ export interface UIState {
   interaction?: Interaction;
   /** The open menu. Nested steps link to the menu they came from. */
   menu?: MenuState;
+  /** A `/btw` side question and its answer. */
+  btw?: BtwState;
   /** Confirmed color theme. Preview selections do not change it until applied. */
   themeId: string;
   /** Theme under the cursor in the /themes menu; applied live but not persisted. */

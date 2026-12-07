@@ -71,6 +71,8 @@ export function formHints(interaction: FormInteraction): KeyHint[] {
       return [HINTS.confirm, HINTS.decline];
     case 'secret':
       return [HINTS.submit, HINTS.cancel];
+    case 'text-prompt':
+      return [HINTS.submit, HINTS.cancel];
     case 'group-form':
       return [HINTS.save, HINTS.cancel];
     case 'host-form':
@@ -158,6 +160,8 @@ export function FormBody(props: {
   onHostValueChange?: (value: string) => void;
   onGroupValueChange?: (value: string) => void;
   onSubmitGroup?: () => void;
+  onTextValueChange?: (value: string) => void;
+  onSubmitText?: () => void;
 }): React.ReactNode {
   const theme = useTheme();
   const { interaction } = props;
@@ -173,6 +177,17 @@ export function FormBody(props: {
             {interaction.footer ?? 'Input is hidden and kept in memory only.'}
           </text>
         </>
+      );
+    case 'text-prompt':
+      return (
+        <FormField
+          label={interaction.label}
+          width={props.width}
+          focused
+          value={interaction.value}
+          onInput={props.onTextValueChange}
+          onSubmit={props.onSubmitText}
+        />
       );
     case 'group-form':
       return (

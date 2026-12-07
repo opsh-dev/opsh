@@ -90,6 +90,29 @@ export function useKeyBindings(
       controller.ctrlC();
       return;
     }
+    const btwDialog = state.btw;
+    if (btwDialog && !interaction) {
+      if (key.escape || isEnter(key, input)) {
+        consume();
+        controller.closeBtw();
+      } else if (input === 'c' || input === 'C') {
+        consume();
+        controller.copyBtw();
+      } else if (key.upArrow) {
+        consume();
+        controller.scrollBtw(-1);
+      } else if (key.downArrow) {
+        consume();
+        controller.scrollBtw(1);
+      } else if (key.pageUp) {
+        consume();
+        controller.scrollBtw(-Math.max(1, contentHeight - 8));
+      } else if (key.pageDown) {
+        consume();
+        controller.scrollBtw(Math.max(1, contentHeight - 8));
+      }
+      return;
+    }
     const menu = state.menu;
     if (menu && !interaction) {
       const typing = Boolean(menu.input && menu.inputFocused);
@@ -269,6 +292,17 @@ export function useKeyBindings(
           consume();
           controller.setSecretValue(appendText(interaction.value, input));
         }
+        return;
+      }
+      if (interaction.type === 'text-prompt') {
+        if (key.escape) {
+          consume();
+          controller.cancelInteraction();
+        } else if (isEnter(key, input)) {
+          consume();
+          controller.submitTextPrompt();
+        }
+        // Text editing belongs to the native <input>.
         return;
       }
       if (interaction.type === 'host-form') {

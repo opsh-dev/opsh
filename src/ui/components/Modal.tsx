@@ -80,6 +80,8 @@ export function Modal(props: {
   onHostValueChange?: (value: string) => void;
   onGroupValueChange?: (value: string) => void;
   onSubmitGroup?: () => void;
+  onTextValueChange?: (value: string) => void;
+  onSubmitText?: () => void;
 }): React.ReactNode {
   const theme = useTheme();
   const caret = caretProps(theme);
@@ -298,6 +300,8 @@ export function Modal(props: {
         onHostValueChange={props.onHostValueChange}
         onGroupValueChange={props.onGroupValueChange}
         onSubmitGroup={props.onSubmitGroup}
+        onTextValueChange={props.onTextValueChange}
+        onSubmitText={props.onSubmitText}
       />
     </Dialog>
   );

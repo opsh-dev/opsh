@@ -91,7 +91,7 @@ docs/                 user and developer documentation
 
 ## UI model
 
-- Slash commands never take inline arguments. They run an action, print a report, or open a picker.
+- Slash commands do not take inline arguments, except `/btw <question>`, which asks a side question without adding it to the conversation. Other commands run an action, print a report, or open a picker.
 - `PALETTE_COMMANDS` in `src/ui/menu/palette.ts` is the command catalog; keep suggestions, the palette, and dispatch in sync.
 - Every menu (pickers, palette, themes, context menus, `/hosts` steps) is one `MenuState`: built in `menu/menu.ts`, given behavior in `menu/menuDefinitions.ts`, navigated by `MenuController`, rendered by `Menu` / `MenuBody`. Add a `MenuKind` and a definition; do not add another menu component, state field, or key branch.
 - Host and group actions live in `hosts/hostActions.ts`, shared by context menus and `/hosts`. Forms, secrets, and confirmations render through `FormBody`, framed by `Modal` or the `/hosts` workspace.
