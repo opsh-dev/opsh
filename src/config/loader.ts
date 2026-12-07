@@ -149,6 +149,12 @@ const configSchema = z
         profile: z.enum(['plan', 'build']),
       })
       .strict(),
+    safety: z
+      .object({
+        egress: z.enum(['inventory', 'allowlist', 'any']),
+        egressAllowlist: z.array(z.string().min(1)),
+      })
+      .strict(),
     audit: z
       .object({
         enabled: z.literal(true),

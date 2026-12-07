@@ -72,6 +72,7 @@ opsh
 - Runs commands over SSH on one host or many, with per-host output and timeouts.
 - Saves repeatable procedures as runbooks: reviewed steps, variables, optional per-step host subsets, and `--dry-run`, all through the same safety gates.
 - Constrains every tool call to the selected target set and classifies command risk before execution.
+- Keeps read-only network probes (`curl -I`, `dig`, `ping`, database clients) on inventory hosts, loopback, or an explicit allowlist; other destinations need approval.
 - Asks for approval before modifying or destructive actions; `plan` mode blocks them entirely.
 - Redacts secrets before transcripts, history, audit entries, and LLM requests, and records every command in an append-only audit log.
 - Works with Anthropic, OpenAI, Gemini, and OpenAI-compatible endpoints, including local models.

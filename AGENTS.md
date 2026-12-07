@@ -106,6 +106,7 @@ The safety layer is core. Do not weaken it to simplify UI work.
 
 - All remote actions go through `ToolExecutor` and `ApprovalManager`, including every runbook step.
 - Target containment is enforced in the engine, not only in prompts.
+- Read-only network clients are limited to inventory hosts, loopback, and `safety.egressAllowlist`; other destinations are classified as `modifying`.
 - Risk levels are `read-only`, `modifying`, and `destructive`. Unknown commands default to `modifying` and are marked `known: false`.
 - Approval modes are `plan` and `build` (default), defined in `src/safety/modes.ts`.
 - The mode is the single source of truth for command approval, write approval, multi-host confirmation, and plan-first behavior. Do not add separate approval switches unless explicitly requested.

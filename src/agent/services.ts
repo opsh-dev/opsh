@@ -104,7 +104,11 @@ export async function createServices(options: ServiceOptions): Promise<Services>
   const privateKeys = await discoverPrivateKeys().catch(() => []);
   const rules = await loadRiskRules();
   const redactor = new Redactor(config.app.redactionPatterns);
-  const classifier = new RiskClassifier(rules);
+  const classifier = new RiskClassifier(rules, {
+    policy: config.safety.egress,
+    allowlist: config.safety.egressAllowlist,
+    inventory: () => hostConfigs.flatMap((host) => [host.name, host.address]),
+  });
   const audit = new AuditLog(config.audit, redactor);
   const approvals = new ApprovalManager({
     config: config.approval,

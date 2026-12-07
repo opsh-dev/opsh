@@ -27,7 +27,7 @@ export async function cmdConfig(args: string[]): Promise<void> {
     const state = await loadState();
     const active = pickInitialModel(loaded.config.llm, state.activeModel);
     process.stdout.write(
-      `opsh: configuration valid\n  config: ${loaded.configFile}\n${loaded.projectFile ? `  project: ${loaded.projectFile}\n` : ''}  models: ${availableModels(loaded.config.llm).length}\n  active: ${modelDisplay(active)}\n  hosts: ${hostsPath()}\n  rules: ${rulesDir()}\n`,
+      `opsh: configuration valid\n  config: ${loaded.configFile}\n${loaded.projectFile ? `  project: ${loaded.projectFile}\n` : ''}  models: ${availableModels(loaded.config.llm).length}\n  active: ${modelDisplay(active)}\n  egress: ${loaded.config.safety.egress}${loaded.config.safety.egressAllowlist.length > 0 ? ` (${loaded.config.safety.egressAllowlist.length} allowlisted)` : ''}\n  hosts: ${hostsPath()}\n  rules: ${rulesDir()}\n`,
     );
     for (const warning of loaded.warnings) process.stdout.write(`  warning: ${warning}\n`);
     return;

@@ -22,7 +22,7 @@ Merge behavior:
 - `app.redactionPatterns` are additive. A project file can extend the built-in patterns but cannot weaken them.
 - Arrays such as `llm.models` replace the lower-precedence array.
 
-Use `opsh config validate` to see the effective files, model count, active model, and any validation error with its key path.
+Use `opsh config validate` to see the effective files, model count, active model, egress policy, and any validation error with its key path.
 
 ## Full example
 
@@ -90,6 +90,11 @@ ssh:
 approval:
   # plan | build
   profile: build
+
+safety:
+  # Destination policy for commands opsh proves read-only.
+  egress: inventory
+  egressAllowlist: []
 
 audit:
   enabled: true
@@ -179,6 +184,26 @@ The mode is the single source of truth. There are no separate switches for comma
 In the TUI, `/policy` switches between `plan` and `build`. The prompt box shows the mode for the next prompt, so it can differ from the mode of a running task. Mode changes are operator-only and saved with the session; a fresh launch uses the configured profile.
 
 `approval.profile: plan` is a hard lock: `/policy` cannot leave it. Change the configuration and restart.
+
+## `safety`
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `egress` | `inventory` | Destination policy for commands classified as read-only. `inventory` allows the configured host names and addresses, loopback, and `egressAllowlist`; `allowlist` allows loopback and `egressAllowlist` only; `any` disables the destination check. |
+| `egressAllowlist` | `[]` | Additional destinations: exact hostnames, `*`/`?` globs, IP addresses, or IPv4 CIDRs. Matching is case-insensitive and host-only; ports are ignored. |
+
+A command can be proven read-only on the host and still send data off it. For example, `curl -I`, `dig`, `ping`, `nc -z`, and database clients accept a literal destination, so a prompt-injected model could read a secret in one step and encode it into a URL or DNS name in the next. When a read-only command contacts a destination outside the allowed set, `opsh` classifies it as `modifying`: `plan` blocks it and `build` asks for approval.
+
+```yaml
+safety:
+  egress: inventory
+  egressAllowlist:
+    - example.com
+    - "*.internal.example.com"
+    - 203.0.113.0/24
+```
+
+Loopback (`localhost`, `127.0.0.0/8`, and `::1`) is always allowed. The check covers `curl`, `wget`, `dig`, `host`, `nslookup`, `ping`, `traceroute`, `tracepath`, `nc`, `pg_isready`, `getent` network databases, `resolvectl query`, `mysql`/`mariadb`/`psql` host connections, and `openssl s_client`. It does not inspect redirects or endpoints read from a client configuration file, such as `kubectl` or package-manager repositories. See [Network egress](../SECURITY.md#network-egress).
 
 ## `audit`
 

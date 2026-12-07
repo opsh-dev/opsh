@@ -1,5 +1,6 @@
 import { DEFAULT_RISK_RULES } from '../config/defaults.js';
 import type { RiskLevel, RiskRule } from '../config/types.js';
+import { findEgressViolation, type EgressOptions } from './egress.js';
 import { whyNotReadOnly } from './readOnly.js';
 
 export interface RiskAssessment {
@@ -39,7 +40,10 @@ function isBuiltIn(rule: RiskRule): boolean {
 export class RiskClassifier {
   private readonly compiled: Array<{ rule: RiskRule; regex: RegExp; builtIn: boolean }>;
 
-  constructor(rules: RiskRule[]) {
+  constructor(
+    rules: RiskRule[],
+    private readonly egress?: EgressOptions,
+  ) {
     this.compiled = rules
       .filter((rule) => rule.enabled !== false)
       .map((rule) => ({
@@ -50,12 +54,27 @@ export class RiskClassifier {
   }
 
   /**
-   * A command line is read-only only when every command in it is proven so.
-   * That proof overrides the built-in pattern rules that would misread it,
-   * except destructive ones, and never overrides a rule the operator wrote.
+   * A command line is read-only only when every command in it is proven so and
+   * every network destination is allowed by the egress policy. That proof
+   * overrides the built-in pattern rules that would misread it, except
+   * destructive ones, and never overrides a rule the operator wrote.
    */
   classify(command: string): RiskAssessment {
     const normalized = command.trim();
+    const assessment = this.assess(normalized);
+    if (assessment.level !== 'read-only' || !this.egress) return assessment;
+    const destination = findEgressViolation(normalized, this.egress);
+    if (!destination) return assessment;
+    return {
+      level: 'modifying',
+      ruleId: 'egress',
+      description: `Network egress to ${destination} is not in the inventory or safety.egressAllowlist`,
+      reason: `This read-only command contacts ${destination}, which is not in the host inventory or safety.egressAllowlist.`,
+      known: true,
+    };
+  }
+
+  private assess(normalized: string): RiskAssessment {
     if (!normalized) {
       return { level: 'read-only', description: 'Empty command', ruleId: 'empty', known: true };
     }

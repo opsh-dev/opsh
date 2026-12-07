@@ -66,6 +66,10 @@ export const DEFAULT_CONFIG: OpshConfig = {
   approval: {
     profile: 'build',
   },
+  safety: {
+    egress: 'inventory',
+    egressAllowlist: [],
+  },
   audit: {
     enabled: true,
     path: auditPath(),
@@ -360,6 +364,17 @@ ssh:
 approval:
   # plan | build
   profile: build
+
+safety:
+  # Destination policy for commands opsh proves read-only.
+  # inventory: configured host names/addresses, loopback, and egressAllowlist
+  # allowlist: loopback and egressAllowlist only
+  # any: no destination check
+  egress: inventory
+  egressAllowlist: []
+  #  - example.com
+  #  - "*.internal.example.com"
+  #  - 203.0.113.0/24
 
 audit:
   enabled: true

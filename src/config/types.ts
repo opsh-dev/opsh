@@ -4,6 +4,9 @@ export type RiskLevel = 'read-only' | 'modifying' | 'destructive';
 
 export type ApprovalMode = 'plan' | 'build';
 
+/** Destination policy for commands proven read-only. */
+export type EgressPolicy = 'inventory' | 'allowlist' | 'any';
+
 export type HostKeyPolicy = 'strict' | 'accept-new';
 
 export type AuthMethod =
@@ -64,6 +67,13 @@ export interface ApprovalConfig {
   profile: ApprovalMode;
 }
 
+export interface SafetyConfig {
+  /** Destination policy for commands proven read-only. */
+  egress: EgressPolicy;
+  /** Extra hostnames, globs, IPs, or IPv4 CIDRs allowed as destinations. */
+  egressAllowlist: string[];
+}
+
 export interface AuditConfig {
   enabled: boolean;
   path: string;
@@ -80,6 +90,7 @@ export interface OpshConfig {
   llm: LlmConfig;
   ssh: SshConfig;
   approval: ApprovalConfig;
+  safety: SafetyConfig;
   audit: AuditConfig;
   ui: UiConfig;
 }

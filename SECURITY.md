@@ -42,6 +42,12 @@ That proof overrides built-in `modifying` patterns, which match text anywhere in
 
 The operator can switch between `plan` and `build` at runtime with `/policy`; the change is session-only and is never available to the model. Changing the mode during a task affects the next task only: the running task keeps the mode it started with. `plan` is a hard ceiling: `write_file` and `edit_file` are withheld from the model and `ApprovalManager` rejects writes and modifying/destructive commands even if the model attempts them; the system prompt also tells the model not to modify anything. A `plan` configured profile is a hard lock that `/policy` cannot override. Otherwise, changing the configured default requires editing configuration and restarting.
 
+### Network egress
+
+Read-only proof answers "can this command write on the host?" It does not answer "can this command send data off the host?" `curl -I`, `dig`, `host`, `nslookup`, `ping`, `nc -z`, and database clients accept a destination as a literal argument, so a prompt-injected model could read a secret in one step and encode it into a URL path or DNS name in the next.
+
+`safety.egress` defaults to `inventory`. When a command is proven read-only but any destination is outside the configured host names and addresses, loopback, and `safety.egressAllowlist`, `opsh` downgrades it to `modifying`. `plan` blocks it; `build` asks. `allowlist` allows only loopback and `egressAllowlist`; `any` disables the check. Matching is host-based (exact names, `*`/`?` globs, IP addresses, and IPv4 CIDRs), not port-based. The check covers `curl`, `wget`, `dig`, `host`, `nslookup`, `ping`, `traceroute`, `tracepath`, `nc`, `pg_isready`, `getent` network databases, `resolvectl query`, `mysql`/`mariadb`/`psql` host connections, and `openssl s_client`. It does not inspect redirects, endpoints read from a client configuration file, or destinations produced by a remote command; use network policy or an outbound firewall for defense in depth.
+
 ### Sudo and SSH secrets
 
 - SSH passwords and key passphrases are prompted hidden, used for the connection attempt, and cached only in process memory.
@@ -130,7 +136,8 @@ Prebuilt binaries are published on GitHub Releases with a `SHA256SUMS` file. The
 14. **Denylist lifetime.** A denied command is remembered for the current process only. Restarting `opsh` clears it. This keeps policy operator-controlled.
 15. **No OS sandbox.** Commands run with the remote user's (or sudo's) full privileges. `opsh` does not use containers, seccomp, or least-privilege wrappers on the remote side.
 16. **Runbook variables are not secrets.** They are shell-quoted literals and may appear in approvals, task history, and audit prompts. Do not put credentials in runbook YAML or `--set` values. Runbooks are sequential procedures, not a state manager or rollback engine.
+17. **Egress policy is not a firewall.** It checks destinations that `opsh` can parse from the command line. A client that reads its endpoint from a config file or environment (for example `kubectl`), a command that opens a raw socket, a redirect, or a destination chosen by remote output is not covered. Use host firewall rules, an egress proxy, or network policy for defense in depth.
 
 ## Reporting
 
-If you find a way for the model to execute on a host outside the target set, bypass approval for a modifying or destructive command, recover a sudo/SSH secret from logs, transcripts, or model requests, or silently accept a changed host key, treat it as a security bug. Open an issue with a minimal reproduction and no live credentials.
+If you find a way for the model to execute on a host outside the target set, bypass approval for a modifying or destructive command, reach a network destination outside the inventory or `safety.egressAllowlist` without approval, recover a sudo/SSH secret from logs, transcripts, or model requests, or silently accept a changed host key, treat it as a security bug. Open an issue with a minimal reproduction and no live credentials.
