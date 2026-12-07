@@ -113,6 +113,29 @@ export function useKeyBindings(
       }
       return;
     }
+    const reportDialog = state.report;
+    if (reportDialog && !interaction) {
+      if (key.escape || isEnter(key, input)) {
+        consume();
+        controller.closeReport();
+      } else if (input === 'c' || input === 'C') {
+        consume();
+        controller.copyReport();
+      } else if (key.upArrow) {
+        consume();
+        controller.scrollReport(-1);
+      } else if (key.downArrow) {
+        consume();
+        controller.scrollReport(1);
+      } else if (key.pageUp) {
+        consume();
+        controller.scrollReport(-Math.max(1, contentHeight - 8));
+      } else if (key.pageDown) {
+        consume();
+        controller.scrollReport(Math.max(1, contentHeight - 8));
+      }
+      return;
+    }
     const menu = state.menu;
     if (menu && !interaction) {
       const typing = Boolean(menu.input && menu.inputFocused);

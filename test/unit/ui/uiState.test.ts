@@ -17,12 +17,12 @@ function makeStream(store: UIStore): TranscriptStream {
 }
 
 describe('session context controls', () => {
-  it('reports an empty context before the first task', async () => {
+  it('reports an empty context in a dialog before the first task', async () => {
     const controller = new AppController();
     await controller.handleSlash('/context');
-    const item = controller.getSnapshot().transcript[0];
-    expect(item).toMatchObject({ kind: 'command', command: '/context' });
-    expect((item as { text: string }).text).toContain('Agent context is empty');
+    expect(controller.getSnapshot().transcript).toHaveLength(0);
+    expect(controller.getSnapshot().report).toMatchObject({ title: 'Agent context' });
+    expect(controller.getSnapshot().report?.body).toContain('Agent context is empty');
   });
 
   it('clears the transcript with /clear', async () => {
@@ -214,8 +214,8 @@ describe('slash command blocks', () => {
     controller.setInput('/status');
     controller.submitInput();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    const transcript = controller.getSnapshot().transcript;
-    expect(transcript.some((item) => item.kind === 'command' && item.command === '/status')).toBe(true);
+    expect(controller.getSnapshot().transcript).toHaveLength(0);
+    expect(controller.getSnapshot().report).toMatchObject({ title: 'Status' });
   });
 
   it('opens the host maintenance menu from /hosts', async () => {
@@ -240,16 +240,12 @@ describe('slash command blocks', () => {
     expect(controller.getSnapshot().transcript).toHaveLength(0);
   });
 
-  it('wraps /status output and keeps the command line', async () => {
+  it('opens /status output in a report dialog without a transcript block', async () => {
     const controller = new AppController();
     await controller.handleSlash('/status');
-    const transcript = controller.getSnapshot().transcript;
-    expect(transcript).toHaveLength(1);
-    expect(transcript[0]).toMatchObject({ kind: 'command', command: '/status' });
-    expect((transcript[0] as { text: string }).text).toContain('mode');
-    expect(
-      (transcript[0] as { sections?: Array<{ kind: string; format?: string }> }).sections?.[0],
-    ).toMatchObject({ kind: 'report', format: 'text' });
+    expect(controller.getSnapshot().transcript).toHaveLength(0);
+    expect(controller.getSnapshot().report).toMatchObject({ title: 'Status' });
+    expect(controller.getSnapshot().report?.body).toContain('mode');
   });
 
   it('opens a menu for commands that need a parameter', async () => {
@@ -267,15 +263,6 @@ describe('slash command blocks', () => {
       inputFocused: true,
     });
     expect(controller.getSnapshot().transcript).toHaveLength(0);
-  });
-
-  it('creates one block per slash command', async () => {
-    const controller = new AppController();
-    await controller.handleSlash('/status');
-    await controller.handleSlash('/context');
-    const transcript = controller.getSnapshot().transcript;
-    expect(transcript).toHaveLength(2);
-    expect(transcript[1]).toMatchObject({ kind: 'command', command: '/context' });
   });
 
   it('does not create output blocks for state-only commands', async () => {

@@ -19,6 +19,7 @@ import { Transcript } from './components/Transcript.js';
 import { TranscriptViewState } from './components/transcript/viewState.js';
 import { BtwDialog } from './components/BtwDialog.js';
 import { Modal } from './components/Modal.js';
+import { ReportDialog } from './components/ReportDialog.js';
 import { Toast } from './components/Toast.js';
 import { InfoBar } from './components/InfoBar.js';
 import { Menu, MenuBody, type MenuHandlers } from './components/Menu.js';
@@ -150,10 +151,14 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   const hostsWorkspace = Boolean(hostsInteraction || (hostMenu && !interaction));
   const normalInteraction = Boolean(interaction) && !hostsInteraction;
   const btwDialog = state.btw;
+  const reportDialog = state.report;
+  const textDialog = btwDialog ?? reportDialog;
   const btwRunning =
     state.btw?.status === 'loading' || state.btw?.status === 'streaming';
-  const dimOpacity = modalMenu || hostsInteraction || Boolean(btwDialog) ? DIM_OPACITY : 1;
-  const overlayOpen = Boolean(interaction) || modalMenu || Boolean(btwDialog);
+  const dimOpacity =
+    modalMenu || hostsInteraction || Boolean(textDialog) ? DIM_OPACITY : 1;
+  const overlayOpen =
+    Boolean(interaction) || modalMenu || Boolean(textDialog);
   // Menus, the command palette, and `/btw` float over the transcript and keep
   // the prompt visible. Non-host approval dialogs still take over the pane.
   // Host forms and confirmations render inside the /hosts workspace.
@@ -395,6 +400,10 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     if (interaction) return;
     if (state.btw) {
       controller.closeBtw();
+      return;
+    }
+    if (state.report) {
+      controller.closeReport();
       return;
     }
     if (menu?.anchor || event.button === 0) controller.closeMenu();
@@ -695,7 +704,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           opacity={dimOpacity}
         />
       </box>
-      {(modalMenu || Boolean(btwDialog)) && !interaction ? (
+      {(modalMenu || Boolean(textDialog)) && !interaction ? (
         <box
           position="absolute"
           top={0}
@@ -709,19 +718,28 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           }}
         />
       ) : null}
-      {btwDialog && !interaction && !hostsWorkspace ? (
+      {textDialog && !interaction && !hostsWorkspace ? (
         <FloatingPanel
           width={transcriptWidth}
           height={visibleBodyHeight}
           top={overlayTop}
           left={overlayLeft}
         >
-          <BtwDialog
-            btw={btwDialog}
-            width={transcriptWidth}
-            height={visibleBodyHeight}
-            onScroll={(offset) => controller.setBtwScroll(offset)}
-          />
+          {btwDialog ? (
+            <BtwDialog
+              btw={btwDialog}
+              width={transcriptWidth}
+              height={visibleBodyHeight}
+              onScroll={(offset) => controller.setBtwScroll(offset)}
+            />
+          ) : reportDialog ? (
+            <ReportDialog
+              report={reportDialog}
+              width={transcriptWidth}
+              height={visibleBodyHeight}
+              onScroll={(offset) => controller.setReportScroll(offset)}
+            />
+          ) : null}
         </FloatingPanel>
       ) : null}
       {hostsWorkspace ? (

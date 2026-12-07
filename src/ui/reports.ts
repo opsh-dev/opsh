@@ -8,16 +8,14 @@ import { tailAuditFile } from '../safety/audit.js';
 import { GLYPHS } from './design.js';
 import { countLabel, formatContextUsage, formatDuration, formatStatus, formatTokens, type Tone } from './format.js';
 import type { UIState } from './state.js';
-import type { TranscriptItem } from './transcript/types.js';
 
 export interface ReporterDeps {
   getState: () => UIState;
   hostCount: () => number;
-  report: (title: string, text: string, tone?: Tone, footer?: string) => void;
+  /** Open a floating, scrollable report. */
+  openReport: (title: string, body: string, subtitle?: string) => void;
   notice: (text: string, tone?: Tone) => void;
   error: (text: string) => void;
-  addTranscript: (item: TranscriptItem) => void;
-  nextTranscriptId: () => string;
   contextMessages: () => LLMMessage[];
   contextView: () => ContextView;
   activeModel: () => LlmModelConfig | undefined;
@@ -99,7 +97,8 @@ export class Reporter {
     const view = this.deps.contextView();
     const messages = view.messages.length > 0 ? view.messages : this.deps.contextMessages();
     if (messages.length === 0) {
-      this.deps.notice(
+      this.deps.openReport(
+        'Agent context',
         'Agent context is empty. It is populated after the first task, saved with the session, and cleared by /clear.',
       );
       return;
@@ -111,10 +110,9 @@ export class Reporter {
           `${index + 1}. ${message.role}\n${indentLines(contextMessageText(message.content), '   ')}`,
       )
       .join('\n\n');
-    this.deps.report(
+    this.deps.openReport(
       'Agent context',
       body,
-      'info',
       `Saved with the session · ~${view.estimatedTokens} tokens · ${countLabel(view.turns.length, 'retained turn')} · /sessions resumes it · /clear clears it`,
     );
   }
@@ -149,7 +147,7 @@ export class Reporter {
         `${uncached} in${cacheLabel} / ${usage.outputTokens} out · $${usage.costUsd.toFixed(4)}`,
       ],
     ];
-    this.deps.report('Status', formatKeyValues(rows, this.availableWidth()));
+    this.deps.openReport('Status', formatKeyValues(rows, this.availableWidth()));
   }
 
   async showAudit(): Promise<void> {
@@ -163,7 +161,7 @@ export class Reporter {
     }
     const tail = lines.slice(-15);
     if (tail.length === 0) {
-      this.deps.notice(`Audit log is empty: ${path}`);
+      this.deps.openReport('Audit log', `Audit log is empty: ${path}`);
       return;
     }
 
@@ -176,12 +174,7 @@ export class Reporter {
         }
         entries.push(parsed as AuditEntry);
       } catch {
-        this.deps.addTranscript({
-          id: this.deps.nextTranscriptId(),
-          kind: 'audit',
-          text: tail.join('\n'),
-          at: Date.now(),
-        });
+        this.deps.openReport('Audit log', tail.join('\n'), 'Raw audit lines');
         return;
       }
     }
@@ -219,10 +212,9 @@ export class Reporter {
               return lines.join('\n');
             })
             .join('\n\n');
-    this.deps.report(
+    this.deps.openReport(
       'Audit log',
       body,
-      'info',
       `${entries.length} most recent entries · ${path}`,
     );
   }

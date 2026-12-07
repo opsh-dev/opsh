@@ -125,11 +125,9 @@ export class AppController implements Approver, SshSecretPrompts {
   private reporter = new Reporter({
     getState: () => this.state,
     hostCount: () => this.hostConfigs.length,
-    report: (title, text, tone, footer) => this.report(title, text, tone, footer),
+    openReport: (title, body, subtitle) => this.openReport(title, body, subtitle),
     notice: (text, tone) => this.notice(text, tone),
     error: (text) => this.error(text),
-    addTranscript: (item) => this.addTranscript(item),
-    nextTranscriptId: () => this.nextTranscriptId(),
     contextMessages: () => this.runtime.contextMessages(),
     contextView: () => this.runtime.contextView(),
     activeModel: () => this.runtime.model,
@@ -576,6 +574,40 @@ export class AppController implements Approver, SshSecretPrompts {
 
   showContext(): void {
     this.reporter.showContext();
+  }
+
+  openReport(title: string, body: string, subtitle?: string): void {
+    this.update({
+      report: {
+        title,
+        body,
+        ...(subtitle ? { subtitle } : {}),
+        scroll: 0,
+      },
+    });
+  }
+
+  closeReport(): void {
+    this.update({ report: undefined });
+  }
+
+  copyReport(): void {
+    const body = this.state.report?.body;
+    if (body?.trim()) this.copySelection(body);
+  }
+
+  setReportScroll(offset: number): void {
+    const report = this.state.report;
+    if (!report) return;
+    const scroll = Math.max(0, Math.trunc(offset));
+    if ((report.scroll ?? 0) === scroll) return;
+    this.update({ report: { ...report, scroll } });
+  }
+
+  scrollReport(delta: number): void {
+    const report = this.state.report;
+    if (!report) return;
+    this.setReportScroll((report.scroll ?? 0) + delta);
   }
 
   clearSession(): boolean {

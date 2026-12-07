@@ -47,6 +47,15 @@ export interface SessionTabOpen {
 
 export type SessionTabTransition = SessionTabReplacement | SessionTabClose | SessionTabOpen;
 
+/** A read-only report shown in a floating text panel. */
+export interface ReportState {
+  title: string;
+  subtitle?: string;
+  body: string;
+  /** First visible line in the dialog. */
+  scroll?: number;
+}
+
 /** A side question answered outside the main conversation. */
 export interface BtwState {
   question: string;
@@ -93,6 +102,8 @@ export interface UIState {
   menu?: MenuState;
   /** A `/btw` side question and its answer. */
   btw?: BtwState;
+  /** A `/context` or `/audit` report dialog. */
+  report?: ReportState;
   /** Confirmed color theme. Preview selections do not change it until applied. */
   themeId: string;
   /** Theme under the cursor in the /themes menu; applied live but not persisted. */

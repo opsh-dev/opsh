@@ -98,7 +98,7 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Ctrl+C` | Clear the prompt |
 | `/exit`, `/quit` | Exit opsh |
 | `y` / `n` | Approve / deny a pending request (destructive and critical-write dialogs require typing the phrase first) |
-| `c` | Copy the `/btw` answer |
+| `c` | Copy the open `/btw` answer or report dialog |
 | `e` | Edit a proposed plan |
 | `Ctrl+S` | Approve an inline-edited plan |
 | `Esc` | Cancel a modal/menu, clear a selection, leave the sidebar, or press twice to cancel a running task |
@@ -150,7 +150,7 @@ The `/hosts` picker is a persistent workspace. On wide terminals, its left side 
 
 Themes are v2 documents with hue scales (`accent`, `interactive`, `neutral`, plus categorical hues), semantic groups (`text`, `background`, `border`, `scrollbar`, `diff`, `syntax`, `markdown`), stateful action colors, and dialog surfaces. Every panel, dialog, transcript block, native control, and Markdown style reads the same resolved model, so switching themes updates mounted views without a restart. Custom themes are loaded from `~/.config/opsh/themes/*.json` and `<project>/.opsh/themes/*.json`; the project directory overrides a global theme with the same filename. Invalid files are skipped with a warning instead of blocking startup.
 
-Report commands use the same shape: a `You` prompt box followed by a neutral result rail. `/status` groups the active policy, model, effort, target, host count, context usage, and token spend; it shows `window unknown` when the model has no configured or discovered context window. `/audit` shows time, host, risk, approval source, exit status, duration, and command; `opsh audit verify` checks the hash chain outside the TUI. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines. The `/hosts` dialog shows host status directly, so it needs no separate list action. Immediate actions mostly change state without a result block; `/new` adds a one-line confirmation. Their effect appears in the status line, sidebar, or screen.
+`/status`, `/context`, and `/audit` open floating, scrollable report dialogs instead of adding transcript blocks. `/status` groups the active policy, model, effort, target, host count, context usage, and token spend; it shows `window unknown` when the model has no configured or discovered context window. `/audit` shows time, host, risk, approval source, exit status, duration, and command; `opsh audit verify` checks the hash chain outside the TUI. If an audit line is not valid JSON, `/audit` shows the raw lines in the dialog. Press `c` to copy a report, `Esc` or `Enter` to close it, and `PgUp`/`PgDn` to scroll; the footer shows `Ln current/total` when the report overflows. `/hosts` shows host status directly, so it needs no separate list action. Immediate actions mostly change state without a result block; `/new` adds a one-line confirmation. Their effect appears in the status line, sidebar, or screen.
 
 `/btw <question>` asks a side question about the session so far. It uses the current model and the session context, but the question and answer are not added to the conversation, task history, or audit log, so later prompts are unaffected. With no inline question, `/btw` opens a question field. The `/btw` panel opens immediately and floats over the transcript like a picker, with the prompt still visible and dimmed; it shows `Waiting for the model…` and streams the answer as it arrives. The prompt footer also shows `/btw` while it runs. Press `c` to copy the answer, `Esc` or `Enter` to close it, and `PgUp`/`PgDn` to scroll a long answer.
 
@@ -164,12 +164,12 @@ Report commands use the same shape: a `You` prompt box followed by a neutral res
 | `/themes` | Preview and apply a color theme |
 | `/effort` | Choose reasoning effort: `default`, `low`, `medium`, `high` (saved per model) |
 | `/policy` | Switch between `plan` and `build` for the next prompt (`Shift+Tab`) |
-| `/status` | Show mode, model, effort, target, hosts, usage, and context size |
+| `/status` | Show mode, model, effort, target, hosts, usage, and context size in a floating dialog |
 | `/sidebar` | Toggle the hosts sidebar |
 | `/hosts` | Manage hosts and groups with a live status preview |
-| `/audit` | Show recent audit entries |
+| `/audit` | Show recent audit entries in a floating dialog |
 | `/stop` | Cancel the running task, in-flight commands, and queued prompts |
-| `/context` | Show the retained agent context |
+| `/context` | Show the retained agent context in a floating dialog |
 | `/sessions` | Resume, rename, or delete a saved session with `Ctrl+R` or `Ctrl+D` (press `Ctrl+D` twice to delete) |
 | `/new` | Start a new session, keeping the current one saved; on a blank new session, replace it with a fresh one |
 | `/clear` | Clear the current session and remove its saved file |

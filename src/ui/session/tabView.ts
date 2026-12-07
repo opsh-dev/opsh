@@ -27,6 +27,7 @@ export interface TabViewState {
   modelLabel: string;
   effort: EffortSetting;
   btw?: UIState['btw'];
+  report?: UIState['report'];
 }
 
 const TAB_KEYS = [
@@ -48,6 +49,7 @@ const TAB_KEYS = [
   'modelLabel',
   'effort',
   'btw',
+  'report',
 ] as const satisfies readonly (keyof UIState & keyof TabViewState)[];
 
 type TabKey = (typeof TAB_KEYS)[number];
