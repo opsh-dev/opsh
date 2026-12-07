@@ -118,12 +118,12 @@ Long option labels wrap to as many lines as they need, and the chooser scrolls t
 
 ## Slash commands
 
-Typing `/` at the start of the prompt shows matching commands. The menu renders on a slightly lighter panel background, separated from the input row by a blank line, and the selected row uses a brighter background. The prompt displays a window of up to eight matches; use `↑`/`↓` to move through the full list, and the `N/M` counter shows your position. The menu overlays the bottom rows of the transcript: opening or resizing it does not scroll or reflow the transcript. `Tab` completes the selected command into the prompt. `Enter` runs the highlighted command immediately, even when the prompt still holds a partial command name. The suggestion list is mouse-aware: hovering moves the highlight, the wheel scrolls the viewport without moving the highlight, and clicking a row runs that command.
+Typing `/` at the start of the prompt shows matching commands. The menu renders on a slightly lighter panel background, separated from the input row by a blank line, and the selected row uses a brighter background. The prompt displays a window of up to eight matches; use `↑`/`↓` to move through the full list, and the `N/M` counter shows your position. The menu overlays the bottom rows of the transcript: opening or resizing it does not scroll or reflow the transcript. A completed command stays in the list as the first row, so `Enter` still runs the command you typed while longer prefix matches remain selectable. `Tab` completes the selected command into the prompt. `Enter` runs the highlighted command immediately, even when the prompt still holds a partial command name. The suggestion list is mouse-aware: hovering moves the highlight, the wheel scrolls the viewport without moving the highlight, and clicking a row runs that command.
 
 Commands never take inline arguments. A command either performs an immediate action, prints a report, or opens a picker:
 
 - **Pickers**: `/target`, `/run`, `/runbooks`, `/models`, `/themes`, `/effort`, `/policy`, `/hosts`, and `/sessions`.
-- **Reports**: `/status`, `/audit`, `/context`, and `/runs`.
+- **Reports**: `/status`, `/audit`, and `/context`.
 - **Immediate actions**: `/sidebar`, `/stop`, `/new`, `/clear`, `/help`, `/quit`, and `/exit`.
 
 Every menu — pickers, the command palette, themes, right-click menus, and `/hosts` steps — is the same component with the same keys:
@@ -149,7 +149,7 @@ The `/hosts` picker is a persistent workspace. On wide terminals, its left side 
 
 Themes are v2 documents with hue scales (`accent`, `interactive`, `neutral`, plus categorical hues), semantic groups (`text`, `background`, `border`, `scrollbar`, `diff`, `syntax`, `markdown`), stateful action colors, and dialog surfaces. Every panel, dialog, transcript block, native control, and Markdown style reads the same resolved model, so switching themes updates mounted views without a restart. Custom themes are loaded from `~/.config/opsh/themes/*.json` and `<project>/.opsh/themes/*.json`; the project directory overrides a global theme with the same filename. Invalid files are skipped with a warning instead of blocking startup.
 
-Report commands use the same shape: a `You` prompt box followed by a neutral result rail. `/status` groups the active policy, model, effort, target, host count, context usage, and token spend; it shows `window unknown` when the model has no configured or discovered context window. `/audit` shows time, host, risk, approval source, exit status, duration, and command; `opsh audit verify` checks the hash chain outside the TUI. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines. `/runs` lists the live registry plus recorded runs from previous processes, with status, exit code, duration, and command; completed records are kept under `~/.local/share/opsh/runs/` and runs whose owner process is gone are marked `interrupted` on the next start. The `/hosts` dialog shows host status directly, so it needs no separate list action. Immediate actions mostly change state without a result block; `/new` adds a one-line confirmation. Their effect appears in the status line, sidebar, or screen.
+Report commands use the same shape: a `You` prompt box followed by a neutral result rail. `/status` groups the active policy, model, effort, target, host count, context usage, and token spend; it shows `window unknown` when the model has no configured or discovered context window. `/audit` shows time, host, risk, approval source, exit status, duration, and command; `opsh audit verify` checks the hash chain outside the TUI. If an audit line is not valid JSON, `/audit` falls back to showing the raw lines. The `/hosts` dialog shows host status directly, so it needs no separate list action. Immediate actions mostly change state without a result block; `/new` adds a one-line confirmation. Their effect appears in the status line, sidebar, or screen.
 
 | Command | Purpose |
 | --- | --- |
@@ -164,7 +164,6 @@ Report commands use the same shape: a `You` prompt box followed by a neutral res
 | `/sidebar` | Toggle the hosts sidebar |
 | `/hosts` | Manage hosts and groups with a live status preview |
 | `/audit` | Show recent audit entries |
-| `/runs` | Show live and recorded command runs, including interrupted ones |
 | `/stop` | Cancel the running task, in-flight commands, and queued prompts |
 | `/context` | Show the retained agent context |
 | `/sessions` | Resume, rename, or delete a saved session with `Ctrl+R` or `Ctrl+D` (press `Ctrl+D` twice to delete) |

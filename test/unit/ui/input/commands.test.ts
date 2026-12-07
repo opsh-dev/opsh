@@ -10,7 +10,6 @@ function host(): CommandsHost {
     finishCommand: vi.fn(),
     showStatus: vi.fn(),
     showContext: vi.fn(),
-    showRuns: vi.fn(async () => undefined),
     toggleSidebar: vi.fn(),
     showAudit: vi.fn(async () => undefined),
     cancelTask: vi.fn(),
@@ -22,18 +21,10 @@ function host(): CommandsHost {
 }
 
 describe('slash command dispatch', () => {
-  it('runs the /runs report and folds its output', async () => {
+  it('rejects the removed /runs command', async () => {
     const commands = host();
     await dispatchSlash('/runs', commands);
-    expect(commands.showRuns).toHaveBeenCalledTimes(1);
-    expect(commands.finishCommand).toHaveBeenCalledWith('/runs', 0);
-  });
-
-  it('rejects inline arguments for /runs', async () => {
-    const commands = host();
-    await dispatchSlash('/runs web-01', commands);
-    expect(commands.error).toHaveBeenCalledWith(expect.stringContaining('does not take arguments'));
-    expect(commands.showRuns).not.toHaveBeenCalled();
+    expect(commands.error).toHaveBeenCalledWith('Unknown command /runs. Use /help.');
   });
 
   it('opens the runbook picker', async () => {

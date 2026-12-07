@@ -60,7 +60,7 @@ src/ui/
   session/                 durable session load/save/new/resume, tab labels and
                            windowing, per-tab view state, and history restore
   agentRuntime.ts          provider, active model, effort, prompt/direct runs
-  reports.ts               /status, /context, /audit, /runs
+  reports.ts               /status, /context, /audit
   layout.ts                pure frame geometry
   transcript/
     types.ts               transcript items and live turn state
@@ -205,7 +205,7 @@ Every remote command is a supervised run, not an `await` hidden in a tool handle
 
 - Host-key verification parses `known_hosts`. Unknown keys are refused in `strict` mode; `accept-new` appends only first-seen keys.
 - Jump hosts resolve from `hosts.yaml` or `user@host:port`, recursively through a chain; `forwardOut` creates the next hop.
-- Each command runs in a new remote session/process group and prints a PID marker. On timeout or an explicit stop, `opsh` opens a second channel and sends TERM then KILL to the group. The run registry keeps the handle, so cancellation and `/runs` use the same path.
+- Each command runs in a new remote session/process group and prints a PID marker. On timeout or an explicit stop, `opsh` opens a second channel and sends TERM then KILL to the group. The run registry keeps the handle, so cancellation and `opsh runs` use the same path.
 - Keepalives are configured. Reconnect delay is `min(maxDelayMs, initialDelayMs * 2^(attempt - 1))`.
 - SFTP handles size-limited reads and writes.
 

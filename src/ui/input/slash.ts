@@ -45,9 +45,17 @@ export function slashSuggestions(
   input: string,
 ): Suggestion[] {
   if (!input.startsWith('/')) return [];
-  return commandSuggestions(commands, input).filter(
-    (suggestion) => suggestion.label !== input,
-  );
+  const query = input.toLowerCase();
+  // Keep the completed command visible and first, so Enter still runs the
+  // command that was typed, while longer prefix matches remain selectable.
+  // Hiding the menu entirely made `/run` disappear behind `/runbooks` and
+  // other longer prefixes.
+  return commandSuggestions(commands, input).sort((a, b) => {
+    const aExact = a.label.toLowerCase() === query;
+    const bExact = b.label.toLowerCase() === query;
+    if (aExact !== bExact) return aExact ? -1 : 1;
+    return a.label.toLowerCase().localeCompare(b.label.toLowerCase());
+  });
 }
 
 export interface SuggestionWindow<T> {

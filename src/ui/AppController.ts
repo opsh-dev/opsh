@@ -134,8 +134,6 @@ export class AppController implements Approver, SshSecretPrompts {
     contextView: () => this.runtime.contextView(),
     activeModel: () => this.runtime.model,
     config: () => this.config,
-    runs: () => this.runs,
-    runHistory: () => this.journal.list(),
   });
   private stream = new TranscriptStream({
     getState: () => this.state,
@@ -826,10 +824,6 @@ export class AppController implements Approver, SshSecretPrompts {
 
   async reconnectCommand(arg: string): Promise<void> {
     await this.hostsUi.reconnectCommand(arg);
-  }
-
-  showRuns(): Promise<void> {
-    return this.reporter.showRuns();
   }
 
   showAudit(): Promise<void> {

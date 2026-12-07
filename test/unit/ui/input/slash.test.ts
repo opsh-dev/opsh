@@ -44,10 +44,34 @@ describe('slash command suggestions', () => {
     ]);
   });
 
-  it('hides the menu once the command is complete', () => {
-    expect(slashSuggestions(commands, '/target')).toEqual([]);
-    expect(slashSuggestions(commands, '/models')).toEqual([]);
-    expect(slashSuggestions(commands, '/help')).toEqual([]);
+  it('keeps a completed command visible and selected first', () => {
+    expect(slashSuggestions(commands, '/target').map((entry) => entry.label)).toEqual(['/target']);
+    expect(slashSuggestions(commands, '/models').map((entry) => entry.label)).toEqual(['/models']);
+    expect(slashSuggestions(commands, '/help').map((entry) => entry.label)).toEqual(['/help']);
+  });
+
+  it('keeps the exact command first when it shares a prefix', () => {
+    const runCommands: SlashCommand[] = [
+      { command: '/run', description: 'Run directly' },
+      { command: '/runbooks', description: 'Run a saved procedure' },
+      { command: '/runtime', description: 'Show runtime details' },
+    ];
+    expect(slashSuggestions(runCommands, '/run').map((entry) => entry.label)).toEqual([
+      '/run',
+      '/runbooks',
+      '/runtime',
+    ]);
+    expect(slashSuggestions(runCommands, '/runtime').map((entry) => entry.label)).toEqual([
+      '/runtime',
+    ]);
+    expect(slashSuggestions(runCommands, '/runb').map((entry) => entry.label)).toEqual([
+      '/runbooks',
+    ]);
+    expect(slashSuggestions(runCommands, '/ru').map((entry) => entry.label)).toEqual([
+      '/run',
+      '/runbooks',
+      '/runtime',
+    ]);
   });
 
   it('never adds a trailing space because commands take no arguments', () => {

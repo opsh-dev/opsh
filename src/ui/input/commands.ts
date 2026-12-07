@@ -9,7 +9,6 @@ export interface CommandsHost {
   finishCommand: (command: string, start: number) => void;
   showStatus: () => void;
   showContext: () => void;
-  showRuns: () => Promise<void>;
   toggleSidebar: () => void;
   showAudit: () => Promise<void>;
   cancelTask: () => void;
@@ -20,7 +19,7 @@ export interface CommandsHost {
 }
 
 /** Commands whose report output is folded into one transcript block. */
-const REPORT_COMMANDS = new Set(['/status', '/audit', '/context', '/runs']);
+const REPORT_COMMANDS = new Set(['/status', '/audit', '/context']);
 
 /** Route a slash command and fold its output into a single transcript block. */
 export async function dispatchSlash(raw: string, host: CommandsHost): Promise<void> {
@@ -59,9 +58,6 @@ export async function dispatchSlash(raw: string, host: CommandsHost): Promise<vo
         return;
       case '/context':
         host.showContext();
-        return;
-      case '/runs':
-        await host.showRuns();
         return;
       case '/stop':
         host.cancelTask();
