@@ -144,13 +144,17 @@ A fixed-width session strip below the header, spanning the sidebar and transcrip
 
 The target set is resolved once per task from an expression and copied into the tool context. Every host list from the model is checked against the allowed set before any I/O. A violation rejects the whole call and returns a model-visible error. Disconnected hosts remain in the set and become per-host `skipped` results.
 
+### Local workspace
+
+`core/workspace.ts` is the local counterpart to target containment. The launch directory is the only root; `@` suggestions recursively index its files and folders without changing the root. Every local operation canonicalizes through `realpath`, rejects symlinks and traversal, and stays inside the launch directory. Local tools (`local_list`, `local_read_file`, `local_write_file`, `local_edit_file`) use a separate capability set (`local.read`, `local.write`) and never appear as remote hosts. `upload_file` / `download_file` add `local.transfer.up` / `local.transfer.down` and reuse the remote atomic-write path. The prompt `@` suggestions insert workspace-relative references; the model reads them with local tools. Each sent turn keeps the referenced paths as `PromptMention` records, rendered as `file`/`dir` chips under the operator message and persisted with the session. There is no local execution tool.
+
 ### Approvals and denials
 
 `RiskClassifier` combines the configured pattern rules with a read-only proof: `shell.ts` lists every command in the line and `readOnly.ts` checks each against an argument-aware allowlist. Extend the allowlist there, and add both a read-only and a must-ask case to `test/unit/safety/readOnly.test.ts`. See [SECURITY.md](../SECURITY.md) for how the two interact.
 
 `ApprovalManager` is the central policy gate. Auto-approved read-only commands still pass through it. It evaluates `PolicyEngine` with the capabilities attached by the tool handler, applies the mode preset as a hard ceiling, and returns `allow`, `deny`, or `ask` plus obligations. Multi-host confirmation is cached per task and target set. Denied commands are stored in a session-wide set of parsed, whitespace-normalized keys, so a cosmetic retry cannot slip through later in the same process.
 
-`PolicyEngine` (`safety/policy.ts`) composes capabilities instead of treating risk as a single scalar: `exec.readonly`, `host.mutate`, `host.destroy`, `fs.read`, `fs.read.sensitive`, `fs.write`, `fs.write.critical`, `net.egress`, and `priv.escalate`. `safety/paths.ts` classifies read and write paths independently: `/etc/nginx/nginx.conf` is an ordinary read but a critical write, while `/etc/shadow` is a sensitive read. `safety/capabilities.ts` derives the set from the classifier and caller context. Obligations drive the UI: `diff` and `snapshot` for writes, `typed-confirm` for destructive commands and critical writes, and `audit` for sensitive reads. The interactive dialog requires typing `DESTROY` or `WRITE`; the controller refuses to resolve an approval without it.
+`PolicyEngine` (`safety/policy.ts`) composes capabilities instead of treating risk as a single scalar: `exec.readonly`, `host.mutate`, `host.destroy`, `fs.read`, `fs.read.sensitive`, `fs.write`, `fs.write.critical`, `net.egress`, and `priv.escalate`. `safety/paths.ts` classifies read and write paths independently: `/etc/nginx/nginx.conf` is an ordinary read but a critical write, while `/etc/shadow` is a sensitive read. `safety/capabilities.ts` derives the set from the classifier and caller context. Obligations drive the UI: `diff` and `snapshot` for writes and `audit` for sensitive reads. Destructive commands and critical writes use the same `y`/`n` approval dialog as other actions, with a destructive danger badge and the policy rule that made the action critical.
 
 The operator can switch the session between `plan` and `build` with `/policy`. The mode is the single source of truth for approval risk, writes, target confirmation, and plan-first behavior; configuration does not carry separate switches. Mode selection is operator-only and saved with the session.
 
@@ -176,7 +180,7 @@ model tool call
   -> capability derivation (risk, sudo, egress, sensitive path, write path)
   -> denied-command check (parsed key)
   -> policy: allow | deny | ask + obligations
-  -> mode ceiling + interactive approval (typed confirmation when required)
+  -> mode ceiling + interactive approval (danger badge for destructive actions)
   -> remote execution via ConnectionManager
   -> streaming redaction
   -> decision audit (allow or deny, rule, capabilities, plan hash)
@@ -223,7 +227,7 @@ Defaults live in code. `config.yaml` and `./opsh.yaml` are deep-merged, then val
 - Disconnected hosts: skipped, never silently executed elsewhere.
 - Denied commands: blocked for the session under a normalized key.
 - Sensitive reads: ask for approval in `plan` and `build`; headless denies without `--allow-sensitive-read`.
-- Destructive commands and critical writes: typed confirmation in the TUI; headless needs `--allow-destructive`.
+- Destructive commands and critical writes: explicit danger-labeled approval in the TUI; headless needs `--allow-destructive`.
 - Audit: every decision, including denials, is hash-chained; `opsh audit verify` checks it.
 - Project config can override user config, but redaction patterns can only be extended.
 - `read_file`, `write_file`, and `edit_file` are target-checked; writes always require approval, except that `plan` blocks them entirely. Writes preserve an existing file's mode and ownership, refuse truncated or unreadable old content, replace through a same-directory temporary file, keep a `.opsh.bak`, and verify the approved snapshot immediately before rename. `edit_file` replaces one exact unique text block.

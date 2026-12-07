@@ -1,5 +1,6 @@
 import type { HostConfig } from '../config/types.js';
-import type { ConnectionStatus, TaskPlan, TaskRecord } from '../core/types.js';
+import type { Workspace } from '../core/workspace.js';
+import type { ConnectionStatus, PromptMention, TaskPlan, TaskRecord } from '../core/types.js';
 import type { RunbookDocument } from './runbooks.js';
 import type { LLMProvider } from '../llm/types.js';
 import type { LLMFailureKind } from '../llm/errors.js';
@@ -78,6 +79,10 @@ export interface RunTaskOptions {
   prompt: string;
   targetExpression: string;
   targetHosts: string[];
+  /** Local workspace for local-only tools; absent keeps the task remote-only. */
+  workspace?: Workspace;
+  /** Workspace files and folders referenced by the prompt. */
+  mentions?: PromptMention[];
   signal?: AbortSignal;
   onEvent?: (event: AgentEvent) => void;
 }

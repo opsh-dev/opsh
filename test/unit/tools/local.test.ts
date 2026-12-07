@@ -1,0 +1,140 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Workspace } from '../../../src/core/workspace.js';
+import { Redactor } from '../../../src/safety/redaction.js';
+import { ToolExecutor } from '../../../src/tools/executor.js';
+import type { ToolContext } from '../../../src/tools/executor/types.js';
+import { host } from '../../support/fixtures.js';
+
+const dirs: string[] = [];
+
+async function setup() {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-local-tool-'));
+  dirs.push(root);
+  await fs.writeFile(path.join(root, 'deploy.sh'), '#!/bin/sh\necho deploy\n');
+  const workspace = new Workspace(root);
+  const approveLocalRead = vi.fn(async () => ({ approved: true, source: 'user' as const }));
+  const approveLocalWrite = vi.fn(async () => ({ approved: true, source: 'user' as const }));
+  const approveTransfer = vi.fn(async () => ({ approved: true, source: 'user' as const }));
+  const append = vi.fn(async () => {});
+  const readFile = vi.fn(async () => ({
+    content: 'old remote',
+    truncated: false,
+    size: 10,
+    mode: 0o644,
+  }));
+  const writeFileAtomic = vi.fn(async () => ({}));
+  const sessions = {
+    status: () => 'connected' as const,
+    exec: vi.fn(),
+    readFile,
+    writeFile: vi.fn(),
+    writeFileAtomic,
+  };
+  const executor = new ToolExecutor({
+    sessions,
+    classifier: {} as never,
+    approvals: {
+      approveLocalRead,
+      approveLocalWrite,
+      approveTransfer,
+    } as never,
+    audit: { append } as never,
+    redactor: new Redactor(),
+    sudo: {} as never,
+    config: {
+      concurrency: 1,
+      maxOutputBytes: 1_000_000,
+      maxCaptureBytes: 1_000_000,
+      commandTimeoutMs: 30_000,
+      failFast: false,
+    },
+    hosts: [host('web-01')],
+  });
+  const context: ToolContext = {
+    taskId: 'task-local',
+    prompt: 'local work',
+    targetExpression: 'web-01',
+    targetHosts: ['web-01'],
+    targetSet: new Set(['web-01']),
+    signal: new AbortController().signal,
+    workspace,
+  };
+  return {
+    root,
+    workspace,
+    executor,
+    context,
+    approveLocalRead,
+    approveLocalWrite,
+    approveTransfer,
+    writeFileAtomic,
+    readFile,
+    append,
+  };
+}
+
+afterEach(async () => {
+  await Promise.all(dirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
+});
+
+describe('local tools', () => {
+  it('lists and reads inside the workspace', async () => {
+    const { executor, context } = await setup();
+    const list = await executor.localList({ path: '' }, context);
+    expect(list.ok).toBe(true);
+    expect(list.results[0]?.stdout).toContain('deploy.sh');
+
+    const read = await executor.localRead({ path: 'deploy.sh' }, context);
+    expect(read.ok).toBe(true);
+    expect(read.results[0]?.stdout).toContain('echo deploy');
+  });
+
+  it('asks before writing and writes only after approval', async () => {
+    const { executor, context, approveLocalWrite } = await setup();
+    approveLocalWrite.mockResolvedValueOnce({ approved: false, source: 'user', reason: 'no' });
+    const denied = await executor.localWrite(
+      { path: 'deploy.sh', content: 'blocked\n' },
+      context,
+    );
+    expect(denied.ok).toBe(false);
+    expect(approveLocalWrite).toHaveBeenCalledTimes(1);
+
+    const allowed = await executor.localWrite(
+      { path: 'deploy.sh', content: '#!/bin/sh\necho next\n' },
+      context,
+    );
+    expect(allowed.ok).toBe(true);
+    expect(await fs.readFile(path.join(context.workspace!.root, 'deploy.sh'), 'utf8')).toContain(
+      'echo next',
+    );
+  });
+
+  it('uploads a workspace file after a transfer approval', async () => {
+    const { executor, context, approveTransfer, writeFileAtomic } = await setup();
+    const result = await executor.uploadFile(
+      { hosts: ['web-01'], local_path: 'deploy.sh', remote_path: '/tmp/deploy.sh' },
+      context,
+    );
+    expect(result.ok).toBe(true);
+    expect(approveTransfer).toHaveBeenCalledTimes(1);
+    expect(approveTransfer).toHaveBeenCalledWith(
+      'upload',
+      'deploy.sh',
+      '/tmp/deploy.sh',
+      ['web-01'],
+      expect.any(Number),
+      expect.any(String),
+      expect.any(String),
+      expect.anything(),
+    );
+    expect(writeFileAtomic).toHaveBeenCalledWith(
+      'web-01',
+      '/tmp/deploy.sh',
+      expect.stringContaining('echo deploy'),
+      expect.objectContaining({ mode: 0o644, backup: true }),
+    );
+  });
+});

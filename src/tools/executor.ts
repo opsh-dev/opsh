@@ -5,6 +5,14 @@ import { truncateMiddle } from '../util/text.js';
 import { askUser, proposePlan, summarize } from './executor/agentTools.js';
 import { runCommand as runCommandTool } from './executor/commands.js';
 import { editFile as editFileTool, readFile as readFileTool, writeFile as writeFileTool } from './executor/files.js';
+import {
+  downloadFile as downloadFileTool,
+  localEdit as localEditTool,
+  localList as localListTool,
+  localRead as localReadTool,
+  localWrite as localWriteTool,
+  uploadFile as uploadFileTool,
+} from './executor/local.js';
 import { isStringArray, type ToolRuntime } from './executor/runtime.js';
 import { RunSupervisor } from './runs/supervisor.js';
 import type {
@@ -204,6 +212,30 @@ export class ToolExecutor implements ToolRuntime {
 
   editFile(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
     return editFileTool(this, input, context);
+  }
+
+  localList(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    return localListTool(this, input, context);
+  }
+
+  localRead(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    return localReadTool(this, input, context);
+  }
+
+  localWrite(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    return localWriteTool(this, input, context);
+  }
+
+  localEdit(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    return localEditTool(this, input, context);
+  }
+
+  uploadFile(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    return uploadFileTool(this, input, context);
+  }
+
+  downloadFile(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    return downloadFileTool(this, input, context);
   }
 
   askUser(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {

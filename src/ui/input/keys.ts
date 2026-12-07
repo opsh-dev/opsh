@@ -39,6 +39,10 @@ export interface KeyBindingContext {
   suggestions: readonly Suggestion[];
   selectedSuggestion?: Suggestion;
   setSlashIndex: Dispatch<SetStateAction<number>>;
+  /** Insert a slash command or mention and optionally submit it. */
+  chooseSuggestion?: (suggestion: Suggestion, submit: boolean) => void;
+  /** Remove a selected mention token as one unit. */
+  deleteMention?: (direction: 'backward' | 'forward') => boolean;
   /** Clear an OpenTUI native selection; returns whether one existed. */
   clearNativeSelection?: () => boolean;
   /** Sidebar keyboard actions for groups. */
@@ -181,10 +185,6 @@ export function useKeyBindings(
         const answerSelecting =
           interaction.mode === 'answer' && !interaction.answerCustom && answerOptions > 0;
         const multiHost = interaction.request.kind === 'multi-host';
-        const confirming =
-          Boolean(interaction.request.confirmation) &&
-          interaction.mode !== 'edit-plan' &&
-          interaction.mode !== 'answer';
         const subtitle = Boolean(interaction.sessionTitle?.trim()) || multiHost;
         const answerRows =
           interaction.mode === 'answer'
@@ -202,7 +202,7 @@ export function useKeyBindings(
           transcriptWidth,
           contentHeight,
           approvalDetailText(interaction.request),
-          { multiHost, answerRows, subtitle, confirmation: confirming },
+          { multiHost, answerRows, subtitle },
         );
         if (interaction.mode !== 'edit-plan' && !answerSelecting) {
           const maxScroll = layout.maxScroll;
@@ -276,17 +276,6 @@ export function useKeyBindings(
             else controller.respondApproval(false);
           }
           // Custom answer editing belongs to the native <input>.
-          return;
-        }
-        if (confirming) {
-          if (key.escape) {
-            consume();
-            controller.respondApproval(false);
-          } else if (isEnter(key, input)) {
-            consume();
-            controller.submitApprovalConfirmation();
-          }
-          // Confirmation text editing belongs to the native <input>.
           return;
         }
         if (input === 'y' || input === 'Y') controller.respondApproval(true);
@@ -393,18 +382,30 @@ export function useKeyBindings(
       controller.toggleSidebar();
       return;
     }
+    if (
+      state.focus === 'input' &&
+      (key.backspace || key.delete) &&
+      context.deleteMention?.(key.backspace ? 'backward' : 'forward')
+    ) {
+      consume();
+      return;
+    }
     if (selectedSuggestion) {
-      // Tab completes the highlighted command. Enter runs it immediately,
-      // including when the prompt still holds a partial command name.
+      // Tab completes the highlighted command or mention. Enter runs a command
+      // immediately; a mention is inserted into the prompt for editing.
       if (key.tab) {
         consume();
-        controller.setInput(selectedSuggestion.insert);
+        if (context.chooseSuggestion) context.chooseSuggestion(selectedSuggestion, false);
+        else controller.setInput(selectedSuggestion.insert);
         return;
       }
       if (isEnter(key, input)) {
         consume();
-        controller.setInput(selectedSuggestion.insert);
-        controller.submitInput();
+        if (context.chooseSuggestion) context.chooseSuggestion(selectedSuggestion, true);
+        else {
+          controller.setInput(selectedSuggestion.insert);
+          controller.submitInput();
+        }
         return;
       }
       if (key.upArrow) {

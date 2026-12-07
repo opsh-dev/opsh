@@ -1,4 +1,5 @@
 import type { HostConfig } from '../../config/types.js';
+import type { Workspace } from '../../core/workspace.js';
 import type {
   CommandResult,
   ConnectionStatus,
@@ -83,6 +84,8 @@ export interface ToolContext {
   plan?: TaskPlan;
   /** SHA-256 of the approved plan, when the task has one. */
   planHash?: string;
+  /** Local workspace available to local-only tools. */
+  workspace?: Workspace;
 }
 
 export type ToolStreamEvent =

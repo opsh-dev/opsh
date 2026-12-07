@@ -2,12 +2,14 @@ import React from 'react';
 import { BREAKPOINTS, GLYPHS, KEY_LABELS, SPACING, SPINNER_FRAMES } from '../design.js';
 import { formatContextUsage } from '../format.js';
 import { runningColor } from '../theme.js';
+import { shortenHomePath } from '../../util/paths.js';
 import { useTheme } from './ThemeProvider.js';
 
 /**
  * Permanent transparent status bar below the prompt. The left side shows live
- * task activity or the ready state; the right side carries compact usage and
- * the command-palette hint. While a modal prompt owns the pane the bar is blank.
+ * task activity, or the launch workspace while the session is idle; the right
+ * side carries compact usage and the command-palette hint. While a modal prompt
+ * owns the pane the bar is blank.
  */
 export function InfoBar(props: {
   running: boolean;
@@ -19,6 +21,8 @@ export function InfoBar(props: {
   contextWindow: number;
   /** True while an approval or other modal prompt is open. */
   paused: boolean;
+  /** Launch workspace shown while the session is idle. */
+  workspace?: string;
   /** Dim the bar while a floating menu owns the foreground. */
   opacity?: number;
 }): React.ReactNode {
@@ -50,7 +54,7 @@ export function InfoBar(props: {
     usageText.length + paletteHint.length + (usageText && paletteHint ? 3 : 0);
   const leftWidth = Math.max(1, props.width - 2 - rightWidth);
 
-  let left = `${GLYPHS.ready} Ready`;
+  let left = props.workspace ? shortenHomePath(props.workspace) : `${GLYPHS.ready} Ready`;
   let leftColor = theme.text.faint;
   if (props.running) {
     const frame = SPINNER_FRAMES[tick % SPINNER_FRAMES.length] ?? SPINNER_FRAMES[0];

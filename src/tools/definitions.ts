@@ -91,6 +91,92 @@ const TOOL_DEFINITIONS: LLMToolDefinition[] = [
     },
   },
   {
+    name: 'local_list',
+    description:
+      'List files and directories inside the active local workspace. Paths are relative to the workspace; this never reads outside it.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Workspace-relative directory; omit for the workspace root.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'local_read_file',
+    description:
+      'Read a UTF-8 file inside the active local workspace. Paths are relative to the workspace; sensitive files require operator approval.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Workspace-relative file path.' },
+        max_bytes: { type: 'number', description: 'Maximum bytes to return; capped at 1 MiB.' },
+      },
+      required: ['path'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'local_write_file',
+    description:
+      'Write a file inside the active local workspace after operator approval. The write is atomic and keeps the existing mode unless mode is provided.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Workspace-relative file path.' },
+        content: { type: 'string' },
+        mode: { type: 'number', description: 'Optional Unix mode, e.g. 493 for 0755.' },
+      },
+      required: ['path', 'content'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'local_edit_file',
+    description:
+      'Replace one exact, unique text block in a file inside the active local workspace. The operator sees a diff and must approve.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string' },
+        old_text: { type: 'string', description: 'Exact text to replace; it must occur exactly once.' },
+        new_text: { type: 'string' },
+      },
+      required: ['path', 'old_text', 'new_text'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'upload_file',
+    description:
+      'Upload a UTF-8 file from the active local workspace to remote hosts. The operator must approve the transfer, and the remote write is atomic.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        hosts: { type: 'array', items: { type: 'string' } },
+        local_path: { type: 'string', description: 'Workspace-relative local file.' },
+        remote_path: { type: 'string', description: 'Absolute remote path.' },
+      },
+      required: ['hosts', 'local_path', 'remote_path'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'download_file',
+    description:
+      'Download a UTF-8 file from a remote host into the active local workspace. The operator must approve the transfer.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        hosts: { type: 'array', items: { type: 'string' } },
+        remote_path: { type: 'string', description: 'Absolute remote path.' },
+        local_path: { type: 'string', description: 'Workspace-relative destination.' },
+      },
+      required: ['hosts', 'remote_path', 'local_path'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'ask_user',
     description: 'Ask the operator a question when a decision or missing information blocks safe execution.',
     input_schema: {
@@ -122,13 +208,14 @@ const TOOL_DEFINITIONS: LLMToolDefinition[] = [
  * Tools offered to the model. Read-only sessions never expose file writes or
  * plan approval: in plan mode the plan is the assistant's answer.
  */
-export function toolsForMode(readOnly: boolean): LLMToolDefinition[] {
-  return readOnly
-    ? TOOL_DEFINITIONS.filter(
-        (tool) =>
-          tool.name !== 'write_file' &&
-          tool.name !== 'edit_file' &&
-          tool.name !== 'propose_plan',
-      )
-    : TOOL_DEFINITIONS;
+export function toolsForMode(readOnly: boolean, hasWorkspace = false): LLMToolDefinition[] {
+  const localRead = new Set(['local_list', 'local_read_file']);
+  const localWrite = new Set(['local_write_file', 'local_edit_file', 'upload_file', 'download_file']);
+  return TOOL_DEFINITIONS.filter((tool) => {
+    if (!hasWorkspace && (localRead.has(tool.name) || localWrite.has(tool.name))) return false;
+    if (readOnly && (localWrite.has(tool.name) || tool.name === 'write_file' || tool.name === 'edit_file' || tool.name === 'propose_plan')) {
+      return false;
+    }
+    return true;
+  });
 }

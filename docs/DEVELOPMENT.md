@@ -35,7 +35,7 @@ src/
   util/           XDG paths, errors, small shared helpers
   llm/            provider interface, model config, registry, catalog
   config/         config/hosts validation, SSH import, rules
-  core/           target resolution, groups, shared task and approval types
+  core/           target resolution, groups, local workspace, shared task and approval types
   safety/         risk classifier, capability policy, path rules, approvals, redaction, hash-chained audit, sudo
   ssh/            ssh2 connection manager, jump hosts, known hosts, operator PTY
   tools/          tool facade, target enforcement
@@ -78,6 +78,7 @@ Unit tests cover:
 - target expressions and glob matching;
 - risk classification, capability policy, and approval behavior;
 - sensitive/critical path classification;
+- local workspace containment, traversal/symlink refusal, and local read/write tools;
 - secret redaction and credential-key matching;
 - audit hash chaining and verification;
 - reconnect backoff;

@@ -1,3 +1,5 @@
+import type { PromptMention } from '../../core/types.js';
+
 export type CommandTone = 'info' | 'warn' | 'error' | 'success';
 
 /** Structured body of a slash-command result. */
@@ -28,6 +30,8 @@ export type TranscriptItem =
       text: string;
       at: number;
       turnId?: string;
+      /** Workspace files and folders mentioned in the prompt. */
+      mentions?: PromptMention[];
       /** Approval mode active when the prompt was sent. */
       mode?: 'plan' | 'build';
       /** Waiting behind the running task; rendered neutrally until it starts. */

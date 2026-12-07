@@ -31,7 +31,15 @@ import { caretProps } from './components/Caret.js';
 import { menuHints, menuRoot, menuTitle } from './menu/menu.js';
 import { interactionForSession, isHostsInteraction } from './interaction/types.js';
 import { wrappedLineCount } from './input/promptText.js';
-import { slashSuggestions } from './input/slash.js';
+import { slashSuggestions, type Suggestion } from './input/slash.js';
+import {
+  activeMention,
+  insertMention,
+  mentionDeletion,
+  mentionRanges,
+  mentionSuggestions,
+} from './input/mentions.js';
+import { Workspace } from '../core/workspace.js';
 import { buildTranscriptTurns, TranscriptTurnCache } from './transcript/transcriptModel.js';
 import { buildTranscriptRows, type TranscriptRow } from './transcript/transcriptRows.js';
 import { welcomeInfo } from './transcript/welcome.js';
@@ -126,15 +134,29 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     () => SyntaxStyle.fromStyles(generateSyntax(theme, 'final'), renderer.nativeScene),
     [renderer, theme],
   );
+  // Mention tokens in the prompt use the accent hue so they read as references
+  // rather than plain text. The style id is attached to native highlights.
+  const mentionStyle = React.useMemo(
+    () =>
+      SyntaxStyle.fromStyles(
+        { mention: { fg: theme.hue.accent[200], bold: true } },
+        renderer.nativeScene,
+      ),
+    [renderer, theme],
+  );
   React.useEffect(
     () => () => {
       syntaxStyle.destroy();
       finalSyntaxStyle.destroy();
+      mentionStyle.destroy();
     },
-    [syntaxStyle, finalSyntaxStyle],
+    [syntaxStyle, finalSyntaxStyle, mentionStyle],
   );
   const { width: columns, height: rows } = useTerminalDimensions();
   const [slashIndex, setSlashIndex] = useState(0);
+  const [mentionTokens, setMentionTokens] = useState<string[]>([]);
+  const [inputCursor, setInputCursor] = useState(0);
+  const pendingCursor = useRef<number | null>(null);
   const [transcriptScrollAcceleration] = React.useState(
     () => new TranscriptScrollAcceleration(),
   );
@@ -163,14 +185,87 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   // the prompt visible. Non-host approval dialogs still take over the pane.
   // Host forms and confirmations render inside the /hosts workspace.
   const promptHidden = normalInteraction;
-  const suggestions = React.useMemo(
+  const mention = React.useMemo(
     () =>
       state.focus === 'input' && !overlayOpen
-        ? slashSuggestions(PALETTE_COMMANDS, state.input)
-        : [],
-    [state.focus, overlayOpen, state.input],
+        ? activeMention(state.input, inputCursor)
+        : undefined,
+    [state.focus, overlayOpen, state.input, inputCursor],
   );
+  const workspace = React.useMemo(() => {
+    if (!state.workspaceRoot) return undefined;
+    try {
+      return new Workspace(state.workspaceRoot);
+    } catch {
+      return undefined;
+    }
+  }, [state.workspaceRoot]);
+  const mentionItems = React.useMemo(() => {
+    if (!mention || !workspace) return [];
+    try {
+      return mentionSuggestions(workspace, mention.query);
+    } catch {
+      return [];
+    }
+  }, [mention?.query, workspace]);
+  const suggestions = React.useMemo(() => {
+    if (state.focus !== 'input' || overlayOpen) return [];
+    return mention ? mentionItems : slashSuggestions(PALETTE_COMMANDS, state.input);
+  }, [state.focus, overlayOpen, mention, mentionItems, state.input]);
   const selectedSuggestion = suggestions[Math.min(slashIndex, suggestions.length - 1)];
+
+  const chooseSuggestion = (entry: Suggestion, submit: boolean): void => {
+    if (entry.kind === 'command') {
+      controller.setInput(entry.insert);
+      if (submit) controller.submitInput();
+      return;
+    }
+    const editor = inputEditor.current;
+    const input = editor?.plainText ?? controller.getSnapshot().input;
+    const cursor = editor
+      ? editor.editBuffer.cellOffsetToStringIndex(editor.cursorOffset)
+      : inputCursor;
+    const active = activeMention(input, cursor);
+    if (!active) return;
+    const inserted = insertMention(input, active, entry.insert);
+    setMentionTokens((tokens) => {
+      // Drop tokens that no longer occur before adding the new selection.
+      const live = tokens.filter((token) => mentionRanges(input, [token]).length > 0);
+      return live.includes(entry.insert) ? live : [...live, entry.insert];
+    });
+    if (inserted.input === input) {
+      if (editor) {
+        editor.cursorOffset = editor.editBuffer.stringIndexToCellOffset(inserted.cursor);
+        setInputCursor(inserted.cursor);
+      }
+      return;
+    }
+    pendingCursor.current = inserted.cursor;
+    controller.setInput(inserted.input);
+  };
+
+  const deleteMention = (direction: 'backward' | 'forward'): boolean => {
+    const editor = inputEditor.current;
+    if (!editor || state.focus !== 'input' || overlayOpen) return false;
+    if (editor.hasSelection()) return false;
+    const cursor = editor.editBuffer.cellOffsetToStringIndex(editor.cursorOffset);
+    const range = mentionDeletion(editor.plainText, cursor, direction, mentionTokens);
+    if (!range) return false;
+    const start = editor.editBuffer.offsetToPosition(
+      editor.editBuffer.stringIndexToCellOffset(range.removeStart),
+    );
+    const end = editor.editBuffer.offsetToPosition(
+      editor.editBuffer.stringIndexToCellOffset(range.removeEnd),
+    );
+    if (!start || !end) return false;
+    editor.deleteRange(start.row, start.col, end.row, end.col);
+    editor.setCursor(start.row, start.col);
+    setInputCursor(range.removeStart);
+    setMentionTokens((tokens) => tokens.filter((token) => token !== range.token));
+    const next = editor.plainText;
+    if (next !== controller.getSnapshot().input) controller.setInput(next);
+    return true;
+  };
 
   // Header is a one-line bar with a rule underneath. The full-width session
   // strip adds a tab row and its own rule below it. InputBar has top and bottom
@@ -231,6 +326,11 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   }, [state.transcript, state.turns, state.showWelcome, onboarding, turnCache]);
   const visibleBodyHeight = Math.max(1, bodyHeight - transcriptInset);
 
+  const syncInputCursor = (): void => {
+    const editor = inputEditor.current;
+    if (editor) setInputCursor(editor.editBuffer.cellOffsetToStringIndex(editor.cursorOffset));
+  };
+
   useEffect(() => {
     setSlashIndex(0);
   }, [state.input]);
@@ -255,10 +355,39 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     const editor = inputEditor.current;
     if (!editor || editor.plainText === state.input) return;
     // Controller-driven updates (history, slash completion, /clear, submit)
-    // replace the native buffer and leave the cursor at the end.
+    // replace the native buffer. Insertions place the cursor explicitly;
+    // everything else leaves it at the end.
     editor.setText(state.input);
-    editor.gotoBufferEnd();
+    const target = pendingCursor.current;
+    pendingCursor.current = null;
+    if (target !== null) {
+      const clamped = Math.max(0, Math.min(target, state.input.length));
+      editor.cursorOffset = editor.editBuffer.stringIndexToCellOffset(clamped);
+    } else {
+      editor.gotoBufferEnd();
+    }
+    syncInputCursor();
   }, [state.input]);
+
+  useEffect(() => {
+    if (state.input !== '') return;
+    setMentionTokens((tokens) => (tokens.length === 0 ? tokens : []));
+  }, [state.input]);
+
+  useEffect(() => {
+    const editor = inputEditor.current;
+    if (!editor) return;
+    // `setText` drops native highlights, so repaint tracked mentions whenever
+    // the prompt text, tokens, theme, or mounted editor changes.
+    editor.clearAllHighlights();
+    const styleId = mentionStyle.getStyleId('mention');
+    if (styleId === null) return;
+    for (const range of mentionRanges(state.input, mentionTokens)) {
+      const start = editor.editBuffer.stringIndexToCellOffset(range.start);
+      const end = editor.editBuffer.stringIndexToCellOffset(range.end);
+      if (end > start) editor.addHighlightByCharRange({ start, end, styleId });
+    }
+  }, [state.input, mentionTokens, mentionStyle, promptHidden, state.sessionId]);
 
   useEffect(() => {
     if (menu || interaction) return;
@@ -349,6 +478,8 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     suggestions,
     ...(selectedSuggestion ? { selectedSuggestion } : {}),
     setSlashIndex,
+    chooseSuggestion,
+    deleteMention,
     clearNativeSelection: () => {
       if (!renderer.hasSelection) return false;
       renderer.clearSelection();
@@ -464,7 +595,9 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       : undefined;
   const handleInputChange = (): void => {
     const editor = inputEditor.current;
-    if (editor && editor.plainText !== state.input) controller.setInput(editor.plainText);
+    if (!editor) return;
+    syncInputCursor();
+    if (editor.plainText !== state.input) controller.setInput(editor.plainText);
   };
 
   const connected = state.hosts.filter((host) => host.status === 'connected').length;
@@ -577,8 +710,6 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 }}
                 onAnswerChange={(value) => controller.setApprovalAnswer(value)}
                 onSubmitAnswer={() => controller.submitApprovalAnswer()}
-                onConfirmationChange={(value) => controller.setApprovalConfirmation(value)}
-                onSubmitConfirmation={() => controller.submitApprovalConfirmation()}
                 answerScrollRef={answerScroll}
                 onHostValueChange={(value) => controller.hostFormSetValue(value)}
                 onGroupValueChange={(value) => controller.setGroupValue(value)}
@@ -649,8 +780,10 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                     placeholderColor={theme.text.faint}
                     textColor={theme.text.base}
                     focusedTextColor={theme.text.base}
+                    syntaxStyle={mentionStyle}
                     {...caret}
                     onContentChange={handleInputChange}
+                    onCursorChange={syncInputCursor}
                     onSubmit={() => controller.submitInput()}
                   />
                 }
@@ -669,8 +802,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                   const entry = suggestions[index];
                   if (!entry) return;
                   setSlashIndex(index);
-                  controller.setInput(entry.insert);
-                  controller.submitInput();
+                  chooseSuggestion(entry, true);
                 }}
               />
             </box>
@@ -701,6 +833,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           contextTokens={state.contextTokens}
           contextWindow={state.contextWindow}
           paused={promptHidden}
+          workspace={state.workspaceRoot}
           opacity={dimOpacity}
         />
       </box>

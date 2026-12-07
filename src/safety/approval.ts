@@ -175,11 +175,6 @@ export class ApprovalManager {
       throw new UserError('opsh: approval is required, but no interactive approver is available.');
     }
     const safeCommand = this.redactor.redact(command);
-    const confirmation = decision.obligations.includes('typed-confirm')
-      ? caps.includes('host.destroy')
-        ? 'DESTROY'
-        : 'CONFIRM'
-      : undefined;
     const sensitiveRead =
       caps.includes('fs.read.sensitive') &&
       !caps.includes('host.mutate') &&
@@ -199,9 +194,6 @@ export class ApprovalManager {
       `Hosts (${hosts.length}): ${hosts.join(', ')}`,
       '',
       `$ ${safeCommand}`,
-      ...(confirmation
-        ? ['', `Confirmation: type ${confirmation} to approve.`]
-        : []),
     ].join('\n');
     const approval = await this.approver.requestApproval(
       {
@@ -213,7 +205,6 @@ export class ApprovalManager {
         risk,
         command: safeCommand,
         capabilities: caps,
-        ...(confirmation ? { confirmation } : {}),
       },
       signal,
     );
@@ -332,7 +323,6 @@ export class ApprovalManager {
         capabilities,
       };
     }
-    const confirmation = policy.obligations.includes('typed-confirm') ? 'WRITE' : undefined;
     const safeDiff = this.redactor.redact(diff);
     const detail = [
       `Path: ${path}`,
@@ -344,7 +334,6 @@ export class ApprovalManager {
         : []),
       '',
       safeDiff,
-      ...(confirmation ? ['', `Confirmation: type ${confirmation} to approve.`] : []),
     ].join('\n');
     const decision = await this.approver.requestApproval(
       {
@@ -356,7 +345,6 @@ export class ApprovalManager {
         risk: sensitivity === 'critical' ? 'destructive' : 'modifying',
         diff: safeDiff,
         capabilities,
-        ...(confirmation ? { confirmation } : {}),
       },
       signal,
     );
@@ -364,6 +352,185 @@ export class ApprovalManager {
       approved: decision.approved,
       source: decision.approved ? decision.source : 'user',
       ...(decision.approved ? {} : { reason: 'Write denied by the user.' }),
+      rule: policy.rule,
+      capabilities,
+    };
+  }
+
+  /**
+   * Local workspace reads are allowed unless the path looks like a secret.
+   * The workspace root itself is enforced by the local tool, not here.
+   */
+  async approveLocalRead(path: string, signal?: AbortSignal): Promise<CommandApprovalResult> {
+    const sensitive = classifyReadPath(path) === 'sensitive';
+    const capabilities: Capability[] = sensitive
+      ? ['local.read', 'fs.read.sensitive']
+      : ['local.read'];
+    const policy = this.policy.evaluate({
+      mode: this.mode,
+      tool: 'local_read_file',
+      capabilities,
+      path,
+    });
+    const decided = this.fromPolicy(policy, capabilities);
+    if (decided) return decided;
+    if (!this.approver) {
+      return {
+        approved: false,
+        source: 'policy',
+        reason: 'Sensitive local reads require interactive approval and no approver is available.',
+        rule: policy.rule,
+        capabilities,
+      };
+    }
+    const decision = await this.approver.requestApproval(
+      {
+        id: `approval-${++this.requestCounter}`,
+        kind: 'local-read',
+        title: `Read local file ${path}?`,
+        detail: [
+          `Path: ${path}`,
+          `Capabilities: ${capabilities.join(', ')}`,
+          'The file contents are sent to the model and may be retained in task history.',
+        ].join('\n'),
+        hosts: ['local'],
+        risk: 'read-only',
+        command: this.redactor.redact(path),
+        capabilities,
+      },
+      signal,
+    );
+    return {
+      approved: decision.approved,
+      source: decision.approved ? decision.source : 'user',
+      ...(decision.approved ? {} : { reason: 'Local read denied by the user.' }),
+      rule: policy.rule,
+      capabilities,
+    };
+  }
+
+  /** A local write always asks in build mode and is blocked in plan mode. */
+  async approveLocalWrite(
+    path: string,
+    diff: string,
+    signal?: AbortSignal,
+  ): Promise<CommandApprovalResult> {
+    const critical = classifyWritePath(path) === 'critical';
+    const capabilities: Capability[] = critical
+      ? ['local.write', 'fs.write.critical']
+      : ['local.write'];
+    const policy = this.policy.evaluate({
+      mode: this.mode,
+      tool: 'local_write_file',
+      capabilities,
+      path,
+    });
+    const decided = this.fromPolicy(policy, capabilities);
+    if (decided) return decided;
+    if (!this.approver) {
+      return {
+        approved: false,
+        source: 'policy',
+        reason: 'Local file writes require interactive approval and no approver is available.',
+        rule: policy.rule,
+        capabilities,
+      };
+    }
+    const safeDiff = this.redactor.redact(diff);
+    const decision = await this.approver.requestApproval(
+      {
+        id: `approval-${++this.requestCounter}`,
+        kind: 'local-write',
+        title: `Write local file ${path}?`,
+        detail: [
+          `Path: ${path}`,
+          `Capabilities: ${capabilities.join(', ')}`,
+          `Policy: ${policy.rule}`,
+          '',
+          safeDiff,
+        ].join('\n'),
+        hosts: ['local'],
+        risk: critical ? 'destructive' : 'modifying',
+        command: this.redactor.redact(path),
+        diff: safeDiff,
+        capabilities,
+      },
+      signal,
+    );
+    return {
+      approved: decision.approved,
+      source: decision.approved ? decision.source : 'user',
+      ...(decision.approved ? {} : { reason: 'Local write denied by the user.' }),
+      rule: policy.rule,
+      capabilities,
+    };
+  }
+
+  /** Uploads and downloads are explicit data flows, never auto-approved. */
+  async approveTransfer(
+    direction: 'upload' | 'download',
+    localPath: string,
+    remotePath: string,
+    hosts: string[],
+    size: number,
+    hash: string,
+    diff?: string,
+    signal?: AbortSignal,
+  ): Promise<CommandApprovalResult> {
+    const capability: Capability =
+      direction === 'upload' ? 'local.transfer.up' : 'local.transfer.down';
+    const capabilities: Capability[] = [capability];
+    if (direction === 'upload' && classifyWritePath(remotePath) === 'critical') {
+      capabilities.push('fs.write.critical');
+    }
+    const policy = this.policy.evaluate({
+      mode: this.mode,
+      tool: direction === 'upload' ? 'upload_file' : 'download_file',
+      capabilities,
+      hosts,
+      path: remotePath,
+    });
+    const decided = this.fromPolicy(policy, capabilities);
+    if (decided) return decided;
+    if (!this.approver) {
+      return {
+        approved: false,
+        source: 'policy',
+        reason: 'File transfers require interactive approval and no approver is available.',
+        rule: policy.rule,
+        capabilities,
+      };
+    }
+    const safeDiff = diff ? this.redactor.redact(diff) : undefined;
+    const decision = await this.approver.requestApproval(
+      {
+        id: `approval-${++this.requestCounter}`,
+        kind: 'transfer',
+        title: direction === 'upload' ? `Upload ${localPath}?` : `Download ${remotePath}?`,
+        detail: [
+          direction === 'upload' ? `Local: ${localPath}` : `Local destination: ${localPath}`,
+          direction === 'upload' ? `Remote: ${remotePath}` : `Remote source: ${remotePath}`,
+          `Hosts (${hosts.length}): ${hosts.join(', ')}`,
+          `Size: ${size} bytes`,
+          `SHA-256: ${hash}`,
+          `Capabilities: ${capabilities.join(', ')}`,
+          `Policy: ${policy.rule}`,
+          ...(safeDiff ? ['', safeDiff] : []),
+        ].join('\n'),
+        hosts,
+        risk: direction === 'upload' && capabilities.includes('fs.write.critical')
+          ? 'destructive'
+          : 'modifying',
+        command: this.redactor.redact(direction === 'upload' ? remotePath : localPath),
+        capabilities,
+        ...(safeDiff ? { diff: safeDiff } : {}),
+      },
+      signal,
+    );
+    return {
+      approved: decision.approved,
+      source: decision.approved ? decision.source : 'user',
+      ...(decision.approved ? {} : { reason: 'Transfer denied by the user.' }),
       rule: policy.rule,
       capabilities,
     };

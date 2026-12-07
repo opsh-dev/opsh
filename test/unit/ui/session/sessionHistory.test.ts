@@ -14,6 +14,7 @@ describe('session history', () => {
       turns: [
         {
           prompt: 'check disk',
+          mentions: [{ path: 'scripts/deploy.sh', type: 'file' }],
           mode: 'plan',
           steps: [
             { kind: 'thinking', text: 'Checked the disk first.', durationMs: 800 },
@@ -48,6 +49,7 @@ describe('session history', () => {
         },
         {
           prompt: 'check memory',
+          mentions: [{ path: 'scripts', type: 'directory' }],
           mode: 'build',
           summary: 'Memory is fine.',
           status: 'running',
@@ -73,7 +75,12 @@ describe('session history', () => {
       'summary',
     ]);
     expect(items[0]).toMatchObject({ kind: 'report', title: 'Earlier context' });
-    expect(items[1]).toMatchObject({ kind: 'user', text: 'check disk', mode: 'plan' });
+    expect(items[1]).toMatchObject({
+      kind: 'user',
+      text: 'check disk',
+      mode: 'plan',
+      mentions: [{ path: 'scripts/deploy.sh', type: 'file' }],
+    });
     expect(items[2]).toMatchObject({
       kind: 'thinking',
       text: 'Checked the disk first.',
@@ -101,7 +108,12 @@ describe('session history', () => {
       stdout: '/dev/sda1 80% /',
     });
     expect(items[7]).toMatchObject({ kind: 'assistant', text: 'Disk usage needs attention.' });
-    expect(items[9]).toMatchObject({ kind: 'user', text: 'check memory', mode: 'build' });
+    expect(items[9]).toMatchObject({
+      kind: 'user',
+      text: 'check memory',
+      mode: 'build',
+      mentions: [{ path: 'scripts', type: 'directory' }],
+    });
     expect(items[10]).toMatchObject({ kind: 'summary', status: 'cancelled' });
     expect(new Set(items.map((item) => item.id)).size).toBe(items.length);
 

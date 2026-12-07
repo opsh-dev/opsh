@@ -65,6 +65,18 @@ describe('session store', () => {
     expect(stat.mode & 0o777).toBe(0o600);
   });
 
+  it('round-trips prompt mentions', async () => {
+    const created = store.create();
+    created.context.turns.push({
+      ...turn('inspect @src/main.ts'),
+      mentions: [{ path: 'src/main.ts', type: 'file' }],
+    });
+    await store.save(created);
+    expect((await store.load(created.meta.id))?.context.turns[0]?.mentions).toEqual([
+      { path: 'src/main.ts', type: 'file' },
+    ]);
+  });
+
   it('keeps automatic and manual title sources', async () => {
     const automatic = store.create();
     automatic.meta.title = 'Check disk usage';

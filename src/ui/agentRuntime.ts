@@ -4,6 +4,8 @@ import { tasksDir } from '../util/paths.js';
 import { AgentEngine, type AgentEvent } from '../agent/engine.js';
 import type { RunbookDocument } from '../agent/runbooks.js';
 import { BTW_SYSTEM_PROMPT, btwMessages } from '../agent/btw.js';
+import { Workspace } from '../core/workspace.js';
+import type { PromptMention } from '../core/types.js';
 import { generateSessionTitle } from '../agent/title.js';
 import { discoverContextWindow } from '../llm/contextWindow.js';
 import { ConversationContext, type ConversationContextSnapshot } from '../agent/context.js';
@@ -60,6 +62,8 @@ interface QueuedPromptRun {
   targetExpression: string;
   targetHosts: string[];
   mode: ApprovalMode;
+  workspace?: Workspace;
+  mentions?: PromptMention[];
 }
 
 interface QueuedDirectRun {
@@ -242,8 +246,18 @@ export class AgentRuntime {
       this.deps.error('Target set is empty. Use /target or select hosts in the sidebar.');
       return;
     }
+    let workspace: Workspace | undefined;
+    if (state.workspaceRoot) {
+      try {
+        workspace = new Workspace(state.workspaceRoot);
+      } catch (error) {
+        this.deps.error(this.deps.redactor().redact((error as Error).message));
+        return;
+      }
+    }
+    const mentions = workspace ? workspace.mentionsInPromptSync(prompt) : [];
     const busy = state.taskRunning || this.draining || this.queue.length > 0;
-    const id = this.addRunItem(prompt, state.approvalMode, busy);
+    const id = this.addRunItem(prompt, state.approvalMode, busy, mentions);
     this.queue.push({
       kind: 'prompt',
       id,
@@ -251,6 +265,8 @@ export class AgentRuntime {
       targetExpression: state.targetExpression,
       targetHosts: [...state.targetHosts],
       mode: state.approvalMode,
+      ...(workspace ? { workspace } : {}),
+      ...(mentions.length > 0 ? { mentions } : {}),
     });
     await this.drain();
   }
@@ -419,7 +435,12 @@ export class AgentRuntime {
     this.deps.update({ btw: undefined });
   }
 
-  private addRunItem(text: string, mode: ApprovalMode, queued: boolean): string {
+  private addRunItem(
+    text: string,
+    mode: ApprovalMode,
+    queued: boolean,
+    mentions: PromptMention[] = [],
+  ): string {
     const id = this.deps.nextTranscriptId();
     // Sending returns to the newest output. A queued run that starts later must
     // not move what the operator is reading.
@@ -430,6 +451,7 @@ export class AgentRuntime {
       text: this.deps.redactor().redact(text),
       at: Date.now(),
       mode,
+      ...(mentions.length > 0 ? { mentions } : {}),
       ...(queued ? { queued: true } : {}),
     });
     return id;
@@ -487,6 +509,8 @@ export class AgentRuntime {
         prompt: run.prompt,
         targetExpression: run.targetExpression,
         targetHosts: run.targetHosts,
+        ...(run.workspace ? { workspace: run.workspace } : {}),
+        ...(run.mentions && run.mentions.length > 0 ? { mentions: run.mentions } : {}),
         signal: controller.signal,
         onEvent: (event) => this.handleEvent(event),
       });

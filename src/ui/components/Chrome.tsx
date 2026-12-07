@@ -227,7 +227,7 @@ export function InputBar(props: {
             const selected = index === selectedSuggestion;
             return (
               <box
-                key={`${entry.kind}-${entry.label}`}
+                key={`${entry.kind}-${entry.mentionPath ?? entry.label}`}
                 paddingX={SPACING.xs}
                 backgroundColor={selected ? theme.background.raised.high : undefined}
                 flexShrink={0}
@@ -258,7 +258,9 @@ export function InputBar(props: {
                   >
                     {entry.label.padEnd(labelWidth)}
                   </span>
-                  <span fg={theme.text.faint}> {entry.description}</span>
+                  {entry.description ? (
+                    <span fg={theme.text.faint}> {entry.description}</span>
+                  ) : null}
                 </text>
               </box>
             );

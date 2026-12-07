@@ -163,18 +163,37 @@ describe('approval policy', () => {
     expect(approver.requests).toHaveLength(1);
   });
 
-  it('requires typed confirmation for destructive commands and critical writes', async () => {
+  it('asks for destructive commands and critical writes', async () => {
     const { approvals, approver } = manager();
     await approvals.approveCommand('rm -rf /tmp/x', 'destructive', ['web-01']);
     await approvals.approveWrite('web-01', '/etc/ssh/sshd_config', 'diff');
 
-    expect(approver.requests[0]).toMatchObject({ confirmation: 'DESTROY' });
-    expect(approver.requests[0]?.detail).toContain('Confirmation: type DESTROY');
+    expect(approver.requests[0]).toMatchObject({ risk: 'destructive' });
+    expect('confirmation' in approver.requests[0]!).toBe(false);
+    expect(approver.requests[0]?.detail).not.toContain('Confirmation:');
     expect(approver.requests[1]).toMatchObject({
-      confirmation: 'WRITE',
       risk: 'destructive',
       capabilities: ['fs.write', 'fs.write.critical'],
     });
+    expect('confirmation' in approver.requests[1]!).toBe(false);
+  });
+
+  it('asks for an upload to a critical remote path as destructive', async () => {
+    const { approvals, approver } = manager();
+    await approvals.approveTransfer(
+      'upload',
+      'scripts/deploy.sh',
+      '/root/deploy.sh',
+      ['web-01'],
+      120,
+      'hash',
+    );
+    expect(approver.requests[0]).toMatchObject({
+      kind: 'transfer',
+      risk: 'destructive',
+      capabilities: ['local.transfer.up', 'fs.write.critical'],
+    });
+    expect('confirmation' in approver.requests[0]!).toBe(false);
   });
 
   it('asks before reading a sensitive file and allows ordinary reads', async () => {

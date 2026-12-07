@@ -31,11 +31,7 @@ describe('capability policy', () => {
         tool: 'run_command',
         capabilities: commandCapabilities('destructive'),
       }),
-    ).toMatchObject({
-      outcome: 'ask',
-      rule: 'mutation.destructive',
-      obligations: ['typed-confirm'],
-    });
+    ).toMatchObject({ outcome: 'ask', rule: 'mutation.destructive', obligations: [] });
   });
 
   it('denies mutations in plan mode', () => {
@@ -50,7 +46,7 @@ describe('capability policy', () => {
     }
   });
 
-  it('asks before any write and adds typed confirmation for critical paths', () => {
+  it('asks before any write and marks critical paths with their specific rule', () => {
     expect(
       policy.evaluate({
         mode: 'build',
@@ -67,7 +63,7 @@ describe('capability policy', () => {
     ).toMatchObject({
       outcome: 'ask',
       rule: 'write.critical',
-      obligations: ['diff', 'snapshot', 'typed-confirm'],
+      obligations: ['diff', 'snapshot'],
     });
   });
 
@@ -96,6 +92,29 @@ describe('capability policy', () => {
     expect(
       policy.evaluate({ mode: 'build', tool: 'run_command', capabilities }),
     ).toMatchObject({ outcome: 'ask' });
+  });
+
+  it('allows local reads and asks for local writes and transfers', () => {
+    expect(
+      policy.evaluate({ mode: 'build', tool: 'local_read_file', capabilities: ['local.read'] }),
+    ).toMatchObject({ outcome: 'allow', rule: 'local.read' });
+    expect(
+      policy.evaluate({ mode: 'build', tool: 'local_write_file', capabilities: ['local.write'] }),
+    ).toMatchObject({ outcome: 'ask', rule: 'local.write' });
+    expect(
+      policy.evaluate({
+        mode: 'build',
+        tool: 'upload_file',
+        capabilities: ['local.transfer.up'],
+      }),
+    ).toMatchObject({ outcome: 'ask', rule: 'local.transfer.up' });
+    expect(
+      policy.evaluate({
+        mode: 'plan',
+        tool: 'local_write_file',
+        capabilities: ['local.write'],
+      }),
+    ).toMatchObject({ outcome: 'deny', rule: 'plan.local.write' });
   });
 
   it('fails closed when no capability is recognized', () => {

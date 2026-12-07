@@ -3,13 +3,17 @@ export interface SlashCommand {
   description: string;
 }
 
+export type SuggestionKind = 'command' | 'mention-file' | 'mention-folder';
+
 export interface Suggestion {
   /** Text shown in the menu and used as the stable identity. */
   label: string;
   description: string;
-  /** Full prompt text inserted when the suggestion is chosen. */
+  /** Prompt text inserted when the suggestion is chosen. */
   insert: string;
-  kind: 'command';
+  kind: SuggestionKind;
+  /** For mentions, the workspace-relative path with a trailing slash for folders. */
+  mentionPath?: string;
 }
 
 /** Return the slash prefix to filter, or undefined when the prompt is not a command word. */

@@ -40,7 +40,10 @@ export class HeadlessApprover implements Approver {
       case 'runbook':
         return this.decide(this.allow.allowPlan);
       case 'read-file':
-        return this.decide(this.allow.allowSensitiveRead ?? false);
+      case 'local-read':
+      case 'local-write':
+      case 'transfer':
+        return this.decide(false);
       case 'write-file':
         return this.decide(
           request.risk === 'destructive'

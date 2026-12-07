@@ -1,6 +1,6 @@
 import type { LLMMessage } from '../llm/types.js';
 import type { Redactor } from '../safety/redaction.js';
-import type { CommandResult, TaskRecord } from '../core/types.js';
+import type { CommandResult, PromptMention, TaskRecord } from '../core/types.js';
 import type { ApprovalMode } from '../config/types.js';
 
 /** Approximately 12k tokens, leaving room for the new prompt and the response. */
@@ -61,6 +61,8 @@ export type ContextStep =
 
 export interface ContextTurn {
   prompt: string;
+  /** Workspace files and folders referenced by the prompt. */
+  mentions?: PromptMention[];
   /** Approval mode active when the prompt was sent. */
   mode?: ApprovalMode;
   /** Chronological reasoning, narrative, and tool steps. */
@@ -285,6 +287,7 @@ export function contextTurnFromTask(
   const turnMode = task.mode ?? mode;
   return {
     prompt: redactor.redact(task.prompt),
+    ...(task.mentions && task.mentions.length > 0 ? { mentions: task.mentions } : {}),
     ...(turnMode ? { mode: turnMode } : {}),
     ...(steps.length > 0 ? { steps } : {}),
     ...(task.plan

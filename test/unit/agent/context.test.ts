@@ -26,6 +26,7 @@ describe('conversation context', () => {
     const context = new ConversationContext();
     context.record(
       task({
+        mentions: [{ path: 'scripts/deploy.sh', type: 'file' }],
         activity: [
           { kind: 'thinking', text: 'Because the disk filled up.', durationMs: 1500 },
           { kind: 'thinking', text: 'Confirmed the filesystem.', durationMs: 700 },
@@ -65,6 +66,9 @@ describe('conversation context', () => {
     expect(text).toContain('/dev/sda1 80% /');
     expect(text).toContain('web-01: ok exit 0');
     expect(context.snapshot().turns[0]?.mode).toBe('plan');
+    expect(context.snapshot().turns[0]?.mentions).toEqual([
+      { path: 'scripts/deploy.sh', type: 'file' },
+    ]);
     expect(context.snapshot().turns[0]?.actions[0]?.label).toBe('read-only: df -h');
     expect(context.snapshot().turns[0]?.steps).toEqual([
       { kind: 'thinking', text: 'Because the disk filled up.', durationMs: 1500 },

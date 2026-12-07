@@ -142,17 +142,41 @@ export type Capability =
   | 'fs.write'
   | 'fs.write.critical'
   | 'net.egress'
-  | 'priv.escalate';
+  | 'priv.escalate'
+  | 'local.read'
+  | 'local.write'
+  | 'local.transfer.up'
+  | 'local.transfer.down';
 
 /** What an audit record describes. */
-export type AuditAction = 'command' | 'read' | 'write' | 'plan' | 'target';
+export type AuditAction =
+  | 'command'
+  | 'read'
+  | 'write'
+  | 'local-read'
+  | 'local-write'
+  | 'upload'
+  | 'download'
+  | 'plan'
+  | 'target';
 
 /** The gate's outcome for one action. */
 export type AuditDecision = 'allow' | 'deny' | 'ask';
 
 export interface ApprovalRequest {
   id: string;
-  kind: 'command' | 'plan' | 'multi-host' | 'write-file' | 'read-file' | 'sudo' | 'question' | 'runbook';
+  kind:
+    | 'command'
+    | 'plan'
+    | 'multi-host'
+    | 'write-file'
+    | 'read-file'
+    | 'local-write'
+    | 'local-read'
+    | 'transfer'
+    | 'sudo'
+    | 'question'
+    | 'runbook';
   title: string;
   detail: string;
   hosts: string[];
@@ -163,12 +187,6 @@ export interface ApprovalRequest {
   defaultValue?: string;
   /** Capabilities the policy attached to this request. */
   capabilities?: Capability[];
-  /**
-   * When set, the operator must type this exact phrase before the dialog can
-   * approve. Interactive frontends enforce it; non-interactive approvers use
-   * their explicit flags instead.
-   */
-  confirmation?: string;
 }
 
 export interface ApprovalDecision {
@@ -214,9 +232,18 @@ export type TaskActivity =
   | { kind: 'assistant'; text: string }
   | { kind: 'tool'; callId: string; label?: string };
 
+/** A workspace file or folder referenced with `@` in a prompt. */
+export interface PromptMention {
+  /** Workspace-relative path, using `/` separators. */
+  path: string;
+  type: 'file' | 'directory';
+}
+
 export interface TaskRecord {
   id: string;
   prompt: string;
+  /** Workspace files and folders referenced by the prompt. */
+  mentions?: PromptMention[];
   targetExpression: string;
   targetHosts: string[];
   startedAt: string;

@@ -1,0 +1,321 @@
+import { createHash, randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import type { PromptMention } from './types.js';
+import { UserError } from '../util/errors.js';
+
+/** Directories that make a file picker slow and are rarely useful as context. */
+const IGNORED_DIRECTORIES = new Set(['.git', '.opsh', 'node_modules', 'dist', 'build', '.cache']);
+const MAX_LIST_ENTRIES = 2_000;
+const MAX_TREE_ENTRIES = 10_000;
+const MAX_TREE_DEPTH = 12;
+const TREE_CACHE_MS = 5_000;
+
+export interface WorkspaceEntry {
+  name: string;
+  /** Path relative to the browsed directory, using `/` separators. */
+  path: string;
+  type: 'file' | 'directory';
+  size?: number;
+}
+
+export interface WorkspaceFile {
+  path: string;
+  content: string;
+  size: number;
+  mode: number;
+  mtimeMs?: number;
+  truncated: boolean;
+  hash: string;
+}
+
+export interface WorkspaceWriteResult {
+  path: string;
+  size: number;
+  mode: number;
+  backupPath?: string;
+}
+
+function within(base: string, target: string): boolean {
+  const relative = path.relative(base, target);
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+}
+
+function hashText(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+/**
+ * A local directory tree the agent may inspect. The launch root is the only
+ * workspace; `active` exists for the `@` picker to browse a descendant without
+ * changing that scope. Every operation canonicalizes through `realpath`, so a
+ * workspace symlink cannot escape it.
+ */
+export class Workspace {
+  readonly root: string;
+  readonly active: string;
+  private treeCache?: { at: number; entries: WorkspaceEntry[] };
+
+  constructor(root: string, active: string = root) {
+    this.root = path.resolve(root);
+    this.active = path.resolve(active);
+    if (!within(this.root, this.active)) {
+      throw new UserError('opsh: workspace must stay inside the launch directory');
+    }
+  }
+
+  /** Path relative to the browsed directory, using `/` separators. */
+  relative(target: string): string {
+    const relative = path.relative(this.active, path.resolve(target)).split(path.sep).join('/');
+    return relative || '.';
+  }
+
+  /** Resolve a workspace-relative path and reject lexical escapes. */
+  resolve(input: string): string {
+    const target = path.resolve(this.active, input || '.');
+    if (!within(this.active, target)) {
+      throw new UserError(`opsh: path is outside the workspace: ${input}`);
+    }
+    return target;
+  }
+
+  /** Canonical directory for this workspace, with symlinks resolved. */
+  private async realActive(): Promise<string> {
+    try {
+      return await fsp.realpath(this.active);
+    } catch {
+      throw new UserError(`opsh: workspace does not exist: ${this.active}`);
+    }
+  }
+
+  async list(input = '', options: { includeFiles?: boolean } = {}): Promise<WorkspaceEntry[]> {
+    const target = this.resolve(input);
+    const base = await this.realActive();
+    let real: string;
+    try {
+      real = await fsp.realpath(target);
+    } catch {
+      throw new UserError(`opsh: path does not exist: ${input || this.active}`);
+    }
+    if (!within(base, real)) throw new UserError(`opsh: path escapes the workspace: ${input}`);
+    const stat = await fsp.stat(real);
+    if (!stat.isDirectory()) throw new UserError(`opsh: not a directory: ${input}`);
+
+    const entries: WorkspaceEntry[] = [];
+    for (const entry of await fsp.readdir(real, { withFileTypes: true })) {
+      if (entries.length >= MAX_LIST_ENTRIES) break;
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory() && IGNORED_DIRECTORIES.has(entry.name)) continue;
+      if (!entry.isDirectory() && !entry.isFile()) continue;
+      if (!options.includeFiles && !entry.isDirectory()) continue;
+      const full = path.join(real, entry.name);
+      entries.push({
+        name: entry.name,
+        path: this.relative(full),
+        type: entry.isDirectory() ? 'directory' : 'file',
+        ...(entry.isFile() ? { size: (await fsp.stat(full)).size } : {}),
+      });
+    }
+    return entries.sort((a, b) =>
+      a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'directory' ? -1 : 1,
+    );
+  }
+
+  /**
+   * Bounded recursive index for the `@` mention picker. The launch tree is
+   * walked breadth-first, skipping symlinks and ignored directories. Results
+   * are cached briefly so typing does not rescan on every keystroke.
+   */
+  listTreeSync(): WorkspaceEntry[] {
+    const now = Date.now();
+    if (this.treeCache && now - this.treeCache.at < TREE_CACHE_MS) {
+      return this.treeCache.entries;
+    }
+    const entries: WorkspaceEntry[] = [];
+    let base: string;
+    try {
+      base = fs.realpathSync(this.active);
+    } catch {
+      return [];
+    }
+    const pending: Array<{ dir: string; depth: number }> = [{ dir: base, depth: 0 }];
+    const seen = new Set<string>([base]);
+    for (let cursor = 0; cursor < pending.length && entries.length < MAX_TREE_ENTRIES; cursor += 1) {
+      const current = pending[cursor]!;
+      let children: fs.Dirent[];
+      try {
+        children = fs.readdirSync(current.dir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of children) {
+        if (entries.length >= MAX_TREE_ENTRIES) break;
+        if (entry.isSymbolicLink()) continue;
+        if (entry.name.startsWith('.')) continue;
+        if (entry.isDirectory() && IGNORED_DIRECTORIES.has(entry.name)) continue;
+        if (!entry.isDirectory() && !entry.isFile()) continue;
+        const full = path.join(current.dir, entry.name);
+        const relative = path.relative(base, full).split(path.sep).join('/');
+        entries.push({
+          name: entry.name,
+          path: relative,
+          type: entry.isDirectory() ? 'directory' : 'file',
+        });
+        if (!entry.isDirectory() || current.depth >= MAX_TREE_DEPTH) continue;
+        let real: string;
+        try {
+          real = fs.realpathSync(full);
+        } catch {
+          continue;
+        }
+        if (!within(base, real) || seen.has(real)) continue;
+        seen.add(real);
+        pending.push({ dir: full, depth: current.depth + 1 });
+      }
+    }
+    this.treeCache = { at: now, entries };
+    return entries;
+  }
+
+  /**
+   * Resolve `@path` tokens in a prompt to existing workspace entries. Results
+   * keep their first-appearance order and are deduplicated by relative path.
+   */
+  mentionsInPromptSync(prompt: string): PromptMention[] {
+    let base: string;
+    try {
+      base = fs.realpathSync(this.active);
+    } catch {
+      return [];
+    }
+    const found = new Map<string, PromptMention>();
+    for (const match of prompt.matchAll(/(^|\s)@([^\s]+)/g)) {
+      const token = match[2]!;
+      let target: string;
+      try {
+        target = this.resolve(token);
+      } catch {
+        continue;
+      }
+      let real: string;
+      let stat: fs.Stats;
+      try {
+        real = fs.realpathSync(target);
+        if (!within(base, real)) continue;
+        stat = fs.statSync(real);
+      } catch {
+        continue;
+      }
+      if (!stat.isFile() && !stat.isDirectory()) continue;
+      const relative = path.relative(base, real).split(path.sep).join('/');
+      if (!relative || relative.startsWith('..')) continue;
+      found.set(relative, {
+        path: relative,
+        type: stat.isDirectory() ? 'directory' : 'file',
+      });
+    }
+    return [...found.values()];
+  }
+
+  async read(input: string, maxBytes: number): Promise<WorkspaceFile> {
+    const target = this.resolve(input);
+    const base = await this.realActive();
+    const real = await fsp.realpath(target);
+    if (!within(base, real)) throw new UserError(`opsh: path escapes the workspace: ${input}`);
+    const stat = await fsp.stat(real);
+    if (!stat.isFile()) throw new UserError(`opsh: not a regular file: ${input}`);
+    const handle = await fsp.open(real, 'r');
+    try {
+      const length = Math.min(stat.size, Math.max(0, maxBytes));
+      const buffer = Buffer.alloc(length);
+      await handle.read(buffer, 0, length, 0);
+      const content = buffer.toString('utf8');
+      return {
+        path: this.relative(real),
+        content,
+        size: stat.size,
+        mode: stat.mode & 0o777,
+        ...(stat.mtimeMs ? { mtimeMs: stat.mtimeMs } : {}),
+        truncated: stat.size > length,
+        hash: hashText(content),
+      };
+    } finally {
+      await handle.close();
+    }
+  }
+
+  /** Read the whole file as UTF-8, rejecting binary-looking content. */
+  async readText(input: string, maxBytes = 1_048_576): Promise<WorkspaceFile> {
+    const file = await this.read(input, maxBytes);
+    if (file.truncated) throw new UserError(`opsh: file is larger than ${maxBytes} bytes: ${input}`);
+    if (file.content.includes('\u0000')) {
+      throw new UserError(`opsh: binary files are not supported for local text tools: ${input}`);
+    }
+    return file;
+  }
+
+  async writeAtomic(
+    input: string,
+    content: string,
+    options: {
+      mode?: number;
+      backup?: boolean;
+      /** Verify the file still matches what the operator approved. */
+      expected?: { exists: boolean; hash: string };
+    } = {},
+  ): Promise<WorkspaceWriteResult> {
+    const target = this.resolve(input);
+    const base = await this.realActive();
+    const parent = path.dirname(target);
+    const realParent = await fsp.realpath(parent);
+    if (!within(base, realParent)) throw new UserError(`opsh: path escapes the workspace: ${input}`);
+    let previous: fs.Stats | undefined;
+    try {
+      previous = await fsp.lstat(target);
+    } catch {
+      // A new file is allowed.
+    }
+    if (previous?.isSymbolicLink()) {
+      throw new UserError(`opsh: refusing to replace symbolic link: ${input}`);
+    }
+    if (previous && !previous.isFile()) {
+      throw new UserError(`opsh: not a regular file: ${input}`);
+    }
+    if (options.expected) {
+      if (Boolean(previous) !== options.expected.exists) {
+        throw new UserError(`opsh: ${input} changed during approval`);
+      }
+      if (previous) {
+        const current = await this.read(input, 1_048_576);
+        if (current.hash !== options.expected.hash) {
+          throw new UserError(`opsh: ${input} changed during approval`);
+        }
+      }
+    }
+    const mode = options.mode ?? (previous ? previous.mode & 0o777 : 0o644);
+    const backupMode = previous ? previous.mode & 0o777 : mode;
+    const token = `${process.pid}.${randomBytes(4).toString('hex')}`;
+    const temp = path.join(realParent, `.opsh-${token}.tmp`);
+    const backupPath = `${target}.opsh.bak`;
+    let backup: string | undefined;
+    try {
+      if (previous && options.backup !== false) {
+        await fsp.copyFile(target, backupPath);
+        await fsp.chmod(backupPath, backupMode).catch(() => {});
+        backup = backupPath;
+      }
+      await fsp.writeFile(temp, content, { mode });
+      await fsp.chmod(temp, mode).catch(() => {});
+      await fsp.rename(temp, target);
+      return {
+        path: this.relative(target),
+        size: Buffer.byteLength(content, 'utf8'),
+        mode,
+        ...(backup ? { backupPath: this.relative(backup) } : {}),
+      };
+    } finally {
+      await fsp.unlink(temp).catch(() => {});
+    }
+  }
+}

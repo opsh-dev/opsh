@@ -190,6 +190,7 @@ export function buildSessionHistory(
       kind: 'user',
       text: turn.prompt,
       at,
+      ...(turn.mentions && turn.mentions.length > 0 ? { mentions: turn.mentions } : {}),
       ...(turn.mode ? { mode: turn.mode } : {}),
     };
     items.push(user);

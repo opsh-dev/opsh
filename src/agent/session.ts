@@ -61,6 +61,15 @@ const stepSchema = z.discriminatedUnion('kind', [
 
 const turnSchema = z.object({
   prompt: z.string().max(200_000),
+  mentions: z
+    .array(
+      z.object({
+        path: z.string().max(4_000),
+        type: z.enum(['file', 'directory']),
+      }),
+    )
+    .max(200)
+    .optional(),
   mode: z.enum(['plan', 'build']).optional(),
   steps: z.array(stepSchema).max(200).optional(),
   thinking: z.string().max(20_000).optional(),

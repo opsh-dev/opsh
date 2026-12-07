@@ -441,6 +441,7 @@ export class AppController implements Approver, SshSecretPrompts {
         approvalMode: this.config.approval.profile,
         approvalLocked: this.config.approval.profile === 'plan',
         lastAuditPath: this.config.audit.path,
+        workspaceRoot: process.cwd(),
       });
       await this.sessions.initialize(options.resume);
       for (const message of startupNotices) this.notice(message.text, message.tone);
@@ -1040,14 +1041,6 @@ export class AppController implements Approver, SshSecretPrompts {
 
   submitApprovalAnswer(): void {
     this.dialogs.submitApprovalAnswer();
-  }
-
-  setApprovalConfirmation(value: string): void {
-    this.dialogs.setApprovalConfirmation(value);
-  }
-
-  submitApprovalConfirmation(): void {
-    this.dialogs.submitApprovalConfirmation();
   }
 
   setAnswerIndex(index: number): void {

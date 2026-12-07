@@ -15,8 +15,6 @@ export type Interaction =
       /** True when the operator is typing a custom answer instead of choosing an option. */
       answerCustom: boolean;
       answer: string;
-      /** Typed confirmation for destructive actions; compared before approving. */
-      confirmation: string;
       /** Session that asked for this decision, attached when the dialog is shown. */
       sessionId?: string;
       sessionTitle?: string;

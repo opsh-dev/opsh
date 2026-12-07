@@ -25,6 +25,12 @@ Out of scope:
 
 The resolved target set is copied into every tool execution context. `run_command`, `read_file`, `write_file`, and `edit_file` reject the entire call if any requested host is outside that set or unknown. This is enforced in the engine (`src/tools/executor.ts`), not only in the prompt. The model cannot expand the target set; only the operator can use `/target` or the sidebar.
 
+### Local workspace
+
+Local files are a separate scope from remote targets. The launch directory is the only workspace root; local tools reject `..`, symlink escapes, non-regular files, and paths outside it. The `@` suggestions recursively list non-hidden files and folders, but they never change that root.
+
+`local_list` and `local_read_file` are read-only; sensitive local files such as keys and `.env` ask before their contents reach the model. `local_write_file` and `local_edit_file` show a diff and ask for approval; writes are atomic and keep the existing mode. `upload_file` and `download_file` are separate data-flow approvals showing local and remote paths, hosts, size, and SHA-256. The remote side reuses the normal atomic-write and target-containment path. Local execution is not an agent tool.
+
 ### Risk classification and approvals
 
 Every command is classified before execution. Rules live in `~/.config/opsh/rules/*.yaml` and extend the built-ins. The highest matching risk wins. Unknown commands are treated as `modifying`.
@@ -35,14 +41,14 @@ That proof overrides built-in `modifying` patterns, which match text anywhere in
 
 ### Capability policy
 
-`RiskClassifier` produces the coarse risk level. The tool handler derives composable capabilities from it and from sudo, egress findings, and the path: `exec.readonly`, `host.mutate`, `host.destroy`, `fs.read`, `fs.read.sensitive`, `fs.write`, `fs.write.critical`, `net.egress`, and `priv.escalate`. `PolicyEngine` (`src/safety/policy.ts`) turns the capability set and the mode into `allow`, `deny`, or `ask` plus obligations (`diff`, `snapshot`, `typed-confirm`, `audit`). The mode remains the single operator-facing switch; the policy is the explicit, unit-tested rule table behind it.
+`RiskClassifier` produces the coarse risk level. The tool handler derives composable capabilities from it and from sudo, egress findings, and the path: `exec.readonly`, `host.mutate`, `host.destroy`, `fs.read`, `fs.read.sensitive`, `fs.write`, `fs.write.critical`, `net.egress`, and `priv.escalate`. `PolicyEngine` (`src/safety/policy.ts`) turns the capability set and the mode into `allow`, `deny`, or `ask` plus obligations (`diff`, `snapshot`, `audit`). The mode remains the single operator-facing switch; the policy is the explicit, unit-tested rule table behind it.
 
 | Mode | `exec.readonly` / `fs.read` | Modifying / destructive | Sensitive read | `fs.write` | `fs.write.critical` | Multi-host confirmation |
 | --- | --- | --- | --- | --- | --- | --- |
 | `plan` | allow | deny | ask | deny | deny | off |
-| `build` (default) | allow | ask | ask | ask | ask + typed confirm | on |
+| `build` (default) | allow | ask | ask | ask | ask + danger | on |
 
-`build` asks before every modifying or destructive command and every write. Destructive commands require typing `DESTROY` in the approval dialog; a write to system configuration, boot files, account databases, or executables requires typing `WRITE`. The dialog also shows the capabilities, the policy rule, and the reason. `write_file` and `edit_file` show a diff and require approval; changes too large to diff inline get a bounded preview and an explicit warning. Writes preserve an existing file's mode and ownership unless `mode` is explicitly provided, refuse to overwrite when the old content was truncated or unreadable, write through a same-directory temporary file, keep a `.opsh.bak` copy, and verify the file still matches the approved snapshot before replacing it. Symlinks are refused. `edit_file` requires `old_text` to match exactly once. Targets above `confirmThreshold` require confirmation. A denied command is remembered in memory for the session under a parsed, whitespace-normalized key, so cosmetic retries are blocked too.
+`build` asks before every modifying or destructive command and every write. Destructive commands and writes to system configuration, boot files, account databases, or executables use the same explicit `y`/`n` approval dialog with a destructive danger badge. The dialog also shows the capabilities, the policy rule, and the reason. `write_file` and `edit_file` show a diff and require approval; changes too large to diff inline get a bounded preview and an explicit warning. Writes preserve an existing file's mode and ownership unless `mode` is explicitly provided, refuse to overwrite when the old content was truncated or unreadable, write through a same-directory temporary file, keep a `.opsh.bak` copy, and verify the file still matches the approved snapshot before replacing it. Symlinks are refused. `edit_file` requires `old_text` to match exactly once. Targets above `confirmThreshold` require confirmation. A denied command is remembered in memory for the session under a parsed, whitespace-normalized key, so cosmetic retries are blocked too.
 
 The operator can switch between `plan` and `build` at runtime with `/policy`; the change is session-only and is never available to the model. Changing the mode during a task affects the next task only: the running task keeps the mode it started with. `plan` is a hard ceiling: `write_file` and `edit_file` are withheld from the model and `ApprovalManager` rejects writes and modifying/destructive commands even if the model attempts them; the system prompt also tells the model not to modify anything. A configured `plan` profile is a hard lock that `/policy` cannot override. Otherwise, changing the configured default requires editing configuration and restarting.
 
@@ -150,6 +156,8 @@ Prebuilt binaries are published on GitHub Releases with a `SHA256SUMS` file. The
 18. **Plan hashes are evidence, not a contract.** An approved plan is hashed and recorded with subsequent audit entries, and multi-host build tasks cannot run or write until a plan is approved. `opsh` does not yet prove that each executed command matches a step in the plan; per-command approval remains the enforcement point. Treat a plan as a review aid, not a capability grant.
 19. **Sensitive-read detection is heuristic.** It looks for known secret paths in the command line and in `read_file`. A command that computes a path at runtime, reads a secret through an interpreter, or copies data with an unrecognized tool may not be detected. Redaction is still pattern-based.
 20. **The audit chain assumes one writer.** Writes are serialized within a process. Two `opsh` processes appending to the same audit file can interleave and produce a chain that fails verification. Run one opsh per audit file, or ship records to a serialized sink.
+21. **Local transfers are text-only for now.** `upload_file` and `download_file` reject binary content; local text tools read UTF-8. Binary artifacts need a separate byte-preserving path.
+22. **The local workspace is not an OS sandbox.** Local tools run with the operator's local privileges and can read any regular file inside the launch directory, subject to approvals for sensitive paths. Launch opsh from the project you intend to work on; do not start it from a directory containing unrelated secrets.
 
 ## Reporting
 

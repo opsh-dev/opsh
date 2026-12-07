@@ -141,6 +141,7 @@ export class Reporter {
       ['effort', state.effort],
       ['context', context],
       ['target', `${state.targetExpression} (${state.targetHosts.length}/${this.deps.hostCount()} hosts)`],
+      ['workspace', state.workspaceRoot ?? '(launch directory)'],
       ['hosts', `${connected}/${this.deps.hostCount()} connected`],
       [
         'tokens',

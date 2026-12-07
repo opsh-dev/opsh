@@ -105,7 +105,8 @@ docs/                 user and developer documentation
 The safety layer is core. Do not weaken it to simplify UI work.
 
 - All remote actions go through `ToolExecutor` and `ApprovalManager`, including every runbook step.
-- Target containment is enforced in the engine, not only in prompts.
+- Target containment is enforced in the engine, not only in prompts. Local files are a separate scope: workspace-contained local tools, never a selectable remote host.
+- Local writes and uploads/downloads go through the capability policy and approvals; local execution is not an agent tool.
 - Read-only network clients are limited to inventory hosts, loopback, and `safety.egressAllowlist`; other destinations are classified as `modifying`.
 - Risk levels are `read-only`, `modifying`, and `destructive`. Unknown commands default to `modifying` and are marked `known: false`.
 - Approval modes are `plan` and `build` (default), defined in `src/safety/modes.ts`.

@@ -104,6 +104,8 @@ export interface UIState {
   btw?: BtwState;
   /** A `/context` or `/audit` report dialog. */
   report?: ReportState;
+  /** Directory where opsh was launched; the only local workspace. */
+  workspaceRoot?: string;
   /** Confirmed color theme. Preview selections do not change it until applied. */
   themeId: string;
   /** Theme under the cursor in the /themes menu; applied live but not persisted. */

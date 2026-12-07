@@ -36,6 +36,30 @@ export function expandHome(input: string): string {
   return input;
 }
 
+/**
+ * Render a path under the user's home directory as `~/...` for display.
+ * Accepts both separators so Windows paths shorten correctly. Falls back to
+ * the input when it is outside home or when home is a filesystem/drive root.
+ */
+export function shortenHomePath(target: string, home = os.homedir()): string {
+  if (!target || !home) return target;
+  const strip = (value: string) => value.replace(/[\\/]+$/, '');
+  const base = strip(home);
+  if (!base || /^[A-Za-z]:$/.test(base)) return target;
+  const normalize = (value: string) =>
+    process.platform === 'win32'
+      ? strip(value).replace(/\//g, '\\').toLowerCase()
+      : strip(value);
+  const normalizedBase = normalize(home);
+  const normalizedTarget = normalize(target);
+  if (!normalizedBase) return target;
+  if (normalizedTarget === normalizedBase) return '~';
+  if (!normalizedTarget.startsWith(normalizedBase)) return target;
+  const next = normalizedTarget.charAt(normalizedBase.length);
+  if (next !== '/' && next !== '\\') return target;
+  return `~${target.slice(normalizedBase.length)}`;
+}
+
 export function configPath(): string {
   return path.join(configDir(), 'config.yaml');
 }

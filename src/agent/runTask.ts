@@ -59,6 +59,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
   const task: TaskRecord = {
     id: newTaskId(),
     prompt: options.redactor.redact(run.prompt),
+    ...(run.mentions && run.mentions.length > 0 ? { mentions: run.mentions } : {}),
     targetExpression: run.targetExpression,
     targetHosts: run.targetHosts,
     startedAt: new Date().toISOString(),
@@ -143,7 +144,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
     let planApproved = false;
     let lastText = '';
     const retryPolicy = policyFromConfig(options.llmRetry);
-    const tools = toolsForMode(runtime.readOnly);
+    const tools = toolsForMode(runtime.readOnly, Boolean(run.workspace));
     const toolsChars = JSON.stringify(tools).length;
     const contextBudget = options.contextWindow
       ? promptBudget(options.contextWindow, options.maxTokens)
