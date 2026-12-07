@@ -16,6 +16,7 @@ import {
   approvalDialogLayout,
   approvalDialogWidth,
   approvalDetailText,
+  answerChoiceLines,
   answerChoiceMaxRows,
   CUSTOM_ANSWER_LABEL,
 } from '../interaction/approvalView.js';
@@ -72,6 +73,8 @@ export function Modal(props: {
   onChooseAnswer?: (index: number) => void;
   onAnswerChange?: (value: string) => void;
   onSubmitAnswer?: () => void;
+  /** Native scrollbox for a wrapped answer list, paged by the key handler. */
+  answerScrollRef?: React.RefObject<ScrollBoxRenderable | null>;
   onHostValueChange?: (value: string) => void;
   onGroupValueChange?: (value: string) => void;
   onSubmitGroup?: () => void;
@@ -120,6 +123,7 @@ export function Modal(props: {
           multiHost,
           choices: options.length,
           subtitle: Boolean(subtitle),
+          lines: answerChoiceLines(options, props.width),
         })
       : 0;
     const detailText = editing ? interaction.draft : approvalDetailText(request);
@@ -247,6 +251,8 @@ export function Modal(props: {
               emptyMessage="No options available"
               onHover={props.onAnswerIndexChange}
               onChoose={props.onChooseAnswer}
+              scrollRef={props.answerScrollRef}
+              wrap
             />
           </box>
         ) : answer ? (

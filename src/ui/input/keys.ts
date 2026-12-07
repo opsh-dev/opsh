@@ -6,6 +6,7 @@ import type { AppController } from '../AppController.js';
 import {
   approvalDialogLayout,
   approvalDetailText,
+  answerChoiceLines,
   answerChoiceMaxRows,
 } from '../interaction/approvalView.js';
 import { interactionForSession } from '../interaction/types.js';
@@ -50,6 +51,8 @@ export interface KeyBindingContext {
   scrollTranscript?: (delta: number) => void;
   /** Jump the native transcript viewport to an edge. */
   scrollTranscriptTo?: (edge: 'top' | 'bottom') => void;
+  /** Page a wrapped answer chooser; false when it does not overflow. */
+  scrollAnswerList?: (delta: number) => boolean;
   /** Toggle a turn's execution block while keeping the current scroll position. */
   toggleTurn?: (id?: string) => void;
 }
@@ -139,6 +142,10 @@ export function useKeyBindings(
                 multiHost,
                 choices: answerOptions,
                 subtitle,
+                lines: answerChoiceLines(
+                  interaction.request.options ?? [],
+                  transcriptWidth,
+                ),
               })
             : 0;
         const layout = approvalDialogLayout(
@@ -200,10 +207,13 @@ export function useKeyBindings(
               controller.answerMove(1);
             } else if (key.pageUp || key.pageDown) {
               consume();
-              controller.scrollApprovalDetail(
-                key.pageUp ? -layout.viewport.rows : layout.viewport.rows,
-                layout.maxScroll,
-              );
+              const delta = key.pageUp ? -1 : 1;
+              if (key.ctrl || !context.scrollAnswerList?.(delta)) {
+                controller.scrollApprovalDetail(
+                  key.pageUp ? -layout.viewport.rows : layout.viewport.rows,
+                  layout.maxScroll,
+                );
+              }
             } else if (isEnter(key, input)) {
               consume();
               controller.chooseAnswer();

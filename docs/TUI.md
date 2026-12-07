@@ -93,7 +93,7 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Ctrl+D` | In `/sessions`, press twice within two seconds to delete the highlighted saved session |
 | `Ctrl+R` | In `/sessions`, rename the highlighted saved session |
 | `Ctrl+B` | Show or hide the hosts sidebar |
-| `PgUp` / `PgDn` | Scroll the transcript or a long approval/plan by a page; move several rows in any menu |
+| `PgUp` / `PgDn` | Scroll the transcript or a long approval/plan by a page; move several rows in any menu; page a tall answer chooser |
 | `Ctrl+Home` / `Ctrl+End` | Transcript top / follow new output |
 | `Ctrl+C` | Clear the prompt |
 | `/exit`, `/quit` | Exit opsh |
@@ -112,7 +112,7 @@ Approval dialogs, command pickers, and the command palette are centered panels i
 
 Question prompts with options show a selectable list. Use `↑`/`↓` to move, `Enter` to choose, or select **Type your own answer** to type a custom response. In custom mode, `Enter` submits and `Esc` returns to the list.
 
-Long option labels are shortened to keep each choice on one row. The chooser is windowed by item count, so the selected option stays visible when there are more choices than fit. Choose **Type your own answer** for a long response.
+Long option labels wrap to as many lines as they need, and the chooser scrolls to keep the highlighted answer visible. Use `↑`/`↓` to move; `PgUp`/`PgDn` page a tall chooser, or `Ctrl+PgUp`/`Ctrl+PgDn` to page the question when the chooser takes the page keys. The mouse wheel and scrollbar also scroll the chooser. Choose **Type your own answer** for a custom response. Menus and pickers keep one row per item and shorten long labels.
 
 ## Slash commands
 

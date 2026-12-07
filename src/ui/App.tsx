@@ -139,6 +139,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   const previousInput = useRef(state.input);
   const inputEditor = useRef<TextareaRenderable>(null);
   const transcriptScroll = useRef<ScrollBoxRenderable>(null);
+  const answerScroll = useRef<ScrollBoxRenderable>(null);
   const interaction = interactionForSession(state.interaction, state.sessionId);
   const hostsInteraction = isHostsInteraction(interaction);
   const menu = state.menu;
@@ -367,6 +368,12 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     },
     scrollTranscript,
     scrollTranscriptTo,
+    scrollAnswerList: (delta) => {
+      const box = answerScroll.current;
+      if (!box || box.viewport.height <= 0 || box.scrollHeight <= box.viewport.height) return false;
+      box.scrollBy(delta, 'viewport');
+      return true;
+    },
     toggleTurn,
   });
 
@@ -553,6 +560,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 }}
                 onAnswerChange={(value) => controller.setApprovalAnswer(value)}
                 onSubmitAnswer={() => controller.submitApprovalAnswer()}
+                answerScrollRef={answerScroll}
                 onHostValueChange={(value) => controller.hostFormSetValue(value)}
                 onGroupValueChange={(value) => controller.setGroupValue(value)}
                 onSubmitGroup={() => controller.submitGroupPrompt()}

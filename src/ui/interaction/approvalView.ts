@@ -1,5 +1,5 @@
 import { panelWidth } from '../design.js';
-import { wrappedLineCount } from '../input/promptText.js';
+import { wrappedWordLineCount } from '../input/promptText.js';
 import type { ApprovalRequest } from '../../core/types.js';
 
 export interface ApprovalViewport {
@@ -35,7 +35,7 @@ export function approvalDialogLayout(
       : (options.editing ? 1 : 0) + (options.multiHost ? 1 : 0);
   const extraRows = subtitleRows + (options.answerRows ?? 0);
   const maxRows = Math.max(1, modalHeight - 6 - extraRows);
-  const totalLines = Math.max(1, wrappedLineCount(detailText, viewportWidth));
+  const totalLines = Math.max(1, wrappedWordLineCount(detailText, viewportWidth));
   const rows = Math.min(maxRows, totalLines);
   return {
     dialogWidth,
@@ -47,14 +47,33 @@ export function approvalDialogLayout(
 
 export const CUSTOM_ANSWER_LABEL = 'Type your own answer';
 
+/** Total wrapped rows of every answer option plus the custom-answer row. */
+export function answerChoiceLines(
+  options: readonly string[],
+  modalWidth: number,
+): number {
+  const width = Math.max(1, approvalDialogWidth(modalWidth) - 8);
+  return options.reduce(
+    (total, option) => total + wrappedWordLineCount(option, width),
+    1,
+  );
+}
+
 /**
  * Rows the chooser may use while leaving room for the question. With a known
  * option count the chooser shrinks to fit (plus the custom-answer row) and is
  * capped at half the dialog so a long question still gets a readable viewport.
+ * `lines` lets a wrapped answer reserve enough rows to be readable.
  */
 export function answerChoiceMaxRows(
   modalHeight: number,
-  options: { editing?: boolean; multiHost?: boolean; choices?: number; subtitle?: boolean } = {},
+  options: {
+    editing?: boolean;
+    multiHost?: boolean;
+    choices?: number;
+    subtitle?: boolean;
+    lines?: number;
+  } = {},
 ): number {
   const subtitleRows =
     options.subtitle !== undefined
@@ -64,7 +83,7 @@ export function answerChoiceMaxRows(
       : (options.editing ? 1 : 0) + (options.multiHost ? 1 : 0);
   const available = Math.max(1, modalHeight - 7 - subtitleRows);
   if (options.choices === undefined) return available;
-  const requested = Math.max(1, options.choices + 1);
+  const requested = Math.max(1, options.choices + 1, options.lines ?? 0);
   const cap = Math.max(1, Math.floor((modalHeight - 6) / 2));
   return Math.min(available, requested, cap);
 }

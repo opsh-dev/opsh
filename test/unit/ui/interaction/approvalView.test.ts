@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  answerChoiceLines,
   answerChoiceMaxRows,
   approvalDialogLayout,
   approvalDialogWidth,
@@ -16,6 +17,16 @@ describe('answer chooser limits', () => {
     expect(answerChoiceMaxRows(30, { choices: 4 })).toBe(5);
     expect(answerChoiceMaxRows(30, { choices: 20 })).toBe(12);
     expect(answerChoiceMaxRows(30, { multiHost: true, choices: 2 })).toBe(3);
+  });
+
+  it('grows for a wrapped answer without exceeding the dialog cap', () => {
+    expect(answerChoiceMaxRows(30, { choices: 2, lines: 6 })).toBe(6);
+    expect(answerChoiceMaxRows(30, { choices: 20, lines: 40 })).toBe(12);
+  });
+
+  it('counts the wrapped answer options and custom row', () => {
+    expect(answerChoiceLines(['short', 'x'.repeat(100)], 120)).toBe(4);
+    expect(answerChoiceLines(['short'], 120)).toBe(2);
   });
 });
 

@@ -1,4 +1,5 @@
 import React from 'react';
+import type { BoxRenderable, ScrollBoxRenderable } from '@opentui/core';
 import { GLYPHS, SPACING, moreLabel } from '../design.js';
 import {
   clampWheelScroll,
@@ -27,6 +28,32 @@ export interface SearchListItem extends ListModelItem {
 export interface SearchableListState {
   cursor: boolean;
   checked: boolean;
+}
+
+export interface SearchableListProps<T extends SearchListItem> {
+  items: readonly T[];
+  index: number;
+  maxRows: number;
+  multiple?: boolean;
+  selected?: readonly string[];
+  /** Item id rendered with a danger background, such as an armed delete. */
+  dangerId?: string;
+  query?: string;
+  emptyMessage?: string;
+  loading?: boolean;
+  onHover?: (index: number) => void;
+  onChoose?: (index: number) => void;
+  onToggle?: (index: number) => void;
+  /** Optional swatch rendered after the label. */
+  renderMeta?: (item: T, state: SearchableListState) => React.ReactNode;
+  /**
+   * Wrap long labels and scroll the whole list, keeping the selected row in
+   * view. Used by the question answer chooser; menus and pickers stay on one
+   * row per item.
+   */
+  wrap?: boolean;
+  /** Optional ref to the wrapped list's native scrollbox. */
+  scrollRef?: React.RefObject<ScrollBoxRenderable | null>;
 }
 
 /** Split a label into normal and matched spans for search highlighting. */
@@ -71,23 +98,16 @@ function labelSpans(
  * states. The caller owns the selected index and whether the list is multi
  * select.
  */
-export function SearchableList<T extends SearchListItem>(props: {
-  items: readonly T[];
-  index: number;
-  maxRows: number;
-  multiple?: boolean;
-  selected?: readonly string[];
-  /** Item id rendered with a danger background, such as an armed delete. */
-  dangerId?: string;
-  query?: string;
-  emptyMessage?: string;
-  loading?: boolean;
-  onHover?: (index: number) => void;
-  onChoose?: (index: number) => void;
-  onToggle?: (index: number) => void;
-  /** Optional swatch rendered after the label. */
-  renderMeta?: (item: T, state: SearchableListState) => React.ReactNode;
-}): React.ReactNode {
+export function SearchableList<T extends SearchListItem>(
+  props: SearchableListProps<T>,
+): React.ReactNode {
+  if (props.wrap) return <WrappedSearchableList {...props} />;
+  return <WindowedSearchableList {...props} />;
+}
+
+function WindowedSearchableList<T extends SearchListItem>(
+  props: SearchableListProps<T>,
+): React.ReactNode {
   const theme = useTheme();
   const [scrollStart, setScrollStart] = React.useState(() =>
     selectionWindowStart(props.items, props.index, props.maxRows, 0),
@@ -299,5 +319,204 @@ export function SearchableList<T extends SearchListItem>(props: {
         </text>
       ) : null}
     </box>
+  );
+}
+
+/**
+ * Answer-list variant: every row grows to fit its wrapped label, the list is a
+ * native scrollbox, and the selected row is revealed as the cursor moves. This
+ * mirrors the way opencode renders form choices; menus keep the one-row list
+ * above.
+ */
+function WrappedSearchableList<T extends SearchListItem>(
+  props: SearchableListProps<T>,
+): React.ReactNode {
+  const theme = useTheme();
+  const localScroll = React.useRef<ScrollBoxRenderable>(null);
+  const scroll = props.scrollRef ?? localScroll;
+  const rows = React.useRef(new Map<number, BoxRenderable>());
+  const lastPointer = React.useRef<{ x: number; y: number } | null>(null);
+  const [contentHeight, setContentHeight] = React.useState(0);
+  const itemsKey = props.items.map((item) => item.id).join('\u0000');
+  const statusColumn = hasStatusColumn(props.items);
+  const selectionColumn = !props.multiple && hasSelectionColumn(props.items);
+
+  const reveal = React.useCallback((): void => {
+    const box = scroll.current;
+    const row = rows.current.get(props.index);
+    if (!box || !row) return;
+    const align = row.height > box.viewport.height ? 'start' : 'nearest';
+    box.scrollChildIntoView(row, { align, inset: 1 });
+  }, [props.index]);
+
+  React.useEffect(reveal, [reveal, itemsKey, props.maxRows, contentHeight]);
+
+  if (props.loading) {
+    return <text fg={theme.text.faint}>Loading{GLYPHS.ellipsis}</text>;
+  }
+  if (props.items.length === 0) {
+    return <text fg={theme.text.faint}>{props.emptyMessage ?? 'No items'}</text>;
+  }
+
+  return (
+    <scrollbox
+      ref={scroll}
+      width="100%"
+      height={props.maxRows}
+      flexShrink={0}
+      scrollY
+      scrollX={false}
+      verticalScrollbarOptions={{
+        visible: contentHeight > props.maxRows,
+        trackOptions: {
+          backgroundColor: theme.background.raised.base,
+          foregroundColor: theme.scrollbar.base,
+        },
+      }}
+      horizontalScrollbarOptions={{ visible: false }}
+      onSizeChange={() => reveal()}
+    >
+      <box
+        flexDirection="column"
+        width="100%"
+        onSizeChange={function () {
+          setContentHeight(this.height);
+        }}
+      >
+        {props.items.map((item, index) => {
+          const cursor = index === props.index;
+          const checked = props.multiple
+            ? (props.selected ?? []).includes(item.id)
+            : Boolean(item.selected);
+          const previousSection = props.items[index - 1]?.section;
+          const disabled = item.disabled === true;
+          const danger = item.id === props.dangerId;
+          const meta = props.renderMeta?.(item, { cursor, checked });
+          return (
+            <React.Fragment key={`${item.id}:${index}`}>
+              {item.section && item.section !== previousSection ? (
+                <text
+                  fg={theme.text.faint}
+                  wrapMode="none"
+                  truncate
+                  attributes={textAttributes({ bold: true })}
+                >
+                  {item.section}
+                </text>
+              ) : null}
+              <box
+                ref={(node) => {
+                  if (node) rows.current.set(index, node);
+                  else rows.current.delete(index);
+                }}
+                flexDirection="row"
+                alignItems="flex-start"
+                flexShrink={0}
+                paddingX={SPACING.xs}
+                backgroundColor={
+                  danger
+                    ? theme.background.action.destructive.base
+                    : cursor
+                      ? theme.background.raised.high
+                      : undefined
+                }
+                onMouseMove={(event) => {
+                  const last = lastPointer.current;
+                  if (last && last.x === event.x && last.y === event.y) return;
+                  lastPointer.current = { x: event.x, y: event.y };
+                  if (!disabled) props.onHover?.(index);
+                }}
+                onMouseDown={(event) => {
+                  event.stopPropagation();
+                  if (event.button !== 0 || disabled) return;
+                  event.preventDefault();
+                  lastPointer.current = { x: event.x, y: event.y };
+                  props.onHover?.(index);
+                  if (props.multiple) props.onToggle?.(index);
+                  else props.onChoose?.(index);
+                }}
+              >
+                <text
+                  flexShrink={0}
+                  fg={
+                    danger
+                      ? theme.text.action.destructive.base
+                      : disabled
+                        ? theme.text.action.primary.disabled
+                        : cursor
+                          ? theme.hue.accent[200]
+                          : theme.text.faint
+                  }
+                >
+                  {cursor ? `${GLYPHS.cursor} ` : '  '}
+                  {props.multiple ? (
+                    <span fg={checked ? theme.text.feedback.success.base : theme.text.faint}>
+                      {checked ? `${GLYPHS.checked} ` : `${GLYPHS.unchecked} `}
+                    </span>
+                  ) : null}
+                  {selectionColumn ? (
+                    <span fg={danger ? theme.text.action.destructive.base : theme.text.feedback.success.base}>
+                      {checked ? `${GLYPHS.current} ` : '  '}
+                    </span>
+                  ) : null}
+                  {statusColumn ? (
+                    item.status ? (
+                      <>
+                        <HostStatusGlyph status={item.status} />{' '}
+                      </>
+                    ) : (
+                      '  '
+                    )
+                  ) : null}
+                </text>
+                <box flexGrow={1} minWidth={0} flexDirection="column">
+                  <text
+                    wrapMode="word"
+                    width="100%"
+                    fg={
+                      danger
+                        ? theme.text.action.destructive.base
+                        : disabled
+                          ? theme.text.action.primary.disabled
+                          : cursor
+                            ? theme.text.base
+                            : theme.text.muted
+                    }
+                    attributes={textAttributes({ bold: cursor || danger })}
+                  >
+                    {labelSpans(
+                      item.label,
+                      props.query ?? '',
+                      danger
+                        ? theme.text.action.destructive.base
+                        : disabled
+                          ? theme.text.action.primary.disabled
+                          : cursor
+                            ? theme.text.base
+                            : theme.text.muted,
+                      danger ? theme.text.action.destructive.base : theme.hue.accent[200],
+                    )}
+                  </text>
+                  {item.description ? (
+                    <text
+                      wrapMode="word"
+                      width="100%"
+                      fg={danger ? theme.text.action.destructive.base : theme.text.faint}
+                    >
+                      {item.description}
+                    </text>
+                  ) : null}
+                  {meta ? (
+                    <text wrapMode="word" width="100%" fg={theme.text.faint}>
+                      {meta}
+                    </text>
+                  ) : null}
+                </box>
+              </box>
+            </React.Fragment>
+          );
+        })}
+      </box>
+    </scrollbox>
   );
 }
