@@ -130,37 +130,33 @@ type ApprovalSource = 'auto' | 'user' | 'policy';
 
 /**
  * Composable operation classes used by the capability policy. A command can
- * carry several: a sudo read is `exec.readonly` + `priv.escalate`, and a
- * read-only command that touches a private key is also `fs.read.sensitive`.
+ * carry several: a sudo execution is `exec` + `priv.escalate`, and a
+ * read-only command that touches a private key also carries
+ * `fs.read.sensitive`. Scope and risk travel separately in the policy request.
  */
 export type Capability =
-  | 'exec.readonly'
-  | 'host.mutate'
-  | 'host.destroy'
-  | 'fs.read'
-  | 'fs.read.sensitive'
-  | 'fs.write'
-  | 'fs.write.critical'
+  | 'read'
+  | 'write'
+  | 'delete'
+  | 'exec'
   | 'net.egress'
   | 'priv.escalate'
-  | 'local.read'
-  | 'local.write'
-  | 'local.delete'
-  | 'local.exec'
+  | 'fs.read.sensitive'
+  | 'fs.write.critical'
   | 'local.transfer.up'
   | 'local.transfer.down';
 
+/** Where an operation runs: the launch workspace, target hosts, or a cross-scope transfer. */
+export type OperationScope = 'local' | 'remote' | 'transfer';
+
 /** What an audit record describes. */
 export type AuditAction =
-  | 'command'
   | 'read'
   | 'write'
-  | 'local-read'
-  | 'local-write'
-  | 'local-delete'
-  | 'local-move'
-  | 'local-mkdir'
-  | 'local-exec'
+  | 'delete'
+  | 'move'
+  | 'mkdir'
+  | 'exec'
   | 'upload'
   | 'download'
   | 'plan'
@@ -293,8 +289,10 @@ export interface AuditEntry {
   timedOut: boolean;
   userPrompt: string;
   cwd: string;
-  /** What was acted on. Defaults to `command` for older records. */
+  /** What was acted on. Defaults to `exec` for older records. */
   action?: AuditAction;
+  /** Where the action ran: workspace, target hosts, or a transfer. */
+  scope?: OperationScope;
   /** The gate's outcome. Every executed command is `allow`; denials and asks are recorded too. */
   decision?: AuditDecision;
   /** Classifier rule that produced the risk, when there is one. */

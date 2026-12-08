@@ -1,5 +1,5 @@
 import type { RiskLevel } from '../../config/types.js';
-import type { AuditAction, CommandResult } from '../../core/types.js';
+import type { AuditAction, Capability, CommandResult } from '../../core/types.js';
 import { commandCapabilities } from '../../safety/capabilities.js';
 import { findSensitiveReadPath } from '../../safety/paths.js';
 import type { RiskAssessment } from '../../safety/risk.js';
@@ -24,11 +24,17 @@ export async function runCommand(
   runtime: ToolRuntime,
   input: Record<string, unknown>,
   context: ToolContext,
-  meta?: { name?: string; action?: AuditAction },
+  meta?: {
+    name?: string;
+    action?: AuditAction;
+    capabilities?: Capability[];
+    risk?: RiskLevel;
+    reason?: string;
+  },
 ): Promise<ToolResult> {
   const { options } = runtime;
   const toolName = meta?.name ?? 'run_command';
-  const auditAction = meta?.action ?? 'command';
+  const auditAction = meta?.action ?? 'exec';
   const validation = runtime.validateHosts(input.hosts, context);
   if (validation.blocked) {
     const malformed = validation.blocked[0]?.startsWith('hosts must') === true;
@@ -51,7 +57,8 @@ export async function runCommand(
           action: auditAction,
           decision: 'deny',
           rule: 'target.containment',
-          capabilities: commandCapabilities(attemptedRisk),
+          scope: 'remote',
+          capabilities: meta?.capabilities ?? commandCapabilities(),
           ...(context.planHash ? { planHash: context.planHash } : {}),
         });
       }
@@ -68,13 +75,17 @@ export async function runCommand(
   const requestedTimeout = typeof input.timeout === 'number' && input.timeout > 0 ? input.timeout * 1000 : options.config.commandTimeoutMs;
   const timeoutMs = Math.max(1000, Math.min(requestedTimeout, Math.max(options.config.commandTimeoutMs, 1000) * 5));
   const baseRisk = options.classifier.classify(command);
-  const risk: RiskLevel = sudo ? (baseRisk.level === 'read-only' ? 'modifying' : baseRisk.level) : baseRisk.level;
+  const risk: RiskLevel =
+    meta?.risk ??
+    (sudo ? (baseRisk.level === 'read-only' ? 'modifying' : baseRisk.level) : baseRisk.level);
   const sensitivePath = findSensitiveReadPath(command);
-  const capabilities = commandCapabilities(risk, {
-    sudo,
-    egress: baseRisk.ruleId === 'egress',
-    sensitiveRead: sensitivePath !== undefined,
-  });
+  const capabilities =
+    meta?.capabilities ??
+    commandCapabilities({
+      sudo,
+      egress: baseRisk.ruleId === 'egress',
+      sensitiveRead: sensitivePath !== undefined,
+    });
 
   const connected: string[] = [];
   const skipped: string[] = [];
@@ -110,7 +121,7 @@ export async function runCommand(
     risk,
     connected,
     context.signal,
-    approvalReason(baseRisk, sudo, sensitivePath),
+    meta?.reason ?? approvalReason(baseRisk, sudo, sensitivePath),
     capabilities,
   );
   if (!approval.approved) {
@@ -128,6 +139,7 @@ export async function runCommand(
         userPrompt: options.redactor.redact(context.prompt),
         cwd: process.cwd(),
         action: auditAction,
+        scope: 'remote',
         decision: 'deny',
         rule: baseRisk.ruleId,
         ...(approval.rule ? { policyRule: approval.rule } : {}),
@@ -227,6 +239,7 @@ export async function runCommand(
         userPrompt: options.redactor.redact(context.prompt),
         cwd: process.cwd(),
         action: auditAction,
+        scope: 'remote',
         decision: 'allow',
         rule: baseRisk.ruleId,
         ...(approval.rule ? { policyRule: approval.rule } : {}),
@@ -255,6 +268,7 @@ export async function runCommand(
         userPrompt: options.redactor.redact(context.prompt),
         cwd: process.cwd(),
         action: auditAction,
+        scope: 'remote',
         decision: 'allow',
         rule: baseRisk.ruleId,
         ...(approval.rule ? { policyRule: approval.rule } : {}),

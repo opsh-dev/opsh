@@ -4,6 +4,7 @@ import { createTwoFilesPatch } from 'diff';
 import type { RiskLevel } from '../../config/types.js';
 import type { CommandApprovalResult } from '../../safety/approval.js';
 import { classifyReadPath } from '../../safety/paths.js';
+import type { OperationScope } from '../../core/types.js';
 import type { Workspace } from '../../core/workspace.js';
 import { mapLimit } from '../../util/mapLimit.js';
 import type { ToolRuntime } from './runtime.js';
@@ -82,19 +83,12 @@ function diffText(path: string, previous: string, next: string): string {
 async function auditLocal(
   runtime: ToolRuntime,
   context: ToolContext,
-  action:
-    | 'local-read'
-    | 'local-write'
-    | 'local-delete'
-    | 'local-move'
-    | 'local-mkdir'
-    | 'local-exec'
-    | 'upload'
-    | 'download',
+  action: 'read' | 'write' | 'delete' | 'move' | 'mkdir' | 'exec' | 'upload' | 'download',
   command: string,
   decision: 'allow' | 'deny',
   path: string,
   approval?: CommandApprovalResult,
+  scope: OperationScope = 'local',
   host = 'local',
   risk?: RiskLevel,
 ): Promise<void> {
@@ -105,9 +99,9 @@ async function auditLocal(
     command: runtime.options.redactor.redact(command),
     risk:
       risk ??
-      (action === 'local-read'
+      (action === 'read' || action === 'download'
         ? 'read-only'
-        : action === 'local-delete'
+        : action === 'delete'
           ? 'destructive'
           : 'modifying'),
     approvalSource: approval?.source ?? 'auto',
@@ -117,6 +111,7 @@ async function auditLocal(
     userPrompt: runtime.options.redactor.redact(context.prompt),
     cwd: process.cwd(),
     action,
+    scope,
     decision,
     path: runtime.options.redactor.redact(path),
     ...(approval?.rule ? { policyRule: approval.rule } : {}),
@@ -171,7 +166,7 @@ export async function localRead(
     if (classifyReadPath(absolute) === 'sensitive') {
       approval = await runtime.options.approvals.approveLocalRead(absolute, context.signal);
       if (!approval.approved) {
-        await auditLocal(runtime, context, 'local-read', `read_file ${path}`, 'deny', path, approval);
+        await auditLocal(runtime, context, 'read', `read_file ${path}`, 'deny', path, approval);
         return blocked('read_file', approval.reason ?? 'Local read denied');
       }
     }
@@ -180,7 +175,7 @@ export async function localRead(
     await auditLocal(
       runtime,
       context,
-      'local-read',
+      'read',
       `read_file ${path}`,
       'allow',
       path,
@@ -235,7 +230,7 @@ export async function localWrite(
       context.signal,
     );
     if (!approval.approved) {
-      await auditLocal(runtime, context, 'local-write', `write_file ${path}`, 'deny', path, approval);
+      await auditLocal(runtime, context, 'write', `write_file ${path}`, 'deny', path, approval);
       return blocked('write_file', approval.reason ?? 'Local write denied');
     }
     const written = await workspace.writeAtomic(path, content, {
@@ -245,7 +240,7 @@ export async function localWrite(
     await auditLocal(
       runtime,
       context,
-      'local-write',
+      'write',
       `write_file ${path} (${written.size} bytes)`,
       'allow',
       path,
@@ -287,7 +282,7 @@ export async function localEdit(
       context.signal,
     );
     if (!approval.approved) {
-      await auditLocal(runtime, context, 'local-write', `edit_file ${path}`, 'deny', path, approval);
+      await auditLocal(runtime, context, 'write', `edit_file ${path}`, 'deny', path, approval);
       return blocked('edit_file', approval.reason ?? 'Local edit denied');
     }
     const written = await workspace.writeAtomic(path, next, {
@@ -297,7 +292,7 @@ export async function localEdit(
     await auditLocal(
       runtime,
       context,
-      'local-write',
+      'write',
       `edit_file ${path} (${written.size} bytes)`,
       'allow',
       path,
@@ -374,7 +369,7 @@ export async function uploadFile(
       context.signal,
     );
     if (!approval.approved) {
-      await auditLocal(runtime, context, 'upload', `upload_file ${localPath} -> ${remotePath}`, 'deny', localPath, approval);
+      await auditLocal(runtime, context, 'upload', `upload_file ${localPath} -> ${remotePath}`, 'deny', localPath, approval, 'transfer');
       return runtime.blockedResult('upload_file', validation.hosts, approval.reason ?? 'Upload denied');
     }
     const results: ToolHostResult[] = await mapLimit(
@@ -407,6 +402,7 @@ export async function uploadFile(
             userPrompt: runtime.options.redactor.redact(context.prompt),
             cwd: process.cwd(),
             action: 'upload',
+            scope: 'transfer',
             decision: 'allow',
             path: runtime.options.redactor.redact(remotePath),
             ...(approval.rule ? { policyRule: approval.rule } : {}),
@@ -513,7 +509,7 @@ export async function downloadFile(
       context.signal,
     );
     if (!approval.approved) {
-      await auditLocal(runtime, context, 'download', `download_file ${remotePath} -> ${localPath}`, 'deny', localPath, approval, host);
+      await auditLocal(runtime, context, 'download', `download_file ${remotePath} -> ${localPath}`, 'deny', localPath, approval, 'transfer', host);
       return runtime.blockedResult('download_file', validation.hosts, approval.reason ?? 'Download denied');
     }
     const written = await workspace.writeAtomic(localPath, file.content, { expected: previous });
@@ -530,6 +526,7 @@ export async function downloadFile(
       userPrompt: runtime.options.redactor.redact(context.prompt),
       cwd: process.cwd(),
       action: 'download',
+      scope: 'transfer',
       decision: 'allow',
       path: runtime.options.redactor.redact(localPath),
       ...(approval.rule ? { policyRule: approval.rule } : {}),
@@ -715,14 +712,14 @@ export async function deleteLocal(
       context.signal,
     );
     if (!approval.approved) {
-      await auditLocal(runtime, context, 'local-delete', `delete_file ${path}`, 'deny', path, approval);
+      await auditLocal(runtime, context, 'delete', `delete_file ${path}`, 'deny', path, approval);
       return blocked('delete_file', approval.reason ?? 'Delete denied');
     }
     const removed = await workspace.remove(path, { recursive });
     await auditLocal(
       runtime,
       context,
-      'local-delete',
+      'delete',
       `delete_file ${path} (${removed.type})`,
       'allow',
       path,
@@ -762,14 +759,14 @@ export async function moveLocal(
       context.signal,
     );
     if (!approval.approved) {
-      await auditLocal(runtime, context, 'local-move', `move_file ${from} -> ${to}`, 'deny', from, approval);
+      await auditLocal(runtime, context, 'move', `move_file ${from} -> ${to}`, 'deny', from, approval);
       return blocked('move_file', approval.reason ?? 'Move denied');
     }
     const moved = await workspace.move(from, to);
     await auditLocal(
       runtime,
       context,
-      'local-move',
+      'move',
       `move_file ${from} -> ${to}`,
       'allow',
       from,
@@ -802,11 +799,11 @@ export async function mkdirLocal(
       context.signal,
     );
     if (!approval.approved) {
-      await auditLocal(runtime, context, 'local-mkdir', `mkdir ${path}`, 'deny', path, approval);
+      await auditLocal(runtime, context, 'mkdir', `mkdir ${path}`, 'deny', path, approval);
       return blocked('mkdir', approval.reason ?? 'mkdir denied');
     }
     const created = await workspace.mkdir(path, { recursive });
-    await auditLocal(runtime, context, 'local-mkdir', `mkdir ${path}`, 'allow', path, approval);
+    await auditLocal(runtime, context, 'mkdir', `mkdir ${path}`, 'allow', path, approval);
     return {
       ...localResult('mkdir', `Created directory ${created.path}`, '', started),
       data: created,
@@ -849,11 +846,12 @@ export async function runLocalCommand(
       await auditLocal(
         runtime,
         context,
-        'local-exec',
+        'exec',
         `run_command ${command}`,
         'deny',
         workspace.relative(workspace.root),
         approval,
+        'local',
         'local',
         risk.level,
       );
@@ -869,11 +867,12 @@ export async function runLocalCommand(
     await auditLocal(
       runtime,
       context,
-      'local-exec',
+      'exec',
       `run_command ${command}`,
       'allow',
       workspace.relative(workspace.root),
       approval,
+      'local',
       'local',
       risk.level,
     );

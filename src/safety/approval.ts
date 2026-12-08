@@ -150,7 +150,7 @@ export class ApprovalManager {
         rule: 'deny.remembered',
       };
     }
-    const caps = capabilities ?? commandCapabilities(risk);
+    const caps = capabilities ?? commandCapabilities();
     // Defense in depth: the mode is a hard ceiling even if a caller attaches
     // an inconsistent capability set.
     if (this.preset.readOnly && risk !== 'read-only') {
@@ -168,6 +168,7 @@ export class ApprovalManager {
       capabilities: caps,
       hosts,
       risk,
+      scope: 'remote',
     });
     const decided = this.fromPolicy(decision, caps);
     if (decided) return decided;
@@ -175,10 +176,7 @@ export class ApprovalManager {
       throw new UserError('opsh: approval is required, but no interactive approver is available.');
     }
     const safeCommand = this.redactor.redact(command);
-    const sensitiveRead =
-      caps.includes('fs.read.sensitive') &&
-      !caps.includes('host.mutate') &&
-      !caps.includes('host.destroy');
+    const sensitiveRead = caps.includes('fs.read.sensitive') && risk === 'read-only';
     const title = sensitiveRead
       ? 'Approve sensitive read?'
       : risk === 'destructive'
@@ -311,6 +309,7 @@ export class ApprovalManager {
       capabilities,
       hosts: [host],
       path,
+      scope: 'remote',
     });
     const decided = this.fromPolicy(policy, capabilities);
     if (decided) return decided;
@@ -364,13 +363,14 @@ export class ApprovalManager {
   async approveLocalRead(path: string, signal?: AbortSignal): Promise<CommandApprovalResult> {
     const sensitive = classifyReadPath(path) === 'sensitive';
     const capabilities: Capability[] = sensitive
-      ? ['local.read', 'fs.read.sensitive']
-      : ['local.read'];
+      ? ['read', 'fs.read.sensitive']
+      : ['read'];
     const policy = this.policy.evaluate({
       mode: this.mode,
       tool: 'read_file',
       capabilities,
       path,
+      scope: 'local',
     });
     const decided = this.fromPolicy(policy, capabilities);
     if (decided) return decided;
@@ -417,13 +417,14 @@ export class ApprovalManager {
   ): Promise<CommandApprovalResult> {
     const critical = classifyWritePath(path) === 'critical';
     const capabilities: Capability[] = critical
-      ? ['local.write', 'fs.write.critical']
-      : ['local.write'];
+      ? ['write', 'fs.write.critical']
+      : ['write'];
     const policy = this.policy.evaluate({
       mode: this.mode,
       tool: 'write_file',
       capabilities,
       path,
+      scope: 'local',
     });
     const decided = this.fromPolicy(policy, capabilities);
     if (decided) return decided;
@@ -472,12 +473,13 @@ export class ApprovalManager {
     detail: string,
     signal?: AbortSignal,
   ): Promise<CommandApprovalResult> {
-    const capabilities: Capability[] = ['local.delete'];
+    const capabilities: Capability[] = ['delete'];
     const policy = this.policy.evaluate({
       mode: this.mode,
       tool: 'delete_file',
       capabilities,
       path,
+      scope: 'local',
     });
     const decided = this.fromPolicy(policy, capabilities);
     if (decided) return decided;
@@ -524,12 +526,13 @@ export class ApprovalManager {
     to: string,
     signal?: AbortSignal,
   ): Promise<CommandApprovalResult> {
-    const capabilities: Capability[] = ['local.write'];
+    const capabilities: Capability[] = ['write'];
     const policy = this.policy.evaluate({
       mode: this.mode,
       tool: 'move_file',
       capabilities,
       path: from,
+      scope: 'local',
     });
     const decided = this.fromPolicy(policy, capabilities);
     if (decided) return decided;
@@ -571,12 +574,13 @@ export class ApprovalManager {
 
   /** Creating a workspace directory asks in build mode. */
   async approveLocalMkdir(path: string, signal?: AbortSignal): Promise<CommandApprovalResult> {
-    const capabilities: Capability[] = ['local.write'];
+    const capabilities: Capability[] = ['write'];
     const policy = this.policy.evaluate({
       mode: this.mode,
       tool: 'mkdir',
       capabilities,
       path,
+      scope: 'local',
     });
     const decided = this.fromPolicy(policy, capabilities);
     if (decided) return decided;
@@ -625,13 +629,14 @@ export class ApprovalManager {
     risk: RiskLevel,
     signal?: AbortSignal,
   ): Promise<CommandApprovalResult> {
-    const capabilities: Capability[] = ['local.exec'];
+    const capabilities: Capability[] = ['exec'];
     const policy = this.policy.evaluate({
       mode: this.mode,
       tool: 'run_command',
       capabilities,
       path: cwd,
       risk,
+      scope: 'local',
     });
     const decided = this.fromPolicy(policy, capabilities);
     if (decided) return decided;
@@ -698,6 +703,7 @@ export class ApprovalManager {
       capabilities,
       hosts,
       path: remotePath,
+      scope: 'transfer',
     });
     const decided = this.fromPolicy(policy, capabilities);
     if (decided) return decided;
@@ -764,6 +770,7 @@ export class ApprovalManager {
       capabilities,
       hosts,
       path,
+      scope: 'remote',
     });
     const decided = this.fromPolicy(policy, capabilities);
     if (decided) return decided;

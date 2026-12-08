@@ -84,15 +84,19 @@ Examples:
 
 The launch directory is the only local root. Typed local file operations
 canonicalize paths through `realpath`, reject symlinks and traversal, and keep
-writes atomic. They use the local capabilities:
+writes atomic. The capability names are the same in both scopes; scope and risk
+decide the outcome:
 
 | Capability | Build mode | Plan mode |
 | --- | --- | --- |
-| `local.read` | allow | allow |
+| `read` | allow | allow |
 | `fs.read.sensitive` | ask | ask |
-| `local.write` | ask | deny |
-| `local.delete` | ask, destructive | deny |
-| `local.exec` | ask on every call | deny |
+| `write` | ask | deny |
+| `delete` | ask, destructive | deny |
+| `exec` scope `local` | ask on every call | deny |
+| `exec` scope `remote`, read-only | allow | allow |
+| `exec` scope `remote`, modifying or destructive | ask | deny |
+| `fs.write.critical` | ask + danger | deny |
 | `local.transfer.up` / `down` | ask | deny |
 
 `delete_file` with scope `local` does not unlink immediately. It moves the
@@ -144,12 +148,15 @@ The approval mode remains the single operator-facing switch:
   commands run normally. On multi-host tasks, remote mutations are refused until
   a plan is approved.
 
-Local approvals use `local-read`, `local-write`, `local-delete`, `local-move`,
-`local-mkdir`, and `local-exec` request kinds. Remote approvals keep the
-existing `command`, `write-file`, `read-file`, and `transfer` kinds. The same
-dialogs, danger badges, and audit entries are used for both scopes. Headless
-`opsh exec` and runbook runs fail closed for local mutations, transfers, and
-local commands.
+Local approvals still use scope-specific request kinds (`local-read`,
+`local-write`, `local-delete`, `local-move`, `local-mkdir`, and `local-exec`),
+and remote approvals use `command`, `write-file`, `read-file`, and `transfer`;
+these are dialog labels, not capability names. The capability set, scope, and
+risk are what drive the policy decision. New audit entries use one action
+vocabulary (`read`, `write`, `delete`, `move`, `mkdir`, `exec`, `upload`,
+`download`, plus `plan`/`target`) and a `scope` field. Older logs may still
+contain `command` or `local-*` actions and remain readable. Headless `opsh exec`
+and runbook runs fail closed for local mutations, transfers, and local commands.
 
 ## Architecture
 
@@ -160,8 +167,8 @@ local commands.
   the remote file and command paths.
 - `src/core/workspace.ts` owns local path resolution, containment, atomic
   writes, the trash directory, and local process execution.
-- `src/safety/approval.ts` and `src/safety/policy.ts` map local and remote
-  capabilities to `allow`, `ask`, or `deny`.
+- `src/safety/approval.ts` and `src/safety/policy.ts` map capabilities, scope,
+  and risk to `allow`, `ask`, or `deny`.
 - `src/tools/definitions.ts` exposes one model-facing catalog with the `scope`
   parameter. `toolsForMode` hides mutations in plan mode and transfers when a
   workspace or target set is unavailable.

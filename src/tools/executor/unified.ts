@@ -80,7 +80,7 @@ export async function listFiles(
       ...(typeof input.timeout === 'number' ? { timeout: input.timeout } : {}),
     },
     context,
-    { name: 'list_files', action: 'read' },
+    { name: 'list_files', action: 'read', capabilities: ['read'], risk: 'read-only' },
   );
   return retag(result, 'list_files', `Listed ${target} on ${scope.hosts.length} host(s)`);
 }
@@ -157,7 +157,7 @@ export async function deleteFile(
       ...(typeof input.timeout === 'number' ? { timeout: input.timeout } : {}),
     },
     context,
-    { name: 'delete_file', action: 'write' },
+    { name: 'delete_file', action: 'delete', capabilities: ['delete'], risk: 'destructive', reason: 'Deletes a file or directory on the target.' },
   );
   return retag(
     result,
@@ -188,7 +188,7 @@ export async function moveFile(
       ...(typeof input.timeout === 'number' ? { timeout: input.timeout } : {}),
     },
     context,
-    { name: 'move_file', action: 'write' },
+    { name: 'move_file', action: 'move', capabilities: ['write'], risk: 'modifying', reason: 'Moves or renames a file or directory on the target.' },
   );
   return retag(
     result,
@@ -218,7 +218,7 @@ export async function mkdir(
       ...(typeof input.timeout === 'number' ? { timeout: input.timeout } : {}),
     },
     context,
-    { name: 'mkdir', action: 'write' },
+    { name: 'mkdir', action: 'mkdir', capabilities: ['write'], risk: 'modifying', reason: 'Creates a directory on the target.' },
   );
   return retag(
     result,

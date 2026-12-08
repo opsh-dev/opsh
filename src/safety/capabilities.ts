@@ -1,5 +1,4 @@
 import type { Capability } from '../core/types.js';
-import type { RiskLevel } from '../config/types.js';
 import type { PathSensitivity } from './paths.js';
 
 export interface CommandCapabilityOptions {
@@ -12,18 +11,15 @@ export interface CommandCapabilityOptions {
 }
 
 /**
- * Map the command classifier's coarse risk onto composable capabilities. The
- * policy engine then composes them: a sudo read is read + privilege, a
- * destructive command that reads a private key is destroy + sensitive read.
+ * Map a command onto composable capabilities. Execution itself is always
+ * `exec`; the risk level travels separately in the policy request so the
+ * policy can allow a proven read-only remote command and still ask before a
+ * local command.
  */
 export function commandCapabilities(
-  risk: RiskLevel,
   options: CommandCapabilityOptions = {},
 ): Capability[] {
-  const capabilities = new Set<Capability>();
-  if (risk === 'read-only') capabilities.add('exec.readonly');
-  else if (risk === 'destructive') capabilities.add('host.destroy');
-  else capabilities.add('host.mutate');
+  const capabilities = new Set<Capability>(['exec']);
   if (options.sudo) capabilities.add('priv.escalate');
   if (options.egress) capabilities.add('net.egress');
   if (options.sensitiveRead) capabilities.add('fs.read.sensitive');
@@ -31,13 +27,9 @@ export function commandCapabilities(
 }
 
 export function writeCapabilities(sensitivity: PathSensitivity): Capability[] {
-  return sensitivity === 'critical'
-    ? ['fs.write', 'fs.write.critical']
-    : ['fs.write'];
+  return sensitivity === 'critical' ? ['write', 'fs.write.critical'] : ['write'];
 }
 
 export function readCapabilities(sensitivity: PathSensitivity): Capability[] {
-  return sensitivity === 'sensitive'
-    ? ['fs.read', 'fs.read.sensitive']
-    : ['fs.read'];
+  return sensitivity === 'sensitive' ? ['read', 'fs.read.sensitive'] : ['read'];
 }

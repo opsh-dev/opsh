@@ -1,4 +1,4 @@
-import type { Capability } from '../core/types.js';
+import type { Capability, OperationScope } from '../core/types.js';
 import type { ApprovalMode, RiskLevel } from '../config/types.js';
 
 /**
@@ -8,6 +8,8 @@ import type { ApprovalMode, RiskLevel } from '../config/types.js';
  *
  * The `plan`/`build` modes remain the single operator-facing switch; this
  * module only makes the capability rules behind them explicit and testable.
+ * Execution is always the generic `exec` capability; scope and risk decide
+ * whether it is allowed, denied, or asks.
  */
 
 export type PolicyOutcome = 'allow' | 'deny' | 'ask';
@@ -21,6 +23,7 @@ export interface PolicyRequest {
   risk?: RiskLevel;
   hosts?: readonly string[];
   path?: string;
+  scope: OperationScope;
 }
 
 export interface PolicyDecision {
@@ -39,20 +42,19 @@ interface CapabilityRule {
   obligations?: readonly Obligation[];
 }
 
+type StaticCapability = Exclude<Capability, 'exec'>;
+
 const ALLOW_READ: CapabilityRule = { outcome: 'allow', rule: 'read.allow' };
 
-const BUILD_RULES: Readonly<Record<Capability, CapabilityRule>> = {
-  'exec.readonly': { outcome: 'allow', rule: 'readonly.allow' },
-  'host.mutate': { outcome: 'ask', rule: 'mutation.ask' },
-  'host.destroy': { outcome: 'ask', rule: 'mutation.destructive' },
-  'fs.read': ALLOW_READ,
+const BUILD_RULES: Readonly<Record<StaticCapability, CapabilityRule>> = {
+  read: ALLOW_READ,
   'fs.read.sensitive': {
     outcome: 'ask',
     rule: 'read.sensitive',
     reason: 'The action reads a private key, credential, account database, or process secret.',
     obligations: ['audit'],
   },
-  'fs.write': {
+  write: {
     outcome: 'ask',
     rule: 'write.ask',
     obligations: ['diff', 'snapshot'],
@@ -63,6 +65,12 @@ const BUILD_RULES: Readonly<Record<Capability, CapabilityRule>> = {
     reason: 'The path is system configuration, a boot file, an account database, or an executable.',
     obligations: ['diff', 'snapshot'],
   },
+  delete: {
+    outcome: 'ask',
+    rule: 'delete.ask',
+    reason: 'Deletes a file or directory.',
+    obligations: ['audit'],
+  },
   'net.egress': {
     outcome: 'ask',
     rule: 'egress.ask',
@@ -72,24 +80,6 @@ const BUILD_RULES: Readonly<Record<Capability, CapabilityRule>> = {
     outcome: 'ask',
     rule: 'privilege.ask',
     reason: 'The command requests root or elevated privileges.',
-  },
-  'local.read': { outcome: 'allow', rule: 'local.read' },
-  'local.write': {
-    outcome: 'ask',
-    rule: 'local.write',
-    obligations: ['diff', 'snapshot'],
-  },
-  'local.delete': {
-    outcome: 'ask',
-    rule: 'local.delete',
-    reason: 'Deletes a file or directory in the local workspace.',
-    obligations: ['audit'],
-  },
-  'local.exec': {
-    outcome: 'ask',
-    rule: 'local.exec',
-    reason: 'Runs a command with your local user privileges; this is not sandboxed to the workspace.',
-    obligations: ['audit'],
   },
   'local.transfer.up': {
     outcome: 'ask',
@@ -105,22 +95,21 @@ const BUILD_RULES: Readonly<Record<Capability, CapabilityRule>> = {
   },
 };
 
-const PLAN_BLOCKS = 'Plan mode blocks modifying and destructive commands. Switch to build mode to execute.';
-const PLAN_BLOCKS_WRITE = 'Plan mode blocks file writes. Switch to build mode to write files.';
+const PLAN_BLOCKS =
+  'Plan mode blocks modifying and destructive commands. Switch to build mode to execute.';
+const PLAN_BLOCKS_WRITE = 'Plan mode blocks file changes. Switch to build mode to change files.';
 
-const PLAN_RULES: Readonly<Record<Capability, CapabilityRule>> = {
-  'exec.readonly': { outcome: 'allow', rule: 'readonly.allow' },
-  'host.mutate': { outcome: 'deny', rule: 'plan.mutation', reason: PLAN_BLOCKS },
-  'host.destroy': { outcome: 'deny', rule: 'plan.mutation', reason: PLAN_BLOCKS },
-  'fs.read': ALLOW_READ,
+const PLAN_RULES: Readonly<Record<StaticCapability, CapabilityRule>> = {
+  read: ALLOW_READ,
   'fs.read.sensitive': {
     outcome: 'ask',
     rule: 'read.sensitive',
     reason: 'Plan mode allows a sensitive read only with explicit approval.',
     obligations: ['audit'],
   },
-  'fs.write': { outcome: 'deny', rule: 'plan.write', reason: PLAN_BLOCKS_WRITE },
+  write: { outcome: 'deny', rule: 'plan.write', reason: PLAN_BLOCKS_WRITE },
   'fs.write.critical': { outcome: 'deny', rule: 'plan.write', reason: PLAN_BLOCKS_WRITE },
+  delete: { outcome: 'deny', rule: 'plan.delete', reason: PLAN_BLOCKS_WRITE },
   'net.egress': {
     outcome: 'deny',
     rule: 'plan.egress',
@@ -130,22 +119,6 @@ const PLAN_RULES: Readonly<Record<Capability, CapabilityRule>> = {
     outcome: 'deny',
     rule: 'plan.privilege',
     reason: 'Plan mode blocks sudo and privilege escalation. Switch to build mode to use it.',
-  },
-  'local.read': { outcome: 'allow', rule: 'local.read' },
-  'local.write': {
-    outcome: 'deny',
-    rule: 'plan.local.write',
-    reason: 'Plan mode blocks local file writes. Switch to build mode to edit local files.',
-  },
-  'local.delete': {
-    outcome: 'deny',
-    rule: 'plan.local.delete',
-    reason: 'Plan mode blocks local file changes. Switch to build mode to delete workspace files.',
-  },
-  'local.exec': {
-    outcome: 'deny',
-    rule: 'plan.local.exec',
-    reason: 'Plan mode blocks local command execution. Switch to build mode to run local commands.',
   },
   'local.transfer.up': {
     outcome: 'deny',
@@ -159,6 +132,51 @@ const PLAN_RULES: Readonly<Record<Capability, CapabilityRule>> = {
   },
 };
 
+/** Execution rules depend on scope and risk, not on the tool name. */
+function execRule(request: PolicyRequest): CapabilityRule {
+  const risk = request.risk ?? 'modifying';
+  if (request.mode === 'plan') {
+    if (request.scope === 'local') {
+      return {
+        outcome: 'deny',
+        rule: 'plan.local.exec',
+        reason: 'Plan mode blocks local command execution. Switch to build mode to run local commands.',
+      };
+    }
+    if (request.scope === 'remote' && risk === 'read-only') {
+      return { outcome: 'allow', rule: 'exec.readonly.allow' };
+    }
+    return { outcome: 'deny', rule: 'plan.mutation', reason: PLAN_BLOCKS };
+  }
+  if (request.scope === 'local') {
+    return {
+      outcome: 'ask',
+      rule: 'local.exec.ask',
+      reason: 'Runs a command with your local user privileges; this is not sandboxed to the workspace.',
+      obligations: ['audit'],
+    };
+  }
+  if (request.scope === 'remote' && risk === 'read-only') {
+    return { outcome: 'allow', rule: 'exec.readonly.allow' };
+  }
+  if (request.scope === 'remote') {
+    return risk === 'destructive'
+      ? {
+          outcome: 'ask',
+          rule: 'exec.destroy.ask',
+          reason: 'Destructive command.',
+          obligations: ['audit'],
+        }
+      : { outcome: 'ask', rule: 'exec.mutate.ask', obligations: ['audit'] };
+  }
+  return {
+    outcome: 'ask',
+    rule: 'exec.scope.ask',
+    reason: 'Execution scope is not a local workspace or remote target set.',
+    obligations: ['audit'],
+  };
+}
+
 const RANK: Readonly<Record<PolicyOutcome, number>> = { allow: 1, ask: 2, deny: 3 };
 
 export class PolicyEngine {
@@ -171,7 +189,10 @@ export class PolicyEngine {
     const obligations = new Set<Obligation>();
 
     for (const capability of request.capabilities) {
-      const candidate = rules[capability];
+      const candidate =
+        capability === 'exec'
+          ? execRule(request)
+          : rules[capability as StaticCapability];
       if (!candidate) continue;
       const candidateObligations = candidate.obligations ?? [];
       const stricter =

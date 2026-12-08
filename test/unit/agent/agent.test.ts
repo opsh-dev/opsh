@@ -649,7 +649,7 @@ describe('agent loop', () => {
     expect(JSON.stringify(setupResult.provider.requests.at(-1))).toContain('denied earlier');
     const audit = await fs.readFile(path.join(setupResult.dir, 'audit.jsonl'), 'utf8');
     expect(audit).toContain('"decision":"deny"');
-    expect(audit).toContain('"policyRule":"mutation.destructive"');
+    expect(audit).toContain('"policyRule":"exec.destroy.ask"');
     expect(audit).toContain('"policyRule":"deny.remembered"');
   });
 
