@@ -79,6 +79,18 @@ const BUILD_RULES: Readonly<Record<Capability, CapabilityRule>> = {
     rule: 'local.write',
     obligations: ['diff', 'snapshot'],
   },
+  'local.delete': {
+    outcome: 'ask',
+    rule: 'local.delete',
+    reason: 'Deletes a file or directory in the local workspace.',
+    obligations: ['audit'],
+  },
+  'local.exec': {
+    outcome: 'ask',
+    rule: 'local.exec',
+    reason: 'Runs a command with your local user privileges; this is not sandboxed to the workspace.',
+    obligations: ['audit'],
+  },
   'local.transfer.up': {
     outcome: 'ask',
     rule: 'local.transfer.up',
@@ -124,6 +136,16 @@ const PLAN_RULES: Readonly<Record<Capability, CapabilityRule>> = {
     outcome: 'deny',
     rule: 'plan.local.write',
     reason: 'Plan mode blocks local file writes. Switch to build mode to edit local files.',
+  },
+  'local.delete': {
+    outcome: 'deny',
+    rule: 'plan.local.delete',
+    reason: 'Plan mode blocks local file changes. Switch to build mode to delete workspace files.',
+  },
+  'local.exec': {
+    outcome: 'deny',
+    rule: 'plan.local.exec',
+    reason: 'Plan mode blocks local command execution. Switch to build mode to run local commands.',
   },
   'local.transfer.up': {
     outcome: 'deny',

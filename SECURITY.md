@@ -23,15 +23,15 @@ Out of scope:
 
 ### Target containment
 
-The resolved target set is copied into every tool execution context. `run_command`, `read_file`, `write_file`, and `edit_file` reject the entire call if any requested host is outside that set or unknown. This is enforced in the engine (`src/tools/executor.ts`), not only in the prompt. The model cannot expand the target set; only the operator can use `/target` or the sidebar.
+The resolved target set is copied into every tool execution context. A remote-scope call to `run_command`, `read_file`, `write_file`, `edit_file`, `delete_file`, `move_file`, `mkdir`, or `list_files` rejects the entire call if any requested host is outside that set or unknown. This is enforced in the engine (`src/tools/executor.ts`), not only in the prompt. The model cannot expand the target set; only the operator can use `/target` or the sidebar.
 
 ### Local workspace
 
-Local files are a separate scope from remote targets. The launch directory is the only workspace root; local tools reject `..`, symlink escapes, non-regular files, and paths outside it. The `@` suggestions recursively list non-hidden files and folders, but they never change that root.
+Local files are a separate scope from remote targets. The launch directory is the only workspace root; typed local file tools reject `..`, symlink escapes, non-regular files, and paths outside it. The `@` suggestions recursively list non-hidden files and folders, but they never change that root.
 
-`local_list` and `local_read_file` are read-only; sensitive local files such as keys and `.env` ask before their contents reach the model. `local_write_file` and `local_edit_file` show a diff and ask for approval; writes are atomic, keep the existing mode, and require the parent directory to exist. `upload_file` and `download_file` are separate data-flow approvals showing local and remote paths, hosts, size, and SHA-256. The remote side reuses the normal atomic-write and target-containment path. A download writes the file into the workspace and returns only its path, size, and hash to the model; its contents reach the model only through `local_read_file`, which applies the sensitive-file check. Local execution is not an agent tool.
+File and command tools share one catalog and take an explicit `scope`. With `scope: "local"`, `list_files`, `read_file`, `write_file`, `edit_file`, `delete_file`, `move_file`, `mkdir`, and `run_command` operate on the launch workspace. Local reads are read-only; sensitive files such as keys and `.env` ask before their contents reach the model. Local writes and edits show a diff and ask; deletes are destructive, ask, and move the entry to `.opsh/trash`; move and mkdir ask. Local `run_command` always asks in build mode and is **not sandboxed**: it runs in the workspace directory with the operator's user privileges and can reach outside the workspace. Plan mode blocks every local mutation and local command. `upload_file` and `download_file` are separate data-flow approvals showing local and remote paths, hosts, size, and SHA-256. The remote side reuses the normal atomic-write and target-containment path. A download writes the file into the workspace and returns only its path, size, and hash to the model; its contents reach the model only through `read_file` with scope local, which applies the sensitive-file check.
 
-A prompt with no selected hosts runs in local-only mode: remote tools are withheld and the model is limited to the workspace tools plus the non-executing helpers (`ask_user`, `summarize`, and `propose_plan`), so an empty target set cannot execute remotely. `/run`, runbooks, and `opsh exec` still require a target.
+A prompt with no selected hosts runs in local-only mode: the unified tools remain available for scope `local`, while a remote-scope call has no target set and is rejected by target containment. Transfers are not offered. `/run`, runbooks, and `opsh exec` still require a target.
 
 ### Risk classification and approvals
 
@@ -159,7 +159,7 @@ Prebuilt binaries are published on GitHub Releases with a `SHA256SUMS` file. The
 19. **Sensitive-read detection is heuristic.** It looks for known secret paths in the command line and in `read_file`. A command that computes a path at runtime, reads a secret through an interpreter, or copies data with an unrecognized tool may not be detected. Redaction is still pattern-based.
 20. **The audit chain assumes one writer.** Writes are serialized within a process. Two `opsh` processes appending to the same audit file can interleave and produce a chain that fails verification. Run one opsh per audit file, or ship records to a serialized sink.
 21. **Local transfers are text-only for now.** `upload_file` and `download_file` reject binary content; local text tools read UTF-8. Binary artifacts need a separate byte-preserving path.
-22. **The local workspace is not an OS sandbox.** Local tools run with the operator's local privileges and can read any regular file inside the launch directory, subject to approvals for sensitive paths. Launch opsh from the project you intend to work on; do not start it from a directory containing unrelated secrets.
+22. **The local workspace is not an OS sandbox.** Typed local file tools stay inside the launch directory, subject to approvals for sensitive paths. `run_command` with `scope: "local"` does not: it runs in the workspace directory but with the operator's full user privileges, filesystem, process, network access, and environment variables. Approval is the only gate, and plan mode blocks it. Launch opsh from the project you intend to work on and review local commands as carefully as remote ones.
 
 ## Reporting
 

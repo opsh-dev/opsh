@@ -3,8 +3,16 @@ import type { AuditEntry, CommandResult } from '../core/types.js';
 import type { Redactor } from '../safety/redaction.js';
 import { truncateMiddle } from '../util/text.js';
 import { askUser, proposePlan, summarize } from './executor/agentTools.js';
-import { runCommand as runCommandTool } from './executor/commands.js';
-import { editFile as editFileTool, readFile as readFileTool, writeFile as writeFileTool } from './executor/files.js';
+import {
+  deleteFile as deleteFileTool,
+  editFile as editFileTool,
+  listFiles as listFilesTool,
+  mkdir as mkdirTool,
+  moveFile as moveFileTool,
+  readFile as readFileTool,
+  runCommand as runCommandTool,
+  writeFile as writeFileTool,
+} from './executor/unified.js';
 import {
   downloadFile as downloadFileTool,
   localEdit as localEditTool,
@@ -33,8 +41,9 @@ export type {
 
 /**
  * Dispatches tool calls and provides the shared validation, redaction, audit,
- * and event plumbing the individual handlers use. The handlers themselves live
- * in `executor/commands.ts`, `executor/files.ts`, and `executor/agentTools.ts`.
+ * and event plumbing the individual handlers use. The unified scope router and
+ * its handlers live in `executor/unified.ts`, `executor/local.ts`,
+ * `executor/commands.ts`, `executor/files.ts`, and `executor/agentTools.ts`.
  */
 export class ToolExecutor implements ToolRuntime {
   readonly options: ToolExecutorOptions;
@@ -212,6 +221,22 @@ export class ToolExecutor implements ToolRuntime {
 
   editFile(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
     return editFileTool(this, input, context);
+  }
+
+  listFiles(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    return listFilesTool(this, input, context);
+  }
+
+  deleteFile(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    return deleteFileTool(this, input, context);
+  }
+
+  moveFile(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    return moveFileTool(this, input, context);
+  }
+
+  mkdir(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    return mkdirTool(this, input, context);
   }
 
   localList(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {

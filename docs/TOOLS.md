@@ -1,0 +1,171 @@
+# Tools and scope
+
+opsh has one tool catalog for how it acts on files and runs commands. Each
+file or command operation takes an explicit `scope`:
+
+| Scope | Meaning |
+| --- | --- |
+| `local` | The launch directory, treated as a workspace. Paths are relative to it. |
+| `remote` | Hosts from the current target set, reached over SSH. Paths are on the remote host. |
+
+This is the same model for both environments: a `read_file` is a `read_file`
+whether it runs on your machine or a server. The engine routes it to the
+workspace or to the target hosts, and applies the matching containment,
+approval, and audit rules.
+
+## Operations
+
+| Tool | `scope: "local"` | `scope: "remote"` |
+| --- | --- | --- |
+| `list_files` | Lists a workspace directory. | Runs a read-only `ls -la` on each target host. |
+| `read_file` | Reads a workspace-relative file; sensitive paths ask first. | Reads an absolute path on each target host; sensitive paths ask first. |
+| `write_file` | Atomic write inside the workspace, with a diff and approval. | Atomic write on each target host, with a diff and approval. |
+| `edit_file` | Replaces one exact, unique text block in a workspace file. | Replaces one exact, unique text block on each target host. |
+| `delete_file` | Moves the entry to `.opsh/trash` after a destructive approval. | Runs `rm -f` or `rm -rf` on each target host. |
+| `move_file` | Renames inside the workspace; an existing destination is refused. | Runs `mv` on each target host. |
+| `mkdir` | Creates a directory, including parents, in the workspace. | Runs `mkdir -p` on each target host. |
+| `run_command` | Runs a shell command in the workspace with your local user privileges. Always asks; not sandboxed. | Runs a shell command on each target host with risk classification and approvals. |
+
+Two transfer tools remain deliberately cross-scope:
+
+- `upload_file` copies a UTF-8 workspace file to remote hosts.
+- `download_file` copies a remote UTF-8 file into the workspace and returns
+  only its path, size, and SHA-256.
+
+Transfers are limited to text up to 1 MiB. Use `read_file` with scope `local`
+to inspect downloaded content.
+
+## Scope rules
+
+- `scope: "local"` never takes `hosts`.
+- `scope: "remote"` requires a non-empty `hosts` array from the current target
+  set.
+- If `scope` is omitted, a call with `hosts` is treated as remote for
+  compatibility. A call with neither `scope` nor `hosts` is rejected; local work
+  must say `scope: "local"` explicitly.
+- A target host outside the current target set is rejected before any I/O.
+- A local path that uses `..`, a symlink, or a path outside the launch directory
+  is rejected. The workspace root is fixed at launch.
+
+Examples:
+
+```json
+{ "tool": "read_file", "scope": "local", "path": "src/main.ts" }
+```
+
+```json
+{
+  "tool": "read_file",
+  "scope": "remote",
+  "hosts": ["web-01"],
+  "path": "/etc/nginx/nginx.conf"
+}
+```
+
+```json
+{
+  "tool": "run_command",
+  "scope": "local",
+  "command": "cargo test"
+}
+```
+
+```json
+{
+  "tool": "run_command",
+  "scope": "remote",
+  "hosts": ["web-01", "web-02"],
+  "command": "systemctl status nginx",
+  "timeout": 20
+}
+```
+
+## Local workspace behavior
+
+The launch directory is the only local root. Typed local file operations
+canonicalize paths through `realpath`, reject symlinks and traversal, and keep
+writes atomic. They use the local capabilities:
+
+| Capability | Build mode | Plan mode |
+| --- | --- | --- |
+| `local.read` | allow | allow |
+| `fs.read.sensitive` | ask | ask |
+| `local.write` | ask | deny |
+| `local.delete` | ask, destructive | deny |
+| `local.exec` | ask on every call | deny |
+| `local.transfer.up` / `down` | ask | deny |
+
+`delete_file` with scope `local` does not unlink immediately. It moves the
+entry into `.opsh/trash` inside the workspace, so a mistaken deletion is
+recoverable. Directories need `recursive: true`; deleting the workspace root or
+the trash directory is refused.
+
+`run_command` with scope `local` is the exception to workspace containment. It
+runs in the workspace directory but with the operator's full local user
+privileges: it can read and write outside the workspace, use the network, and
+start processes. It also inherits the operator's environment, including any
+secrets in environment variables. Every local command asks in build mode, even
+when the risk classifier labels it read-only, and plan mode blocks it. Local
+`sudo` is not supported; use a remote host or run the command yourself.
+
+The model does not get a local shell by accident: the tool is `run_command`
+with `scope: "local"`, described as non-sandboxed, and the approval dialog shows
+the command and directory. Local commands are recorded in the audit log but are
+not added to the remote run journal (`opsh runs`).
+
+## Remote behavior
+
+Remote operations keep the existing safety model:
+
+- `hosts` must be in the target set resolved by `/target` or the sidebar.
+- `run_command` and remote `delete_file` / `move_file` / `mkdir` are classified
+  by the command risk classifier. Unknown commands are `modifying`; destructive
+  commands ask with a danger badge.
+- `read_file` and remote `list_files` are read-only; sensitive paths still ask.
+- `write_file` and `edit_file` show a diff and preserve the remote file mode.
+- Timeouts and process-group kill apply to commands.
+- Every action is written to the audit log with the host, command or path,
+  risk, capabilities, approval source, and policy rule.
+
+The remote `delete_file`, `move_file`, `mkdir`, and `list_files` wrappers use
+POSIX shell utilities (`rm`, `mv`, `mkdir`, `ls`) on the target. That is the
+same assumption `run_command` already makes. Remote `move_file` uses `mv` and
+can overwrite an existing destination; local `move_file` refuses to overwrite.
+
+## Approvals and modes
+
+The approval mode remains the single operator-facing switch:
+
+- **`plan`** allows read-only local and remote reads, and remote read-only
+  commands. It blocks writes, edits, deletes, moves, mkdir, transfers, and every
+  local command.
+- **`build`** asks before every write, edit, delete, move, mkdir, transfer, and
+  local command. Remote commands ask according to risk; proven read-only
+  commands run normally. On multi-host tasks, remote mutations are refused until
+  a plan is approved.
+
+Local approvals use `local-read`, `local-write`, `local-delete`, `local-move`,
+`local-mkdir`, and `local-exec` request kinds. Remote approvals keep the
+existing `command`, `write-file`, `read-file`, and `transfer` kinds. The same
+dialogs, danger badges, and audit entries are used for both scopes. Headless
+`opsh exec` and runbook runs fail closed for local mutations, transfers, and
+local commands.
+
+## Architecture
+
+- `src/tools/executor/unified.ts` resolves `scope` and routes the operation.
+- `src/tools/executor/local.ts` implements workspace reads, writes, edits,
+  deletes, moves, mkdir, and local command execution.
+- `src/tools/executor/files.ts` and `src/tools/executor/commands.ts` implement
+  the remote file and command paths.
+- `src/core/workspace.ts` owns local path resolution, containment, atomic
+  writes, the trash directory, and local process execution.
+- `src/safety/approval.ts` and `src/safety/policy.ts` map local and remote
+  capabilities to `allow`, `ask`, or `deny`.
+- `src/tools/definitions.ts` exposes one model-facing catalog with the `scope`
+  parameter. `toolsForMode` hides mutations in plan mode and transfers when a
+  workspace or target set is unavailable.
+
+The transcript, audit log, and approval dialogs use the same tool result shape
+for a local operation (one `local` result) and a remote operation (one result
+per host).

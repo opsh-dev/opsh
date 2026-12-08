@@ -1,5 +1,7 @@
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createTwoFilesPatch } from 'diff';
+import type { RiskLevel } from '../../config/types.js';
 import type { CommandApprovalResult } from '../../safety/approval.js';
 import { classifyReadPath } from '../../safety/paths.js';
 import type { Workspace } from '../../core/workspace.js';
@@ -80,19 +82,34 @@ function diffText(path: string, previous: string, next: string): string {
 async function auditLocal(
   runtime: ToolRuntime,
   context: ToolContext,
-  action: 'local-read' | 'local-write' | 'upload' | 'download',
+  action:
+    | 'local-read'
+    | 'local-write'
+    | 'local-delete'
+    | 'local-move'
+    | 'local-mkdir'
+    | 'local-exec'
+    | 'upload'
+    | 'download',
   command: string,
   decision: 'allow' | 'deny',
   path: string,
   approval?: CommandApprovalResult,
   host = 'local',
+  risk?: RiskLevel,
 ): Promise<void> {
   await runtime.writeAudit({
     ts: new Date().toISOString(),
     taskId: context.taskId,
     host,
     command: runtime.options.redactor.redact(command),
-    risk: action === 'local-write' ? 'modifying' : 'read-only',
+    risk:
+      risk ??
+      (action === 'local-read'
+        ? 'read-only'
+        : action === 'local-delete'
+          ? 'destructive'
+          : 'modifying'),
     approvalSource: approval?.source ?? 'auto',
     exitCode: decision === 'allow' ? 0 : null,
     durationMs: 0,
@@ -114,7 +131,7 @@ export async function localList(
   context: ToolContext,
 ): Promise<ToolResult> {
   const workspace = workspaceOf(context);
-  if (!workspace) return blocked('local_list', 'No local workspace is active.');
+  if (!workspace) return blocked('list_files', 'No local workspace is active.');
   const path = typeof input.path === 'string' ? input.path.trim() : '';
   const started = Date.now();
   try {
@@ -128,9 +145,9 @@ export async function localList(
                 `${entry.type === 'directory' ? 'd' : '-'} ${entry.path}${entry.size !== undefined ? ` (${entry.size} bytes)` : ''}`,
             )
             .join('\n');
-    return localResult('local_list', `Listed ${entries.length} local entries`, text, started);
+    return localResult('list_files', `Listed ${entries.length} local entries`, text, started);
   } catch (error) {
-    return blocked('local_list', runtime.options.redactor.redact((error as Error).message));
+    return blocked('list_files', runtime.options.redactor.redact((error as Error).message));
   }
 }
 
@@ -140,9 +157,9 @@ export async function localRead(
   context: ToolContext,
 ): Promise<ToolResult> {
   const workspace = workspaceOf(context);
-  if (!workspace) return blocked('local_read_file', 'No local workspace is active.');
+  if (!workspace) return blocked('read_file', 'No local workspace is active.');
   const path = typeof input.path === 'string' ? input.path.trim() : '';
-  if (!path) return blocked('local_read_file', 'path must be a non-empty string');
+  if (!path) return blocked('read_file', 'path must be a non-empty string');
   const maxBytes =
     typeof input.max_bytes === 'number' && input.max_bytes > 0
       ? Math.min(input.max_bytes, MAX_LOCAL_BYTES)
@@ -154,8 +171,8 @@ export async function localRead(
     if (classifyReadPath(absolute) === 'sensitive') {
       approval = await runtime.options.approvals.approveLocalRead(absolute, context.signal);
       if (!approval.approved) {
-        await auditLocal(runtime, context, 'local-read', `local_read_file ${path}`, 'deny', path, approval);
-        return blocked('local_read_file', approval.reason ?? 'Local read denied');
+        await auditLocal(runtime, context, 'local-read', `read_file ${path}`, 'deny', path, approval);
+        return blocked('read_file', approval.reason ?? 'Local read denied');
       }
     }
     const file = await workspace.readText(path, maxBytes);
@@ -164,19 +181,19 @@ export async function localRead(
       runtime,
       context,
       'local-read',
-      `local_read_file ${path}`,
+      `read_file ${path}`,
       'allow',
       path,
       approval,
     );
     return localResult(
-      'local_read_file',
+      'read_file',
       `Read ${path} (${file.size} bytes${file.truncated ? ', truncated' : ''})`,
       content,
       started,
     );
   } catch (error) {
-    return blocked('local_read_file', runtime.options.redactor.redact((error as Error).message));
+    return blocked('read_file', runtime.options.redactor.redact((error as Error).message));
   }
 }
 
@@ -186,7 +203,7 @@ export async function localWrite(
   context: ToolContext,
 ): Promise<ToolResult> {
   const workspace = workspaceOf(context);
-  if (!workspace) return blocked('local_write_file', 'No local workspace is active.');
+  if (!workspace) return blocked('write_file', 'No local workspace is active.');
   const path = typeof input.path === 'string' ? input.path.trim() : '';
   const content = typeof input.content === 'string' ? input.content : undefined;
   const mode =
@@ -196,10 +213,10 @@ export async function localWrite(
     input.mode <= 0o777
       ? input.mode
       : undefined;
-  if (!path) return blocked('local_write_file', 'path must be a non-empty string');
-  if (content === undefined) return blocked('local_write_file', 'content must be a string');
+  if (!path) return blocked('write_file', 'path must be a non-empty string');
+  if (content === undefined) return blocked('write_file', 'content must be a string');
   if (Buffer.byteLength(content, 'utf8') > MAX_LOCAL_BYTES) {
-    return blocked('local_write_file', 'content exceeds the 1 MiB local write limit');
+    return blocked('write_file', 'content exceeds the 1 MiB local write limit');
   }
   const started = Date.now();
   let previous = '';
@@ -218,8 +235,8 @@ export async function localWrite(
       context.signal,
     );
     if (!approval.approved) {
-      await auditLocal(runtime, context, 'local-write', `local_write_file ${path}`, 'deny', path, approval);
-      return blocked('local_write_file', approval.reason ?? 'Local write denied');
+      await auditLocal(runtime, context, 'local-write', `write_file ${path}`, 'deny', path, approval);
+      return blocked('write_file', approval.reason ?? 'Local write denied');
     }
     const written = await workspace.writeAtomic(path, content, {
       ...(mode !== undefined ? { mode } : {}),
@@ -229,17 +246,17 @@ export async function localWrite(
       runtime,
       context,
       'local-write',
-      `local_write_file ${path} (${written.size} bytes)`,
+      `write_file ${path} (${written.size} bytes)`,
       'allow',
       path,
       approval,
     );
     return {
-      ...localResult('local_write_file', `Wrote ${written.size} bytes to ${path}`, '', started),
+      ...localResult('write_file', `Wrote ${written.size} bytes to ${path}`, '', started),
       data: written,
     };
   } catch (error) {
-    return blocked('local_write_file', runtime.options.redactor.redact((error as Error).message));
+    return blocked('write_file', runtime.options.redactor.redact((error as Error).message));
   }
 }
 
@@ -249,19 +266,19 @@ export async function localEdit(
   context: ToolContext,
 ): Promise<ToolResult> {
   const workspace = workspaceOf(context);
-  if (!workspace) return blocked('local_edit_file', 'No local workspace is active.');
+  if (!workspace) return blocked('edit_file', 'No local workspace is active.');
   const path = typeof input.path === 'string' ? input.path.trim() : '';
   const oldText = typeof input.old_text === 'string' ? input.old_text : undefined;
   const newText = typeof input.new_text === 'string' ? input.new_text : undefined;
-  if (!path) return blocked('local_edit_file', 'path must be a non-empty string');
-  if (!oldText) return blocked('local_edit_file', 'old_text must be a non-empty string');
-  if (newText === undefined) return blocked('local_edit_file', 'new_text must be a string');
+  if (!path) return blocked('edit_file', 'path must be a non-empty string');
+  if (!oldText) return blocked('edit_file', 'old_text must be a non-empty string');
+  if (newText === undefined) return blocked('edit_file', 'new_text must be a string');
   const started = Date.now();
   try {
     const previous = await workspace.readText(path, MAX_LOCAL_BYTES);
     const first = previous.content.indexOf(oldText);
     if (first < 0 || previous.content.indexOf(oldText, first + oldText.length) >= 0) {
-      return blocked('local_edit_file', 'old_text must match exactly once');
+      return blocked('edit_file', 'old_text must match exactly once');
     }
     const next = `${previous.content.slice(0, first)}${newText}${previous.content.slice(first + oldText.length)}`;
     const approval = await runtime.options.approvals.approveLocalWrite(
@@ -270,8 +287,8 @@ export async function localEdit(
       context.signal,
     );
     if (!approval.approved) {
-      await auditLocal(runtime, context, 'local-write', `local_edit_file ${path}`, 'deny', path, approval);
-      return blocked('local_edit_file', approval.reason ?? 'Local edit denied');
+      await auditLocal(runtime, context, 'local-write', `edit_file ${path}`, 'deny', path, approval);
+      return blocked('edit_file', approval.reason ?? 'Local edit denied');
     }
     const written = await workspace.writeAtomic(path, next, {
       mode: previous.mode,
@@ -281,14 +298,14 @@ export async function localEdit(
       runtime,
       context,
       'local-write',
-      `local_edit_file ${path} (${written.size} bytes)`,
+      `edit_file ${path} (${written.size} bytes)`,
       'allow',
       path,
       approval,
     );
-    return localResult('local_edit_file', `Edited ${path}`, '', started);
+    return localResult('edit_file', `Edited ${path}`, '', started);
   } catch (error) {
-    return blocked('local_edit_file', runtime.options.redactor.redact((error as Error).message));
+    return blocked('edit_file', runtime.options.redactor.redact((error as Error).message));
   }
 }
 
@@ -530,5 +547,365 @@ export async function downloadFile(
     };
   } catch (error) {
     return blocked('download_file', runtime.options.redactor.redact((error as Error).message));
+  }
+}
+
+interface LocalProcessOutcome {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  cancelled: boolean;
+  durationMs: number;
+  truncated: boolean;
+}
+
+/** Run one local shell command in the workspace with timeout and tree kill. */
+function runLocalProcess(
+  command: string,
+  cwd: string,
+  timeoutMs: number,
+  maxBytes: number,
+  signal: AbortSignal,
+): Promise<LocalProcessOutcome> {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const cap = Math.max(1_024, maxBytes);
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(command, {
+        cwd,
+        shell: true,
+        detached: process.platform !== 'win32',
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (error) {
+      resolve({
+        exitCode: null,
+        stdout: '',
+        stderr: (error as Error).message,
+        timedOut: false,
+        cancelled: false,
+        durationMs: 0,
+        truncated: false,
+      });
+      return;
+    }
+
+    let stdout = '';
+    let stderr = '';
+    let truncated = false;
+    let timedOut = false;
+    let cancelled = false;
+    let settled = false;
+    let stopped = false;
+    let timeoutTimer: NodeJS.Timeout | undefined;
+    let forceTimer: NodeJS.Timeout | undefined;
+
+    const kill = (signalName: NodeJS.Signals): void => {
+      if (!child.pid) return;
+      if (process.platform === 'win32') {
+        try {
+          spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+            stdio: 'ignore',
+            windowsHide: true,
+          });
+        } catch {
+          // The process may have exited between the check and the kill.
+        }
+        child.kill();
+        return;
+      }
+      try {
+        process.kill(-child.pid, signalName);
+      } catch {
+        try {
+          child.kill(signalName);
+        } catch {
+          // Already gone.
+        }
+      }
+    };
+
+    const stop = (): void => {
+      if (stopped) return;
+      stopped = true;
+      kill('SIGTERM');
+      forceTimer = setTimeout(() => kill('SIGKILL'), 1_500);
+      forceTimer.unref?.();
+    };
+
+    const append = (stream: 'stdout' | 'stderr', chunk: Buffer): void => {
+      const text = chunk.toString('utf8');
+      const current = stream === 'stdout' ? stdout : stderr;
+      if (Buffer.byteLength(current, 'utf8') >= cap) {
+        truncated = true;
+        return;
+      }
+      const remaining = cap - Buffer.byteLength(current, 'utf8');
+      const slice = Buffer.from(text, 'utf8').subarray(0, remaining).toString('utf8');
+      if (slice.length < text.length) truncated = true;
+      if (stream === 'stdout') stdout += slice;
+      else stderr += slice;
+    };
+
+    const finish = (exitCode: number | null): void => {
+      if (settled) return;
+      settled = true;
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+      if (forceTimer) clearTimeout(forceTimer);
+      signal.removeEventListener('abort', onAbort);
+      resolve({
+        exitCode,
+        stdout,
+        stderr,
+        timedOut,
+        cancelled,
+        durationMs: Date.now() - started,
+        truncated,
+      });
+    };
+
+    const onAbort = (): void => {
+      cancelled = true;
+      stop();
+    };
+
+    child.stdout?.on('data', (chunk: Buffer) => append('stdout', chunk));
+    child.stderr?.on('data', (chunk: Buffer) => append('stderr', chunk));
+    child.once('error', (error) => {
+      stderr += error.message;
+      finish(null);
+    });
+    child.once('close', (code) => finish(code));
+
+    timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      stop();
+    }, timeoutMs);
+    timeoutTimer.unref?.();
+
+    if (signal.aborted) {
+      cancelled = true;
+      stop();
+    } else {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+}
+
+/** Delete one workspace entry after approval; it moves to .opsh/trash. */
+export async function deleteLocal(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolResult> {
+  const workspace = workspaceOf(context);
+  if (!workspace) return blocked('delete_file', 'No local workspace is active.');
+  const path = typeof input.path === 'string' ? input.path.trim() : '';
+  const recursive = input.recursive === true;
+  if (!path) return blocked('delete_file', 'path must be a non-empty string');
+  const started = Date.now();
+  try {
+    const absolute = workspace.resolve(path);
+    const approval = await runtime.options.approvals.approveLocalDelete(
+      absolute,
+      `Path: ${path}\nRecursive: ${recursive ? 'yes' : 'no'}\nThe entry is moved to .opsh/trash after approval.`,
+      context.signal,
+    );
+    if (!approval.approved) {
+      await auditLocal(runtime, context, 'local-delete', `delete_file ${path}`, 'deny', path, approval);
+      return blocked('delete_file', approval.reason ?? 'Delete denied');
+    }
+    const removed = await workspace.remove(path, { recursive });
+    await auditLocal(
+      runtime,
+      context,
+      'local-delete',
+      `delete_file ${path} (${removed.type})`,
+      'allow',
+      path,
+      approval,
+    );
+    return {
+      ...localResult(
+        'delete_file',
+        `Deleted ${path} (${removed.type}); moved to ${removed.trashPath}`,
+        '',
+        started,
+      ),
+      data: removed,
+    };
+  } catch (error) {
+    return blocked('delete_file', runtime.options.redactor.redact((error as Error).message));
+  }
+}
+
+/** Move or rename one workspace entry after approval. */
+export async function moveLocal(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolResult> {
+  const workspace = workspaceOf(context);
+  if (!workspace) return blocked('move_file', 'No local workspace is active.');
+  const from = typeof input.from === 'string' ? input.from.trim() : '';
+  const to = typeof input.to === 'string' ? input.to.trim() : '';
+  if (!from) return blocked('move_file', 'from must be a non-empty string');
+  if (!to) return blocked('move_file', 'to must be a non-empty string');
+  const started = Date.now();
+  try {
+    const approval = await runtime.options.approvals.approveLocalMove(
+      workspace.resolve(from),
+      workspace.resolve(to),
+      context.signal,
+    );
+    if (!approval.approved) {
+      await auditLocal(runtime, context, 'local-move', `move_file ${from} -> ${to}`, 'deny', from, approval);
+      return blocked('move_file', approval.reason ?? 'Move denied');
+    }
+    const moved = await workspace.move(from, to);
+    await auditLocal(
+      runtime,
+      context,
+      'local-move',
+      `move_file ${from} -> ${to}`,
+      'allow',
+      from,
+      approval,
+    );
+    return {
+      ...localResult('move_file', `Moved ${from} to ${to}`, '', started),
+      data: moved,
+    };
+  } catch (error) {
+    return blocked('move_file', runtime.options.redactor.redact((error as Error).message));
+  }
+}
+
+/** Create one workspace directory after approval. */
+export async function mkdirLocal(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolResult> {
+  const workspace = workspaceOf(context);
+  if (!workspace) return blocked('mkdir', 'No local workspace is active.');
+  const path = typeof input.path === 'string' ? input.path.trim() : '';
+  const recursive = input.recursive !== false;
+  if (!path) return blocked('mkdir', 'path must be a non-empty string');
+  const started = Date.now();
+  try {
+    const approval = await runtime.options.approvals.approveLocalMkdir(
+      workspace.resolve(path),
+      context.signal,
+    );
+    if (!approval.approved) {
+      await auditLocal(runtime, context, 'local-mkdir', `mkdir ${path}`, 'deny', path, approval);
+      return blocked('mkdir', approval.reason ?? 'mkdir denied');
+    }
+    const created = await workspace.mkdir(path, { recursive });
+    await auditLocal(runtime, context, 'local-mkdir', `mkdir ${path}`, 'allow', path, approval);
+    return {
+      ...localResult('mkdir', `Created directory ${created.path}`, '', started),
+      data: created,
+    };
+  } catch (error) {
+    return blocked('mkdir', runtime.options.redactor.redact((error as Error).message));
+  }
+}
+
+/** Run one shell command locally, after explicit approval, with timeout/kill. */
+export async function runLocalCommand(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolResult> {
+  const workspace = workspaceOf(context);
+  if (!workspace) return blocked('run_command', 'No local workspace is active.');
+  const command = typeof input.command === 'string' ? input.command.trim() : '';
+  if (!command) return blocked('run_command', 'command must be a non-empty string');
+  if (input.sudo === true) {
+    return blocked('run_command', 'sudo is only supported for remote hosts.');
+  }
+  const requestedTimeout =
+    typeof input.timeout === 'number' && input.timeout > 0
+      ? input.timeout * 1000
+      : runtime.options.config.commandTimeoutMs;
+  const timeoutMs = Math.max(
+    1_000,
+    Math.min(requestedTimeout, Math.max(runtime.options.config.commandTimeoutMs, 1_000) * 5),
+  );
+  const risk = runtime.options.classifier.classify(command);
+  try {
+    const approval = await runtime.options.approvals.approveLocalExec(
+      command,
+      workspace.root,
+      risk.level,
+      context.signal,
+    );
+    if (!approval.approved) {
+      await auditLocal(
+        runtime,
+        context,
+        'local-exec',
+        `run_command ${command}`,
+        'deny',
+        workspace.relative(workspace.root),
+        approval,
+        'local',
+        risk.level,
+      );
+      return blocked('run_command', approval.reason ?? 'Local command denied');
+    }
+    const outcome = await runLocalProcess(
+      command,
+      workspace.root,
+      timeoutMs,
+      runtime.options.config.maxCaptureBytes ?? MAX_LOCAL_BYTES,
+      context.signal,
+    );
+    await auditLocal(
+      runtime,
+      context,
+      'local-exec',
+      `run_command ${command}`,
+      'allow',
+      workspace.relative(workspace.root),
+      approval,
+      'local',
+      risk.level,
+    );
+    const ok = outcome.exitCode === 0 && !outcome.timedOut && !outcome.cancelled;
+    const summary = outcome.timedOut
+      ? `Local command timed out after ${timeoutMs} ms`
+      : outcome.cancelled
+        ? 'Local command cancelled'
+        : ok
+          ? `Local command exited 0 in ${outcome.durationMs} ms`
+          : `Local command exited ${outcome.exitCode ?? 'without a status'}`;
+    const result: ToolHostResult = {
+      host: 'local',
+      status: outcome.timedOut
+        ? 'timeout'
+        : ok
+          ? 'ok'
+          : 'failed',
+      exitCode: outcome.exitCode,
+      durationMs: outcome.durationMs,
+      stdout: runtime.options.redactor.redact(outcome.stdout),
+      stderr: runtime.options.redactor.redact(outcome.stderr),
+      truncated: outcome.truncated,
+      ...(outcome.timedOut ? { error: 'timed out' } : {}),
+    };
+    return {
+      tool: 'run_command',
+      ok,
+      summary,
+      results: [result],
+    };
+  } catch (error) {
+    return blocked('run_command', runtime.options.redactor.redact((error as Error).message));
   }
 }

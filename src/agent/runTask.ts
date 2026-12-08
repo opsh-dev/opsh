@@ -35,6 +35,24 @@ import type { RunTaskOptions } from './types.js';
 
 /** A single context overflow may need one compaction; allow a second for a poor estimate. */
 const MAX_OVERFLOW_RECOVERIES = 2;
+
+/** Tools that change a target and therefore need an approved plan on multi-host tasks. */
+const MUTATING_TOOLS = new Set([
+  'run_command',
+  'write_file',
+  'edit_file',
+  'delete_file',
+  'move_file',
+  'mkdir',
+]);
+
+/** A multi-host plan gate applies to remote mutations, not local workspace work. */
+function isRemoteMutation(name: string, input: Record<string, unknown>): boolean {
+  if (!MUTATING_TOOLS.has(name)) return false;
+  if (input.scope === 'local') return false;
+  return input.scope === 'remote' || Array.isArray(input.hosts);
+}
+
 /** Bound reasoning/narrative kept for the restored transcript. */
 const MAX_ACTIVITY_TEXT = 2_000;
 const MAX_ACTIVITY_STEPS = 50;
@@ -485,7 +503,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
           options.planFirst &&
           run.targetHosts.length > 1 &&
           !planApproved &&
-          (toolUse.name === 'run_command' || toolUse.name === 'write_file' || toolUse.name === 'edit_file')
+          isRemoteMutation(toolUse.name, toolUse.input)
         ) {
           toolResults.push({
             type: 'tool_result',

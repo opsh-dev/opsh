@@ -26,7 +26,8 @@ describe('system prompt', () => {
     });
     expect(prompt).toContain('LOCAL-ONLY TASK');
     expect(prompt).toContain('/work/project');
-    expect(prompt).toContain('local_write_file');
+    expect(prompt).toContain('write_file');
+    expect(prompt).toContain('scope "local"');
     expect(prompt).toContain('/target');
     expect(prompt).not.toContain('Put one command in each run_command call.');
   });

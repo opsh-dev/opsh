@@ -368,7 +368,7 @@ export class ApprovalManager {
       : ['local.read'];
     const policy = this.policy.evaluate({
       mode: this.mode,
-      tool: 'local_read_file',
+      tool: 'read_file',
       capabilities,
       path,
     });
@@ -421,7 +421,7 @@ export class ApprovalManager {
       : ['local.write'];
     const policy = this.policy.evaluate({
       mode: this.mode,
-      tool: 'local_write_file',
+      tool: 'write_file',
       capabilities,
       path,
     });
@@ -461,6 +461,215 @@ export class ApprovalManager {
       approved: decision.approved,
       source: decision.approved ? decision.source : 'user',
       ...(decision.approved ? {} : { reason: 'Local write denied by the user.' }),
+      rule: policy.rule,
+      capabilities,
+    };
+  }
+
+  /** Deleting a workspace file or directory is always destructive and asks. */
+  async approveLocalDelete(
+    path: string,
+    detail: string,
+    signal?: AbortSignal,
+  ): Promise<CommandApprovalResult> {
+    const capabilities: Capability[] = ['local.delete'];
+    const policy = this.policy.evaluate({
+      mode: this.mode,
+      tool: 'delete_file',
+      capabilities,
+      path,
+    });
+    const decided = this.fromPolicy(policy, capabilities);
+    if (decided) return decided;
+    if (!this.approver) {
+      return {
+        approved: false,
+        source: 'policy',
+        reason: 'Local deletes require interactive approval and no approver is available.',
+        rule: policy.rule,
+        capabilities,
+      };
+    }
+    const decision = await this.approver.requestApproval(
+      {
+        id: `approval-${++this.requestCounter}`,
+        kind: 'local-delete',
+        title: `Delete ${path}?`,
+        detail: [
+          `Path: ${path}`,
+          `Capabilities: ${capabilities.join(', ')}`,
+          `Policy: ${policy.rule}`,
+          '',
+          this.redactor.redact(detail),
+        ].join('\n'),
+        hosts: ['local'],
+        risk: 'destructive',
+        command: this.redactor.redact(path),
+        capabilities,
+      },
+      signal,
+    );
+    return {
+      approved: decision.approved,
+      source: decision.approved ? decision.source : 'user',
+      ...(decision.approved ? {} : { reason: 'Local delete denied by the user.' }),
+      rule: policy.rule,
+      capabilities,
+    };
+  }
+
+  /** Moving a workspace file or directory asks in build mode. */
+  async approveLocalMove(
+    from: string,
+    to: string,
+    signal?: AbortSignal,
+  ): Promise<CommandApprovalResult> {
+    const capabilities: Capability[] = ['local.write'];
+    const policy = this.policy.evaluate({
+      mode: this.mode,
+      tool: 'move_file',
+      capabilities,
+      path: from,
+    });
+    const decided = this.fromPolicy(policy, capabilities);
+    if (decided) return decided;
+    if (!this.approver) {
+      return {
+        approved: false,
+        source: 'policy',
+        reason: 'Local moves require interactive approval and no approver is available.',
+        rule: policy.rule,
+        capabilities,
+      };
+    }
+    const decision = await this.approver.requestApproval(
+      {
+        id: `approval-${++this.requestCounter}`,
+        kind: 'local-move',
+        title: `Move ${from} to ${to}?`,
+        detail: [
+          `From: ${from}`,
+          `To: ${to}`,
+          `Capabilities: ${capabilities.join(', ')}`,
+          `Policy: ${policy.rule}`,
+        ].join('\n'),
+        hosts: ['local'],
+        risk: 'modifying',
+        command: this.redactor.redact(`${from} -> ${to}`),
+        capabilities,
+      },
+      signal,
+    );
+    return {
+      approved: decision.approved,
+      source: decision.approved ? decision.source : 'user',
+      ...(decision.approved ? {} : { reason: 'Local move denied by the user.' }),
+      rule: policy.rule,
+      capabilities,
+    };
+  }
+
+  /** Creating a workspace directory asks in build mode. */
+  async approveLocalMkdir(path: string, signal?: AbortSignal): Promise<CommandApprovalResult> {
+    const capabilities: Capability[] = ['local.write'];
+    const policy = this.policy.evaluate({
+      mode: this.mode,
+      tool: 'mkdir',
+      capabilities,
+      path,
+    });
+    const decided = this.fromPolicy(policy, capabilities);
+    if (decided) return decided;
+    if (!this.approver) {
+      return {
+        approved: false,
+        source: 'policy',
+        reason: 'Creating local directories requires interactive approval and no approver is available.',
+        rule: policy.rule,
+        capabilities,
+      };
+    }
+    const decision = await this.approver.requestApproval(
+      {
+        id: `approval-${++this.requestCounter}`,
+        kind: 'local-mkdir',
+        title: `Create directory ${path}?`,
+        detail: [
+          `Path: ${path}`,
+          `Capabilities: ${capabilities.join(', ')}`,
+          `Policy: ${policy.rule}`,
+        ].join('\n'),
+        hosts: ['local'],
+        risk: 'modifying',
+        command: this.redactor.redact(path),
+        capabilities,
+      },
+      signal,
+    );
+    return {
+      approved: decision.approved,
+      source: decision.approved ? decision.source : 'user',
+      ...(decision.approved ? {} : { reason: 'Local mkdir denied by the user.' }),
+      rule: policy.rule,
+      capabilities,
+    };
+  }
+
+  /**
+   * A local command runs with the operator's own account, not inside the
+   * workspace, so it always asks in build mode regardless of its risk label.
+   */
+  async approveLocalExec(
+    command: string,
+    cwd: string,
+    risk: RiskLevel,
+    signal?: AbortSignal,
+  ): Promise<CommandApprovalResult> {
+    const capabilities: Capability[] = ['local.exec'];
+    const policy = this.policy.evaluate({
+      mode: this.mode,
+      tool: 'run_command',
+      capabilities,
+      path: cwd,
+      risk,
+    });
+    const decided = this.fromPolicy(policy, capabilities);
+    if (decided) return decided;
+    if (!this.approver) {
+      return {
+        approved: false,
+        source: 'policy',
+        reason: 'Local commands require interactive approval and no approver is available.',
+        rule: policy.rule,
+        capabilities,
+      };
+    }
+    const safeCommand = this.redactor.redact(command);
+    const decision = await this.approver.requestApproval(
+      {
+        id: `approval-${++this.requestCounter}`,
+        kind: 'local-exec',
+        title: 'Run local command?',
+        detail: [
+          `Command: ${safeCommand}`,
+          `Directory: ${cwd}`,
+          `Risk: ${risk}`,
+          `Capabilities: ${capabilities.join(', ')}`,
+          `Policy: ${policy.rule}`,
+          '',
+          'This runs with your local user privileges and is not contained by the workspace.',
+        ].join('\n'),
+        hosts: ['local'],
+        risk,
+        command: safeCommand,
+        capabilities,
+      },
+      signal,
+    );
+    return {
+      approved: decision.approved,
+      source: decision.approved ? decision.source : 'user',
+      ...(decision.approved ? {} : { reason: 'Local command denied by the user.' }),
       rule: policy.rule,
       capabilities,
     };

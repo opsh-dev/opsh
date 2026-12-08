@@ -9,6 +9,7 @@ New here? Start with [Getting started](GETTING-STARTED.md), then add hosts and a
 | [Hosts and targets](HOSTS.md) | `hosts.yaml`, SSH auth, import, and target expressions |
 | [Models](MODELS.md) | Providers, local inference, selection, and troubleshooting |
 | [TUI](TUI.md) | Full-screen UI, scrolling, keys, slash commands, and `/run` |
+| [Tools](TOOLS.md) | Unified local/remote operations, the `scope` parameter, and approvals |
 | [Runbooks](RUNBOOKS.md) | Saved procedures, variables, targets, and execution |
 | [Security model](../SECURITY.md) | Threat model, enforced controls, and known limits |
 | [Architecture](DESIGN.md) | Layers, state, agent loop, and SSH internals |

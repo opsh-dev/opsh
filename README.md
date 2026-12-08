@@ -72,7 +72,7 @@ opsh
 - Runs commands over SSH on one host or many, with per-host output and timeouts.
 - Saves repeatable procedures as runbooks: reviewed steps, variables, optional per-step host subsets, and `--dry-run`, all through the same safety gates.
 - Answers side questions with `/btw <question>` using the session context, without adding them to the conversation.
-- Uses the launch directory as a local workspace for scripts and sharing: `@` mentions files in the prompt, and upload/download are explicit approvals. A prompt with no host selected runs local-only in that directory. Local tools never become remote targets.
+- Unifies file and command tools under an explicit `scope`: `local` for the launch workspace and `remote` for the selected hosts. A prompt with no host selected runs local-only. Local file changes and commands ask for approval; local commands run with your user privileges and are not sandboxed.
 - Constrains every tool call to the selected target set and classifies command risk before execution.
 - Turns risk into composable capabilities (`fs.write.critical`, `net.egress`, `priv.escalate`, `fs.read.sensitive`, and more) and evaluates them with one capability policy.
 - Keeps read-only network probes (`curl -I`, `dig`, `ping`, database clients) on inventory hosts, loopback, or an explicit allowlist; other destinations need approval.
@@ -90,6 +90,7 @@ opsh
 | [Hosts and targets](docs/HOSTS.md) | Inventory, SSH auth, import, and target expressions |
 | [Models](docs/MODELS.md) | Providers, local inference, selection, and troubleshooting |
 | [TUI](docs/TUI.md) | Full-screen UI, scrolling, keys, slash commands, and `/run` |
+| [Tools](docs/TOOLS.md) | Unified local/remote operations, the `scope` parameter, and approvals |
 | [Runbooks](docs/RUNBOOKS.md) | Saved procedures, variables, targets, and CLI/TUI execution |
 | [Security model](SECURITY.md) | Enforced controls, threat model, and known limits |
 | [Architecture](docs/DESIGN.md) | Layers, state model, agent loop, and SSH internals |

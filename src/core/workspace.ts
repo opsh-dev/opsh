@@ -336,4 +336,164 @@ export class Workspace {
       await fsp.unlink(temp).catch(() => {});
     }
   }
+
+  /**
+   * Remove a workspace entry by moving it into `.opsh/trash`, so a mistaken
+   * deletion is recoverable. Directories need an explicit recursive flag.
+   */
+  async remove(
+    input: string,
+    options: { recursive?: boolean } = {},
+  ): Promise<{
+    path: string;
+    type: 'file' | 'directory';
+    size: number;
+    trashPath: string;
+  }> {
+    const target = this.resolve(input);
+    const base = await this.realActive();
+    let stat: fs.Stats;
+    try {
+      stat = await fsp.lstat(target);
+    } catch {
+      throw new UserError(`opsh: path does not exist: ${input}`);
+    }
+    if (stat.isSymbolicLink()) {
+      throw new UserError(`opsh: refusing to delete symbolic link: ${input}`);
+    }
+    if (!stat.isFile() && !stat.isDirectory()) {
+      throw new UserError(`opsh: not a regular file or directory: ${input}`);
+    }
+    const real = await fsp.realpath(target);
+    if (!within(base, real)) throw new UserError(`opsh: path escapes the workspace: ${input}`);
+    if (real === base) throw new UserError('opsh: refusing to delete the workspace root');
+    const trashRoot = path.join(base, '.opsh', 'trash');
+    if (real === path.join(base, '.opsh') || real === trashRoot) {
+      throw new UserError('opsh: refusing to delete the workspace trash directory');
+    }
+    if (stat.isDirectory() && options.recursive !== true) {
+      throw new UserError(`opsh: directory requires recursive: true: ${input}`);
+    }
+    const opshDir = path.join(base, '.opsh');
+    try {
+      const opshStat = await fsp.lstat(opshDir);
+      if (opshStat.isSymbolicLink()) {
+        throw new UserError('opsh: refusing to use a symbolic link for the workspace trash directory');
+      }
+      if (!opshStat.isDirectory()) {
+        throw new UserError('opsh: the workspace .opsh entry is not a directory');
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    await fsp.mkdir(trashRoot, { recursive: true });
+    const realTrash = await fsp.realpath(trashRoot);
+    if (!within(base, realTrash)) {
+      throw new UserError('opsh: the workspace trash directory escapes the workspace');
+    }
+    const trashPath = path.join(
+      trashRoot,
+      `${Date.now()}-${randomBytes(4).toString('hex')}-${path.basename(target) || 'entry'}`,
+    );
+    await fsp.rename(target, trashPath);
+    return {
+      path: this.relative(target),
+      type: stat.isDirectory() ? 'directory' : 'file',
+      size: stat.size,
+      trashPath: path.relative(this.root, trashPath).split(path.sep).join('/'),
+    };
+  }
+
+  /** Create a workspace directory, optionally with missing parents. */
+  async mkdir(input: string, options: { recursive?: boolean } = {}): Promise<{ path: string }> {
+    const target = this.resolve(input);
+    const base = await this.realActive();
+    const recursive = options.recursive !== false;
+    let existing: fs.Stats | undefined;
+    try {
+      existing = await fsp.lstat(target);
+    } catch {
+      // A new directory is allowed.
+    }
+    if (existing?.isSymbolicLink()) {
+      throw new UserError(`opsh: refusing to create over symbolic link: ${input}`);
+    }
+    if (existing && !existing.isDirectory()) {
+      throw new UserError(`opsh: not a directory: ${input}`);
+    }
+    if (existing?.isDirectory()) {
+      const real = await fsp.realpath(target);
+      if (!within(base, real)) throw new UserError(`opsh: path escapes the workspace: ${input}`);
+      return { path: this.relative(target) };
+    }
+
+    // Canonicalize the nearest existing ancestor so a symlinked parent cannot
+    // make `mkdir -p` escape the workspace.
+    let ancestor = path.dirname(target);
+    for (;;) {
+      try {
+        const real = await fsp.realpath(ancestor);
+        if (!within(base, real)) throw new UserError(`opsh: path escapes the workspace: ${input}`);
+        break;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        const parent = path.dirname(ancestor);
+        if (parent === ancestor) throw new UserError(`opsh: path does not exist: ${input}`);
+        ancestor = parent;
+      }
+    }
+    await fsp.mkdir(target, { recursive });
+    const real = await fsp.realpath(target);
+    if (!within(base, real)) {
+      await fsp.rm(target, { recursive: true, force: true }).catch(() => undefined);
+      throw new UserError(`opsh: path escapes the workspace: ${input}`);
+    }
+    return { path: this.relative(target) };
+  }
+
+  /** Move or rename one workspace entry. Existing destinations are refused. */
+  async move(
+    from: string,
+    to: string,
+    options: { overwrite?: boolean } = {},
+  ): Promise<{ from: string; to: string; type: 'file' | 'directory' }> {
+    const source = this.resolve(from);
+    const destination = this.resolve(to);
+    const base = await this.realActive();
+    const realSource = await fsp.realpath(source);
+    if (!within(base, realSource)) throw new UserError(`opsh: path escapes the workspace: ${from}`);
+    if (realSource === base) throw new UserError('opsh: refusing to move the workspace root');
+    const sourceStat = await fsp.lstat(source);
+    if (sourceStat.isSymbolicLink()) {
+      throw new UserError(`opsh: refusing to move symbolic link: ${from}`);
+    }
+    if (!sourceStat.isFile() && !sourceStat.isDirectory()) {
+      throw new UserError(`opsh: not a regular file or directory: ${from}`);
+    }
+    const parent = path.dirname(destination);
+    const realParent = await fsp.realpath(parent).catch(() => {
+      throw new UserError(
+        `opsh: cannot move ${from}: parent directory ${path.dirname(to)} does not exist or is inaccessible`,
+      );
+    });
+    if (!within(base, realParent)) throw new UserError(`opsh: path escapes the workspace: ${to}`);
+    let destinationStat: fs.Stats | undefined;
+    try {
+      destinationStat = await fsp.lstat(destination);
+    } catch {
+      // A new destination is allowed.
+    }
+    if (destinationStat?.isSymbolicLink()) {
+      throw new UserError(`opsh: refusing to replace symbolic link: ${to}`);
+    }
+    if (destinationStat && options.overwrite !== true) {
+      throw new UserError(`opsh: destination already exists: ${to}`);
+    }
+    await fsp.rename(source, destination);
+    return {
+      from: this.relative(source),
+      to: this.relative(destination),
+      type: sourceStat.isDirectory() ? 'directory' : 'file',
+    };
+  }
 }

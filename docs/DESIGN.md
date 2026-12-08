@@ -144,11 +144,11 @@ A fixed-width session strip below the header, spanning the sidebar and transcrip
 
 The target set is resolved once per task from an expression and copied into the tool context. Every host list from the model is checked against the allowed set before any I/O. A violation rejects the whole call and returns a model-visible error. Disconnected hosts remain in the set and become per-host `skipped` results.
 
-The target set may be empty. A prompt then runs local-only: the engine skips host preparation, multi-host confirmation, and the connected-host check, offers the workspace tools, withholds every remote tool, and tells the system prompt that no remote host is available. Sessions persist an intentionally empty selection and restore it without falling back to all hosts. `/run`, runbooks, and `opsh exec` still reject an empty target.
+The target set may be empty. A prompt then runs local-only: the engine skips host preparation, multi-host confirmation, and the connected-host check, keeps the unified tools available for scope `local`, rejects remote-scope calls through target containment, hides transfers, and tells the system prompt that no remote host is available. Sessions persist an intentionally empty selection and restore it without falling back to all hosts. `/run`, runbooks, and `opsh exec` still reject an empty target.
 
 ### Local workspace
 
-`core/workspace.ts` is the local counterpart to target containment. The launch directory is the only root; `@` suggestions recursively index its files and folders without changing the root. Every local operation canonicalizes through `realpath`, rejects symlinks and traversal, and stays inside the launch directory. Local tools (`local_list`, `local_read_file`, `local_write_file`, `local_edit_file`) use a separate capability set (`local.read`, `local.write`) and never appear as remote hosts. `upload_file` / `download_file` add `local.transfer.up` / `local.transfer.down` and reuse the remote atomic-write path. The prompt `@` suggestions insert workspace-relative references; the model reads them with local tools. Each sent turn keeps the referenced paths as `PromptMention` records, rendered as `file`/`dir` chips under the operator message and persisted with the session. There is no local execution tool.
+`core/workspace.ts` is the local counterpart to target containment. The launch directory is the only root; `@` suggestions recursively index its files and folders without changing the root. Every typed local file operation canonicalizes through `realpath`, rejects symlinks and traversal, and stays inside the launch directory. File and command tools are unified and take an explicit `scope`: `read_file`, `write_file`, `edit_file`, `delete_file`, `move_file`, `mkdir`, `list_files`, and `run_command` route to the workspace when `scope` is `local` and to target hosts when `scope` is `remote`. Local file tools use the `local.read`, `local.write`, and `local.delete` capabilities; `run_command` with scope local adds `local.exec`, always asks in build mode, is blocked in plan mode, and is not sandboxed to the workspace. `upload_file` / `download_file` add `local.transfer.up` / `local.transfer.down` and reuse the remote atomic-write path. The prompt `@` suggestions insert workspace-relative references; the model reads them with `read_file` scope local. Each sent turn keeps the referenced paths as `PromptMention` records, rendered as `file`/`dir` chips under the operator message and persisted with the session.
 
 ### Approvals and denials
 
@@ -167,7 +167,7 @@ Each task captures its mode when it is submitted. Changing `/policy` during a ru
 1. Confirm the target set if it exceeds the configured threshold.
 2. Send the model the fixed target list, host metadata, safety rules, and conversation.
 3. Stream text and structured tool calls.
-4. In build mode, refuse `run_command`/`write_file`/`edit_file` on multi-host targets until `propose_plan` is approved. The operator can edit the plan inline; edits become the approved plan. In plan mode, `propose_plan` is not offered: the plan is the assistant's normal final answer, with no approval dialog, because nothing can execute.
+4. In build mode, refuse remote mutations (`run_command`, `write_file`, `edit_file`, `delete_file`, `move_file`, `mkdir`) on multi-host targets until `propose_plan` is approved. The operator can edit the plan inline; edits become the approved plan. In plan mode, `propose_plan` is not offered: the plan is the assistant's normal final answer, with no approval dialog, because nothing can execute.
 5. Execute one tool call at a time; a call may fan out across hosts in parallel (`app.concurrency`, default 10).
 6. Send truncated tool results with omission notes back to the model. Full redacted results stay in `TaskRecord`.
 7. End on `summarize` or a plain final assistant message.
@@ -176,14 +176,16 @@ Each task captures its mode when it is submitted. Changing `/policy` during a ru
 ## Command path
 
 ```text
-model tool call
-  -> target subset validation
+model tool call (scope: local | remote)
+  -> scope routing (workspace or target hosts)
+  -> remote: target subset validation
+  -> local: workspace containment and local path checks
   -> risk classification
-  -> capability derivation (risk, sudo, egress, sensitive path, write path)
+  -> capability derivation (risk, sudo, egress, sensitive path, write/delete/exec path)
   -> denied-command check (parsed key)
   -> policy: allow | deny | ask + obligations
   -> mode ceiling + interactive approval (danger badge for destructive actions)
-  -> remote execution via ConnectionManager
+  -> execution: ConnectionManager for remote, workspace/local process for local
   -> streaming redaction
   -> decision audit (allow or deny, rule, capabilities, plan hash)
   -> task result (full redacted) + truncated tool result

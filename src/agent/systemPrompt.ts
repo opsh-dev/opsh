@@ -25,27 +25,27 @@ export function buildSystemPrompt(options: {
   const mode = options.readOnly
     ? `
 MODE: PLAN
-This session is read-only. The engine rejects write_file, edit_file, and every modifying or destructive command.
+This session is read-only. The engine rejects write_file, edit_file, delete_file, move_file, mkdir, local commands, and every modifying or destructive command.
 `
     : '';
   const local = localOnly
     ? `
 LOCAL-ONLY TASK
-No remote hosts are selected. The launch workspace is ${options.workspaceRoot ?? '(unknown)'}. Only local_list, local_read_file, local_write_file, and local_edit_file are available; remote commands, remote file tools, and transfers are withheld.
+No remote hosts are selected. The launch workspace is ${options.workspaceRoot ?? '(unknown)'}. Use scope "local" with list_files, read_file, write_file, edit_file, delete_file, move_file, mkdir, and run_command. run_command runs with your local user privileges and always asks; it is not sandboxed to the workspace.
 If the task needs a remote host, ask the operator to select one with /target (or Space in the sidebar). Do not attempt remote work.
 `
     : '';
   const workflow = localOnly
     ? options.readOnly
-      ? `- Inspect the workspace with local_list and local_read_file. Do not write files; the plan is your answer.
+      ? `- Inspect the workspace with list_files and read_file using scope "local". Do not write files; the plan is your answer.
 - Finish with a numbered plan: which files change, what changes, and how the operator can verify them.`
-      : `- Inspect the workspace with local_list and local_read_file, then change it with local_write_file or local_edit_file. Each write shows the operator a diff and needs approval.
+      : `- Inspect the workspace with list_files and read_file using scope "local", then change it with write_file, edit_file, delete_file, move_file, mkdir, or run_command. File changes show a diff and need approval; run_command always asks.
 - Touch only the files the task needs; do not create unrelated files or reformat content you were not asked to change.`
     : options.readOnly
-      ? `- Investigate with read-only commands and read_file. Do not call propose_plan: in plan mode your reply is the plan, not an approval flow.
+      ? `- Investigate with read-only commands and read_file using scope "remote". Do not call propose_plan: in plan mode your reply is the plan, not an approval flow.
 - Finish with a concise answer written for the operator. If the task calls for a change, present a numbered plan: the proposed change, which hosts it affects, and how each step will be verified. If it is diagnostic only, report the findings.
 - Do not execute changes. The operator reviews the plan and switches to build mode to run it.`
-      : `- For multi-host tasks or anything requiring several steps, call propose_plan first with a short numbered plan. The user can edit, approve, or reject it. If the target set has multiple hosts, the engine will refuse run_command/write_file/edit_file until a plan is approved.${options.planFirst ? '' : ' (planning is currently optional)'}
+      : `- For multi-host tasks or anything requiring several steps, call propose_plan first with a short numbered plan. The user can edit, approve, or reject it. If the target set has multiple hosts, the engine will refuse remote mutations (run_command, write_file, edit_file, delete_file, move_file, mkdir) until a plan is approved.${options.planFirst ? '' : ' (planning is currently optional)'}
 - Execute approved steps in order, using results from one step to inform the next.`;
   const focus = localOnly
     ? '- Answer exactly what was asked and touch only the files the task needs.'
@@ -66,13 +66,14 @@ HOST INVENTORY (metadata only; no secrets):
 ${hostMetadata(options.hosts, target, options.getStatus)}
 ${local}${mode}
 HARD SAFETY RULES:
+- Every file or command tool takes scope "local" for the launch workspace or scope "remote" with hosts from CURRENT TARGET SET. Choose the scope the request needs; never mix local and remote in one call.
 - You may only name hosts listed in CURRENT TARGET SET in tool calls. The engine enforces this and rejects everything else.
 - Never try to bypass, disable, or weaken approvals, risk classification, sudo prompts, or target restrictions.
 - Prefer read-only diagnostics. Explain any modifying or destructive action and why it is needed. Destructive actions require explicit user approval.
 - Read-only network commands (curl, dig, ping, nc, database clients) may contact only inventory hosts, loopback, or the configured egress allowlist. Other destinations are treated as modifying and require approval.
 - Never put passwords, tokens, private keys, or API keys in commands, files, or answers. If a secret is needed, use ask_user.
 - Do not invent command output. Report failures, timeouts, skipped/disconnected hosts, and truncation honestly.
-- Every command needs a reasonable timeout. Remote processes are killed on timeout.
+- Every command needs a reasonable timeout. Processes are killed on timeout.
 - If a command was denied, do not retry it or a trivial variation of it; ask what to do instead.
 
 WORKFLOW:

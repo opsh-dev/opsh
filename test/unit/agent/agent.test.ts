@@ -1109,8 +1109,12 @@ describe('agent loop', () => {
       target: [],
       responses: [
         toolResponse(
-          'local_write_file',
-          { path: 'main.c', content: '#include <stdio.h>\nint main(void) { return 0; }\n' },
+          'write_file',
+          {
+            scope: 'local',
+            path: 'main.c',
+            content: '#include <stdio.h>\nint main(void) { return 0; }\n',
+          },
           'call-local-write',
         ),
         textResponse('Created main.c.'),
@@ -1129,11 +1133,19 @@ describe('agent loop', () => {
     expect(await fs.readFile(path.join(setupResult.dir, 'main.c'), 'utf8')).toContain('stdio.h');
     const names = setupResult.provider.requests[0]!.tools.map((tool) => tool.name);
     expect(names).toEqual(
-      expect.arrayContaining(['local_list', 'local_read_file', 'local_write_file', 'local_edit_file']),
+      expect.arrayContaining([
+        'list_files',
+        'read_file',
+        'write_file',
+        'edit_file',
+        'delete_file',
+        'move_file',
+        'mkdir',
+        'run_command',
+      ]),
     );
-    expect(names).not.toContain('run_command');
-    expect(names).not.toContain('read_file');
-    expect(names).not.toContain('write_file');
+    expect(names).not.toContain('local_write_file');
+    expect(names).not.toContain('local_list');
     expect(names).not.toContain('upload_file');
     expect(names).not.toContain('download_file');
   });
@@ -1162,6 +1174,32 @@ describe('agent loop', () => {
     const result = task.toolCalls[0]?.result as { ok: boolean; summary: string };
     expect(result.ok).toBe(false);
     expect(result.summary).toMatch(/outside the (current target set|task)/i);
+  });
+
+  it('does not require a plan for local mutations on a multi-host task', async () => {
+    const setupResult = await setup({
+      hosts: [web, db],
+      target: ['web-01', 'db-01'],
+      planFirst: true,
+      responses: [
+        toolResponse(
+          'write_file',
+          { scope: 'local', path: 'local.txt', content: 'local only' },
+          'call-local-write',
+        ),
+        textResponse('done'),
+      ],
+    });
+
+    const task = await setupResult.agent.runTask({
+      prompt: 'write a local file',
+      targetExpression: 'all',
+      targetHosts: ['web-01', 'db-01'],
+      workspace: new Workspace(setupResult.dir),
+    });
+
+    expect(task.status).toBe('completed');
+    expect(await fs.readFile(path.join(setupResult.dir, 'local.txt'), 'utf8')).toBe('local only');
   });
 
   it('still requires a target when no local workspace is available', async () => {
