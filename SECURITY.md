@@ -29,7 +29,7 @@ The resolved target set is copied into every tool execution context. `run_comman
 
 Local files are a separate scope from remote targets. The launch directory is the only workspace root; local tools reject `..`, symlink escapes, non-regular files, and paths outside it. The `@` suggestions recursively list non-hidden files and folders, but they never change that root.
 
-`local_list` and `local_read_file` are read-only; sensitive local files such as keys and `.env` ask before their contents reach the model. `local_write_file` and `local_edit_file` show a diff and ask for approval; writes are atomic and keep the existing mode. `upload_file` and `download_file` are separate data-flow approvals showing local and remote paths, hosts, size, and SHA-256. The remote side reuses the normal atomic-write and target-containment path. Local execution is not an agent tool.
+`local_list` and `local_read_file` are read-only; sensitive local files such as keys and `.env` ask before their contents reach the model. `local_write_file` and `local_edit_file` show a diff and ask for approval; writes are atomic, keep the existing mode, and require the parent directory to exist. `upload_file` and `download_file` are separate data-flow approvals showing local and remote paths, hosts, size, and SHA-256. The remote side reuses the normal atomic-write and target-containment path. A download writes the file into the workspace and returns only its path, size, and hash to the model; its contents reach the model only through `local_read_file`, which applies the sensitive-file check. Local execution is not an agent tool.
 
 ### Risk classification and approvals
 

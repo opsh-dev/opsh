@@ -137,4 +137,66 @@ describe('local tools', () => {
       expect.objectContaining({ mode: 0o644, backup: true }),
     );
   });
+
+  it('downloads a remote file without returning its contents', async () => {
+    const { executor, context, approveTransfer } = await setup();
+    const result = await executor.downloadFile(
+      { hosts: ['web-01'], remote_path: '/etc/app.conf', local_path: 'app.conf' },
+      context,
+    );
+    expect(result.ok).toBe(true);
+    expect(approveTransfer).toHaveBeenCalledTimes(1);
+    expect(await fs.readFile(path.join(context.workspace!.root, 'app.conf'), 'utf8')).toBe(
+      'old remote',
+    );
+    expect(result.results[0]?.stdout).not.toContain('old remote');
+    expect(result.results[0]?.stdout).toContain('sha256:');
+    expect(result.data).toMatchObject({
+      localPath: 'app.conf',
+      remotePath: '/etc/app.conf',
+      host: 'web-01',
+      size: 10,
+    });
+  });
+
+  it('does not write a download that the operator denies', async () => {
+    const { executor, context, approveTransfer } = await setup();
+    approveTransfer.mockResolvedValueOnce({ approved: false, source: 'user', reason: 'no' });
+    const result = await executor.downloadFile(
+      { hosts: ['web-01'], remote_path: '/etc/app.conf', local_path: 'app.conf' },
+      context,
+    );
+    expect(result.ok).toBe(false);
+    await expect(fs.access(path.join(context.workspace!.root, 'app.conf'))).rejects.toThrow();
+  });
+
+  it('refuses a binary download before asking for approval', async () => {
+    const { executor, context, approveTransfer, readFile } = await setup();
+    readFile.mockResolvedValueOnce({
+      content: 'a\u0000b',
+      truncated: false,
+      size: 3,
+      mode: 0o644,
+    });
+    const result = await executor.downloadFile(
+      { hosts: ['web-01'], remote_path: '/etc/blob', local_path: 'blob.bin' },
+      context,
+    );
+    expect(result.ok).toBe(false);
+    expect(result.summary).toMatch(/binary/i);
+    expect(approveTransfer).not.toHaveBeenCalled();
+  });
+
+  it('edits one exact match after approval', async () => {
+    const { executor, context, approveLocalWrite } = await setup();
+    const result = await executor.localEdit(
+      { path: 'deploy.sh', old_text: 'echo deploy', new_text: 'echo next' },
+      context,
+    );
+    expect(result.ok).toBe(true);
+    expect(approveLocalWrite).toHaveBeenCalledTimes(1);
+    expect(await fs.readFile(path.join(context.workspace!.root, 'deploy.sh'), 'utf8')).toContain(
+      'echo next',
+    );
+  });
 });

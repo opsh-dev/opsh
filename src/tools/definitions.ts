@@ -164,7 +164,7 @@ const TOOL_DEFINITIONS: LLMToolDefinition[] = [
   {
     name: 'download_file',
     description:
-      'Download a UTF-8 file from a remote host into the active local workspace. The operator must approve the transfer.',
+      'Download a UTF-8 file from a remote host into the active local workspace. The operator must approve the transfer. Returns the local path, size, and SHA-256; use local_read_file to inspect the contents.',
     input_schema: {
       type: 'object',
       properties: {

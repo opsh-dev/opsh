@@ -11,6 +11,15 @@ npm run typecheck
 
 Node.js 26.4 or newer is required; OpenTUI uses Node's FFI. The TUI requires an interactive terminal; non-interactive use is available through CLI subcommands such as `hosts`, `models`, `audit`, `config`, `sessions`, `runs`, `exec`, and `attach`.
 
+npm 12 blocks dependency lifecycle scripts by default. A fresh `npm ci` warns that `esbuild`, `ssh2`, and `cpu-features` were skipped; installs and tests still work because esbuild uses its platform package and `ssh2` falls back to pure JavaScript. To build the optional native crypto binding with npm 12, approve the scripts and rebuild:
+
+```bash
+npm install-scripts approve esbuild ssh2 cpu-features
+npm rebuild
+```
+
+The npm bundled with Node 26.4 predates this policy.
+
 ## Scripts
 
 | Script | Purpose |

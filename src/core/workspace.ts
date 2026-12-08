@@ -12,6 +12,9 @@ const MAX_TREE_ENTRIES = 10_000;
 const MAX_TREE_DEPTH = 12;
 const TREE_CACHE_MS = 5_000;
 
+/** Prose punctuation that commonly follows an `@path` token. */
+const TRAILING_MENTION_PUNCTUATION = /[,.;:!?)\]}>'"`]+$/;
+
 export interface WorkspaceEntry {
   name: string;
   /** Path relative to the browsed directory, using `/` separators. */
@@ -191,31 +194,39 @@ export class Workspace {
     }
     const found = new Map<string, PromptMention>();
     for (const match of prompt.matchAll(/(^|\s)@([^\s]+)/g)) {
-      const token = match[2]!;
-      let target: string;
-      try {
-        target = this.resolve(token);
-      } catch {
-        continue;
-      }
-      let real: string;
-      let stat: fs.Stats;
-      try {
-        real = fs.realpathSync(target);
-        if (!within(base, real)) continue;
-        stat = fs.statSync(real);
-      } catch {
-        continue;
-      }
-      if (!stat.isFile() && !stat.isDirectory()) continue;
-      const relative = path.relative(base, real).split(path.sep).join('/');
-      if (!relative || relative.startsWith('..')) continue;
-      found.set(relative, {
-        path: relative,
-        type: stat.isDirectory() ? 'directory' : 'file',
-      });
+      const raw = match[2]!;
+      const trimmed = raw.replace(TRAILING_MENTION_PUNCTUATION, '');
+      const mention =
+        this.mentionForToken(raw, base) ??
+        (trimmed && trimmed !== raw ? this.mentionForToken(trimmed, base) : undefined);
+      if (mention) found.set(mention.path, mention);
     }
     return [...found.values()];
+  }
+
+  private mentionForToken(token: string, base: string): PromptMention | undefined {
+    let target: string;
+    try {
+      target = this.resolve(token);
+    } catch {
+      return undefined;
+    }
+    let real: string;
+    let stat: fs.Stats;
+    try {
+      real = fs.realpathSync(target);
+      if (!within(base, real)) return undefined;
+      stat = fs.statSync(real);
+    } catch {
+      return undefined;
+    }
+    if (!stat.isFile() && !stat.isDirectory()) return undefined;
+    const relative = path.relative(base, real).split(path.sep).join('/');
+    if (!relative || relative.startsWith('..')) return undefined;
+    return {
+      path: relative,
+      type: stat.isDirectory() ? 'directory' : 'file',
+    };
   }
 
   async read(input: string, maxBytes: number): Promise<WorkspaceFile> {
@@ -268,7 +279,14 @@ export class Workspace {
     const target = this.resolve(input);
     const base = await this.realActive();
     const parent = path.dirname(target);
-    const realParent = await fsp.realpath(parent);
+    let realParent: string;
+    try {
+      realParent = await fsp.realpath(parent);
+    } catch {
+      throw new UserError(
+        `opsh: cannot write ${input}: parent directory ${path.dirname(input)} does not exist or is inaccessible`,
+      );
+    }
     if (!within(base, realParent)) throw new UserError(`opsh: path escapes the workspace: ${input}`);
     let previous: fs.Stats | undefined;
     try {

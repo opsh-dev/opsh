@@ -470,13 +470,28 @@ export async function downloadFile(
     if (file.content.includes('\u0000')) {
       return blocked('download_file', 'binary downloads are not supported yet');
     }
+    const contentHash = hash(file.content);
+    let previous: { exists: boolean; hash: string };
+    try {
+      const existing = await workspace.readText(localPath, MAX_LOCAL_BYTES);
+      previous = { exists: true, hash: existing.hash };
+    } catch (error) {
+      const message = (error as Error).message;
+      if (!/no such file|not found|ENOENT/i.test(message)) {
+        return blocked(
+          'download_file',
+          runtime.options.redactor.redact(`local destination cannot be replaced safely: ${message}`),
+        );
+      }
+      previous = { exists: false, hash: hash('') };
+    }
     const approval = await runtime.options.approvals.approveTransfer(
       'download',
       localPath,
       remotePath,
       [host],
       file.size,
-      hash(file.content),
+      contentHash,
       undefined,
       context.signal,
     );
@@ -484,7 +499,7 @@ export async function downloadFile(
       await auditLocal(runtime, context, 'download', `download_file ${remotePath} -> ${localPath}`, 'deny', localPath, approval, host);
       return runtime.blockedResult('download_file', validation.hosts, approval.reason ?? 'Download denied');
     }
-    const written = await workspace.writeAtomic(localPath, file.content);
+    const written = await workspace.writeAtomic(localPath, file.content, { expected: previous });
     await runtime.writeAudit({
       ts: new Date().toISOString(),
       taskId: context.taskId,
@@ -504,12 +519,15 @@ export async function downloadFile(
       ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
       ...(context.planHash ? { planHash: context.planHash } : {}),
     });
-    return localResult(
-      'download_file',
-      `Downloaded ${remotePath} from ${host} to ${localPath} (${written.size} bytes)`,
-      runtime.options.redactor.redact(file.content),
-      started,
-    );
+    return {
+      ...localResult(
+        'download_file',
+        `Downloaded ${remotePath} from ${host} to ${localPath} (${written.size} bytes)`,
+        `path: ${written.path}\nsize: ${written.size} bytes\nsha256: ${contentHash}`,
+        started,
+      ),
+      data: { localPath, remotePath, host, size: written.size, hash: contentHash },
+    };
   } catch (error) {
     return blocked('download_file', runtime.options.redactor.redact((error as Error).message));
   }
