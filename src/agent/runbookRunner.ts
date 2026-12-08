@@ -1,4 +1,5 @@
 import type { TaskRecord } from '../core/types.js';
+import { mixedFamilyError, profileForHostName, profileLabel, type TargetProfile } from '../core/profile.js';
 import type { AgentRuntime } from './runtime.js';
 import {
   formatRunbookPreview,
@@ -11,12 +12,24 @@ import {
 import { newTaskId } from './taskId.js';
 import type { RunbookRunOptions } from './types.js';
 
+function runbookShell(profile: TargetProfile): 'sh' | 'powershell' | 'vendor' {
+  return profile.family === 'windows' ? 'powershell' : profile.family === 'vendor' ? 'vendor' : 'sh';
+}
+
 function riskForStep(
   runtime: AgentRuntime,
   command: string,
   sudo: boolean,
+  hosts: string[],
 ): RenderedRunbookStep['risk'] {
-  const base = runtime.options.executor.options.classifier.classify(command);
+  const profiles = hosts.map((host) => profileForHostName(host, runtime.options.hosts));
+  const assessments = profiles.map((profile) =>
+    runtime.options.executor.options.classifier.classify(command, profile),
+  );
+  const rank = { 'read-only': 0, modifying: 1, destructive: 2 } as const;
+  const base = assessments.reduce((best, next) =>
+    rank[next.level] > rank[best.level] ? next : best,
+  );
   return sudo && base.level === 'read-only' ? 'modifying' : base.level;
 }
 
@@ -63,6 +76,23 @@ export async function runRunbook(
     return runtime.finish(task, signal, run.signal, onAbort);
   }
 
+  const targetProfiles = run.targetHosts.map((host) => profileForHostName(host, options.hosts));
+  const unsupported = targetProfiles.find((profile) => !profile.supportsExec);
+  if (unsupported) {
+    task.status = 'failed';
+    task.summary = `Runbook "${runbook.id}" cannot run on ${profileLabel(unsupported)}: that profile has no command execution.`;
+    runtime.emit({ type: 'error', message: task.summary });
+    return runtime.finish(task, signal, run.signal, onAbort);
+  }
+  const familyError = mixedFamilyError(targetProfiles);
+  if (familyError) {
+    task.status = 'failed';
+    task.summary = `Runbook "${runbook.id}" cannot run across mixed platforms. ${familyError}`;
+    runtime.emit({ type: 'error', message: task.summary });
+    return runtime.finish(task, signal, run.signal, onAbort);
+  }
+  const shell = runbookShell(targetProfiles[0]!);
+
   try {
     // A caller may pass only overrides. Resolve defaults and reject missing
     // required values before any host is touched.
@@ -74,12 +104,13 @@ export async function runRunbook(
     // plan-mode lock refuse the whole change runbook instead of partially
     // executing its read-only prefix.
     const steps: RenderedRunbookStep[] = runbook.steps.map((step) => {
-      const command = renderCommand(step.command, variables);
+      const command = renderCommand(step.command, variables, shell);
+      const hosts = resolveStepHosts(step, options.hosts, run.targetHosts);
       return {
         name: oneLine(step.name),
         command,
-        hosts: resolveStepHosts(step, options.hosts, run.targetHosts),
-        risk: riskForStep(runtime, command, step.sudo === true),
+        hosts,
+        risk: riskForStep(runtime, command, step.sudo === true, hosts),
         sudo: step.sudo === true,
       };
     });

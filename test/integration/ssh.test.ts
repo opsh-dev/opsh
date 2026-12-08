@@ -57,6 +57,50 @@ describe.skipIf(!sshdAvailable)('real OpenSSH integration', () => {
     await manager.shutdown();
   });
 
+  it('runs commands with the non-Linux POSIX wrapper', async () => {
+    const manager = managerFor(
+      [target.hostConfig('fallback', { platform: 'darwin' })],
+      target.knownHostsFile,
+    );
+    await manager.connect('fallback');
+    const result = await manager.exec('fallback', 'printf fallback-ok', { timeoutMs: 5000 });
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toBe('fallback-ok');
+    await manager.shutdown();
+  });
+
+  it('probes the target platform with fixed read-only commands', async () => {
+    const manager = managerFor([target.hostConfig()], target.knownHostsFile);
+    await manager.connect('local');
+    expect(await manager.probePlatform('local', 5000)).toBe('linux');
+    await manager.shutdown();
+  });
+
+  it('lists, moves, creates, and recursively deletes over SFTP without following symlinks', async () => {
+    const manager = managerFor([target.hostConfig()], target.knownHostsFile);
+    await manager.connect('local');
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-sftp-'));
+    const outside = path.join(os.tmpdir(), `opsh-sftp-outside-${process.pid}`);
+    try {
+      await fs.writeFile(path.join(dir, 'a.txt'), 'a');
+      await fs.writeFile(outside, 'keep me');
+      await fs.symlink(outside, path.join(dir, 'link'));
+      await manager.makeDirectory('local', path.join(dir, 'nested', 'deep'), true, 5000);
+      await manager.movePath('local', path.join(dir, 'a.txt'), path.join(dir, 'nested', 'a.txt'), 5000);
+      const entries = await manager.listDirectory('local', path.join(dir, 'nested'), 5000);
+      expect(entries.map((entry) => entry.name)).toContain('a.txt');
+      expect(entries.find((entry) => entry.name === 'a.txt')?.isDirectory).toBe(false);
+      await manager.deletePath('local', dir, true, 5000);
+      await expect(fs.access(dir)).rejects.toThrow();
+      // The symlink is removed, never followed.
+      expect(await fs.readFile(outside, 'utf8')).toBe('keep me');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+      await fs.rm(outside, { force: true });
+      await manager.shutdown();
+    }
+  });
+
   it('bounds captured output and reports truncation', async () => {
     const manager = managerFor([target.hostConfig()], target.knownHostsFile);
     await manager.connect('local');

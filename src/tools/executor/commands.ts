@@ -1,5 +1,6 @@
 import type { RiskLevel } from '../../config/types.js';
-import type { AuditAction, Capability, CommandResult } from '../../core/types.js';
+import type { AuditAction, Capability, CommandResult, ExecResult } from '../../core/types.js';
+import { mixedFamilyError, profileForHostName, profileLabel } from '../../core/profile.js';
 import { commandCapabilities } from '../../safety/capabilities.js';
 import { findSensitiveReadPath } from '../../safety/paths.js';
 import type { RiskAssessment } from '../../safety/risk.js';
@@ -20,6 +21,21 @@ function approvalReason(
   return (assessment.known ? undefined : assessment.reason) ?? assessment.description;
 }
 
+const RISK_RANK: Record<RiskLevel, number> = { 'read-only': 0, modifying: 1, destructive: 2 };
+
+/** Risk for a target set is the maximum across the profiles that will run it. */
+function maxAssessment(assessments: RiskAssessment[]): RiskAssessment {
+  return assessments.reduce<RiskAssessment>(
+    (best, next) => (RISK_RANK[next.level] > RISK_RANK[best.level] ? next : best),
+    {
+      level: 'read-only',
+      description: 'No target',
+      ruleId: 'empty',
+      known: true,
+    },
+  );
+}
+
 export async function runCommand(
   runtime: ToolRuntime,
   input: Record<string, unknown>,
@@ -30,6 +46,8 @@ export async function runCommand(
     capabilities?: Capability[];
     risk?: RiskLevel;
     reason?: string;
+    /** Replace the SSH command with a transport-level operation (SFTP file tools). */
+    execute?: (host: string) => Promise<ExecResult>;
   },
 ): Promise<ToolResult> {
   const { options } = runtime;
@@ -74,19 +92,6 @@ export async function runCommand(
   const sudo = input.sudo === true;
   const requestedTimeout = typeof input.timeout === 'number' && input.timeout > 0 ? input.timeout * 1000 : options.config.commandTimeoutMs;
   const timeoutMs = Math.max(1000, Math.min(requestedTimeout, Math.max(options.config.commandTimeoutMs, 1000) * 5));
-  const baseRisk = options.classifier.classify(command);
-  const risk: RiskLevel =
-    meta?.risk ??
-    (sudo ? (baseRisk.level === 'read-only' ? 'modifying' : baseRisk.level) : baseRisk.level);
-  const sensitivePath = findSensitiveReadPath(command);
-  const capabilities =
-    meta?.capabilities ??
-    commandCapabilities({
-      sudo,
-      egress: baseRisk.ruleId === 'egress',
-      sensitiveRead: sensitivePath !== undefined,
-    });
-
   const connected: string[] = [];
   const skipped: string[] = [];
   for (const host of validation.hosts) {
@@ -94,6 +99,55 @@ export async function runCommand(
     if (status === 'connected') connected.push(host);
     else skipped.push(host);
   }
+  const profiles = connected.map((host) => profileForHostName(host, options.hosts));
+
+  // A shell command must match the target's language. File operations passed
+  // through `execute` are transport-level (SFTP) and may span families.
+  if (!meta?.execute) {
+    const unsupported = profiles.find((profile) => !profile.supportsExec);
+    if (unsupported) {
+      return runtime.blockedResult(
+        toolName,
+        connected,
+        `Target profile ${profileLabel(unsupported)} does not support command execution.`,
+      );
+    }
+    const familyError = mixedFamilyError(profiles);
+    if (familyError) return runtime.blockedResult(toolName, connected, familyError);
+    const noSudo = sudo ? profiles.find((profile) => !profile.supportsSudo) : undefined;
+    if (noSudo) {
+      return runtime.blockedResult(
+        toolName,
+        connected,
+        `sudo is not supported on ${profileLabel(noSudo)}.`,
+      );
+    }
+  }
+
+  const baseRisk: RiskAssessment = meta?.risk
+    ? {
+        level: meta.risk,
+        description: meta.reason ?? 'Explicit operation risk',
+        ruleId: 'explicit',
+        known: true,
+      }
+    : maxAssessment(connected.map((_host, index) => options.classifier.classify(command, profiles[index])));
+  const risk: RiskLevel =
+    meta?.risk ??
+    (sudo ? (baseRisk.level === 'read-only' ? 'modifying' : baseRisk.level) : baseRisk.level);
+  const sensitivePath =
+    connected.length > 0
+      ? connected
+          .map((_host, index) => findSensitiveReadPath(command, profiles[index]!.platform))
+          .find((value): value is string => value !== undefined)
+      : findSensitiveReadPath(command);
+  const capabilities =
+    meta?.capabilities ??
+    commandCapabilities({
+      sudo,
+      egress: baseRisk.ruleId === 'egress',
+      sensitiveRead: sensitivePath !== undefined,
+    });
   runtime.emit({
     type: 'tool-start',
     name: toolName,
@@ -173,7 +227,8 @@ export async function runCommand(
   const results: CommandResult[] = [];
   let abortedForFailFast = false;
 
-  const executed = await mapLimit(connected, options.config.concurrency, async (host) => {
+  const executed = await mapLimit(connected, options.config.concurrency, async (host, index) => {
+    const profile = profiles[index]!;
     if (combinedSignal.aborted) {
       const skippedResult = runtime.makeSkipped(host, command, risk, 'Cancelled before execution');
       runtime.emit({ type: 'host-complete', result: skippedResult });
@@ -197,9 +252,11 @@ export async function runCommand(
         command,
         displayCommand: options.redactor.redact(command),
         risk,
+        platform: profile.platform,
         timeoutMs,
         ...(options.config.maxCaptureBytes ? { maxCaptureBytes: options.config.maxCaptureBytes } : {}),
         ...(sudoPassword ? { sudoPassword } : {}),
+        ...(meta?.execute ? { execute: () => meta.execute!(host) } : {}),
         signal: combinedSignal,
         onStdout: (chunk) => runtime.emit({ type: 'host-data', host, stream: 'stdout', chunk: options.redactor.redact(chunk) }),
         onStderr: (chunk) => runtime.emit({ type: 'host-data', host, stream: 'stderr', chunk: options.redactor.redact(chunk) }),

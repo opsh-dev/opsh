@@ -54,6 +54,32 @@ describe('host form editing', () => {
     expect(hostFormFields('key')).toContain('keyPath');
   });
 
+  it('shows the vendor command allowlist only for vendor platforms', () => {
+    expect(hostFormFields('agent', 'linux')).not.toContain('allowCommands');
+    expect(hostFormFields('agent', 'windows')).not.toContain('allowCommands');
+    expect(hostFormFields('agent', 'ios')).toContain('allowCommands');
+    expect(hostFormFields('agent', 'junos')).toContain('allowCommands');
+    expect(hostFormFields('agent', 'generic')).toContain('allowCommands');
+  });
+
+  it('cycles platforms and follows the platform default shell', () => {
+    const controller = new AppController();
+    controller.openHostForm('add');
+    for (let index = 0; index < 5; index++) controller.hostFormNext(1);
+    expect(hostFormFields(values(controller).auth, values(controller).platform)[hostForm(controller).fieldIndex]).toBe('platform');
+
+    controller.hostFormCycleAuth(1); // darwin
+    controller.hostFormCycleAuth(1); // freebsd
+    controller.hostFormCycleAuth(1); // windows
+    expect(values(controller).platform).toBe('windows');
+    expect(values(controller).shell).toBe('powershell');
+
+    controller.hostFormNext(1);
+    expect(hostFormFields(values(controller).auth, values(controller).platform)[hostForm(controller).fieldIndex]).toBe('shell');
+    controller.hostFormCycleAuth(1);
+    expect(values(controller).shell).not.toBe('powershell');
+  });
+
   it('skips key path in navigation unless key auth is selected', () => {
     const controller = new AppController();
     controller.openHostForm('add');
@@ -73,8 +99,8 @@ describe('host form editing', () => {
     controller.hostFormCycleAuth(1);
     expect(values(controller).auth).toBe('password');
 
-    controller.hostFormNext(1);
-    expect(hostForm(controller).fieldIndex).toBe(5);
+    for (let index = 0; index < 3; index++) controller.hostFormNext(1);
+    expect(hostForm(controller).fieldIndex).toBe(7);
     controller.hostFormSetValue('web,prod');
     expect(values(controller).tags).toBe('web,prod');
     expect(values(controller).keyPath).toBe('~/.ssh/id');

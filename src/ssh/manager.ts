@@ -1,6 +1,13 @@
 import { EventEmitter } from 'node:events';
-import type { AppConfig, HostConfig, SshConfig } from '../config/types.js';
-import type { ConnectionStatus, ExecOptions, ExecResult, HostView, RunningCommand } from '../core/types.js';
+import type { AppConfig, HostConfig, SshConfig, TargetPlatform } from '../config/types.js';
+import type {
+  ConnectionStatus,
+  ExecOptions,
+  ExecResult,
+  HostView,
+  RemoteDirectoryEntry,
+  RunningCommand,
+} from '../core/types.js';
 import { KnownHosts } from './knownHosts.js';
 import { SshAuthError, SshConnection, SshHostKeyError, type SshSecretPrompts } from './connection.js';
 
@@ -352,6 +359,36 @@ export class ConnectionManager extends EventEmitter {
     const connection = this.connection(name);
     if (!connection) throw new Error(`opsh: ${name} is not connected (${this.status(name)})`);
     return connection.readFile(path, maxBytes, timeoutMs);
+  }
+
+  async listDirectory(name: string, path: string, timeoutMs?: number): Promise<RemoteDirectoryEntry[]> {
+    const connection = this.connection(name);
+    if (!connection) throw new Error(`opsh: ${name} is not connected (${this.status(name)})`);
+    return connection.listDirectory(path, timeoutMs);
+  }
+
+  async deletePath(name: string, path: string, recursive: boolean, timeoutMs?: number): Promise<void> {
+    const connection = this.connection(name);
+    if (!connection) throw new Error(`opsh: ${name} is not connected (${this.status(name)})`);
+    return connection.deletePath(path, recursive, timeoutMs);
+  }
+
+  async movePath(name: string, from: string, to: string, timeoutMs?: number): Promise<void> {
+    const connection = this.connection(name);
+    if (!connection) throw new Error(`opsh: ${name} is not connected (${this.status(name)})`);
+    return connection.movePath(from, to, timeoutMs);
+  }
+
+  async makeDirectory(name: string, path: string, recursive: boolean, timeoutMs?: number): Promise<void> {
+    const connection = this.connection(name);
+    if (!connection) throw new Error(`opsh: ${name} is not connected (${this.status(name)})`);
+    return connection.makeDirectory(path, recursive, timeoutMs);
+  }
+
+  async probePlatform(name: string, timeoutMs?: number): Promise<TargetPlatform | undefined> {
+    const connection = this.connection(name);
+    if (!connection) throw new Error(`opsh: ${name} is not connected (${this.status(name)})`);
+    return connection.probePlatform(timeoutMs);
   }
 
   async writeFile(name: string, path: string, content: string, mode?: number, timeoutMs?: number): Promise<void> {

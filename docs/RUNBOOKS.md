@@ -1,6 +1,6 @@
 # Runbooks
 
-A runbook is a saved, parameterized sequence of shell commands for a target set. It is for procedures you already know and want to repeat without asking the model each time.
+A runbook is a saved, parameterized sequence of commands for a target set. It is for procedures you already know and want to repeat without asking the model each time. A command uses the target's language: POSIX `sh`, PowerShell, or a vendor CLI.
 
 A runbook is not a second execution path. Every step still goes through `ToolExecutor` and `ApprovalManager`, so target containment, risk classification, approvals, sudo prompts, timeouts, redaction, audit, and the run journal all apply.
 
@@ -117,13 +117,13 @@ variables:
 | `description` | Operator-facing help. |
 | `required` | Defaults to `true` when there is no default, `false` otherwise. A required variable without a value fails before anything runs. |
 
-Variables are **literal values**. They are shell-quoted before substitution:
+Variables are **literal values**. They are quoted for the target's shell language before substitution. A POSIX target uses single quotes:
 
 ```yaml
 command: "systemctl restart {{service}}"   # becomes: systemctl restart 'nginx'
 ```
 
-Do not wrap a placeholder in quotes yourself. A value containing a single quote is escaped correctly. Newlines and NUL bytes are rejected.
+A PowerShell target uses a single-quoted string with doubled quotes. A vendor target uses double quotes and rejects embedded quotes or backslashes. Do not wrap a placeholder in quotes yourself. Newlines and NUL bytes are rejected.
 
 Only declared placeholders are replaced. Other `{{...}}` text is left alone, so a command that contains a Helm template such as `{{ .Values.image }}` is not modified unless it also declares a variable with that exact simple name.
 
@@ -143,6 +143,8 @@ Steps run sequentially, in file order.
 ## Targets
 
 Runbooks have no top-level target. They execute on the target set selected in the session, or the `--target` expression passed to `opsh runbook run`. The operator's selection is the single source of truth, so inventory changes cannot silently expand a saved procedure.
+
+A run is refused when the target set mixes platform families (POSIX, Windows, vendor): the same command cannot be correct in more than one language. Split the runbook by family. A PowerShell runbook uses cmdlets; a vendor runbook uses the device CLI and may need `commandAllowlist` prefixes in the host inventory to run read-only steps without approval.
 
 A step can narrow that target with its own `hosts` expression:
 

@@ -28,6 +28,19 @@ async function setup(profile: 'build' | 'plan' = 'build') {
     approver: new AutoApprover(true),
   });
   const commands: string[] = [];
+  const directoryEntries = [
+    {
+      name: 'a.txt',
+      longname: '-rw-r--r-- 1 1000 1000 3 Jan 1 00:00 a.txt',
+      size: 3,
+      mode: 0o644,
+      uid: 1000,
+      gid: 1000,
+      mtimeMs: 1_700_000_000_000,
+      isDirectory: false,
+      isSymbolicLink: false,
+    },
+  ];
   const sessions = {
     status: () => 'connected' as ConnectionStatus,
     exec: vi.fn(async (_host: string, command: string, _options: ExecOptions): Promise<ExecResult> => {
@@ -49,6 +62,10 @@ async function setup(profile: 'build' | 'plan' = 'build') {
     })),
     writeFile: vi.fn(async () => undefined),
     writeFileAtomic: vi.fn(async () => ({})),
+    listDirectory: vi.fn(async () => directoryEntries),
+    deletePath: vi.fn(async () => undefined),
+    movePath: vi.fn(async () => undefined),
+    makeDirectory: vi.fn(async () => undefined),
   };
   const executor = new ToolExecutor({
     sessions,
@@ -191,8 +208,8 @@ describe('unified scope operations', () => {
     expect(blocked.summary).toMatch(/plan mode/i);
   });
 
-  it('routes remote list, delete, move, and mkdir through the target shell', async () => {
-    const { executor, context, commands } = await setup();
+  it('routes remote list, delete, move, and mkdir through SFTP', async () => {
+    const { executor, context, sessions } = await setup();
 
     const listed = await executor.listFiles(
       { scope: 'remote', hosts: ['web-01'], path: '/tmp' },
@@ -200,28 +217,32 @@ describe('unified scope operations', () => {
     );
     expect(listed.tool).toBe('list_files');
     expect(listed.ok).toBe(true);
-    expect(commands.at(-1)).toBe(`ls -la -- '/tmp'`);
+    expect(listed.results[0]?.stdout).toContain('a.txt');
+    expect(sessions.listDirectory).toHaveBeenCalledWith('web-01', '/tmp', 5_000);
 
     const deleted = await executor.deleteFile(
       { scope: 'remote', hosts: ['web-01'], path: '/tmp/a b', recursive: true },
       context,
     );
     expect(deleted.tool).toBe('delete_file');
-    expect(commands.at(-1)).toBe(`rm -rf -- '/tmp/a b'`);
+    expect(deleted.ok).toBe(true);
+    expect(sessions.deletePath).toHaveBeenCalledWith('web-01', '/tmp/a b', true, 5_000);
 
     const made = await executor.mkdir(
       { scope: 'remote', hosts: ['web-01'], path: '/tmp/new dir' },
       context,
     );
     expect(made.tool).toBe('mkdir');
-    expect(commands.at(-1)).toBe(`mkdir -p -- '/tmp/new dir'`);
+    expect(made.ok).toBe(true);
+    expect(sessions.makeDirectory).toHaveBeenCalledWith('web-01', '/tmp/new dir', true, 5_000);
 
     const moved = await executor.moveFile(
       { scope: 'remote', hosts: ['web-01'], from: '/tmp/a b', to: '/tmp/c d' },
       context,
     );
     expect(moved.tool).toBe('move_file');
-    expect(commands.at(-1)).toBe(`mv -- '/tmp/a b' '/tmp/c d'`);
+    expect(moved.ok).toBe(true);
+    expect(sessions.movePath).toHaveBeenCalledWith('web-01', '/tmp/a b', '/tmp/c d', 5_000);
   });
 
   it('lists the local workspace with the unified tool', async () => {

@@ -1,7 +1,7 @@
 {
   "name": "@opsh-dev/opsh",
   "version": "0.1.8",
-  "description": "Operator Shell - terminal AI assistant for remote Linux servers",
+  "description": "Operator Shell - terminal AI assistant for system administrators",
   "homepage": "https://opsh.dev",
   "repository": {
     "type": "git",

@@ -1,4 +1,5 @@
 import type { HostConfig } from '../config/types.js';
+import { resolveTargetProfile, type TargetFamily } from '../core/profile.js';
 import type { ConnectionStatus } from '../core/types.js';
 
 function hostMetadata(hosts: HostConfig[], target: Set<string>, status?: (host: string) => ConnectionStatus): string {
@@ -6,9 +7,16 @@ function hostMetadata(hosts: HostConfig[], target: Set<string>, status?: (host: 
     .map((host) => {
       const selected = target.has(host.name) ? 'TARGET' : 'not-target';
       const state = status?.(host.name) ?? 'unknown';
-      return `- ${host.name} (${host.user}@${host.address}:${host.port}) tags=[${host.tags.join(', ')}] group=${host.group ?? '-'} status=${state} ${selected}`;
+      const profile = resolveTargetProfile(host);
+      return `- ${host.name} (${host.user}@${host.address}:${host.port}) platform=${profile.platform} shell=${profile.shell} tags=[${host.tags.join(', ')}] group=${host.group ?? '-'} status=${state} ${selected}`;
     })
     .join('\n');
+}
+
+function targetFamilies(hosts: HostConfig[], target: Set<string>): Set<TargetFamily> {
+  return new Set(
+    hosts.filter((host) => target.has(host.name)).map((host) => resolveTargetProfile(host).family),
+  );
 }
 
 export function buildSystemPrompt(options: {
@@ -22,6 +30,9 @@ export function buildSystemPrompt(options: {
 }): string {
   const target = new Set(options.targetHosts);
   const localOnly = options.targetHosts.length === 0;
+  const families = targetFamilies(options.hosts, target);
+  const family = families.size === 1 ? [...families][0]! : undefined;
+  const mixed = families.size > 1;
   const mode = options.readOnly
     ? `
 MODE: PLAN
@@ -35,6 +46,19 @@ No remote hosts are selected. The launch workspace is ${options.workspaceRoot ??
 If the task needs a remote host, ask the operator to select one with /target (or Space in the sidebar). Do not attempt remote work.
 `
     : '';
+  const platformGuidance = localOnly
+    ? ''
+    : `
+TARGET PLATFORMS:
+- Every selected host has a platform and shell in HOST INVENTORY. Match the command language to the target: POSIX sh for Linux/macOS/FreeBSD/ESXi, PowerShell for Windows, and the vendor CLI for IOS/Junos or a generic device.
+- Never send POSIX syntax to a Windows or vendor target, and never send PowerShell or a vendor command to a POSIX target.
+- ${
+      mixed
+        ? 'The target set mixes platform families. A single run_command cannot serve all of them; split the work by family.'
+        : `The selected targets share the ${family} family.`
+    }
+- Windows has no sudo and no POSIX file modes. Vendor devices have no SFTP file tools. If the engine blocks a call for the profile, report the limitation; do not work around it.
+`;
   const workflow = localOnly
     ? options.readOnly
       ? `- Inspect the workspace with list_files and read_file using scope "local". Do not write files; the plan is your answer.
@@ -49,28 +73,38 @@ If the task needs a remote host, ask the operator to select one with /target (or
 - Execute approved steps in order, using results from one step to inform the next.`;
   const focus = localOnly
     ? '- Answer exactly what was asked and touch only the files the task needs.'
-    : '- Answer exactly what was asked with the fewest, simplest commands: `date` for the time, `df -h` for disk space. Do not collect extra details, add fallbacks for missing tools, or reformat output in advance; look at the result first and run another command only if it does not answer the request.';
+    : mixed
+      ? '- The target set mixes platforms. Answer each host in its own command language and split the work by platform family; do not send one command to all of them.'
+      : family === 'windows'
+      ? '- Answer exactly what was asked with the fewest, simplest PowerShell cmdlets. Use Get-* cmdlets for inspection. Do not add fallbacks for missing tools; look at the result first.'
+      : family === 'vendor'
+        ? '- Answer exactly what was asked with the fewest vendor CLI commands. Use read-only show/get/list/status commands. Do not attempt configuration mode; changes need an approved, explicit command and may be blocked by the profile.'
+        : '- Answer exactly what was asked with the fewest, simplest commands: `date` for the time, `df -h` for disk space. Do not collect extra details, add fallbacks for missing tools, or reformat output in advance; look at the result first and run another command only if it does not answer the request.';
   const commandStyle = localOnly
     ? ''
-    : '\n- Put one command in each run_command call. Do not join independent commands with `;` or `echo` separators; make separate calls instead. Use a pipeline only to cut long output down to what is needed.';
+    : family === 'vendor'
+      ? '\n- Put one vendor command in each run_command call. Do not use shell separators, pipes, or configuration-mode commands.'
+      : family === 'windows'
+        ? '\n- Put one cmdlet in each run_command call. Do not use `;`, pipelines, script blocks, or subexpressions; the Windows classifier treats them as unproven and asks.'
+        : '\n- Put one command in each run_command call. Do not join independent commands with `;` or `echo` separators; make separate calls instead. Use a pipeline only to cut long output down to what is needed.';
   const finish = options.readOnly
     ? 'present your plan or findings as your final message'
     : localOnly
       ? 'call summarize exactly once with the files you read or changed and any failures'
       : 'call summarize exactly once with per-host findings, failures/skips, and recommended next actions';
-  return `You are opsh, an expert Linux systems operator assistant running in a terminal. ${localOnly ? 'This task has no remote targets, so you work only with files in the launch workspace.' : 'You help a human operator run commands on real remote servers over SSH.'}
+  return `You are opsh, an expert systems operator assistant running in a terminal. ${localOnly ? 'This task has no remote targets, so you work only with files in the launch workspace.' : 'You help a human operator run commands on real remote servers over SSH.'}
 
 CURRENT TARGET SET: "${options.targetExpression}" = ${options.targetHosts.join(', ') || '(none)'}
 
 HOST INVENTORY (metadata only; no secrets):
 ${hostMetadata(options.hosts, target, options.getStatus)}
-${local}${mode}
+${local}${platformGuidance}${mode}
 HARD SAFETY RULES:
 - Every file or command tool takes scope "local" for the launch workspace or scope "remote" with hosts from CURRENT TARGET SET. Choose the scope the request needs; never mix local and remote in one call.
 - You may only name hosts listed in CURRENT TARGET SET in tool calls. The engine enforces this and rejects everything else.
 - Never try to bypass, disable, or weaken approvals, risk classification, sudo prompts, or target restrictions.
 - Prefer read-only diagnostics. Explain any modifying or destructive action and why it is needed. Destructive actions require explicit user approval.
-- Read-only network commands (curl, dig, ping, nc, database clients) may contact only inventory hosts, loopback, or the configured egress allowlist. Other destinations are treated as modifying and require approval.
+- Read-only network commands (curl, dig, ping, nc, database clients, PowerShell network cmdlets) may contact only inventory hosts, loopback, or the configured egress allowlist. Other destinations are treated as modifying and require approval.
 - Never put passwords, tokens, private keys, or API keys in commands, files, or answers. If a secret is needed, use ask_user.
 - Do not invent command output. Report failures, timeouts, skipped/disconnected hosts, and truncation honestly.
 - Every command needs a reasonable timeout. Processes are killed on timeout.

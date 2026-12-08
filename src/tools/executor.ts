@@ -1,5 +1,6 @@
 import type { RiskLevel } from '../config/types.js';
 import type { AuditEntry, CommandResult } from '../core/types.js';
+import { resolveTargetProfile } from '../core/profile.js';
 import type { Redactor } from '../safety/redaction.js';
 import { truncateMiddle } from '../util/text.js';
 import { askUser, proposePlan, summarize } from './executor/agentTools.js';
@@ -72,7 +73,14 @@ export class ToolExecutor implements ToolRuntime {
 
   async writeAudit(entry: AuditEntry): Promise<void> {
     try {
-      await this.options.audit.append(entry);
+      // Remote records carry the effective platform so an audit can distinguish
+      // a PowerShell command from a POSIX one without re-resolving the host.
+      let record = entry;
+      if (record.platform === undefined && record.scope === 'remote') {
+        const host = this.options.hosts.find((candidate) => candidate.name === record.host);
+        if (host) record = { ...record, platform: resolveTargetProfile(host).platform };
+      }
+      await this.options.audit.append(record);
     } catch (error) {
       this.emit({
         type: 'blocked',

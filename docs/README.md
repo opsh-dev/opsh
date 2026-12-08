@@ -6,7 +6,7 @@ New here? Start with [Getting started](GETTING-STARTED.md), then add hosts and a
 | --- | --- |
 | [Getting started](GETTING-STARTED.md) | Install, first run, and a short tour |
 | [Configuration](CONFIGURATION.md) | Config files, precedence, and the full reference |
-| [Hosts and targets](HOSTS.md) | `hosts.yaml`, SSH auth, import, and target expressions |
+| [Hosts and targets](HOSTS.md) | `hosts.yaml`, target platforms and shells, SSH auth, import, and target expressions |
 | [Models](MODELS.md) | Providers, local inference, selection, and troubleshooting |
 | [TUI](TUI.md) | Full-screen UI, scrolling, keys, slash commands, and `/run` |
 | [Tools](TOOLS.md) | Unified local/remote operations, the `scope` parameter, and approvals |

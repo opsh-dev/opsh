@@ -1120,7 +1120,7 @@ export class AppController implements Approver, SshSecretPrompts {
   }
 
   hostFormCycleAuth(delta: number): boolean {
-    return this.dialogs.hostFormCycleAuth(delta);
+    return this.dialogs.hostFormCycleChoice(delta);
   }
 
   hostFormKeyPathMove(delta: number): boolean {

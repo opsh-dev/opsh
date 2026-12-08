@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createTwoFilesPatch } from 'diff';
-import { classifyReadPath, classifyWritePath } from '../../safety/paths.js';
+import { profileForHostName, profileLabel } from '../../core/profile.js';
+import { classifyReadPath, classifyWritePath, type PathSensitivity } from '../../safety/paths.js';
 import { mapLimit } from '../../util/mapLimit.js';
 import type { ToolRuntime } from './runtime.js';
 import type { ToolContext, ToolHostResult, ToolResult } from './types.js';
@@ -217,11 +218,11 @@ async function performWrite(
     previous: FileSnapshot;
     started: number;
     context: ToolContext;
+    sensitivity: PathSensitivity;
   },
 ): Promise<ToolHostResult> {
   const { options } = runtime;
-  const { tool, host, path, content, mode, previous, started, context } = args;
-  const sensitivity = classifyWritePath(path);
+  const { tool, host, path, content, mode, previous, started, context, sensitivity } = args;
   const preview = buildWritePreview(previous.content, content, host, path);
   const approval = await options.approvals.approveWrite(
     host,
@@ -349,7 +350,20 @@ export async function readFile(
       : options.config.maxOutputBytes;
   runtime.emit({ type: 'tool-start', name: 'read_file', summary: `read ${options.redactor.redact(path)}`, hosts: validation.hosts });
 
-  const sensitivity = classifyReadPath(path);
+  const profiles = validation.hosts.map((host) => profileForHostName(host, options.hosts));
+  const unsupported = profiles.find((profile) => !profile.supportsSftp);
+  if (unsupported) {
+    return runtime.blockedResult(
+      'read_file',
+      validation.hosts,
+      `Target profile ${profileLabel(unsupported)} has no SFTP file access.`,
+    );
+  }
+  const sensitivity: PathSensitivity = profiles.some(
+    (profile) => classifyReadPath(path, profile.platform) === 'sensitive',
+  )
+    ? 'sensitive'
+    : 'normal';
   const approval =
     sensitivity === 'sensitive'
       ? await options.approvals.approveRead(validation.hosts, path, context.signal, sensitivity)
@@ -472,6 +486,16 @@ export async function writeFile(
   if (Buffer.byteLength(content, 'utf8') > WRITE_LIMIT_BYTES) {
     return runtime.blockedResult('write_file', validation.hosts, 'content exceeds the 1 MiB write limit');
   }
+  const unsupportedWrite = validation.hosts
+    .map((host) => profileForHostName(host, options.hosts))
+    .find((profile) => !profile.supportsSftp);
+  if (unsupportedWrite) {
+    return runtime.blockedResult(
+      'write_file',
+      validation.hosts,
+      `Target profile ${profileLabel(unsupportedWrite)} has no SFTP file access.`,
+    );
+  }
   const explicitMode = typeof input.mode === 'number' ? input.mode : undefined;
   if (explicitMode !== undefined && (!Number.isInteger(explicitMode) || explicitMode < 0 || explicitMode > 0o777)) {
     return runtime.blockedResult('write_file', validation.hosts, 'mode must be an integer between 0 and 0777');
@@ -497,6 +521,7 @@ export async function writeFile(
       previous,
       started,
       context,
+      sensitivity: classifyWritePath(path, profileForHostName(host, options.hosts).platform),
     });
   });
   const result: ToolResult = {
@@ -539,6 +564,16 @@ export async function editFile(
   }
   if (newText === undefined) {
     return runtime.blockedResult('edit_file', validation.hosts, 'new_text must be a string');
+  }
+  const unsupportedEdit = validation.hosts
+    .map((host) => profileForHostName(host, options.hosts))
+    .find((profile) => !profile.supportsSftp);
+  if (unsupportedEdit) {
+    return runtime.blockedResult(
+      'edit_file',
+      validation.hosts,
+      `Target profile ${profileLabel(unsupportedEdit)} has no SFTP file access.`,
+    );
   }
   runtime.emit({ type: 'tool-start', name: 'edit_file', summary: `edit ${options.redactor.redact(path)}`, hosts: validation.hosts });
 
@@ -597,6 +632,7 @@ export async function editFile(
       previous,
       started,
       context,
+      sensitivity: classifyWritePath(path, profileForHostName(host, options.hosts).platform),
     });
   });
   const result: ToolResult = {

@@ -129,6 +129,7 @@ describe('local tools', () => {
       expect.any(String),
       expect.any(String),
       expect.anything(),
+      'linux',
     );
     expect(writeFileAtomic).toHaveBeenCalledWith(
       'web-01',

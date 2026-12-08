@@ -1,10 +1,17 @@
-import type { HostConfig } from '../../config/types.js';
+import type { HostConfig, TargetPlatform, TargetShell } from '../../config/types.js';
+import { TARGET_PLATFORMS, TARGET_SHELLS } from '../../config/types.js';
+import { defaultShellFor } from '../../core/profile.js';
 import { groupOrder, hostGroup, reorderGroup, UNGROUPED } from '../../core/group.js';
 import { renameTargetHost } from './targetRename.js';
 import type { ConnectionManager } from '../../ssh/manager.js';
 import type { Tone } from '../format.js';
 import type { UIState } from '../state.js';
-import { HOST_AUTH_OPTIONS, type HostAuthOption, type HostFormValues } from './hostForm.js';
+import {
+  HOST_AUTH_OPTIONS,
+  isVendorPlatform,
+  type HostAuthOption,
+  type HostFormValues,
+} from './hostForm.js';
 import type { Interaction } from '../interaction/types.js';
 
 export interface HostControllerDeps {
@@ -53,6 +60,20 @@ export class HostController {
       this.deps.error('Key auth requires a key path.');
       return;
     }
+    const platform = values.platform as TargetPlatform;
+    if (!TARGET_PLATFORMS.includes(platform)) {
+      this.deps.error(`Platform must be ${TARGET_PLATFORMS.join(', ')}.`);
+      return;
+    }
+    const shell = values.shell as TargetShell;
+    if (!TARGET_SHELLS.includes(shell)) {
+      this.deps.error(`Shell must be ${TARGET_SHELLS.join(', ')}.`);
+      return;
+    }
+    const commandAllowlist = values.allowCommands
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean);
     const hosts = this.deps.hosts();
     if (hosts.some((host) => host.name === values.name && host.name !== originalName)) {
       this.deps.error(`A host named ${values.name} already exists.`);
@@ -72,6 +93,9 @@ export class HostController {
               ? { type: 'keyboard-interactive' }
               : { type: 'agent' },
       ...(values.proxyJump.trim() ? { proxyJump: values.proxyJump.trim() } : {}),
+      ...(platform !== 'linux' ? { platform } : {}),
+      ...(shell !== defaultShellFor(platform) ? { shell } : {}),
+      ...(isVendorPlatform(platform) && commandAllowlist.length > 0 ? { commandAllowlist } : {}),
       tags: values.tags
         .split(',')
         .map((tag) => tag.trim())

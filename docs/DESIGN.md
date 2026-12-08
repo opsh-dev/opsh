@@ -35,6 +35,7 @@ CLI (src/cli.ts → src/cli/commands/)
         ├─ core/agent.ts        agent facade: provider, context, persistence
         │    └─ core/agent/     task loop, direct path, tool dispatch, system prompt
         ├─ core/target.ts       target expression parser/resolver
+        ├─ core/profile.ts      per-host platform/shell capability profile
         ├─ tools/executor.ts    tool facade: validation, audit, events
         │    ├─ tools/executor/ per-tool handlers (commands, files, agent tools)
         │    └─ tools/runs/     run supervisor and durable run journal
@@ -46,6 +47,8 @@ CLI (src/cli.ts → src/cli/commands/)
 ```
 
 `ToolExecutor` is the only path from the agent to the remote side. `ConnectionManager` is the only path to SSH. The sidebar can request connect/disconnect actions, but command execution always goes through the safety gate.
+
+`core/profile.ts` resolves a target profile from each host's optional `platform` and `shell`: the command family (`posix`, `windows`, `vendor`), the classifier (`posix`, `powershell`, `vendor`, or `none`), whether sudo applies, whether SFTP metadata is meaningful, and whether SFTP is available. Missing fields default to Linux `sh`, so existing inventories are unchanged. The profile is not a UI label: `safety/risk.ts` selects a classifier with it, `ssh/connection.ts` selects the execution wrapper and stop strategy with it, `tools/executor/files.ts` selects path sensitivity and metadata behavior with it, and `tools/executor/commands.ts` refuses a target set that mixes command families. A shell without a classifier (`cmd`) fails closed.
 
 ### UI module layout
 
@@ -213,9 +216,11 @@ Every remote command is a supervised run, not an `await` hidden in a tool handle
 
 - Host-key verification parses `known_hosts`. Unknown keys are refused in `strict` mode; `accept-new` appends only first-seen keys.
 - Jump hosts resolve from `hosts.yaml` or `user@host:port`, recursively through a chain; `forwardOut` creates the next hop.
-- Each command runs in a new remote session/process group and prints a PID marker. On timeout or an explicit stop, `opsh` opens a second channel and sends TERM then KILL to the group. The run registry keeps the handle, so cancellation and `opsh runs` use the same path.
+- Each POSIX command runs in a new remote session/process group and prints a PID marker. On timeout or an explicit stop, `opsh` opens a second channel and sends TERM then KILL to the group. Linux uses util-linux `setsid`; macOS/FreeBSD run without it and use a child-process fallback (a daemonized grandchild can escape). The run registry keeps the handle, so cancellation and `opsh runs` use the same path.
+- Windows commands run through `powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand` (UTF-16LE base64), which works whether the SSH default shell is PowerShell or cmd. `$PID` supplies the marker; `taskkill /PID <pid> /T /F` stops the tree.
+- Vendor commands are sent as one-shot CLI lines with no shell wrapper or PID marker. A timeout or stop closes the channel, because there is no portable process-group to kill.
 - Keepalives are configured. Reconnect delay is `min(maxDelayMs, initialDelayMs * 2^(attempt - 1))`.
-- SFTP handles size-limited reads and writes.
+- SFTP handles size-limited reads, atomic writes, and directory/file operations. `list_files`, `delete_file`, `move_file`, and `mkdir` use `readdir`, `unlink`/`rmdir`, `rename`, and `mkdir` instead of target utilities, so they work on Windows and do not depend on GNU flags. POSIX mode/owner preservation is skipped on Windows.
 
 ## Configuration and rules
 
@@ -234,7 +239,7 @@ Defaults live in code. `config.yaml` and `./opsh.yaml` are deep-merged, then val
 - Destructive commands and critical writes: explicit danger-labeled approval in the TUI; headless needs `--allow-destructive`.
 - Audit: every decision, including denials, is hash-chained; `opsh audit verify` checks it.
 - Project config can override user config, but redaction patterns can only be extended.
-- `read_file`, `write_file`, and `edit_file` are target-checked; writes always require approval, except that `plan` blocks them entirely. Writes preserve an existing file's mode and ownership, refuse truncated or unreadable old content, replace through a same-directory temporary file, keep a `.opsh.bak`, and verify the approved snapshot immediately before rename. `edit_file` replaces one exact unique text block.
+- `read_file`, `write_file`, and `edit_file` are target-checked; writes always require approval, except that `plan` blocks them entirely. On POSIX targets, writes preserve an existing file's mode and ownership; Windows uses SFTP without POSIX metadata. Writes refuse truncated or unreadable old content, replace through a same-directory temporary file, keep a `.opsh.bak`, and verify the approved snapshot immediately before rename. `edit_file` replaces one exact unique text block.
 
 ## TUI rendering
 

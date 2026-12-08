@@ -10,7 +10,13 @@ import {
 import { importSshConfig } from '../../config/sshConfig.js';
 import { hostsPath } from '../../util/paths.js';
 import { fail } from '../../startup.js';
-import type { AuthMethod, HostConfig } from '../../config/types.js';
+import type { AuthMethod, HostConfig, TargetPlatform, TargetShell } from '../../config/types.js';
+import { TARGET_PLATFORMS, TARGET_SHELLS } from '../../config/types.js';
+import { defaultShellFor, profileLabel, resolveTargetProfile } from '../../core/profile.js';
+import { ConnectionManager } from '../../ssh/manager.js';
+import { AuditLog } from '../../safety/audit.js';
+import { Redactor } from '../../safety/redaction.js';
+import { nonInteractivePrompts } from '../services.js';
 import { parseFlags } from '../args.js';
 
 export async function cmdHostsImport(args: string[]): Promise<void> {
@@ -55,6 +61,24 @@ export async function cmdHostsAdd(args: string[]): Promise<void> {
   else if (flags.has('agent')) auth = { type: 'agent' };
 
   const file = await loadHostsFile();
+  const platformText = typeof flags.get('platform') === 'string' ? String(flags.get('platform')) : 'linux';
+  if (!TARGET_PLATFORMS.includes(platformText as TargetPlatform)) {
+    fail(`opsh: invalid platform "${platformText}". Use: ${TARGET_PLATFORMS.join(', ')}`);
+  }
+  const platform = platformText as TargetPlatform;
+  const shellText =
+    typeof flags.get('shell') === 'string' ? String(flags.get('shell')) : defaultShellFor(platform);
+  if (!TARGET_SHELLS.includes(shellText as TargetShell)) {
+    fail(`opsh: invalid shell "${shellText}". Use: ${TARGET_SHELLS.join(', ')}`);
+  }
+  const shell = shellText as TargetShell;
+  const allowCommands = String(flags.get('allow-command') ?? '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  if (allowCommands.length > 0 && resolveTargetProfile({ platform }).family !== 'vendor') {
+    fail('opsh: --allow-command is only valid for ios, junos, or generic platforms.');
+  }
   const host: HostConfig = {
     name,
     address,
@@ -67,12 +91,83 @@ export async function cmdHostsAdd(args: string[]): Promise<void> {
       .filter(Boolean),
     ...(typeof flags.get('group') === 'string' ? { group: String(flags.get('group')) } : {}),
     ...(typeof flags.get('proxy-jump') === 'string' ? { proxyJump: String(flags.get('proxy-jump')) } : {}),
+    ...(platform !== 'linux' ? { platform } : {}),
+    ...(shell !== defaultShellFor(platform) ? { shell } : {}),
+    ...(resolveTargetProfile({ platform }).family === 'vendor' && allowCommands.length > 0
+      ? { commandAllowlist: allowCommands }
+      : {}),
   };
   const index = file.hosts.findIndex((entry) => entry.name === name);
   if (index >= 0) file.hosts[index] = host;
   else file.hosts.push(host);
   await saveHostsFile(file.hosts, file.groups ?? []);
   process.stdout.write(`opsh: ${index >= 0 ? 'updated' : 'added'} host ${name} in ${hostsPath()}\n`);
+}
+
+/** Detect a host's platform with fixed, read-only probes; operator-initiated. */
+export async function cmdHostsDetect(args: string[]): Promise<void> {
+  await ensureInitialConfigFiles();
+  const name = args[0];
+  if (!name) fail('opsh: usage: opsh hosts detect <name>');
+  const loaded = await loadConfig({ initialize: false });
+  const user = await loadHostsFile();
+  const hosts = mergeHosts(user.hosts, await loadProjectHosts());
+  const host = hosts.find((entry) => entry.name === name);
+  if (!host) fail(`opsh: no host named "${name}" in ${hostsPath()}`);
+  const manager = new ConnectionManager({
+    hosts,
+    app: loaded.config.app,
+    ssh: loaded.config.ssh,
+    prompts: nonInteractivePrompts(),
+  });
+  const started = Date.now();
+  let platform: TargetPlatform | undefined;
+  try {
+    await manager.connect(name);
+    platform = await manager.probePlatform(name, 5_000);
+  } catch (error) {
+    fail(`opsh: could not probe ${name}: ${(error as Error).message}`);
+  } finally {
+    await manager.shutdown();
+  }
+
+  if (!platform) {
+    process.stdout.write(
+      `opsh: could not detect the platform of ${name}. Set platform and shell in ${hostsPath()} manually.\n`,
+    );
+  } else {
+    const profile = resolveTargetProfile({ platform });
+    process.stdout.write(
+      `opsh: ${name} looks like ${profileLabel(profile)}. Set in ${hostsPath()}:\n  platform: ${platform}\n  shell: ${profile.shell}\n`,
+    );
+  }
+
+  try {
+    const audit = new AuditLog(
+      loaded.config.audit,
+      new Redactor(loaded.config.app.redactionPatterns),
+    );
+    await audit.append({
+      ts: new Date().toISOString(),
+      taskId: `host-probe-${Date.now()}`,
+      host: name,
+      command: 'opsh hosts detect (fixed read-only probe)',
+      risk: 'read-only',
+      approvalSource: 'user',
+      exitCode: platform ? 0 : 1,
+      durationMs: Date.now() - started,
+      timedOut: false,
+      userPrompt: 'host platform probe',
+      cwd: process.cwd(),
+      action: 'target',
+      scope: 'remote',
+      decision: 'allow',
+      rule: 'platform.probe',
+      capabilities: ['read'],
+    });
+  } catch {
+    // Host detection must not fail because the audit log is unavailable.
+  }
 }
 
 export async function cmdHostsRemove(args: string[]): Promise<void> {
@@ -97,8 +192,9 @@ export async function cmdHostsList(): Promise<void> {
   }
   for (const host of hosts) {
     const auth = host.auth.type;
+    const profile = profileLabel(resolveTargetProfile(host));
     process.stdout.write(
-      `${host.name.padEnd(18)} ${`${host.user}@${host.address}:${host.port}`.padEnd(36)} ${auth.padEnd(20)} tags=${host.tags.join(',') || '-'} group=${host.group ?? '-'}${
+      `${host.name.padEnd(18)} ${`${host.user}@${host.address}:${host.port}`.padEnd(36)} ${auth.padEnd(20)} platform=${profile.padEnd(18)} tags=${host.tags.join(',') || '-'} group=${host.group ?? '-'}${
         host.proxyJump ? ` jump=${host.proxyJump}` : ''
       }\n`,
     );

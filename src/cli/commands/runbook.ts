@@ -18,6 +18,7 @@ import {
   type RunbookValidation,
 } from '../../agent/runbooks.js';
 import { createServices } from '../../agent/services.js';
+import { mixedFamilyError, profileForHostName, profileLabel, type TargetProfile } from '../../core/profile.js';
 import { APPROVAL_MODES, isApprovalMode } from '../../safety/modes.js';
 import { projectRunbooksDir, runbooksDir, tasksDir } from '../../util/paths.js';
 import { fail } from '../../startup.js';
@@ -66,15 +67,33 @@ function classifySteps(
   variables: Record<string, string>,
   hostConfigs: Parameters<typeof resolveStepHosts>[1],
   targetHosts: readonly string[],
-  classifier: { classify(command: string): { level: RenderedRunbookStep['risk'] } },
+  classifier: { classify(command: string, profile?: TargetProfile): { level: RenderedRunbookStep['risk'] } },
 ): RenderedRunbookStep[] {
+  const targetProfiles = targetHosts.map((host) => profileForHostName(host, hostConfigs));
+  const unsupported = targetProfiles.find((profile) => !profile.supportsExec);
+  if (unsupported) fail(`opsh: ${profileLabel(unsupported)} has no command execution; runbook cannot run there.`);
+  const familyError = mixedFamilyError(targetProfiles);
+  if (familyError) fail(`opsh: ${familyError}`);
+  const shell =
+    targetProfiles[0]!.family === 'windows'
+      ? 'powershell'
+      : targetProfiles[0]!.family === 'vendor'
+        ? 'vendor'
+        : 'sh';
+  const rank = { 'read-only': 0, modifying: 1, destructive: 2 } as const;
   return runbook.steps.map((step) => {
-    const command = renderCommand(step.command, variables);
-    const base = classifier.classify(command);
+    const command = renderCommand(step.command, variables, shell);
+    const hosts = resolveStepHosts(step, hostConfigs, targetHosts);
+    const assessments = hosts.map((host) =>
+      classifier.classify(command, profileForHostName(host, hostConfigs)),
+    );
+    const base = assessments.reduce((best, next) =>
+      rank[next.level] > rank[best.level] ? next : best,
+    );
     return {
       name: step.name,
       command,
-      hosts: resolveStepHosts(step, hostConfigs, targetHosts),
+      hosts,
       risk: step.sudo === true && base.level === 'read-only' ? 'modifying' : base.level,
       sudo: step.sudo === true,
     };

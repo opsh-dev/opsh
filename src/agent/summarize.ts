@@ -10,7 +10,7 @@ const MAX_SUMMARY_CHARS = 16_000;
 const SUMMARY_MAX_TOKENS = 2_048;
 const SUMMARY_TIMEOUT_MS = 60_000;
 
-const SUMMARY_SYSTEM = `You compact context for opsh, a Linux operations agent working over SSH. The conversation below is earlier history from the same task; the agent must continue without seeing it again.
+const SUMMARY_SYSTEM = `You compact context for opsh, a systems operations agent working over SSH. The conversation below is earlier history from the same task; the agent must continue without seeing it again.
 
 Write a checkpoint for the next model. Return Markdown only, with these sections:
 ## Goal and current state

@@ -4,7 +4,7 @@ Guidance for coding agents working in this repository.
 
 ## Project and requirements
 
-`opsh` is a terminal operator shell for remote Linux servers: an OpenTUI TUI, SSH connection management, an LLM agent loop, and a safety layer for target containment, risk classification, approvals, redaction, timeouts, and audit logging.
+`opsh` is a terminal operator shell for remote Linux, macOS/BSD, Windows, and network-device targets: an OpenTUI TUI, SSH connection management, an LLM agent loop, a per-host target-profile layer, and a safety layer for target containment, risk classification, approvals, redaction, timeouts, and audit logging.
 
 - Node.js **26.4+** (OpenTUI uses Node FFI) and npm.
 - TUI changes must be checked in a real interactive terminal; unit tests cannot validate ANSI layout or focus behavior.
@@ -106,6 +106,7 @@ The safety layer is core. Do not weaken it to simplify UI work.
 
 - All remote actions go through `ToolExecutor` and `ApprovalManager`, including every runbook step.
 - Target containment is enforced in the engine, not only in prompts. Local files are a separate scope: workspace-contained file tools, never a selectable remote host.
+- Each host resolves a `TargetProfile` (`src/core/profile.ts`) from `platform` and `shell`. The profile selects the execution wrapper, command classifier, file tools, and privilege model. Defaults stay Linux `sh`; an unknown shell or mixed platform family must fail closed.
 - File and command tools share one catalog and take an explicit `scope`: `local` for the launch workspace, `remote` with hosts from the target set. Route in one unified handler; do not add a second `local_*` tool family.
 - Local writes, deletes, moves, mkdir, and uploads/downloads go through the capability policy and approvals. Local command execution is a model tool (`run_command` with `scope: "local"`); it always asks in build, is blocked in plan, and is not sandboxed to the workspace.
 - Read-only network clients are limited to inventory hosts, loopback, and `safety.egressAllowlist`; other destinations are classified as `modifying`.

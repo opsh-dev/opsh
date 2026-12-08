@@ -3,9 +3,16 @@ import os from 'node:os';
 import { createHash, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { Client as SshClient, ClientChannel, ConnectConfig, SFTPWrapper, Stats } from 'ssh2';
-import type { HostConfig, SshConfig } from '../config/types.js';
+import type { HostConfig, SshConfig, TargetPlatform } from '../config/types.js';
 import { expandHome } from '../util/paths.js';
-import type { ExecOptions, ExecResult, RunningCommand, RunStopReason } from '../core/types.js';
+import type {
+  ExecOptions,
+  ExecResult,
+  RemoteDirectoryEntry,
+  RunningCommand,
+  RunStopReason,
+} from '../core/types.js';
+import { resolveTargetProfile, type TargetProfile } from '../core/profile.js';
 import { CappedText } from './capture.js';
 import { KnownHosts, keyTypeFromBlob, hostKeyErrorMessage, type HostKeyVerification } from './knownHosts.js';
 import { RemoteTerminal, type TerminalHandlers, type TerminalOptions } from './terminal.js';
@@ -58,6 +65,37 @@ async function loadSsh2(): Promise<Ssh2> {
 function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
+
+/**
+ * Run a PowerShell command through `-EncodedCommand`. This avoids the target's
+ * default-shell quoting rules (cmd.exe or PowerShell) and carries the exit code
+ * back without relying on a POSIX shell.
+ */
+function powershellWrapper(command: string, executable: string): string {
+  const script = [
+    `$ErrorActionPreference = 'Stop'`,
+    `$ProgressPreference = 'SilentlyContinue'`,
+    `Write-Output ("__OPSH_PID__=" + $PID)`,
+    `try {`,
+    `  & { ${command} }`,
+    `  if ($null -ne $LASTEXITCODE) { exit [int]$LASTEXITCODE }`,
+    `  if ($?) { exit 0 } else { exit 1 }`,
+    `} catch {`,
+    `  Write-Error $_`,
+    `  exit 1`,
+    `}`,
+  ].join('\n');
+  const encoded = Buffer.from(script, 'utf16le').toString('base64');
+  return `${executable} -NoLogo -NoProfile -NonInteractive -EncodedCommand ${encoded}`;
+}
+
+/** SFTP uses `/` separators even when the Windows target accepts backslashes. */
+function sftpPathFor(path: string, profile: TargetProfile): string {
+  return profile.family === 'windows' ? path.replace(/\\/g, '/') : path;
+}
+
+const DELETE_ENTRY_LIMIT = 10_000;
+const DELETE_DEPTH_LIMIT = 32;
 
 export class SshConnection {
   private client?: SshClient;
@@ -304,18 +342,40 @@ export class SshConnection {
       rejectResult = reject;
     });
 
+    const profile = resolveTargetProfile(this.host);
+    if (options.sudoPassword && profile.family !== 'posix') {
+      throw new Error(`opsh: sudo is not supported on ${profile.platform} with the ${profile.shell} shell`);
+    }
+    const isVendor = profile.family === 'vendor';
+    const isPowerShell = profile.shell === 'powershell';
+    const usesSetsid = profile.platform === 'linux' && profile.family === 'posix';
+    let markerRequired = !isVendor;
+    if (isVendor) {
+      // Vendor CLIs have no shell, PID marker, or process group. The channel is
+      // the unit of cancellation; a timeout closes it.
+      markerConsumed = true;
+    }
+
     const encodedCommand = shellQuote(command);
     // The remote shell is normally a process-group leader, which makes
     // `setsid` fork and return 0 to sshd before the command finishes. Run it
     // from a child shell that is not a leader, then wait for the session leader
     // so the command's exit status reaches the channel.
     const insideSession = `printf "__OPSH_PID__=%s\\n" "$$"; exec sh -c "$1"`;
-    // The no-op makes the shell fork `setsid` instead of exec'ing it. `setsid`
-    // only forks when its caller is a process-group leader, and that would lose
-    // the command's exit status.
-    const session = `:; setsid sh -c ${shellQuote(insideSession)} sh "$1"; exit $?`;
+    // The no-op makes the shell fork `setsid` instead of exec'ing it. On
+    // platforms without util-linux `setsid`, run the child directly and use the
+    // portable child/process kill fallback below.
+    const session = usesSetsid
+      ? `:; setsid sh -c ${shellQuote(insideSession)} sh "$1"; exit $?`
+      : `:; sh -c ${shellQuote(insideSession)} sh "$1"; exit $?`;
     const wrapper = `sh -c ${shellQuote(session)} sh ${encodedCommand}`;
-    const remote = options.sudoPassword ? `sudo -S -p '' ${wrapper}` : wrapper;
+    const remote = isVendor
+      ? command
+      : isPowerShell
+        ? powershellWrapper(command, profile.platform === 'windows' ? 'powershell.exe' : 'pwsh')
+        : options.sudoPassword
+          ? `sudo -S -p '' ${wrapper}`
+          : wrapper;
 
     const finalize = (error?: Error): void => {
       if (done) return;
@@ -342,11 +402,37 @@ export class SshConnection {
     };
 
     const killRemote = (): void => {
+      if (!markerRequired) {
+        // Vendor CLI: closing the channel is the only portable stop.
+        stream?.close();
+        return;
+      }
       if (!markerPid || done) return;
       remoteKilled = true;
       const killedPid = markerPid;
+      if (isPowerShell) {
+        client.exec(`taskkill /PID ${killedPid} /T /F`, (error, killStream) => {
+          if (error) return;
+          killStream.on('close', () => undefined);
+          killStream.resume();
+        });
+        return;
+      }
+      if (profile.platform === 'linux') {
+        client.exec(
+          `kill -TERM -- -${killedPid} 2>/dev/null || kill -TERM ${killedPid} 2>/dev/null; sleep 0.3; kill -KILL -- -${killedPid} 2>/dev/null || kill -KILL ${killedPid} 2>/dev/null`,
+          (error, killStream) => {
+            if (error) return;
+            killStream.on('close', () => undefined);
+            killStream.resume();
+          },
+        );
+        return;
+      }
+      // macOS/BSD without util-linux setsid: kill the child tree we can see.
+      // A daemon that creates a new process group can escape this fallback.
       client.exec(
-        `kill -TERM -- -${killedPid} 2>/dev/null || kill -TERM ${killedPid} 2>/dev/null; sleep 0.3; kill -KILL -- -${killedPid} 2>/dev/null || kill -KILL ${killedPid} 2>/dev/null`,
+        `pkill -TERM -P ${killedPid} 2>/dev/null; kill -TERM ${killedPid} 2>/dev/null; sleep 0.3; pkill -KILL -P ${killedPid} 2>/dev/null; kill -KILL ${killedPid} 2>/dev/null`,
         (error, killStream) => {
           if (error) return;
           killStream.on('close', () => undefined);
@@ -358,6 +444,13 @@ export class SshConnection {
     const requestStop = (reason: RunStopReason = 'killed'): void => {
       if (done) return;
       if (!stopReason) stopReason = reason;
+      if (!markerRequired) {
+        // No pid marker: close the channel and finalize on its close.
+        if (stopReason === 'timeout') timedOut = true;
+        if (stream) stream.close();
+        else finalize();
+        return;
+      }
       if (!markerPid) {
         // The channel is still opening. Remember the reason, kill once the pid
         // is known, and force the channel closed if the marker never arrives.
@@ -509,6 +602,8 @@ export class SshConnection {
     mtimeMs?: number;
   }> {
     if (!this.client || !this.connected) throw new Error(`opsh: ${this.host.name} is not connected`);
+    const profile = resolveTargetProfile(this.host);
+    const target = sftpPathFor(path, profile);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error(`opsh: read_file timed out on ${this.host.name}`)), timeoutMs);
       this.client!.sftp((error, sftp) => {
@@ -517,7 +612,7 @@ export class SshConnection {
           reject(error);
           return;
         }
-        sftp.open(path, 'r', (openError, handle) => {
+        sftp.open(target, 'r', (openError, handle) => {
           if (openError) {
             clearTimeout(timer);
             sftp.end();
@@ -541,10 +636,14 @@ export class SshConnection {
                 content,
                 truncated: size > length,
                 size,
-                mode: Number(stats.mode) & 0o777,
-                uid: Number(stats.uid),
-                gid: Number(stats.gid),
-                mtimeMs: Number(stats.mtime) * 1000,
+                ...(profile.supportsPosixMetadata
+                  ? {
+                      mode: Number(stats.mode) & 0o777,
+                      uid: Number(stats.uid),
+                      gid: Number(stats.gid),
+                      mtimeMs: Number(stats.mtime) * 1000,
+                    }
+                  : {}),
               });
             };
             if (length === 0) return done('');
@@ -565,6 +664,8 @@ export class SshConnection {
 
   async writeFile(path: string, content: string, mode = 0o644, timeoutMs = 30_000): Promise<void> {
     if (!this.client || !this.connected) throw new Error(`opsh: ${this.host.name} is not connected`);
+    const profile = resolveTargetProfile(this.host);
+    const target = sftpPathFor(path, profile);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error(`opsh: write_file timed out on ${this.host.name}`)), timeoutMs);
       this.client!.sftp((error, sftp) => {
@@ -574,14 +675,20 @@ export class SshConnection {
           return;
         }
         const data = Buffer.from(content, 'utf8');
-        sftp.writeFile(path, data, { mode }, (writeError) => {
+        sftp.writeFile(target, data, { mode }, (writeError) => {
           if (writeError) {
             clearTimeout(timer);
             sftp.end();
             reject(writeError);
             return;
           }
-          sftp.chmod(path, mode, (chmodError) => {
+          if (!profile.supportsPosixMetadata) {
+            clearTimeout(timer);
+            sftp.end();
+            resolve();
+            return;
+          }
+          sftp.chmod(target, mode, (chmodError) => {
             clearTimeout(timer);
             sftp.end();
             if (chmodError) reject(chmodError);
@@ -617,6 +724,8 @@ export class SshConnection {
     },
   ): Promise<{ backupPath?: string }> {
     if (!this.client || !this.connected) throw new Error(`opsh: ${this.host.name} is not connected`);
+    const profile = resolveTargetProfile(this.host);
+    const targetPath = sftpPathFor(path, profile);
     const timeoutMs = options.timeoutMs ?? 30_000;
     const sftp = await new Promise<SFTPWrapper>((resolve, reject) => {
       const timer = setTimeout(
@@ -631,8 +740,8 @@ export class SshConnection {
     });
 
     const token = `${process.pid}.${randomBytes(4).toString('hex')}`;
-    const tempPath = `${path}.opsh.${token}.tmp`;
-    const backupPath = `${path}.opsh.bak`;
+    const tempPath = `${targetPath}.opsh.${token}.tmp`;
+    const backupPath = `${targetPath}.opsh.bak`;
     let renamed = false;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -679,10 +788,14 @@ export class SshConnection {
       if (createHash('sha256').update(current.content, 'utf8').digest('hex') !== options.expected.hash) {
         throw new Error(`opsh: ${path} changed on ${this.host.name} during approval`);
       }
-      if (((current.mode ?? options.expected.mode) & 0o777) !== (options.expected.mode & 0o777)) {
+      if (
+        profile.supportsPosixMetadata &&
+        ((current.mode ?? options.expected.mode) & 0o777) !== (options.expected.mode & 0o777)
+      ) {
         throw new Error(`opsh: ${path} mode changed on ${this.host.name} during approval`);
       }
       if (
+        profile.supportsPosixMetadata &&
         options.expected.uid !== undefined &&
         options.expected.gid !== undefined &&
         current.uid !== undefined &&
@@ -693,6 +806,7 @@ export class SshConnection {
       }
     };
     const preserveMetadata = async (target: string, mode: number): Promise<void> => {
+      if (!profile.supportsPosixMetadata) return;
       await chmod(target, mode);
       const current = await stat(target);
       if (
@@ -707,7 +821,7 @@ export class SshConnection {
     const work = (async (): Promise<{ backupPath?: string }> => {
       let previous: Stats | undefined;
       try {
-        previous = await lstat(path);
+        previous = await lstat(targetPath);
       } catch (error) {
         if (!isMissingFileError(error)) throw error;
       }
@@ -744,7 +858,7 @@ export class SshConnection {
       }
 
       await write(tempPath, Buffer.from(content, 'utf8'), options.mode);
-      await chmod(tempPath, options.mode);
+      if (profile.supportsPosixMetadata) await chmod(tempPath, options.mode);
       await preserveMetadata(tempPath, options.mode);
       await fsync(tempPath).catch(() => {});
       if (previous) await matchesApproved();
@@ -752,19 +866,19 @@ export class SshConnection {
 
       if (previous) {
         try {
-          await posixRename(tempPath, path);
+          await posixRename(tempPath, targetPath);
         } catch (error) {
           // Older servers may not expose OpenSSH's atomic overwrite rename.
           // Move the current file aside, install the new one, then remove the
           // displaced copy; restore it if the install fails.
-          const displaced = `${path}.opsh.${token}.old`;
+          const displaced = `${targetPath}.opsh.${token}.old`;
           try {
-            await rename(path, displaced);
+            await rename(targetPath, displaced);
             try {
-              await rename(tempPath, path);
+              await rename(tempPath, targetPath);
               await unlink(displaced).catch(() => {});
             } catch (installError) {
-              await rename(displaced, path).catch(() => {});
+              await rename(displaced, targetPath).catch(() => {});
               throw installError;
             }
           } catch {
@@ -772,7 +886,7 @@ export class SshConnection {
           }
         }
       } else {
-        await rename(tempPath, path);
+        await rename(tempPath, targetPath);
       }
       renamed = true;
       return previous && options.backup ? { backupPath } : {};
@@ -792,6 +906,315 @@ export class SshConnection {
       if (!renamed) await unlink(tempPath).catch(() => {});
       sftp.end();
     }
+  }
+
+  /** Open an SFTP session with a bounded wait. */
+  private async openSftp(timeoutMs: number): Promise<SFTPWrapper> {    if (!this.client || !this.connected) throw new Error(`opsh: ${this.host.name} is not connected`);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error(`opsh: SFTP open timed out on ${this.host.name}`)),
+        timeoutMs,
+      );
+      this.client!.sftp((error, session) => {
+        clearTimeout(timer);
+        if (error) reject(error);
+        else resolve(session);
+      });
+    });
+  }
+
+  async listDirectory(path: string, timeoutMs = 30_000): Promise<RemoteDirectoryEntry[]> {
+    const profile = resolveTargetProfile(this.host);
+    const target = sftpPathFor(path, profile);
+    const sftp = await this.openSftp(timeoutMs);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        sftp.end();
+        reject(new Error(`opsh: list_files timed out on ${this.host.name}`));
+      }, timeoutMs);
+      sftp.readdir(target, (error, entries) => {
+        clearTimeout(timer);
+        sftp.end();
+        if (error) {
+          reject(error);
+          return;
+        }
+        resolve(
+          entries.map((entry) => ({
+            name: entry.filename,
+            longname: entry.longname,
+            size: Number(entry.attrs.size),
+            ...(profile.supportsPosixMetadata
+              ? {
+                  mode: Number(entry.attrs.mode) & 0o777,
+                  uid: Number(entry.attrs.uid),
+                  gid: Number(entry.attrs.gid),
+                }
+              : {}),
+            ...(Number(entry.attrs.mtime) > 0
+              ? { mtimeMs: Number(entry.attrs.mtime) * 1000 }
+              : {}),
+            isDirectory: entry.attrs.isDirectory(),
+            isSymbolicLink: entry.attrs.isSymbolicLink(),
+          })),
+        );
+      });
+    });
+  }
+
+  async deletePath(path: string, recursive: boolean, timeoutMs = 30_000): Promise<void> {
+    const profile = resolveTargetProfile(this.host);
+    const target = sftpPathFor(path, profile);
+    const sftp = await this.openSftp(timeoutMs);
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const callVoid = (run: (done: (error?: Error | null) => void) => void): Promise<void> =>
+      new Promise((resolve, reject) => run((error) => (error ? reject(error) : resolve())));
+    const lstat = (entry: string): Promise<Stats> =>
+      new Promise((resolve, reject) =>
+        sftp.lstat(entry, (error, stats) => (error ? reject(error) : resolve(stats))),
+      );
+    const readdir = (entry: string): Promise<Array<{ filename: string; attrs: Stats }>> =>
+      new Promise((resolve, reject) =>
+        sftp.readdir(entry, (error, entries) => (error ? reject(error) : resolve(entries))),
+      );
+    const unlink = (entry: string): Promise<void> => callVoid((done) => sftp.unlink(entry, done));
+    const rmdir = (entry: string): Promise<void> => callVoid((done) => sftp.rmdir(entry, done));
+
+    let visited = 0;
+    const remove = async (entry: string, stats: Stats, depth: number): Promise<void> => {
+      if (timedOut) throw new Error(`opsh: delete_file timed out on ${this.host.name}`);
+      // Symlinks are removed, never followed, so a recursive delete cannot
+      // escape the path the operator approved.
+      if (!stats.isDirectory() || stats.isSymbolicLink()) {
+        await unlink(entry);
+        return;
+      }
+      if (!recursive) {
+        await rmdir(entry);
+        return;
+      }
+      if (depth >= DELETE_DEPTH_LIMIT) {
+        throw new Error(`opsh: refusing to delete deeper than ${DELETE_DEPTH_LIMIT} levels below ${path}`);
+      }
+      const entries = await readdir(entry);
+      const base = entry.replace(/\/+$/, '');
+      for (const child of entries) {
+        if (child.filename === '.' || child.filename === '..') continue;
+        if (++visited > DELETE_ENTRY_LIMIT) {
+          throw new Error(`opsh: refusing to delete more than ${DELETE_ENTRY_LIMIT} entries below ${path}`);
+        }
+        const childPath = `${base}/${child.filename}`;
+        if (child.attrs.isSymbolicLink() || !child.attrs.isDirectory()) {
+          await unlink(childPath);
+        } else {
+          await remove(childPath, child.attrs, depth + 1);
+        }
+      }
+      await rmdir(entry);
+    };
+
+    const work = (async (): Promise<void> => {
+      let stats: Stats;
+      try {
+        stats = await lstat(target);
+      } catch (error) {
+        if (isMissingFileError(error)) return;
+        throw error;
+      }
+      await remove(target, stats, 0);
+    })();
+    work.catch(() => {});
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        sftp.end();
+        reject(new Error(`opsh: delete_file timed out on ${this.host.name}`));
+      }, timeoutMs);
+    });
+    try {
+      await Promise.race([work, timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
+      sftp.end();
+    }
+  }
+
+  async movePath(from: string, to: string, timeoutMs = 30_000): Promise<void> {
+    const profile = resolveTargetProfile(this.host);
+    const source = sftpPathFor(from, profile);
+    const destination = sftpPathFor(to, profile);
+    const sftp = await this.openSftp(timeoutMs);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const callVoid = (run: (done: (error?: Error | null) => void) => void): Promise<void> =>
+      new Promise((resolve, reject) => run((error) => (error ? reject(error) : resolve())));
+    const lstat = (entry: string): Promise<Stats> =>
+      new Promise((resolve, reject) =>
+        sftp.lstat(entry, (error, stats) => (error ? reject(error) : resolve(stats))),
+      );
+    const rename = (a: string, b: string): Promise<void> => callVoid((done) => sftp.rename(a, b, done));
+    const posixRename = (a: string, b: string): Promise<void> =>
+      callVoid((done) => sftp.ext_openssh_rename(a, b, done));
+    const unlink = (entry: string): Promise<void> => callVoid((done) => sftp.unlink(entry, done));
+    const rmdir = (entry: string): Promise<void> => callVoid((done) => sftp.rmdir(entry, done));
+
+    const work = (async (): Promise<void> => {
+      try {
+        await posixRename(source, destination);
+        return;
+      } catch {
+        // Older servers and Windows OpenSSH may not offer the atomic overwrite
+        // extension. Remove an existing destination, then rename.
+      }
+      let existing: Stats | undefined;
+      try {
+        existing = await lstat(destination);
+      } catch (error) {
+        if (!isMissingFileError(error)) throw error;
+      }
+      if (existing) {
+        if (existing.isDirectory()) await rmdir(destination);
+        else await unlink(destination);
+      }
+      await rename(source, destination);
+    })();
+    work.catch(() => {});
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        sftp.end();
+        reject(new Error(`opsh: move_file timed out on ${this.host.name}`));
+      }, timeoutMs);
+    });
+    try {
+      await Promise.race([work, timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
+      sftp.end();
+    }
+  }
+
+  async makeDirectory(path: string, recursive: boolean, timeoutMs = 30_000): Promise<void> {
+    const profile = resolveTargetProfile(this.host);
+    const target = sftpPathFor(path, profile);
+    const sftp = await this.openSftp(timeoutMs);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const callVoid = (run: (done: (error?: Error | null) => void) => void): Promise<void> =>
+      new Promise((resolve, reject) => run((error) => (error ? reject(error) : resolve())));
+    const mkdir = (entry: string): Promise<void> => callVoid((done) => sftp.mkdir(entry, done));
+    const lstat = (entry: string): Promise<Stats> =>
+      new Promise((resolve, reject) =>
+        sftp.lstat(entry, (error, stats) => (error ? reject(error) : resolve(stats))),
+      );
+
+    const work = (async (): Promise<void> => {
+      if (!recursive) {
+        await mkdir(target);
+        return;
+      }
+      const parts = target.split('/').filter(Boolean);
+      let current = target.startsWith('/') ? '/' : '';
+      for (const [index, part] of parts.entries()) {
+        if (index === 0 && /^[A-Za-z]:$/.test(part)) {
+          current = part;
+          continue;
+        }
+        current = current === '/' ? `/${part}` : current ? `${current}/${part}` : part;
+        try {
+          await mkdir(current);
+        } catch (error) {
+          let existing: Stats;
+          try {
+            existing = await lstat(current);
+          } catch {
+            throw error;
+          }
+          if (!existing.isDirectory()) throw error;
+        }
+      }
+    })();
+    work.catch(() => {});
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        sftp.end();
+        reject(new Error(`opsh: mkdir timed out on ${this.host.name}`));
+      }, timeoutMs);
+    });
+    try {
+      await Promise.race([work, timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
+      sftp.end();
+    }
+  }
+
+  /**
+   * Operator-only capability probe. It sends fixed, read-only commands through
+   * a raw SSH channel, not the profile wrapper, because the point is to learn
+   * which wrapper to use. It is used by `opsh hosts detect`, never by the agent.
+   */
+  async probePlatform(timeoutMs = 10_000): Promise<TargetPlatform | undefined> {
+    if (!this.client || !this.connected) throw new Error(`opsh: ${this.host.name} is not connected`);
+
+    const run = (command: string): Promise<{ stdout: string; stderr: string; exitCode: number | null }> =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error(`opsh: platform probe timed out on ${this.host.name}`)),
+          timeoutMs,
+        );
+        this.client!.exec(command, (error, channel) => {
+          if (error) {
+            clearTimeout(timer);
+            reject(error);
+            return;
+          }
+          let stdout = '';
+          let stderr = '';
+          let exitCode: number | null = null;
+          channel.on('data', (chunk: Buffer) => {
+            stdout += chunk.toString('utf8');
+          });
+          channel.stderr.on('data', (chunk: Buffer) => {
+            stderr += chunk.toString('utf8');
+          });
+          channel.on('exit', (code: number | null) => {
+            exitCode = code;
+          });
+          channel.on('close', () => {
+            clearTimeout(timer);
+            resolve({ stdout, stderr, exitCode });
+          });
+          channel.on('error', (streamError: Error) => {
+            clearTimeout(timer);
+            reject(streamError);
+          });
+          channel.end();
+        });
+      });
+
+    const uname = await run('uname -s').catch(() => undefined);
+    const unameText = uname?.stdout.trim() ?? '';
+    if (/^Linux$/i.test(unameText)) return 'linux';
+    if (/^Darwin$/i.test(unameText)) return 'darwin';
+    if (/^FreeBSD$/i.test(unameText)) return 'freebsd';
+    if (/^VMkernel$/i.test(unameText)) return 'esxi';
+
+    const ver = await run('cmd /c ver').catch(() => undefined);
+    if (/Microsoft Windows/i.test(ver?.stdout ?? '')) return 'windows';
+
+    const windowsPowerShell = await run(
+      'powershell.exe -NoProfile -NonInteractive -Command "[System.Environment]::OSVersion.Platform"',
+    ).catch(() => undefined);
+    let platformText = windowsPowerShell?.stdout.trim() ?? '';
+    if (!/^(?:Win32NT|Unix)$/i.test(platformText)) {
+      const pwsh = await run(
+        'pwsh -NoProfile -NonInteractive -Command "[System.Environment]::OSVersion.Platform"',
+      ).catch(() => undefined);
+      platformText = pwsh?.stdout.trim() ?? '';
+    }
+    if (/^Win32NT$/i.test(platformText)) return 'windows';
+    if (/^Unix$/i.test(platformText)) return 'linux';
+
+    return undefined;
   }
 
   async close(): Promise<void> {

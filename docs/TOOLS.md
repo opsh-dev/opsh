@@ -123,18 +123,32 @@ Remote operations keep the existing safety model:
 
 - `hosts` must be in the target set resolved by `/target` or the sidebar.
 - `run_command` and remote `delete_file` / `move_file` / `mkdir` are classified
-  by the command risk classifier. Unknown commands are `modifying`; destructive
-  commands ask with a danger badge.
+  by the target profile's command classifier. Unknown commands are `modifying`;
+  destructive commands ask with a danger badge.
+- The target's `platform` and `shell` select the classifier, the execution
+  wrapper, the file tools, and the privilege model. See
+  [Hosts and targets](HOSTS.md#target-platforms).
 - `read_file` and remote `list_files` are read-only; sensitive paths still ask.
-- `write_file` and `edit_file` show a diff and preserve the remote file mode.
-- Timeouts and process-group kill apply to commands.
+  Windows paths use drive-letter-aware sensitivity rules.
+- `write_file` and `edit_file` show a diff. POSIX targets preserve mode and
+  ownership; Windows targets write through SFTP without POSIX metadata.
+- `list_files`, `delete_file`, `move_file`, and `mkdir` use SFTP
+  (`readdir`, `unlink`/`rmdir`, `rename`, `mkdir`) on every profile. The target
+  needs no `ls`, `rm`, `mv`, or `mkdir`; vendor profiles have no SFTP and these
+  tools fail closed.
+- Remote recursive delete walks the tree with `lstat`, removes symlinks instead
+  of following them, and refuses more than 10,000 entries or 32 levels below the
+  requested path.
+- Timeouts and process-group kill apply to POSIX commands. Windows uses
+  `taskkill /T /F`; vendor CLIs close the channel, because they have no shell or
+  process group.
 - Every action is written to the audit log with the host, command or path,
-  risk, capabilities, approval source, and policy rule.
+  risk, platform, capabilities, approval source, and policy rule.
 
-The remote `delete_file`, `move_file`, `mkdir`, and `list_files` wrappers use
-POSIX shell utilities (`rm`, `mv`, `mkdir`, `ls`) on the target. That is the
-same assumption `run_command` already makes. Remote `move_file` uses `mv` and
-can overwrite an existing destination; local `move_file` refuses to overwrite.
+A single `run_command` cannot mix POSIX, Windows, and vendor targets: the
+command string would mean different things on each. The engine refuses the call
+and asks the operator to split it by platform family. File tools are
+transport-level and may span POSIX and Windows hosts because they all use SFTP.
 
 ## Approvals and modes
 

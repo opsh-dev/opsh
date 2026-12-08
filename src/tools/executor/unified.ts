@@ -1,3 +1,5 @@
+import type { ExecResult, RemoteDirectoryEntry } from '../../core/types.js';
+import { profileForHostName, profileLabel } from '../../core/profile.js';
 import type { ToolContext, ToolResult } from './types.js';
 import type { ToolRuntime } from './runtime.js';
 import { runCommand as runRemoteCommand } from './commands.js';
@@ -43,11 +45,6 @@ function resolveScope(input: Record<string, unknown>): ScopeResolution | { error
   return { scope: 'remote', hosts };
 }
 
-/** POSIX shell quoting for the remote wrappers below. */
-function quote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
 function retag(result: ToolResult, tool: string, summary?: string): ToolResult {
   return { ...result, tool, ...(summary !== undefined ? { summary } : {}) };
 }
@@ -58,6 +55,66 @@ function scopedError(runtime: ToolRuntime, tool: string, reason: string): ToolRe
 
 function pathOf(input: Record<string, unknown>): string {
   return typeof input.path === 'string' ? input.path.trim() : '';
+}
+
+function sftpTimeout(runtime: ToolRuntime, input: Record<string, unknown>): number {
+  const requested =
+    typeof input.timeout === 'number' && input.timeout > 0
+      ? input.timeout * 1000
+      : runtime.options.config.commandTimeoutMs;
+  return Math.max(
+    1000,
+    Math.min(requested, Math.max(runtime.options.config.commandTimeoutMs, 1000) * 5),
+  );
+}
+
+function succeeded(stdout: string, started: number): ExecResult {
+  return {
+    exitCode: 0,
+    stdout,
+    stderr: '',
+    durationMs: Date.now() - started,
+    timedOut: false,
+    remoteKilled: false,
+  };
+}
+
+/** Vendor profiles have no SFTP; file tools fail closed rather than fall back to a shell. */
+function unsupportedSftp(runtime: ToolRuntime, hosts: string[]) {
+  return hosts
+    .map((host) => profileForHostName(host, runtime.options.hosts))
+    .find((profile) => !profile.supportsSftp);
+}
+
+function permissions(mode: number | undefined): string {
+  if (mode === undefined) return '?????????';
+  const chars = ['r', 'w', 'x'];
+  let out = '';
+  for (const shift of [6, 3, 0]) {
+    for (let index = 0; index < 3; index++) {
+      out += (mode >> (shift + (2 - index))) & 1 ? chars[index] : '-';
+    }
+  }
+  return out;
+}
+
+/** Stable, model-readable listing that does not depend on a target `ls`. */
+export function formatDirectoryEntries(entries: RemoteDirectoryEntry[]): string {
+  return [...entries]
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((entry) => {
+      const type = entry.isSymbolicLink ? 'l' : entry.isDirectory ? 'd' : '-';
+      const owner = entry.uid !== undefined ? String(entry.uid) : '-';
+      const group = entry.gid !== undefined ? String(entry.gid) : '-';
+      const date = entry.mtimeMs
+        ? new Date(entry.mtimeMs).toISOString().replace('T', ' ').slice(0, 19)
+        : '-';
+      const link = entry.isSymbolicLink && entry.longname.includes(' -> ')
+        ? entry.longname.slice(entry.longname.indexOf(' -> '))
+        : '';
+      return `${type}${permissions(entry.mode)} ${owner} ${group} ${String(entry.size).padStart(10)} ${date} ${entry.name}${link}`;
+    })
+    .join('\n');
 }
 
 export async function listFiles(
@@ -72,15 +129,31 @@ export async function listFiles(
     return retag(await localList(runtime, { path }, context), 'list_files');
   }
   const target = path || '.';
+  const unsupported = unsupportedSftp(runtime, scope.hosts);
+  if (unsupported) {
+    return scopedError(runtime, 'list_files', `Target profile ${profileLabel(unsupported)} has no SFTP file access.`);
+  }
+  const sessions = runtime.options.sessions;
+  if (!sessions.listDirectory) {
+    return scopedError(runtime, 'list_files', 'This transport does not support SFTP directory listing.');
+  }
+  const timeoutMs = sftpTimeout(runtime, input);
   const result = await runRemoteCommand(
     runtime,
-    {
-      hosts: scope.hosts,
-      command: `ls -la -- ${quote(target)}`,
-      ...(typeof input.timeout === 'number' ? { timeout: input.timeout } : {}),
-    },
+    { hosts: scope.hosts, command: `list ${target}` },
     context,
-    { name: 'list_files', action: 'read', capabilities: ['read'], risk: 'read-only' },
+    {
+      name: 'list_files',
+      action: 'read',
+      capabilities: ['read'],
+      risk: 'read-only',
+      reason: `Lists ${target} over SFTP.`,
+      execute: async (host) => {
+        const started = Date.now();
+        const entries = await sessions.listDirectory!(host, target, timeoutMs);
+        return succeeded(formatDirectoryEntries(entries), started);
+      },
+    },
   );
   return retag(result, 'list_files', `Listed ${target} on ${scope.hosts.length} host(s)`);
 }
@@ -149,15 +222,31 @@ export async function deleteFile(
       'delete_file',
     );
   }
+  const sessions = runtime.options.sessions;
+  const unsupported = unsupportedSftp(runtime, scope.hosts);
+  if (unsupported) {
+    return scopedError(runtime, 'delete_file', `Target profile ${profileLabel(unsupported)} has no SFTP file access.`);
+  }
+  if (!sessions.deletePath) {
+    return scopedError(runtime, 'delete_file', 'This transport does not support SFTP deletion.');
+  }
+  const timeoutMs = sftpTimeout(runtime, input);
   const result = await runRemoteCommand(
     runtime,
-    {
-      hosts: scope.hosts,
-      command: `rm ${recursive ? '-rf' : '-f'} -- ${quote(path)}`,
-      ...(typeof input.timeout === 'number' ? { timeout: input.timeout } : {}),
-    },
+    { hosts: scope.hosts, command: `delete ${path}` },
     context,
-    { name: 'delete_file', action: 'delete', capabilities: ['delete'], risk: 'destructive', reason: 'Deletes a file or directory on the target.' },
+    {
+      name: 'delete_file',
+      action: 'delete',
+      capabilities: ['delete'],
+      risk: 'destructive',
+      reason: 'Deletes a file or directory on the target.',
+      execute: async (host) => {
+        const started = Date.now();
+        await sessions.deletePath!(host, path, recursive, timeoutMs);
+        return succeeded(`Deleted ${path}${recursive ? ' (recursive)' : ''}`, started);
+      },
+    },
   );
   return retag(
     result,
@@ -180,15 +269,31 @@ export async function moveFile(
   if (scope.scope === 'local') {
     return retag(await moveLocal(runtime, { from, to }, context), 'move_file');
   }
+  const sessions = runtime.options.sessions;
+  const unsupported = unsupportedSftp(runtime, scope.hosts);
+  if (unsupported) {
+    return scopedError(runtime, 'move_file', `Target profile ${profileLabel(unsupported)} has no SFTP file access.`);
+  }
+  if (!sessions.movePath) {
+    return scopedError(runtime, 'move_file', 'This transport does not support SFTP moves.');
+  }
+  const timeoutMs = sftpTimeout(runtime, input);
   const result = await runRemoteCommand(
     runtime,
-    {
-      hosts: scope.hosts,
-      command: `mv -- ${quote(from)} ${quote(to)}`,
-      ...(typeof input.timeout === 'number' ? { timeout: input.timeout } : {}),
-    },
+    { hosts: scope.hosts, command: `move ${from} -> ${to}` },
     context,
-    { name: 'move_file', action: 'move', capabilities: ['write'], risk: 'modifying', reason: 'Moves or renames a file or directory on the target.' },
+    {
+      name: 'move_file',
+      action: 'move',
+      capabilities: ['write'],
+      risk: 'modifying',
+      reason: 'Moves or renames a file or directory on the target.',
+      execute: async (host) => {
+        const started = Date.now();
+        await sessions.movePath!(host, from, to, timeoutMs);
+        return succeeded(`Moved ${from} to ${to}`, started);
+      },
+    },
   );
   return retag(
     result,
@@ -210,15 +315,31 @@ export async function mkdir(
   if (scope.scope === 'local') {
     return retag(await mkdirLocal(runtime, { path, recursive }, context), 'mkdir');
   }
+  const sessions = runtime.options.sessions;
+  const unsupported = unsupportedSftp(runtime, scope.hosts);
+  if (unsupported) {
+    return scopedError(runtime, 'mkdir', `Target profile ${profileLabel(unsupported)} has no SFTP file access.`);
+  }
+  if (!sessions.makeDirectory) {
+    return scopedError(runtime, 'mkdir', 'This transport does not support SFTP directory creation.');
+  }
+  const timeoutMs = sftpTimeout(runtime, input);
   const result = await runRemoteCommand(
     runtime,
-    {
-      hosts: scope.hosts,
-      command: `mkdir${recursive ? ' -p' : ''} -- ${quote(path)}`,
-      ...(typeof input.timeout === 'number' ? { timeout: input.timeout } : {}),
-    },
+    { hosts: scope.hosts, command: `mkdir ${path}` },
     context,
-    { name: 'mkdir', action: 'mkdir', capabilities: ['write'], risk: 'modifying', reason: 'Creates a directory on the target.' },
+    {
+      name: 'mkdir',
+      action: 'mkdir',
+      capabilities: ['write'],
+      risk: 'modifying',
+      reason: 'Creates a directory on the target.',
+      execute: async (host) => {
+        const started = Date.now();
+        await sessions.makeDirectory!(host, path, recursive, timeoutMs);
+        return succeeded(`Created directory ${path}`, started);
+      },
+    },
   );
   return retag(
     result,
