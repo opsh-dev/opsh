@@ -14,4 +14,21 @@ describe('system prompt', () => {
     expect(workflow).toContain('fewest, simplest commands');
     expect(workflow).toContain('Put one command in each run_command call.');
   });
+
+  it('adds local-only guidance when no host is selected', () => {
+    const prompt = buildSystemPrompt({
+      targetExpression: 'manual',
+      targetHosts: [],
+      hosts: [],
+      planFirst: true,
+      readOnly: false,
+      workspaceRoot: '/work/project',
+    });
+    expect(prompt).toContain('LOCAL-ONLY TASK');
+    expect(prompt).toContain('/work/project');
+    expect(prompt).toContain('write_file');
+    expect(prompt).toContain('scope "local"');
+    expect(prompt).toContain('/target');
+    expect(prompt).not.toContain('Put one command in each run_command call.');
+  });
 });

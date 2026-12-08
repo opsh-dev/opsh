@@ -49,30 +49,38 @@ export function executeTool(
         };
       }
       return executor.editFile(toolUse.input, context);
-    case 'local_list':
-      return executor.localList(toolUse.input, context);
-    case 'local_read_file':
-      return executor.localRead(toolUse.input, context);
-    case 'local_write_file':
+    case 'list_files':
+      return executor.listFiles(toolUse.input, context);
+    case 'delete_file':
       if (runtime.readOnly) {
         return {
-          tool: 'local_write_file',
+          tool: 'delete_file',
           ok: false,
-          summary: 'BLOCKED: this session is in plan mode. Switch to build mode to write local files.',
+          summary: 'BLOCKED: this session is in plan mode. Switch to build mode to delete files.',
           results: [],
         };
       }
-      return executor.localWrite(toolUse.input, context);
-    case 'local_edit_file':
+      return executor.deleteFile(toolUse.input, context);
+    case 'move_file':
       if (runtime.readOnly) {
         return {
-          tool: 'local_edit_file',
+          tool: 'move_file',
           ok: false,
-          summary: 'BLOCKED: this session is in plan mode. Switch to build mode to edit local files.',
+          summary: 'BLOCKED: this session is in plan mode. Switch to build mode to move files.',
           results: [],
         };
       }
-      return executor.localEdit(toolUse.input, context);
+      return executor.moveFile(toolUse.input, context);
+    case 'mkdir':
+      if (runtime.readOnly) {
+        return {
+          tool: 'mkdir',
+          ok: false,
+          summary: 'BLOCKED: this session is in plan mode. Switch to build mode to create directories.',
+          results: [],
+        };
+      }
+      return executor.mkdir(toolUse.input, context);
     case 'upload_file':
       if (runtime.readOnly) {
         return {

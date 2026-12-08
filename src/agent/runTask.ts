@@ -35,6 +35,24 @@ import type { RunTaskOptions } from './types.js';
 
 /** A single context overflow may need one compaction; allow a second for a poor estimate. */
 const MAX_OVERFLOW_RECOVERIES = 2;
+
+/** Tools that change a target and therefore need an approved plan on multi-host tasks. */
+const MUTATING_TOOLS = new Set([
+  'run_command',
+  'write_file',
+  'edit_file',
+  'delete_file',
+  'move_file',
+  'mkdir',
+]);
+
+/** A multi-host plan gate applies to remote mutations, not local workspace work. */
+function isRemoteMutation(name: string, input: Record<string, unknown>): boolean {
+  if (!MUTATING_TOOLS.has(name)) return false;
+  if (input.scope === 'local') return false;
+  return input.scope === 'remote' || Array.isArray(input.hosts);
+}
+
 /** Bound reasoning/narrative kept for the restored transcript. */
 const MAX_ACTIVITY_TEXT = 2_000;
 const MAX_ACTIVITY_STEPS = 50;
@@ -83,22 +101,23 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
   runtime.emit({ type: 'task-start', task });
 
   const targetSet = new Set(run.targetHosts);
+  const hasTargets = run.targetHosts.length > 0;
   const abort = new AbortController();
   const onAbort = (): void => abort.abort();
   run.signal?.addEventListener('abort', onAbort, { once: true });
   const signal = abort.signal;
 
-  if (run.targetHosts.length === 0) {
+  if (!hasTargets && !run.workspace) {
     task.status = 'failed';
     task.summary = 'The target set is empty. Select hosts with /target or Space in the sidebar.';
     return runtime.finish(task, signal, run.signal, onAbort);
   }
 
   try {
-    if (options.prepareHosts) {
+    if (hasTargets && options.prepareHosts) {
       await options.prepareHosts(run.targetHosts, signal);
     }
-    if (options.getStatus) {
+    if (hasTargets && options.getStatus) {
       const connectedCount = run.targetHosts.filter((name) => options.getStatus!(name) === 'connected').length;
       if (connectedCount === 0) {
         task.status = 'cancelled';
@@ -107,7 +126,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
         return runtime.finish(task, signal, run.signal, onAbort);
       }
     }
-    if (options.confirmMultiHost && run.targetHosts.length > options.confirmThreshold) {
+    if (hasTargets && options.confirmMultiHost && run.targetHosts.length > options.confirmThreshold) {
       const confirmation = await options.approvals.confirmTargetSet(
         task.id,
         run.targetHosts,
@@ -128,6 +147,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
       ...(options.getStatus ? { getStatus: options.getStatus } : {}),
       planFirst: options.planFirst,
       readOnly: runtime.readOnly,
+      ...(run.workspace ? { workspaceRoot: run.workspace.root } : {}),
     });
 
     const userContent: LLMContentBlock[] = [
@@ -144,7 +164,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
     let planApproved = false;
     let lastText = '';
     const retryPolicy = policyFromConfig(options.llmRetry);
-    const tools = toolsForMode(runtime.readOnly, Boolean(run.workspace));
+    const tools = toolsForMode(runtime.readOnly, Boolean(run.workspace), hasTargets);
     const toolsChars = JSON.stringify(tools).length;
     const contextBudget = options.contextWindow
       ? promptBudget(options.contextWindow, options.maxTokens)
@@ -483,7 +503,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
           options.planFirst &&
           run.targetHosts.length > 1 &&
           !planApproved &&
-          (toolUse.name === 'run_command' || toolUse.name === 'write_file' || toolUse.name === 'edit_file')
+          isRemoteMutation(toolUse.name, toolUse.input)
         ) {
           toolResults.push({
             type: 'tool_result',

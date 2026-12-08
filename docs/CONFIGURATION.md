@@ -218,7 +218,7 @@ Path sensitivity is separate from destination policy. Reads of private keys, cre
 Each line is standalone JSON. Gated actions are recorded, including denials and file reads:
 
 ```json
-{"ts":"2026-11-14T12:00:00.000Z","taskId":"task_...","host":"web-01","command":"df -P -h","risk":"read-only","approvalSource":"auto","exitCode":0,"durationMs":42,"timedOut":false,"userPrompt":"check disk usage","cwd":"/home/ops","action":"command","decision":"allow","rule":"safe-command","policyRule":"readonly.allow","capabilities":["exec.readonly"],"prevHash":"","hash":"..."}
+{"ts":"2026-11-14T12:00:00.000Z","taskId":"task_...","host":"web-01","command":"df -P -h","risk":"read-only","approvalSource":"auto","exitCode":0,"durationMs":42,"timedOut":false,"userPrompt":"check disk usage","cwd":"/home/ops","action":"exec","scope":"remote","decision":"allow","rule":"safe-command","policyRule":"exec.readonly.allow","capabilities":["exec"],"prevHash":"","hash":"..."}
 ```
 
 Records are hash-chained. Read and verify them with:

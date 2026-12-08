@@ -42,6 +42,10 @@ export class HeadlessApprover implements Approver {
       case 'read-file':
       case 'local-read':
       case 'local-write':
+      case 'local-delete':
+      case 'local-move':
+      case 'local-mkdir':
+      case 'local-exec':
       case 'transfer':
         return this.decide(false);
       case 'write-file':

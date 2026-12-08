@@ -266,7 +266,12 @@ export class SessionController {
     const savedHosts = ui?.targetHosts ? new Set(ui.targetHosts) : undefined;
     let targetExpression = 'all';
     let targetHosts = hosts.map((host) => host.name);
-    if (ui?.targetExpression === 'manual' && savedHosts) {
+    if (ui?.targetHosts && ui.targetHosts.length === 0) {
+      // An intentionally empty target set makes the session local-only. Keep it
+      // empty instead of falling back to every host after a restart.
+      targetExpression = 'manual';
+      targetHosts = [];
+    } else if (ui?.targetExpression === 'manual' && savedHosts) {
       const names = targetHosts.filter((name) => savedHosts.has(name));
       if (names.length > 0) {
         targetExpression = 'manual';
@@ -448,7 +453,6 @@ export class SessionController {
     if (!tab || tab.titleInFlight) return;
     if (this.deps.autoTitle?.() === false) return;
     if (tab.file.meta.title !== DEFAULT_SESSION_TITLE || tab.file.meta.titleSource === 'manual') return;
-    if (this.deps.getState().targetHosts.length === 0) return;
     const suggest = tab.runtime.suggestTitle;
     if (!suggest) return;
 

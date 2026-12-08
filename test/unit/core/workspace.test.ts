@@ -65,6 +65,17 @@ describe('local workspace', () => {
     ]);
   });
 
+  it('ignores prose punctuation after a mention', async () => {
+    const { workspace } = await tempWorkspace();
+    const mentions = workspace.mentionsInPromptSync(
+      'check @scripts/deploy.sh, then @scripts/ and @scripts/deploy.sh! (also @scripts/deploy.sh)',
+    );
+    expect(mentions).toEqual([
+      { path: 'scripts/deploy.sh', type: 'file' },
+      { path: 'scripts', type: 'directory' },
+    ]);
+  });
+
   it('indexes paths relative to a symlinked workspace root', async () => {
     const real = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-workspace-real-'));
     dirs.push(real);
@@ -85,6 +96,13 @@ describe('local workspace', () => {
     expect(written.size).toBeGreaterThan(0);
     expect(await fs.readFile(path.join(root, 'scripts', 'deploy.sh'), 'utf8')).toContain('echo next');
     expect(await fs.readFile(path.join(root, 'scripts', 'deploy.sh.opsh.bak'), 'utf8')).toContain('echo deploy');
+  });
+
+  it('reports a missing parent directory clearly', async () => {
+    const { workspace } = await tempWorkspace();
+    await expect(workspace.writeAtomic('missing/deploy.sh', '#!/bin/sh\n')).rejects.toThrow(
+      /parent directory missing does not exist/,
+    );
   });
 
   it('rejects traversal and symlink escapes', async () => {

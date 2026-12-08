@@ -1,0 +1,234 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ConnectionStatus, ExecOptions, ExecResult } from '../../../src/core/types.js';
+import { Workspace } from '../../../src/core/workspace.js';
+import { DEFAULT_RISK_RULES } from '../../../src/config/defaults.js';
+import { ApprovalManager, AutoApprover } from '../../../src/safety/approval.js';
+import { Redactor } from '../../../src/safety/redaction.js';
+import { RiskClassifier } from '../../../src/safety/risk.js';
+import { InMemorySudo } from '../../../src/safety/sudo.js';
+import { ToolExecutor } from '../../../src/tools/executor.js';
+import type { ToolContext } from '../../../src/tools/executor/types.js';
+import { host } from '../../support/fixtures.js';
+
+const dirs: string[] = [];
+
+async function setup(profile: 'build' | 'plan' = 'build') {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-unified-'));
+  dirs.push(root);
+  await fs.writeFile(path.join(root, 'a.txt'), 'hello\n');
+  const workspace = new Workspace(root);
+  const redactor = new Redactor();
+  const classifier = new RiskClassifier(DEFAULT_RISK_RULES);
+  const approvals = new ApprovalManager({
+    config: { profile },
+    redactor,
+    approver: new AutoApprover(true),
+  });
+  const commands: string[] = [];
+  const sessions = {
+    status: () => 'connected' as ConnectionStatus,
+    exec: vi.fn(async (_host: string, command: string, _options: ExecOptions): Promise<ExecResult> => {
+      commands.push(command);
+      return {
+        exitCode: 0,
+        stdout: `ran ${command}`,
+        stderr: '',
+        timedOut: false,
+        remoteKilled: false,
+        durationMs: 1,
+      };
+    }),
+    readFile: vi.fn(async () => ({
+      content: 'remote content',
+      truncated: false,
+      size: 14,
+      mode: 0o644,
+    })),
+    writeFile: vi.fn(async () => undefined),
+    writeFileAtomic: vi.fn(async () => ({})),
+  };
+  const executor = new ToolExecutor({
+    sessions,
+    classifier,
+    approvals,
+    audit: { append: vi.fn(async () => {}) } as never,
+    redactor,
+    sudo: new InMemorySudo(async () => 'sudo-password'),
+    config: {
+      concurrency: 1,
+      maxOutputBytes: 1_000_000,
+      maxCaptureBytes: 1_000_000,
+      commandTimeoutMs: 5_000,
+      failFast: false,
+    },
+    hosts: [host('web-01')],
+  });
+  const context: ToolContext = {
+    taskId: 'task-unified',
+    prompt: 'unified work',
+    targetExpression: 'web-01',
+    targetHosts: ['web-01'],
+    targetSet: new Set(['web-01']),
+    signal: new AbortController().signal,
+    workspace,
+  };
+  return { root, workspace, executor, context, commands, sessions };
+}
+
+afterEach(async () => {
+  await Promise.all(dirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
+});
+
+describe('unified scope operations', () => {
+  it('routes read_file and write_file by scope', async () => {
+    const { root, executor, context, sessions } = await setup();
+
+    const localRead = await executor.readFile({ scope: 'local', path: 'a.txt' }, context);
+    expect(localRead.tool).toBe('read_file');
+    expect(localRead.ok).toBe(true);
+    expect(localRead.results[0]?.stdout).toContain('hello');
+
+    const remoteRead = await executor.readFile(
+      { scope: 'remote', hosts: ['web-01'], path: '/etc/app.conf' },
+      context,
+    );
+    expect(remoteRead.tool).toBe('read_file');
+    expect(remoteRead.ok).toBe(true);
+    expect(sessions.readFile).toHaveBeenCalled();
+
+    const localWrite = await executor.writeFile(
+      { scope: 'local', path: 'b.txt', content: 'local body' },
+      context,
+    );
+    expect(localWrite.tool).toBe('write_file');
+    expect(localWrite.ok).toBe(true);
+    expect(await fs.readFile(path.join(root, 'b.txt'), 'utf8')).toBe('local body');
+
+    const remoteWrite = await executor.writeFile(
+      { scope: 'remote', hosts: ['web-01'], path: '/tmp/b.txt', content: 'remote body' },
+      context,
+    );
+    expect(remoteWrite.tool).toBe('write_file');
+    expect(remoteWrite.ok).toBe(true);
+    expect(sessions.writeFileAtomic).toHaveBeenCalled();
+  });
+
+  it('requires an explicit local scope but accepts legacy remote calls with hosts', async () => {
+    const { executor, context } = await setup();
+
+    const missingScope = await executor.readFile({ path: 'a.txt' }, context);
+    expect(missingScope.ok).toBe(false);
+    expect(missingScope.summary).toMatch(/hosts is required/i);
+
+    const mixed = await executor.readFile(
+      { scope: 'local', hosts: ['web-01'], path: 'a.txt' },
+      context,
+    );
+    expect(mixed.ok).toBe(false);
+    expect(mixed.summary).toMatch(/hosts is not valid/i);
+
+    const legacy = await executor.readFile({ hosts: ['web-01'], path: '/etc/app.conf' }, context);
+    expect(legacy.ok).toBe(true);
+  });
+
+  it('deletes locally into the trash and moves or creates directories', async () => {
+    const { root, executor, context } = await setup();
+
+    const deleted = await executor.deleteFile({ scope: 'local', path: 'a.txt' }, context);
+    expect(deleted.tool).toBe('delete_file');
+    expect(deleted.ok).toBe(true);
+    await expect(fs.access(path.join(root, 'a.txt'))).rejects.toThrow();
+    expect(await fs.readdir(path.join(root, '.opsh', 'trash'))).toHaveLength(1);
+
+    const made = await executor.mkdir({ scope: 'local', path: 'nested/dir' }, context);
+    expect(made.tool).toBe('mkdir');
+    expect(made.ok).toBe(true);
+
+    await fs.writeFile(path.join(root, 'c.txt'), 'c');
+    const moved = await executor.moveFile(
+      { scope: 'local', from: 'c.txt', to: 'nested/dir/c.txt' },
+      context,
+    );
+    expect(moved.tool).toBe('move_file');
+    expect(moved.ok).toBe(true);
+    expect(await fs.readFile(path.join(root, 'nested', 'dir', 'c.txt'), 'utf8')).toBe('c');
+
+    await fs.mkdir(path.join(root, 'nonempty'));
+    await fs.writeFile(path.join(root, 'nonempty', 'x'), 'x');
+    const noRecursive = await executor.deleteFile(
+      { scope: 'local', path: 'nonempty' },
+      context,
+    );
+    expect(noRecursive.ok).toBe(false);
+    expect(noRecursive.summary).toMatch(/recursive/i);
+
+    const recursive = await executor.deleteFile(
+      { scope: 'local', path: 'nonempty', recursive: true },
+      context,
+    );
+    expect(recursive.ok).toBe(true);
+  });
+
+  it('runs local commands and blocks them in plan mode', async () => {
+    const build = await setup();
+    const result = await build.executor.runCommand(
+      { scope: 'local', command: 'node -e "process.stdout.write(\'hello\')"' },
+      build.context,
+    );
+    expect(result.tool).toBe('run_command');
+    expect(result.ok).toBe(true);
+    expect(result.results[0]?.stdout).toContain('hello');
+
+    const plan = await setup('plan');
+    const blocked = await plan.executor.runCommand(
+      { scope: 'local', command: 'node -e "process.stdout.write(\'hello\')"' },
+      plan.context,
+    );
+    expect(blocked.ok).toBe(false);
+    expect(blocked.summary).toMatch(/plan mode/i);
+  });
+
+  it('routes remote list, delete, move, and mkdir through the target shell', async () => {
+    const { executor, context, commands } = await setup();
+
+    const listed = await executor.listFiles(
+      { scope: 'remote', hosts: ['web-01'], path: '/tmp' },
+      context,
+    );
+    expect(listed.tool).toBe('list_files');
+    expect(listed.ok).toBe(true);
+    expect(commands.at(-1)).toBe(`ls -la -- '/tmp'`);
+
+    const deleted = await executor.deleteFile(
+      { scope: 'remote', hosts: ['web-01'], path: '/tmp/a b', recursive: true },
+      context,
+    );
+    expect(deleted.tool).toBe('delete_file');
+    expect(commands.at(-1)).toBe(`rm -rf -- '/tmp/a b'`);
+
+    const made = await executor.mkdir(
+      { scope: 'remote', hosts: ['web-01'], path: '/tmp/new dir' },
+      context,
+    );
+    expect(made.tool).toBe('mkdir');
+    expect(commands.at(-1)).toBe(`mkdir -p -- '/tmp/new dir'`);
+
+    const moved = await executor.moveFile(
+      { scope: 'remote', hosts: ['web-01'], from: '/tmp/a b', to: '/tmp/c d' },
+      context,
+    );
+    expect(moved.tool).toBe('move_file');
+    expect(commands.at(-1)).toBe(`mv -- '/tmp/a b' '/tmp/c d'`);
+  });
+
+  it('lists the local workspace with the unified tool', async () => {
+    const { executor, context } = await setup();
+    const listed = await executor.listFiles({ scope: 'local' }, context);
+    expect(listed.tool).toBe('list_files');
+    expect(listed.ok).toBe(true);
+    expect(listed.results[0]?.stdout).toContain('a.txt');
+  });
+});

@@ -39,8 +39,8 @@ describe('approval policy', () => {
     expect(result).toMatchObject({
       approved: true,
       source: 'auto',
-      rule: 'readonly.allow',
-      capabilities: ['exec.readonly'],
+      rule: 'exec.readonly.allow',
+      capabilities: ['exec'],
     });
     expect(approver.requests).toHaveLength(0);
   });
@@ -75,8 +75,8 @@ describe('approval policy', () => {
     expect(await approvals.approveCommand('df -h', 'read-only', ['web-01'])).toMatchObject({
       approved: true,
       source: 'auto',
-      rule: 'readonly.allow',
-      capabilities: ['exec.readonly'],
+      rule: 'exec.readonly.allow',
+      capabilities: ['exec'],
     });
     const write = await approvals.approveWrite('web-01', '/tmp/x', 'diff');
     expect(write.approved).toBe(false);
@@ -173,7 +173,7 @@ describe('approval policy', () => {
     expect(approver.requests[0]?.detail).not.toContain('Confirmation:');
     expect(approver.requests[1]).toMatchObject({
       risk: 'destructive',
-      capabilities: ['fs.write', 'fs.write.critical'],
+      capabilities: ['write', 'fs.write.critical'],
     });
     expect('confirmation' in approver.requests[1]!).toBe(false);
   });
@@ -202,7 +202,7 @@ describe('approval policy', () => {
     expect(sensitive.approved).toBe(true);
     expect(approver.requests[0]).toMatchObject({
       kind: 'read-file',
-      capabilities: ['fs.read', 'fs.read.sensitive'],
+      capabilities: ['read', 'fs.read.sensitive'],
     });
 
     const ordinary = await approvals.approveRead(['web-01'], '/var/log/auth.log');

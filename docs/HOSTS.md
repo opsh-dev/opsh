@@ -124,7 +124,7 @@ A mismatch is shown in the sidebar and connection error text. `opsh` never silen
 
 ## Target expressions
 
-The target set controls every tool call. Select hosts in the sidebar with `Space`, or run `/target` and choose hosts, tags, and groups from the picker. For a boolean expression, press `Tab` (or `e`) in the picker to focus the expression field:
+The target set controls every tool call. Select hosts in the sidebar with `Space`, or run `/target` and choose hosts, tags, and groups from the picker. With no host selected, a prompt runs as a local-only task using the launch workspace; `/run` and runbooks still require a target. For a boolean expression, press `Tab` (or `e`) in the picker to focus the expression field:
 
 ```text
 web-01

@@ -1,5 +1,19 @@
 import type { LLMToolDefinition } from '../llm/types.js';
 
+const scopeProperty = {
+  type: 'string' as const,
+  enum: ['local', 'remote'],
+  description:
+    'Execution scope. "local" means the launch workspace; typed file tools stay inside it, while run_command uses your local privileges and is not sandboxed. "remote" means hosts from the current target set.',
+};
+
+const hostsProperty = {
+  type: 'array' as const,
+  items: { type: 'string' as const },
+  description:
+    'Remote host names from the current target set. Required when scope is "remote"; omit when scope is "local".',
+};
+
 const TOOL_DEFINITIONS: LLMToolDefinition[] = [
   {
     name: 'propose_plan',
@@ -20,129 +34,133 @@ const TOOL_DEFINITIONS: LLMToolDefinition[] = [
   {
     name: 'run_command',
     description:
-      'Run one shell command on one or more hosts. The hosts array MUST contain only hosts from the current target set. Commands are risk-classified and modifying/destructive commands require user approval. Always set a timeout.',
+      'Run one shell command. scope "local" runs it in the launch workspace with your local user privileges; it always asks and is not sandboxed. scope "remote" requires hosts from the current target set; commands are risk-classified and modifying or destructive commands need approval. Always set a timeout.',
     input_schema: {
       type: 'object',
       properties: {
-        hosts: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'Host names from the current target set only.',
-        },
+        scope: scopeProperty,
+        hosts: hostsProperty,
         command: { type: 'string', description: 'Exact shell command to run.' },
         timeout: {
           type: 'number',
-          description: 'Timeout in seconds. Defaults to the configured command timeout; remote processes are killed on timeout.',
+          description: 'Timeout in seconds. Defaults to the configured command timeout; processes are killed on timeout.',
         },
-        sudo: { type: 'boolean', description: 'Run through sudo. The user is prompted for a password; it is never stored.' },
+        sudo: { type: 'boolean', description: 'Remote scope only. Run through sudo; the user is prompted for a password.' },
       },
-      required: ['hosts', 'command'],
+      required: ['scope', 'command'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_files',
+    description:
+      'List a directory. scope "local" lists a workspace-relative directory; scope "remote" runs a read-only listing on each target host.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        scope: scopeProperty,
+        hosts: hostsProperty,
+        path: { type: 'string', description: 'Directory path. Local paths are workspace-relative; remote paths are absolute.' },
+      },
+      required: ['scope'],
       additionalProperties: false,
     },
   },
   {
     name: 'read_file',
     description:
-      'Read a remote file with a byte limit. Hosts must be in the target set. Prefer this over cat for inspecting configuration files.',
+      'Read a text file with a byte limit. scope "local" reads a workspace-relative file; scope "remote" reads a path on each target host. Prefer this over cat for inspecting configuration files.',
     input_schema: {
       type: 'object',
       properties: {
-        hosts: { type: 'array', items: { type: 'string' } },
+        scope: scopeProperty,
+        hosts: hostsProperty,
         path: { type: 'string' },
         max_bytes: { type: 'number', description: 'Maximum bytes to return (capped by opsh config).' },
       },
-      required: ['hosts', 'path'],
+      required: ['scope', 'path'],
       additionalProperties: false,
     },
   },
   {
     name: 'write_file',
     description:
-      'Write a remote file. A diff preview is always shown and the user must approve every write. Existing files keep their current mode and ownership unless mode is provided. Hosts must be in the target set. Prefer edit_file for small changes.',
+      'Write a text file. scope "local" writes inside the workspace; scope "remote" writes to target hosts. A diff is shown and the user must approve every write. Existing files keep their mode and ownership unless mode is provided. Prefer edit_file for small changes.',
     input_schema: {
       type: 'object',
       properties: {
-        hosts: { type: 'array', items: { type: 'string' } },
+        scope: scopeProperty,
+        hosts: hostsProperty,
         path: { type: 'string' },
         content: { type: 'string' },
         mode: { type: 'number', description: 'Optional Unix mode, e.g. 420 for 0644. Omit to preserve an existing file mode.' },
       },
-      required: ['hosts', 'path', 'content'],
+      required: ['scope', 'path', 'content'],
       additionalProperties: false,
     },
   },
   {
     name: 'edit_file',
     description:
-      'Edit a remote text file by replacing one exact, unique old_text block with new_text. Prefer this over write_file for small changes: it shows a precise diff and preserves the existing file mode. Hosts must be in the target set.',
+      'Edit a text file by replacing one exact, unique old_text block with new_text. scope "local" edits a workspace file; scope "remote" edits a target file. It shows a precise diff and preserves the existing mode.',
     input_schema: {
       type: 'object',
       properties: {
-        hosts: { type: 'array', items: { type: 'string' } },
+        scope: scopeProperty,
+        hosts: hostsProperty,
         path: { type: 'string' },
-        old_text: {
-          type: 'string',
-          description: 'Exact existing text to replace. It must occur exactly once in the file.',
-        },
+        old_text: { type: 'string', description: 'Exact existing text to replace. It must occur exactly once in the file.' },
         new_text: { type: 'string', description: 'Replacement text. Use an empty string to delete.' },
       },
-      required: ['hosts', 'path', 'old_text', 'new_text'],
+      required: ['scope', 'path', 'old_text', 'new_text'],
       additionalProperties: false,
     },
   },
   {
-    name: 'local_list',
+    name: 'delete_file',
     description:
-      'List files and directories inside the active local workspace. Paths are relative to the workspace; this never reads outside it.',
+      'Delete a file or directory. scope "local" moves it to .opsh/trash inside the workspace; scope "remote" runs rm on each target host. Deletion always requires approval; set recursive true for directories.',
     input_schema: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: 'Workspace-relative directory; omit for the workspace root.' },
-      },
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'local_read_file',
-    description:
-      'Read a UTF-8 file inside the active local workspace. Paths are relative to the workspace; sensitive files require operator approval.',
-    input_schema: {
-      type: 'object',
-      properties: {
-        path: { type: 'string', description: 'Workspace-relative file path.' },
-        max_bytes: { type: 'number', description: 'Maximum bytes to return; capped at 1 MiB.' },
-      },
-      required: ['path'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'local_write_file',
-    description:
-      'Write a file inside the active local workspace after operator approval. The write is atomic and keeps the existing mode unless mode is provided.',
-    input_schema: {
-      type: 'object',
-      properties: {
-        path: { type: 'string', description: 'Workspace-relative file path.' },
-        content: { type: 'string' },
-        mode: { type: 'number', description: 'Optional Unix mode, e.g. 493 for 0755.' },
-      },
-      required: ['path', 'content'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'local_edit_file',
-    description:
-      'Replace one exact, unique text block in a file inside the active local workspace. The operator sees a diff and must approve.',
-    input_schema: {
-      type: 'object',
-      properties: {
+        scope: scopeProperty,
+        hosts: hostsProperty,
         path: { type: 'string' },
-        old_text: { type: 'string', description: 'Exact text to replace; it must occur exactly once.' },
-        new_text: { type: 'string' },
+        recursive: { type: 'boolean', description: 'Required for directories. Defaults to false.' },
       },
-      required: ['path', 'old_text', 'new_text'],
+      required: ['scope', 'path'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'move_file',
+    description:
+      'Move or rename a file or directory. scope "local" moves it within the workspace; scope "remote" uses mv on target hosts. Moving always requires approval.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        scope: scopeProperty,
+        hosts: hostsProperty,
+        from: { type: 'string', description: 'Existing path.' },
+        to: { type: 'string', description: 'Destination path.' },
+      },
+      required: ['scope', 'from', 'to'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'mkdir',
+    description:
+      'Create a directory. scope "local" creates it inside the workspace; scope "remote" uses mkdir on target hosts. Creating a directory requires approval.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        scope: scopeProperty,
+        hosts: hostsProperty,
+        path: { type: 'string' },
+        recursive: { type: 'boolean', description: 'Create missing parents when true. Defaults to true.' },
+      },
+      required: ['scope', 'path'],
       additionalProperties: false,
     },
   },
@@ -164,7 +182,7 @@ const TOOL_DEFINITIONS: LLMToolDefinition[] = [
   {
     name: 'download_file',
     description:
-      'Download a UTF-8 file from a remote host into the active local workspace. The operator must approve the transfer.',
+      'Download a UTF-8 file from a remote host into the active local workspace. The operator must approve the transfer. Returns the local path, size, and SHA-256; use read_file with scope "local" to inspect the contents.',
     input_schema: {
       type: 'object',
       properties: {
@@ -206,16 +224,34 @@ const TOOL_DEFINITIONS: LLMToolDefinition[] = [
 
 /**
  * Tools offered to the model. Read-only sessions never expose file writes or
- * plan approval: in plan mode the plan is the assistant's answer.
+ * plan approval: in plan mode the plan is the assistant's answer. Unified
+ * operations stay available when either a workspace or a target set exists;
+ * the handler rejects a scope that is unavailable.
  */
-export function toolsForMode(readOnly: boolean, hasWorkspace = false): LLMToolDefinition[] {
-  const localRead = new Set(['local_list', 'local_read_file']);
-  const localWrite = new Set(['local_write_file', 'local_edit_file', 'upload_file', 'download_file']);
+export function toolsForMode(
+  readOnly: boolean,
+  hasWorkspace = false,
+  hasTargets = true,
+): LLMToolDefinition[] {
+  const mutation = new Set([
+    'write_file',
+    'edit_file',
+    'delete_file',
+    'move_file',
+    'mkdir',
+    'upload_file',
+    'download_file',
+    'propose_plan',
+  ]);
   return TOOL_DEFINITIONS.filter((tool) => {
-    if (!hasWorkspace && (localRead.has(tool.name) || localWrite.has(tool.name))) return false;
-    if (readOnly && (localWrite.has(tool.name) || tool.name === 'write_file' || tool.name === 'edit_file' || tool.name === 'propose_plan')) {
+    if (
+      (!hasWorkspace || !hasTargets) &&
+      (tool.name === 'upload_file' || tool.name === 'download_file')
+    ) {
       return false;
     }
+    if (!hasWorkspace && !hasTargets) return false;
+    if (readOnly && mutation.has(tool.name)) return false;
     return true;
   });
 }

@@ -111,7 +111,7 @@ Known providers are `anthropic`, `openai`, and `openai-compatible`. See [Models]
 ## A short tour
 
 1. Start `opsh` in a terminal that can reach your servers.
-2. Press `Tab` to focus the sidebar, use `↑`/`↓` to pick a host, and press `Space` to add it to the target set. Alternatively run `/target` and choose hosts, tags, or groups from the picker.
+2. Press `Tab` to focus the sidebar, use `↑`/`↓` to pick a host, and press `Space` to add it to the target set. Alternatively run `/target` and choose hosts, tags, or groups from the picker. With no host selected, a prompt runs local-only against the launch directory; remote tools stay unavailable until you add a target.
 3. Type a task in the prompt, for example: `Check disk usage on the selected hosts.`
 4. Review the proposed plan and approve it. For multi-host targets, a plan is required before commands run.
 5. Review each modifying or destructive command before approving it. Destructive commands and critical writes show a danger badge and use the same `y`/`n` approval dialog; sensitive reads of keys and credentials ask first too.

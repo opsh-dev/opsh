@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { DEFAULT_CONFIG } from '../../../src/config/defaults.js';
 import type { AgentEngine } from '../../../src/agent/engine.js';
 import type { LlmModelConfig } from '../../../src/llm/config.js';
@@ -251,5 +254,35 @@ describe('prompt queue', () => {
 
     await expect(harness.runtime.suggestTitle('check disk')).resolves.toBe('Check disk usage');
     expect(stream).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs a prompt locally when no target is selected', async () => {
+    const harness = setup();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opsh-local-prompt-'));
+    try {
+      harness.store.update({
+        targetExpression: 'manual',
+        targetHosts: [],
+        workspaceRoot: dir,
+      });
+
+      const run = harness.runtime.runPrompt('create main.c');
+      await flush();
+
+      expect(harness.calls).toHaveLength(1);
+      const queued = harness.calls[0]?.run as {
+        targetExpression: string;
+        targetHosts: string[];
+        workspace?: unknown;
+      };
+      expect(queued.targetExpression).toBe('manual');
+      expect(queued.targetHosts).toEqual([]);
+      expect(queued.workspace).toBeDefined();
+
+      harness.releaseNext();
+      await run;
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

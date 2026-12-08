@@ -5,51 +5,81 @@ import { PolicyEngine } from '../../../src/safety/policy.js';
 const policy = new PolicyEngine();
 
 describe('capability policy', () => {
-  it('allows proven read-only commands in both modes', () => {
+  it('allows proven read-only remote commands in both modes', () => {
     for (const mode of ['plan', 'build'] as const) {
       expect(
         policy.evaluate({
           mode,
+          scope: 'remote',
+          risk: 'read-only',
           tool: 'run_command',
-          capabilities: commandCapabilities('read-only'),
+          capabilities: commandCapabilities(),
         }),
-      ).toMatchObject({ outcome: 'allow', rule: 'readonly.allow' });
+      ).toMatchObject({ outcome: 'allow', rule: 'exec.readonly.allow' });
     }
   });
 
-  it('asks before modifying and destructive commands in build mode', () => {
+  it('asks before modifying and destructive remote commands in build mode', () => {
     expect(
       policy.evaluate({
         mode: 'build',
+        scope: 'remote',
+        risk: 'modifying',
         tool: 'run_command',
-        capabilities: commandCapabilities('modifying'),
+        capabilities: commandCapabilities(),
       }),
-    ).toMatchObject({ outcome: 'ask', rule: 'mutation.ask' });
+    ).toMatchObject({ outcome: 'ask', rule: 'exec.mutate.ask' });
     expect(
       policy.evaluate({
         mode: 'build',
+        scope: 'remote',
+        risk: 'destructive',
         tool: 'run_command',
-        capabilities: commandCapabilities('destructive'),
+        capabilities: commandCapabilities(),
       }),
-    ).toMatchObject({ outcome: 'ask', rule: 'mutation.destructive', obligations: [] });
+    ).toMatchObject({ outcome: 'ask', rule: 'exec.destroy.ask', obligations: ['audit'] });
   });
 
-  it('denies mutations in plan mode', () => {
+  it('denies remote mutations in plan mode but still allows read-only commands', () => {
     for (const risk of ['modifying', 'destructive'] as const) {
       expect(
         policy.evaluate({
           mode: 'plan',
+          scope: 'remote',
+          risk,
           tool: 'run_command',
-          capabilities: commandCapabilities(risk),
+          capabilities: commandCapabilities(),
         }),
       ).toMatchObject({ outcome: 'deny', rule: 'plan.mutation' });
     }
+  });
+
+  it('always asks before local commands in build mode and denies them in plan mode', () => {
+    expect(
+      policy.evaluate({
+        mode: 'build',
+        scope: 'local',
+        risk: 'read-only',
+        tool: 'run_command',
+        capabilities: ['exec'],
+      }),
+    ).toMatchObject({ outcome: 'ask', rule: 'local.exec.ask', obligations: ['audit'] });
+    expect(
+      policy.evaluate({
+        mode: 'plan',
+        scope: 'local',
+        risk: 'read-only',
+        tool: 'run_command',
+        capabilities: ['exec'],
+      }),
+    ).toMatchObject({ outcome: 'deny', rule: 'plan.local.exec' });
   });
 
   it('asks before any write and marks critical paths with their specific rule', () => {
     expect(
       policy.evaluate({
         mode: 'build',
+        scope: 'remote',
         tool: 'write_file',
         capabilities: writeCapabilities('normal'),
       }),
@@ -57,6 +87,7 @@ describe('capability policy', () => {
     expect(
       policy.evaluate({
         mode: 'build',
+        scope: 'remote',
         tool: 'write_file',
         capabilities: writeCapabilities('critical'),
       }),
@@ -72,6 +103,7 @@ describe('capability policy', () => {
       expect(
         policy.evaluate({
           mode,
+          scope: 'remote',
           tool: 'read_file',
           capabilities: readCapabilities('sensitive'),
         }),
@@ -80,30 +112,63 @@ describe('capability policy', () => {
   });
 
   it('composes capabilities and keeps the strictest outcome', () => {
-    const capabilities = [
-      ...commandCapabilities('read-only', { sudo: true, egress: true, sensitiveRead: true }),
-    ];
+    const capabilities = commandCapabilities({
+      sudo: true,
+      egress: true,
+      sensitiveRead: true,
+    });
     expect(capabilities).toEqual([
-      'exec.readonly',
+      'exec',
       'priv.escalate',
       'net.egress',
       'fs.read.sensitive',
     ]);
     expect(
-      policy.evaluate({ mode: 'build', tool: 'run_command', capabilities }),
+      policy.evaluate({
+        mode: 'build',
+        scope: 'remote',
+        risk: 'read-only',
+        tool: 'run_command',
+        capabilities,
+      }),
     ).toMatchObject({ outcome: 'ask' });
   });
 
-  it('allows local reads and asks for local writes and transfers', () => {
+  it('uses the same read, write, and delete capabilities in both scopes', () => {
+    for (const scope of ['local', 'remote'] as const) {
+      expect(
+        policy.evaluate({ mode: 'build', scope, tool: 'read_file', capabilities: ['read'] }),
+      ).toMatchObject({ outcome: 'allow', rule: 'read.allow' });
+      expect(
+        policy.evaluate({ mode: 'build', scope, tool: 'write_file', capabilities: ['write'] }),
+      ).toMatchObject({ outcome: 'ask', rule: 'write.ask' });
+      expect(
+        policy.evaluate({ mode: 'build', scope, tool: 'delete_file', capabilities: ['delete'] }),
+      ).toMatchObject({ outcome: 'ask', rule: 'delete.ask' });
+    }
     expect(
-      policy.evaluate({ mode: 'build', tool: 'local_read_file', capabilities: ['local.read'] }),
-    ).toMatchObject({ outcome: 'allow', rule: 'local.read' });
+      policy.evaluate({
+        mode: 'plan',
+        scope: 'local',
+        tool: 'write_file',
+        capabilities: ['write'],
+      }),
+    ).toMatchObject({ outcome: 'deny', rule: 'plan.write' });
     expect(
-      policy.evaluate({ mode: 'build', tool: 'local_write_file', capabilities: ['local.write'] }),
-    ).toMatchObject({ outcome: 'ask', rule: 'local.write' });
+      policy.evaluate({
+        mode: 'plan',
+        scope: 'local',
+        tool: 'delete_file',
+        capabilities: ['delete'],
+      }),
+    ).toMatchObject({ outcome: 'deny', rule: 'plan.delete' });
+  });
+
+  it('asks for transfers and denies them in plan mode', () => {
     expect(
       policy.evaluate({
         mode: 'build',
+        scope: 'transfer',
         tool: 'upload_file',
         capabilities: ['local.transfer.up'],
       }),
@@ -111,15 +176,16 @@ describe('capability policy', () => {
     expect(
       policy.evaluate({
         mode: 'plan',
-        tool: 'local_write_file',
-        capabilities: ['local.write'],
+        scope: 'transfer',
+        tool: 'download_file',
+        capabilities: ['local.transfer.down'],
       }),
-    ).toMatchObject({ outcome: 'deny', rule: 'plan.local.write' });
+    ).toMatchObject({ outcome: 'deny', rule: 'plan.local.transfer' });
   });
 
   it('fails closed when no capability is recognized', () => {
     expect(
-      policy.evaluate({ mode: 'build', tool: 'unknown', capabilities: [] }),
+      policy.evaluate({ mode: 'build', scope: 'remote', tool: 'unknown', capabilities: [] }),
     ).toMatchObject({ outcome: 'ask', rule: 'policy.empty' });
   });
 });

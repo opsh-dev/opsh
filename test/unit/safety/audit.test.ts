@@ -28,7 +28,7 @@ function entry(overrides: Partial<AuditEntry> = {}): AuditEntry {
     timedOut: false,
     userPrompt: 'check uptime',
     cwd: '/tmp',
-    action: 'command',
+    action: 'exec',
     decision: 'allow',
     ...overrides,
   };
@@ -88,14 +88,14 @@ describe('audit hash chain', () => {
         approvalSource: 'policy',
         exitCode: null,
         decision: 'deny',
-        policyRule: 'mutation.destructive',
-        capabilities: ['host.destroy'],
+        policyRule: 'exec.destroy.ask',
+        capabilities: ['exec'],
       }),
     );
     const text = await fs.readFile(file, 'utf8');
     expect(text).toContain('"decision":"deny"');
-    expect(text).toContain('"policyRule":"mutation.destructive"');
-    expect(text).toContain('"capabilities":["host.destroy"]');
+    expect(text).toContain('"policyRule":"exec.destroy.ask"');
+    expect(text).toContain('"capabilities":["exec"]');
     expect((await verifyAuditFile(file)).ok).toBe(true);
   });
 

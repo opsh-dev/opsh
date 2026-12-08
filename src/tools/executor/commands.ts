@@ -1,5 +1,5 @@
 import type { RiskLevel } from '../../config/types.js';
-import type { CommandResult } from '../../core/types.js';
+import type { AuditAction, Capability, CommandResult } from '../../core/types.js';
 import { commandCapabilities } from '../../safety/capabilities.js';
 import { findSensitiveReadPath } from '../../safety/paths.js';
 import type { RiskAssessment } from '../../safety/risk.js';
@@ -24,8 +24,17 @@ export async function runCommand(
   runtime: ToolRuntime,
   input: Record<string, unknown>,
   context: ToolContext,
+  meta?: {
+    name?: string;
+    action?: AuditAction;
+    capabilities?: Capability[];
+    risk?: RiskLevel;
+    reason?: string;
+  },
 ): Promise<ToolResult> {
   const { options } = runtime;
+  const toolName = meta?.name ?? 'run_command';
+  const auditAction = meta?.action ?? 'exec';
   const validation = runtime.validateHosts(input.hosts, context);
   if (validation.blocked) {
     const malformed = validation.blocked[0]?.startsWith('hosts must') === true;
@@ -45,10 +54,11 @@ export async function runCommand(
           timedOut: false,
           userPrompt: options.redactor.redact(context.prompt),
           cwd: process.cwd(),
-          action: 'command',
+          action: auditAction,
           decision: 'deny',
           rule: 'target.containment',
-          capabilities: commandCapabilities(attemptedRisk),
+          scope: 'remote',
+          capabilities: meta?.capabilities ?? commandCapabilities(),
           ...(context.planHash ? { planHash: context.planHash } : {}),
         });
       }
@@ -57,21 +67,25 @@ export async function runCommand(
       validation.hosts.length === 0 && malformed
         ? validation.blocked[0]!
         : `BLOCKED: attempted to run outside the current target set: ${validation.blocked.join(', ')}`;
-    return runtime.blockedResult('run_command', validation.blocked, reason);
+    return runtime.blockedResult(toolName, validation.blocked, reason);
   }
   const command = typeof input.command === 'string' ? input.command.trim() : '';
-  if (!command) return runtime.blockedResult('run_command', validation.hosts, 'command must be a non-empty string');
+  if (!command) return runtime.blockedResult(toolName, validation.hosts, 'command must be a non-empty string');
   const sudo = input.sudo === true;
   const requestedTimeout = typeof input.timeout === 'number' && input.timeout > 0 ? input.timeout * 1000 : options.config.commandTimeoutMs;
   const timeoutMs = Math.max(1000, Math.min(requestedTimeout, Math.max(options.config.commandTimeoutMs, 1000) * 5));
   const baseRisk = options.classifier.classify(command);
-  const risk: RiskLevel = sudo ? (baseRisk.level === 'read-only' ? 'modifying' : baseRisk.level) : baseRisk.level;
+  const risk: RiskLevel =
+    meta?.risk ??
+    (sudo ? (baseRisk.level === 'read-only' ? 'modifying' : baseRisk.level) : baseRisk.level);
   const sensitivePath = findSensitiveReadPath(command);
-  const capabilities = commandCapabilities(risk, {
-    sudo,
-    egress: baseRisk.ruleId === 'egress',
-    sensitiveRead: sensitivePath !== undefined,
-  });
+  const capabilities =
+    meta?.capabilities ??
+    commandCapabilities({
+      sudo,
+      egress: baseRisk.ruleId === 'egress',
+      sensitiveRead: sensitivePath !== undefined,
+    });
 
   const connected: string[] = [];
   const skipped: string[] = [];
@@ -82,7 +96,7 @@ export async function runCommand(
   }
   runtime.emit({
     type: 'tool-start',
-    name: 'run_command',
+    name: toolName,
     summary: `${risk}: ${options.redactor.redact(command)}`,
     hosts: validation.hosts,
   });
@@ -95,7 +109,7 @@ export async function runCommand(
       });
     }
     return {
-      tool: 'run_command',
+      tool: toolName,
       ok: false,
       summary: `No connected hosts. Skipped: ${validation.hosts.join(', ')}`,
       results: skippedResults,
@@ -107,7 +121,7 @@ export async function runCommand(
     risk,
     connected,
     context.signal,
-    approvalReason(baseRisk, sudo, sensitivePath),
+    meta?.reason ?? approvalReason(baseRisk, sudo, sensitivePath),
     capabilities,
   );
   if (!approval.approved) {
@@ -124,7 +138,8 @@ export async function runCommand(
         timedOut: false,
         userPrompt: options.redactor.redact(context.prompt),
         cwd: process.cwd(),
-        action: 'command',
+        action: auditAction,
+        scope: 'remote',
         decision: 'deny',
         rule: baseRisk.ruleId,
         ...(approval.rule ? { policyRule: approval.rule } : {}),
@@ -134,12 +149,12 @@ export async function runCommand(
     }
     runtime.emit({
       type: 'blocked',
-      name: 'run_command',
+      name: toolName,
       reason: approval.reason ?? 'Approval denied',
       hosts: validation.hosts,
     });
     return {
-      tool: 'run_command',
+      tool: toolName,
       ok: false,
       summary: `Command was not executed: ${approval.reason ?? 'not approved'}`,
       results: runtime.skippedResults(validation.hosts, approval.reason ?? 'Approval denied'),
@@ -165,7 +180,7 @@ export async function runCommand(
       return skippedResult;
     }
     const startedAt = new Date().toISOString();
-    runtime.emit({ type: 'host-start', name: 'run_command', host, command: options.redactor.redact(command) });
+    runtime.emit({ type: 'host-start', name: toolName, host, command: options.redactor.redact(command) });
     let sudoPassword: string | undefined;
     try {
       if (sudo) sudoPassword = await options.sudo.getPassword(host, combinedSignal);
@@ -223,7 +238,8 @@ export async function runCommand(
         timedOut: execResult.timedOut,
         userPrompt: options.redactor.redact(context.prompt),
         cwd: process.cwd(),
-        action: 'command',
+        action: auditAction,
+        scope: 'remote',
         decision: 'allow',
         rule: baseRisk.ruleId,
         ...(approval.rule ? { policyRule: approval.rule } : {}),
@@ -251,7 +267,8 @@ export async function runCommand(
         timedOut: false,
         userPrompt: options.redactor.redact(context.prompt),
         cwd: process.cwd(),
-        action: 'command',
+        action: auditAction,
+        scope: 'remote',
         decision: 'allow',
         rule: baseRisk.ruleId,
         ...(approval.rule ? { policyRule: approval.rule } : {}),
@@ -281,7 +298,7 @@ export async function runCommand(
     abortedForFailFast ? ' (fail-fast aborted remaining hosts)' : ''
   }`;
   const result: ToolResult = {
-    tool: 'run_command',
+    tool: toolName,
     ok: !anyFailed,
     summary,
     results: toolResults,
@@ -293,6 +310,6 @@ export async function runCommand(
       failFastAborted: abortedForFailFast,
     },
   };
-  runtime.emit({ type: 'tool-result', name: 'run_command', result });
+  runtime.emit({ type: 'tool-result', name: toolName, result });
   return result;
 }
