@@ -118,6 +118,7 @@ The safety layer is core. Do not weaken it to simplify UI work.
 
 ## Conventions
 
+- Follow [CONTRIBUTING.md](CONTRIBUTING.md) for branch names, pull requests, and local verification; do not push directly to `main`.
 - TypeScript is strict. Use ESM imports with `.js` extensions in `.ts` / `.tsx` files.
 - Keep source under `src/`; `dist/` is generated and gitignored.
 - Preserve existing naming, formatting, and component patterns.

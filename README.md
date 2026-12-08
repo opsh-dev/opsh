@@ -93,6 +93,7 @@ opsh
 | [Runbooks](docs/RUNBOOKS.md) | Saved procedures, variables, targets, and CLI/TUI execution |
 | [Security model](SECURITY.md) | Enforced controls, threat model, and known limits |
 | [Architecture](docs/DESIGN.md) | Layers, state model, agent loop, and SSH internals |
+| [Contributing](CONTRIBUTING.md) | Setup, pull-request workflow, and local verification |
 
 Full index: [docs/README.md](docs/README.md).
 
@@ -112,7 +113,7 @@ npm run build
 npm run build:binary
 ```
 
-See [Development](docs/DEVELOPMENT.md) for the project layout, tests, and release process.
+See [Development](docs/DEVELOPMENT.md) for the project layout, tests, and release process. Contributions follow the pull-request workflow in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

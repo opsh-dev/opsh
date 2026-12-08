@@ -12,7 +12,8 @@ New here? Start with [Getting started](GETTING-STARTED.md), then add hosts and a
 | [Runbooks](RUNBOOKS.md) | Saved procedures, variables, targets, and execution |
 | [Security model](../SECURITY.md) | Threat model, enforced controls, and known limits |
 | [Architecture](DESIGN.md) | Layers, state, agent loop, and SSH internals |
-| [Development](DEVELOPMENT.md) | Build, test, project layout, and fixtures |
+| [Development](DEVELOPMENT.md) | Build, test, project layout, review workflow, and fixtures |
+| [Contributing](../CONTRIBUTING.md) | Setup, branches, pull requests, and local verification |
 | [Docker OpenSSH fixture](../test/integration/docker/README.md) | Containerized integration testing |
 
 The root [README](../README.md) is intentionally short. Detailed behavior belongs in the documents above.

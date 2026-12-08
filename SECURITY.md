@@ -161,4 +161,8 @@ Prebuilt binaries are published on GitHub Releases with a `SHA256SUMS` file. The
 
 ## Reporting
 
-If you find a way for the model to execute on a host outside the target set, bypass approval for a modifying or destructive command or a sensitive read, reach a network destination outside the inventory or `safety.egressAllowlist` without approval, recover a sudo/SSH secret from logs, transcripts, or model requests, tamper with the audit chain, or silently accept a changed host key, treat it as a security bug. Open an issue with a minimal reproduction and no live credentials.
+Report suspected vulnerabilities privately to [contact@opsh.dev](mailto:contact@opsh.dev). Do not open a public issue.
+
+Treat it as a security bug if you find a way for the model to execute on a host outside the target set, bypass approval for a modifying or destructive command or a sensitive read, reach a network destination outside the inventory or `safety.egressAllowlist` without approval, recover a sudo/SSH secret from logs, transcripts, or model requests, tamper with the audit chain, or silently accept a changed host key.
+
+Include the opsh version, the affected control, and a minimal reproduction. Never include live credentials, private keys, or real host data.
