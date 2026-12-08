@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: mailto:contact@opsh.dev
+    about: Report vulnerabilities privately. Do not open a public issue.
+  - name: Documentation
+    url: https://github.com/opsh-dev/opsh/blob/main/docs/README.md
+    about: Read the user and developer documentation.
+  - name: Contributing guide
+    url: https://github.com/opsh-dev/opsh/blob/main/CONTRIBUTING.md
+    about: Setup, pull request expectations, and local verification.

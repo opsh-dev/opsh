@@ -120,6 +120,42 @@ See [the Docker fixture README](../test/integration/docker/README.md) for the fu
 
 Implement the `LLMProvider` interface in `src/llm/`, register the provider kind in `src/llm/config.ts` and `src/llm/registry.ts`, and add validation plus tests. Provider construction must not write secrets. Local providers should support cancellation and streaming tool calls if they are intended to drive the agent.
 
+## Contributing and review workflow
+
+Contributions follow [CONTRIBUTING.md](../CONTRIBUTING.md). External
+contributors work from a fork; maintainers use short-lived branches in the main
+repository. Every change lands through a pull request.
+
+Recommended `main` protection:
+
+- require a pull request before merging;
+- require the CI verify job (`Typecheck, test, build`);
+- require the branch to be up to date and conversations to be resolved;
+- require linear history and prefer squash merges;
+- block force pushes and branch deletion;
+- require no approvals while the project has one maintainer, and one approval
+  after a second regular maintainer joins.
+
+Do not push feature or fix commits directly to `main`. Dependabot opens grouped
+minor and patch updates for npm and GitHub Actions; major updates are reviewed
+individually and every dependency pull request goes through CI. Create the
+`dependencies` and `github-actions` labels in repository settings so Dependabot
+can apply them.
+
+### Protected `main` and releases
+
+Releases use a release pull request, so `main` stays protected:
+
+1. From an up-to-date `main`, `npm run release -- minor` creates
+   `release/vX.Y.Z`, updates the version and `OPSH_VERSION`, pushes the branch,
+   and opens a pull request.
+2. Review and merge the pull request after CI passes.
+3. From the updated `main`, `npm run release -- tag` creates and pushes
+   `vX.Y.Z`.
+
+The tag push starts the release workflow. Do not bypass `main` protection for
+ordinary feature, fix, or version-bump commits.
+
 ## Packaging
 
 `npm run build` writes the executable to `dist/cli.js`. The package includes `dist`, `README.md`, `SECURITY.md`, and `docs`, and is published as `@opsh-dev/opsh`.
@@ -131,13 +167,34 @@ npm run build:binary
 ./dist/opsh --version
 ```
 
-Releases are tag-driven. The quickest path is:
+Releases are tag-driven. Create a release pull request first:
 
 ```bash
+git switch main
+git pull --ff-only
 npm run release -- minor
 ```
 
-The script checks for a clean `main` branch that is not behind `origin`, runs typecheck, strict tsc, tests, and build, runs `npm version` (which updates `package.json`, the lockfile, and `OPSH_VERSION`), and pushes `main` plus the new tag. Use `--dry-run` to preview the steps, `--no-push` to stop after the local tag, `--skip-checks` only when CI already passed, and `--yes` for non-interactive use. The manual equivalent is `npm version patch|minor|major` followed by pushing `main` and the `v*` tag.
+The script checks for a clean `main` that matches `origin/main`, runs typecheck,
+strict tsc, tests, and build, creates `release/vX.Y.Z`, updates `package.json`,
+`package-lock.json`, and `OPSH_VERSION`, commits the bump, pushes the branch, and
+opens a pull request with `gh` when available. Use `--dry-run` to preview the
+steps, `--no-push` to stop after the local branch and commit, `--no-pr` to print
+the compare URL instead of creating the pull request, `--skip-checks` only when
+CI already passed, and `--yes` for non-interactive use.
+
+After the release pull request is merged:
+
+```bash
+git switch main
+git pull --ff-only
+npm run release -- tag
+```
+
+Tag mode checks that `main` is clean and current and that `OPSH_VERSION` matches
+`package.json`, creates the annotated `vX.Y.Z` tag, and pushes it. Use
+`--dry-run` or `--no-push` for a preview or a local-only tag. The release
+workflow re-runs CI; tag mode does not repeat the local check suite.
 
 Pushing the `v*` tag runs `.github/workflows/release.yml`, which:
 
