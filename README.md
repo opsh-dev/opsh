@@ -72,7 +72,7 @@ opsh
 - Runs commands over SSH on one host or many, with per-host output and timeouts.
 - Saves repeatable procedures as runbooks: reviewed steps, variables, optional per-step host subsets, and `--dry-run`, all through the same safety gates.
 - Answers side questions with `/btw <question>` using the session context, without adding them to the conversation.
-- Uses the launch directory as a local workspace for scripts and sharing: `@` mentions files in the prompt, and upload/download are explicit approvals. Local tools never become remote targets.
+- Uses the launch directory as a local workspace for scripts and sharing: `@` mentions files in the prompt, and upload/download are explicit approvals. A prompt with no host selected runs local-only in that directory. Local tools never become remote targets.
 - Constrains every tool call to the selected target set and classifies command risk before execution.
 - Turns risk into composable capabilities (`fs.write.critical`, `net.egress`, `priv.escalate`, `fs.read.sensitive`, and more) and evaluates them with one capability policy.
 - Keeps read-only network probes (`curl -I`, `dig`, `ping`, database clients) on inventory hosts, loopback, or an explicit allowlist; other destinations need approval.

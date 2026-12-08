@@ -242,10 +242,6 @@ export class AgentRuntime {
     const prompt = raw.trim();
     if (!prompt) return;
     const state = this.deps.getState();
-    if (state.targetHosts.length === 0) {
-      this.deps.error('Target set is empty. Use /target or select hosts in the sidebar.');
-      return;
-    }
     let workspace: Workspace | undefined;
     if (state.workspaceRoot) {
       try {
@@ -254,6 +250,10 @@ export class AgentRuntime {
         this.deps.error(this.deps.redactor().redact((error as Error).message));
         return;
       }
+    }
+    if (state.targetHosts.length === 0 && !workspace) {
+      this.deps.error('Target set is empty. Use /target or select hosts in the sidebar.');
+      return;
     }
     const mentions = workspace ? workspace.mentionsInPromptSync(prompt) : [];
     const busy = state.taskRunning || this.draining || this.queue.length > 0;

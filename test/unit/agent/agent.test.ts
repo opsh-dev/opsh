@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { AgentEngine, type AgentEvent } from '../../../src/agent/engine.js';
+import { Workspace } from '../../../src/core/workspace.js';
 import { LLMError } from '../../../src/llm/errors.js';
 import { MockLLMProvider, textResponse, toolResponse } from '../../support/mockProvider.js';
 import type { MockResponder } from '../../support/mockProvider.js';
@@ -1100,5 +1101,84 @@ describe('agent loop', () => {
     expect(task.summary).toContain('1. Update /tmp/x on web-01.');
     expect(approver.requests).toHaveLength(0);
     expect(JSON.stringify(setupResult.agent.contextMessages())).toContain('1. Update /tmp/x on web-01.');
+  });
+
+  it('runs a local-only task when no target is selected', async () => {
+    const setupResult = await setup({
+      hosts: [web],
+      target: [],
+      responses: [
+        toolResponse(
+          'local_write_file',
+          { path: 'main.c', content: '#include <stdio.h>\nint main(void) { return 0; }\n' },
+          'call-local-write',
+        ),
+        textResponse('Created main.c.'),
+      ],
+    });
+    const workspace = new Workspace(setupResult.dir);
+
+    const task = await setupResult.agent.runTask({
+      prompt: 'create main.c with a hello world app',
+      targetExpression: 'manual',
+      targetHosts: [],
+      workspace,
+    });
+
+    expect(task.status).toBe('completed');
+    expect(await fs.readFile(path.join(setupResult.dir, 'main.c'), 'utf8')).toContain('stdio.h');
+    const names = setupResult.provider.requests[0]!.tools.map((tool) => tool.name);
+    expect(names).toEqual(
+      expect.arrayContaining(['local_list', 'local_read_file', 'local_write_file', 'local_edit_file']),
+    );
+    expect(names).not.toContain('run_command');
+    expect(names).not.toContain('read_file');
+    expect(names).not.toContain('write_file');
+    expect(names).not.toContain('upload_file');
+    expect(names).not.toContain('download_file');
+  });
+
+  it('blocks a remote tool call in a local-only task', async () => {
+    const setupResult = await setup({
+      hosts: [web],
+      target: [],
+      responses: [
+        toolResponse(
+          'run_command',
+          { hosts: ['web-01'], command: 'id', timeout: 5 },
+          'call-remote',
+        ),
+        textResponse('done'),
+      ],
+    });
+
+    const task = await setupResult.agent.runTask({
+      prompt: 'check the local file',
+      targetExpression: 'manual',
+      targetHosts: [],
+      workspace: new Workspace(setupResult.dir),
+    });
+
+    const result = task.toolCalls[0]?.result as { ok: boolean; summary: string };
+    expect(result.ok).toBe(false);
+    expect(result.summary).toMatch(/outside the (current target set|task)/i);
+  });
+
+  it('still requires a target when no local workspace is available', async () => {
+    const setupResult = await setup({
+      hosts: [web],
+      target: [],
+      responses: [textResponse('must not run')],
+    });
+
+    const task = await setupResult.agent.runTask({
+      prompt: 'restart nginx',
+      targetExpression: 'manual',
+      targetHosts: [],
+    });
+
+    expect(task.status).toBe('failed');
+    expect(task.summary).toMatch(/target set is empty/i);
+    expect(setupResult.provider.requests).toHaveLength(0);
   });
 });

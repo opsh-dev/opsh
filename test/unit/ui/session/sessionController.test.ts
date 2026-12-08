@@ -145,6 +145,42 @@ describe('session controller', () => {
     expect(state.targetHosts).toEqual(['db-01']);
   });
 
+  it('restores an intentionally empty target set instead of all hosts', async () => {
+    const file = store.create('Local session');
+    file.context.turns.push(turn('create main.c'));
+    file.ui = {
+      targetExpression: 'manual',
+      targetHosts: [],
+      approvalMode: 'build',
+      modelId: 'mock',
+    };
+    await store.save(file);
+
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+
+    expect(state.targetExpression).toBe('manual');
+    expect(state.targetHosts).toEqual([]);
+  });
+
+  it('does not turn a session saved without hosts into all hosts', async () => {
+    const file = store.create('No hosts at save time');
+    file.context.turns.push(turn('create main.c'));
+    file.ui = {
+      targetExpression: 'all',
+      targetHosts: [],
+      approvalMode: 'build',
+      modelId: 'mock',
+    };
+    await store.save(file);
+
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+
+    expect(state.targetExpression).toBe('manual');
+    expect(state.targetHosts).toEqual([]);
+  });
+
   it('hides a tab without deleting its session and reopens it from the picker', async () => {
     const first = await savedSession();
     const second = store.create('Second session');

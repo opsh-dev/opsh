@@ -232,6 +232,8 @@ Expression syntax supports bare names, comma lists, `tag:`, `group:`, `name:`/`h
 
 The target set is fixed for the task and enforced for every tool call. Disconnected hosts appear as `skipped`, never silently replaced.
 
+When the target set is empty, a prompt runs as a local-only task: the model gets the local workspace tools (`local_list`, `local_read_file`, `local_write_file`, and `local_edit_file`), while remote commands, remote file tools, and transfers are withheld. The assistant is told to ask for `/target` if the work needs a server. `/run`, runbooks, and `opsh exec` still require a target.
+
 When the selected set contains every configured host, the prompt status shows `all hosts N/N`, even if the expression was an explicit list or tag. The original expression is still kept internally, so hosts added later are not included automatically; use `/status` to see the exact expression.
 
 ## Direct commands

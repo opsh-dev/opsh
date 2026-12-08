@@ -206,12 +206,27 @@ const TOOL_DEFINITIONS: LLMToolDefinition[] = [
 
 /**
  * Tools offered to the model. Read-only sessions never expose file writes or
- * plan approval: in plan mode the plan is the assistant's answer.
+ * plan approval: in plan mode the plan is the assistant's answer. Without a
+ * selected host, remote tools are withheld and only the local workspace is
+ * reachable.
  */
-export function toolsForMode(readOnly: boolean, hasWorkspace = false): LLMToolDefinition[] {
+export function toolsForMode(
+  readOnly: boolean,
+  hasWorkspace = false,
+  hasTargets = true,
+): LLMToolDefinition[] {
   const localRead = new Set(['local_list', 'local_read_file']);
   const localWrite = new Set(['local_write_file', 'local_edit_file', 'upload_file', 'download_file']);
+  const remote = new Set([
+    'run_command',
+    'read_file',
+    'write_file',
+    'edit_file',
+    'upload_file',
+    'download_file',
+  ]);
   return TOOL_DEFINITIONS.filter((tool) => {
+    if (!hasTargets && remote.has(tool.name)) return false;
     if (!hasWorkspace && (localRead.has(tool.name) || localWrite.has(tool.name))) return false;
     if (readOnly && (localWrite.has(tool.name) || tool.name === 'write_file' || tool.name === 'edit_file' || tool.name === 'propose_plan')) {
       return false;
