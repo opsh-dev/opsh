@@ -25,10 +25,10 @@ export function computeLayout(
   sidebarOverride?: number,
   tabBarRows = 0,
 ): AppLayout {
-  // Leave one column unused on each side. The right column avoids terminals
-  // wrapping or scrolling when a frame writes the final cell; the matching
-  // left inset keeps the frame centered.
-  const appWidth = Math.max(1, columns - 2);
+  // Use the full terminal width. The frame's components keep one column of
+  // inner padding on each side, so the visible inset stays small without an
+  // outer margin. This matches the full-width root used by opencode.
+  const appWidth = Math.max(1, columns);
   const requestedSidebar = Math.min(32, Math.max(21, Math.floor(appWidth * 0.25)));
   // Leave room for a usable transcript, and never let the sidebar take more
   // than half the frame.

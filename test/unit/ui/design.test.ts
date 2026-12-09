@@ -25,7 +25,7 @@ describe('design system constants', () => {
 
   it('fits the main window and overlays at 80x24', () => {
     const layout = computeLayout(80, 24);
-    expect(layout.appWidth).toBe(78);
+    expect(layout.appWidth).toBe(80);
     expect(layout.transcriptWidth).toBeGreaterThanOrEqual(12);
     expect(overlayWidth(layout.transcriptWidth, OVERLAY.menuWidth)).toBeLessThanOrEqual(
       layout.transcriptWidth,
