@@ -45,7 +45,7 @@ const TOOL_DEFINITIONS: LLMToolDefinition[] = [
           type: 'number',
           description: 'Timeout in seconds. Defaults to the configured command timeout; processes are killed on timeout.',
         },
-        sudo: { type: 'boolean', description: 'Remote scope only. Run through sudo; the user is prompted for a password.' },
+        sudo: { type: 'boolean', description: 'POSIX remote scope only. Run through sudo; the user is prompted for a password. Windows and vendor targets reject it.' },
       },
       required: ['scope', 'command'],
       additionalProperties: false,

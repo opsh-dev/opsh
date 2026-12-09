@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { computeLayout } from '../../../src/ui/layout.js';
 
 describe('TUI layout', () => {
-  it('leaves one terminal column unused on each side', () => {
-    expect(computeLayout(100, 40).appWidth).toBe(98);
+  it('uses the full terminal width with component-level inner padding', () => {
+    expect(computeLayout(100, 40).appWidth).toBe(100);
   });
 
   it('hides the sidebar when space is tight', () => {
@@ -44,7 +44,7 @@ describe('TUI layout', () => {
   it('uses a requested sidebar width and clamps it', () => {
     expect(computeLayout(100, 30, false, 30).sidebarWidth).toBe(30);
     expect(computeLayout(100, 30, false, 5).sidebarWidth).toBe(18);
-    expect(computeLayout(100, 30, false, 80).sidebarWidth).toBe(49);
+    expect(computeLayout(100, 30, false, 80).sidebarWidth).toBe(50);
     expect(computeLayout(200, 30, false, 80).sidebarWidth).toBe(64);
   });
 

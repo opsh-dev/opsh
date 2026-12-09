@@ -12,6 +12,7 @@ import { Redactor } from '../../../src/safety/redaction.js';
 import { AgentRuntime, type AgentRuntimeDeps } from '../../../src/ui/agentRuntime.js';
 import { UIStore } from '../../../src/ui/store.js';
 import { TranscriptStream } from '../../../src/ui/transcript/transcriptStream.js';
+import { targetRuntime } from '../../support/targets.js';
 
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -70,8 +71,7 @@ function setup() {
       store.notice(text, tone),
     error: (text: string) => store.error(text),
     config: () => DEFAULT_CONFIG,
-    hosts: () => [],
-    manager: () => ({ status: () => 'disconnected', connect: async () => undefined }),
+    targets: () => targetRuntime([]),
     executor: () => ({}),
     approvals: () => approvals,
     redactor: () => redactor,

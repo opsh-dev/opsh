@@ -1,3 +1,4 @@
+import type { TargetPlatform } from '../config/types.js';
 import { hidesSubstitution, isInertVariable, parseShell, ShellSyntaxError, UNKNOWN, type Word } from './shell.js';
 
 /**
@@ -574,6 +575,58 @@ define('openssl', openssl);
 for (const name of VERSION_ONLY) define(name, literal(exactly('--version')));
 define('java', literal(exactly('--version', '-version')));
 
+// --- platform-specific read-only commands --------------------------------
+
+/** Commands that only exist on Linux; treating them as read-only elsewhere is a false proof. */
+const LINUX_ONLY = new Set(
+  (
+    'systemctl timedatectl hostnamectl localectl loginctl resolvectl networkctl systemd-analyze ' +
+    'systemd-detect-virt sensors atq lsns lslocks dmesg journalctl getenforce sestatus getfacl ' +
+    'lsattr dpkg dpkg-query apt apt-cache apt-mark rpm dnf yum pacman snap nvidia-smi dmidecode ' +
+    'supervisorctl chronyc ntpq iptables ip6tables iptables-save ip6tables-save nft ufw ' +
+    'firewall-cmd fail2ban-client sar iostat mpstat pidof pmap lsblk lscpu lsusb lspci lsmod ' +
+    'modinfo free vmstat lastb runlevel namei ip ss ethtool nproc systemd-run'
+  ).split(' '),
+);
+
+const ESXCLI_WRITE = /^(set|add|remove|create|destroy|update|install|upgrade|apply|start|stop|restart|rename|move|reset|clear|claim|release|mount|unmount|enable|disable)$/;
+
+function esxcliReadOnly(args: string[]): boolean {
+  if (args.length === 0) return true;
+  if (args.some((arg) => ESXCLI_WRITE.test(arg))) return false;
+  return args.some((arg) => /^(get|list|status|show)$/.test(arg));
+}
+
+const VIMCMD_READ =
+  /^(vmsvc\/(getallvms|get\.summary|get\.filelayout|get\.config)|hostsvc\/(hostsummary|storageinfo|netinfo\.list|datastore\.list)|network\/(vswitch|portgroup)\/list)$/;
+
+const DARWIN_COMMANDS = new Map<string, Check>([
+  ['sw_vers', literal((args) => args.every((arg) => /^-(productName|productVersion|buildVersion|productVersionExtra)$/.test(arg)))],
+  ['vm_stat', literal(empty)],
+  ['system_profiler', visible(() => true)],
+  ['pkgutil', literal((args) => /^(--pkgs|--files|--pkg-info|--pkg-info-plist|--pkg-groups)( .+)?$/.test(args.join(' ')))],
+  ['diskutil', literal((args) => /^(list|info)( .+)?$/.test(args.join(' ')))],
+  ['launchctl', literal((args) => /^(list|print)( .+)?$/.test(args.join(' ')))],
+  ['scutil', literal((args) => /^--(get|dnsinfo|dns|proxy)( .+)?$/.test(args.join(' ')))],
+  ['mdls', visible(() => true)],
+  ['mdfind', visible(() => true)],
+  ['plutil', literal((args) => /^-p( .+)?$/.test(args.join(' ')))],
+  ['csrutil', literal(exactly('status'))],
+  ['spctl', literal(exactly('--status'))],
+  ['softwareupdate', literal(exactly('--list'))],
+  ['networksetup', literal((args) => /^-get\w+( .+)?$/.test(args.join(' ')))],
+  ['log', literal((args) => /^(show|stream)( .+)?$/.test(args.join(' ')))],
+  ['shasum', literal((args) => args.length > 0 && !args.some((arg) => arg.startsWith('-')))],
+]);
+
+const ESXI_COMMANDS = new Map<string, Check>([
+  ['esxcli', literal(esxcliReadOnly)],
+  ['vim-cmd', literal((args) => args.length === 1 && VIMCMD_READ.test(args[0]!))],
+]);
+
+/** Platform used by nested checks (`find -exec`, `sudo`, `xargs`). */
+let currentPlatform: TargetPlatform = 'linux';
+
 // --- entry point -----------------------------------------------------------
 
 function isInertAssignment({ name, value }: { name: string; value: string }): boolean {
@@ -587,31 +640,44 @@ function isReadOnlyCommand(words: Word[], depth: number): boolean {
   if (!first?.literal || depth > MAX_WRAPPERS) return false;
   const name = first.text.replace(/^\/(usr\/)?s?bin\//, '');
   const args = words.slice(1);
-  const check = COMMANDS.get(name);
+  if (currentPlatform !== 'linux' && LINUX_ONLY.has(name)) return false;
+  const platformCommands =
+    currentPlatform === 'darwin'
+      ? DARWIN_COMMANDS
+      : currentPlatform === 'esxi'
+        ? ESXI_COMMANDS
+        : undefined;
+  const check = platformCommands?.get(name) ?? COMMANDS.get(name);
   if (!check) return false;
   return check(args, depth) || (args.length === 1 && args[0]!.literal && args[0]!.text === '--version');
 }
 
 /** Why a command line is not proven read-only, or undefined when it is. */
-export function whyNotReadOnly(source: string): string | undefined {
-  let parsed;
+export function whyNotReadOnly(source: string, platform: TargetPlatform = 'linux'): string | undefined {
+  const previousPlatform = currentPlatform;
+  currentPlatform = platform;
   try {
-    parsed = parseShell(source);
-  } catch (error) {
-    if (error instanceof ShellSyntaxError) return `Shell syntax that opsh cannot analyze: ${error.message}`;
-    throw error;
-  }
-  if (parsed.writes.length > 0) return `Writes to ${display(parsed.writes[0]!)}`;
-  for (const { assignments, words } of parsed.commands) {
-    const inert = assignments.every(
-      (assignment) => isInertAssignment(assignment) || (assignment.name === 'IFS' && words[0]?.text === 'read'),
-    );
-    if (!inert) return `Sets a variable that can affect other commands: ${assignments.map(({ name }) => name).join(', ')}`;
-    if (words.length > 0 && !isReadOnlyCommand(words, 0)) {
-      return `Not recognized as read-only: ${display(words.map((word) => word.text).join(' '))}`;
+    let parsed;
+    try {
+      parsed = parseShell(source);
+    } catch (error) {
+      if (error instanceof ShellSyntaxError) return `Shell syntax that opsh cannot analyze: ${error.message}`;
+      throw error;
     }
+    if (parsed.writes.length > 0) return `Writes to ${display(parsed.writes[0]!)}`;
+    for (const { assignments, words } of parsed.commands) {
+      const inert = assignments.every(
+        (assignment) => isInertAssignment(assignment) || (assignment.name === 'IFS' && words[0]?.text === 'read'),
+      );
+      if (!inert) return `Sets a variable that can affect other commands: ${assignments.map(({ name }) => name).join(', ')}`;
+      if (words.length > 0 && !isReadOnlyCommand(words, 0)) {
+        return `Not recognized as read-only: ${display(words.map((word) => word.text).join(' '))}`;
+      }
+    }
+    return undefined;
+  } finally {
+    currentPlatform = previousPlatform;
   }
-  return undefined;
 }
 
 function display(text: string): string {

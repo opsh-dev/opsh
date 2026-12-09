@@ -89,7 +89,7 @@ export class Reporter {
     const sidebarWidth = state.sidebarHidden
       ? 0
       : (state.sidebarWidth ??
-        Math.min(32, Math.max(21, Math.floor((columns - 2) * 0.25))));
+        Math.min(32, Math.max(21, Math.floor(columns * 0.25))));
     return Math.max(24, columns - sidebarWidth - 8);
   }
 

@@ -1,4 +1,4 @@
-import type { ApprovalMode, HostConfig, RiskLevel } from '../config/types.js';
+import type { ApprovalMode, HostConfig, RiskLevel, TargetPlatform } from '../config/types.js';
 
 export type ConnectionStatus =
   | 'disconnected'
@@ -45,6 +45,8 @@ export interface RunRecord {
   timeoutMs: number;
   /** Process-group leader on the target, once the marker line is parsed. */
   pid?: number;
+  /** Effective target platform, when the run is remote. */
+  platform?: TargetPlatform;
   /** Process that started the run; used to avoid reconciling a live instance's runs. */
   ownerPid: number;
   startedAt: string;
@@ -112,6 +114,20 @@ export interface ExecResult {
   /** Why the run was stopped, when it was stopped rather than exiting on its own. */
   stopReason?: RunStopReason;
   durationMs: number;
+}
+
+/** One directory entry reported over SFTP, independent of the target OS. */
+export interface RemoteDirectoryEntry {
+  name: string;
+  longname: string;
+  size: number;
+  /** POSIX permission bits when the server reports them. */
+  mode?: number;
+  uid?: number;
+  gid?: number;
+  mtimeMs?: number;
+  isDirectory: boolean;
+  isSymbolicLink: boolean;
 }
 
 /**
@@ -293,6 +309,8 @@ export interface AuditEntry {
   action?: AuditAction;
   /** Where the action ran: workspace, target hosts, or a transfer. */
   scope?: OperationScope;
+  /** Effective target platform for remote actions. */
+  platform?: TargetPlatform;
   /** The gate's outcome. Every executed command is `allow`; denials and asks are recorded too. */
   decision?: AuditDecision;
   /** Classifier rule that produced the risk, when there is one. */

@@ -1,4 +1,5 @@
 import { newTaskId } from './taskId.js';
+import { detectionFailureMessage } from '../core/targetRuntime.js';
 import type { TaskRecord } from '../core/types.js';
 import type { AgentRuntime } from './runtime.js';
 import type { DirectCommandOptions } from './types.js';
@@ -51,15 +52,25 @@ export async function runDirectCommand(
   }
 
   try {
-    if (options.prepareHosts) await options.prepareHosts(run.targetHosts, signal);
-    if (options.getStatus) {
-      const connectedCount = run.targetHosts.filter((name) => options.getStatus!(name) === 'connected').length;
-      if (connectedCount === 0) {
-        task.status = 'cancelled';
-        task.summary =
-          'All hosts in the target set are disconnected. Nothing was executed. Connect hosts from /hosts, then retry.';
-        return runtime.finish(task, signal, run.signal, onAbort);
-      }
+    const detection = await options.targets.prepare(
+      run.targetHosts,
+      { taskId: task.id, prompt: task.prompt },
+      signal,
+    );
+    const connectedCount = run.targetHosts.filter(
+      (name) => options.targets.status(name) === 'connected',
+    ).length;
+    if (connectedCount === 0) {
+      task.status = 'cancelled';
+      task.summary =
+        'All hosts in the target set are disconnected. Nothing was executed. Connect hosts from /hosts, then retry.';
+      return runtime.finish(task, signal, run.signal, onAbort);
+    }
+    if (detection.unresolved.length > 0) {
+      task.status = 'failed';
+      task.summary = detectionFailureMessage(detection.unresolved);
+      runtime.emit({ type: 'error', message: task.summary });
+      return runtime.finish(task, signal, run.signal, onAbort);
     }
     if (options.confirmMultiHost && run.targetHosts.length > options.confirmThreshold) {
       const confirmation = await options.approvals.confirmTargetSet(

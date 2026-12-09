@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { CommandResult } from '../../../src/core/types.js';
 import { Redactor } from '../../../src/safety/redaction.js';
 import { ToolExecutor, type ToolExecutorOptions } from '../../../src/tools/executor.js';
+import { targetRuntime } from '../../support/targets.js';
 
 function executor(): ToolExecutor {
   return new ToolExecutor({
@@ -17,7 +18,7 @@ function executor(): ToolExecutor {
       commandTimeoutMs: 1_000,
       failFast: false,
     },
-    hosts: [],
+    targets: targetRuntime([]),
   });
 }
 

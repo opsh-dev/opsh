@@ -3,22 +3,13 @@ import type { AgentRuntime } from './runtime.js';
 import {
   formatRunbookPreview,
   oneLine,
-  renderCommand,
-  resolveStepHosts,
   resolveVariables,
   type RenderedRunbookStep,
 } from './runbooks.js';
+import { classifyRunbookSteps, checkRunbookTargets } from './runbookPlan.js';
 import { newTaskId } from './taskId.js';
+import { detectionFailureMessage } from '../core/targetRuntime.js';
 import type { RunbookRunOptions } from './types.js';
-
-function riskForStep(
-  runtime: AgentRuntime,
-  command: string,
-  sudo: boolean,
-): RenderedRunbookStep['risk'] {
-  const base = runtime.options.executor.options.classifier.classify(command);
-  return sudo && base.level === 'read-only' ? 'modifying' : base.level;
-}
 
 /**
  * Execute a runbook sequentially without the LLM. Every step goes through
@@ -67,21 +58,40 @@ export async function runRunbook(
     // A caller may pass only overrides. Resolve defaults and reject missing
     // required values before any host is touched.
     const variables = resolveVariables(runbook, run.variables);
-    if (options.prepareHosts) await options.prepareHosts(run.targetHosts, signal);
+    const detection = await options.targets.prepare(
+      run.targetHosts,
+      { taskId: task.id, prompt: task.prompt },
+      signal,
+    );
     if (signal.aborted) throw new Error('cancelled');
+    if (detection.unresolved.length > 0) {
+      task.status = 'failed';
+      task.summary = detectionFailureMessage(detection.unresolved);
+      runtime.emit({ type: 'error', message: task.summary });
+      return runtime.finish(task, signal, run.signal, onAbort);
+    }
+
+    const targetCheck = checkRunbookTargets(options.targets, run.targetHosts);
+    if (!targetCheck.ok) {
+      task.status = 'failed';
+      task.summary = `Runbook "${runbook.id}" cannot run: ${targetCheck.reason}`;
+      runtime.emit({ type: 'error', message: task.summary });
+      return runtime.finish(task, signal, run.signal, onAbort);
+    }
 
     // Resolve and classify every step before running any of them. This lets a
     // plan-mode lock refuse the whole change runbook instead of partially
     // executing its read-only prefix.
-    const steps: RenderedRunbookStep[] = runbook.steps.map((step) => {
-      const command = renderCommand(step.command, variables);
-      return {
-        name: oneLine(step.name),
-        command,
-        hosts: resolveStepHosts(step, options.hosts, run.targetHosts),
-        risk: riskForStep(runtime, command, step.sudo === true),
-        sudo: step.sudo === true,
-      };
+    const steps = classifyRunbookSteps({
+      runbook: {
+        ...runbook,
+        steps: runbook.steps.map((step) => ({ ...step, name: oneLine(step.name) })),
+      },
+      variables,
+      targets: options.targets,
+      targetHosts: run.targetHosts,
+      shell: targetCheck.shell,
+      classifier: runtime.options.executor.options.classifier,
     });
     const preview = formatRunbookPreview(
       runbook,

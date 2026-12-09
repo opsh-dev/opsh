@@ -31,10 +31,14 @@ CLI (src/cli.ts → src/cli/commands/)
         ├─ agent/services.ts    config/SSH/tool assembly shared by TUI and CLI
         ├─ agent/headless.ts    one non-interactive task, flag-based approvals
         ├─ agent/runbooks.ts    runbook schema, loading, variables, step target narrowing
+        ├─ agent/runbookPlan.ts shared target checks and step classification for runbooks
         ├─ agent/runbookRunner.ts  sequential runbook execution through ToolExecutor
         ├─ core/agent.ts        agent facade: provider, context, persistence
         │    └─ core/agent/     task loop, direct path, tool dispatch, system prompt
         ├─ core/target.ts       target expression parser/resolver
+        ├─ core/profile.ts      per-host platform/shell capability profile
+        ├─ core/targetRuntime.ts session target state, detection, and resolved profiles
+        ├─ core/hostTarget.ts   shared host target validation and persisted-field rules
         ├─ tools/executor.ts    tool facade: validation, audit, events
         │    ├─ tools/executor/ per-tool handlers (commands, files, agent tools)
         │    └─ tools/runs/     run supervisor and durable run journal
@@ -46,6 +50,8 @@ CLI (src/cli.ts → src/cli/commands/)
 ```
 
 `ToolExecutor` is the only path from the agent to the remote side. `ConnectionManager` is the only path to SSH. The sidebar can request connect/disconnect actions, but command execution always goes through the safety gate.
+
+`core/profile.ts` resolves a target profile from each host's optional `platform` and `shell`: the command family (`posix`, `windows`, `vendor`, or `unknown` while undetected), the classifier (`posix`, `powershell`, `vendor`, or `none`), whether sudo applies, whether SFTP metadata is meaningful, and whether SFTP is available. New and imported hosts use `platform: auto`; `core/targetRuntime.ts` owns connection preparation, runs the fixed probe after connect and before the system prompt or any classification, caches the result for the session, and leaves the host unresolved on failure. Missing fields in existing inventories default to Linux `sh`, so they are unchanged. The profile is not a UI label: `safety/risk.ts` selects a classifier with it, `ssh/connection.ts` selects the execution wrapper and stop strategy with it, `tools/executor/files.ts` selects path sensitivity and metadata behavior with it, and `tools/executor/commands.ts` refuses a target set that mixes command families. An unresolved profile has no capabilities and fails closed; a shell without a classifier (`cmd`) also fails closed.
 
 ### UI module layout
 
@@ -213,9 +219,11 @@ Every remote command is a supervised run, not an `await` hidden in a tool handle
 
 - Host-key verification parses `known_hosts`. Unknown keys are refused in `strict` mode; `accept-new` appends only first-seen keys.
 - Jump hosts resolve from `hosts.yaml` or `user@host:port`, recursively through a chain; `forwardOut` creates the next hop.
-- Each command runs in a new remote session/process group and prints a PID marker. On timeout or an explicit stop, `opsh` opens a second channel and sends TERM then KILL to the group. The run registry keeps the handle, so cancellation and `opsh runs` use the same path.
+- Each POSIX command runs in a new remote session/process group and prints a PID marker. On timeout or an explicit stop, `opsh` opens a second channel and sends TERM then KILL to the group. Linux uses util-linux `setsid`; macOS/FreeBSD run without it and use a child-process fallback (a daemonized grandchild can escape). The run registry keeps the handle, so cancellation and `opsh runs` use the same path.
+- Windows commands run through `powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand` (UTF-16LE base64), which works whether the SSH default shell is PowerShell or cmd. `$PID` supplies the marker; `taskkill /PID <pid> /T /F` stops the tree.
+- Vendor commands are sent as one-shot CLI lines with no shell wrapper or PID marker. A timeout or stop closes the channel, because there is no portable process-group to kill.
 - Keepalives are configured. Reconnect delay is `min(maxDelayMs, initialDelayMs * 2^(attempt - 1))`.
-- SFTP handles size-limited reads and writes.
+- SFTP handles size-limited reads, atomic writes, and directory/file operations. `list_files`, `delete_file`, `move_file`, and `mkdir` use `readdir`, `unlink`/`rmdir`, `rename`, and `mkdir` instead of target utilities, so they work on Windows and do not depend on GNU flags. POSIX mode/owner preservation is skipped on Windows.
 
 ## Configuration and rules
 
@@ -234,11 +242,11 @@ Defaults live in code. `config.yaml` and `./opsh.yaml` are deep-merged, then val
 - Destructive commands and critical writes: explicit danger-labeled approval in the TUI; headless needs `--allow-destructive`.
 - Audit: every decision, including denials, is hash-chained; `opsh audit verify` checks it.
 - Project config can override user config, but redaction patterns can only be extended.
-- `read_file`, `write_file`, and `edit_file` are target-checked; writes always require approval, except that `plan` blocks them entirely. Writes preserve an existing file's mode and ownership, refuse truncated or unreadable old content, replace through a same-directory temporary file, keep a `.opsh.bak`, and verify the approved snapshot immediately before rename. `edit_file` replaces one exact unique text block.
+- `read_file`, `write_file`, and `edit_file` are target-checked; writes always require approval, except that `plan` blocks them entirely. On POSIX targets, writes preserve an existing file's mode and ownership; Windows uses SFTP without POSIX metadata. Writes refuse truncated or unreadable old content, replace through a same-directory temporary file, keep a `.opsh.bak`, and verify the approved snapshot immediately before rename. `edit_file` replaces one exact unique text block.
 
 ## TUI rendering
 
-The TUI renders a full-height layout: a one-line header, sidebar, transcript viewport, and prompt. Transcript blocks use OpenTUI's native Markdown, code, table, diff, and text renderables inside a native scrollbox. OpenTUI owns selection, highlighting, wheel scrolling, and sticky-bottom follow. The prompt is a native OpenTUI textarea with native cursor movement, wrapping, selection, undo, and paste; opsh only adds slash completion, history, and submit routing. Approval plans use a native textarea, write approvals use a native diff, answer choices use the shared searchable list, and host-form fields use native inputs. The sidebar stays custom because grouping, connection glyphs, target markers, drag/reorder, and reconnect counts do not map cleanly to the shared one-line list rows. `createOpshClipboard` wraps OpenTUI's clipboard service: the native host clipboard is used locally and OSC 52 is used through the renderer over SSH. One terminal column is left unused on each side: the right column avoids terminals that wrap or scroll when a frame writes the final cell, and the matching left inset keeps the frame centered. OpenTUI renders at a 60fps target and repaints only damaged cells; unchanged frames emit no output. `UIStore` coalesces subscriber notifications to one per frame so token streams cannot starve input.
+The TUI renders a full-height layout: a one-line header, sidebar, transcript viewport, and prompt. Transcript blocks use OpenTUI's native Markdown, code, table, diff, and text renderables inside a native scrollbox. OpenTUI owns selection, highlighting, wheel scrolling, and sticky-bottom follow. The prompt is a native OpenTUI textarea with native cursor movement, wrapping, selection, undo, and paste; opsh only adds slash completion, history, and submit routing. Approval plans use a native textarea, write approvals use a native diff, answer choices use the shared searchable list, and host-form fields use native inputs. The sidebar stays custom because grouping, connection glyphs, target markers, drag/reorder, and reconnect counts do not map cleanly to the shared one-line list rows. `createOpshClipboard` wraps OpenTUI's clipboard service: the native host clipboard is used locally and OSC 52 is used through the renderer over SSH. The root uses the full terminal width; each top-level component keeps one column of inner horizontal padding, so the visible content stays off the terminal border without an outer margin. OpenTUI renders at a 60fps target and repaints only damaged cells; unchanged frames emit no output. `UIStore` coalesces subscriber notifications to one per frame so token streams cannot starve input.
 
 ## Testing
 

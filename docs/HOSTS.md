@@ -19,6 +19,29 @@ hosts:
     tags: [web, prod]
     group: eu-west
     # connect: eager
+    # platform: auto               # default for new hosts; detected on connect
+    # shell: sh                    # optional override; defaults from the platform
+
+  - name: win-dc-01
+    address: 10.20.0.30
+    user: administrator
+    auth:
+      type: key
+      keyPath: ~/.ssh/id_ed25519
+    platform: windows
+    shell: powershell
+    tags: [windows, dc]
+
+  - name: edge-router
+    address: 10.20.9.1
+    user: ops
+    auth:
+      type: key
+      keyPath: ~/.ssh/id_ed25519
+    platform: ios
+    shell: vendor
+    commandAllowlist: [show version, show ip interface brief]
+    tags: [network]
 
   - name: bastion
     address: bastion.example.com
@@ -50,6 +73,43 @@ Fields:
 | `tags` | no | List of strings used by `tag:` targets. |
 | `group` | no | Group name used by `group:` targets. |
 | `connect` | no | `eager` or `lazy`; overrides `app.connectMode` for this host. |
+| `platform` | no | Remote OS: `auto` (new-host default), `linux`, `darwin`, `freebsd`, `windows`, `esxi`, `ios`, `junos`, or `generic`. An omitted platform keeps the historical Linux default. |
+| `shell` | no | Command language: `sh`, `bash`, `powershell`, `cmd`, or `vendor`. Defaults from the detected platform; set it only to override an unusual login shell. `cmd` is accepted but fails closed until it has a classifier. |
+| `commandAllowlist` | no | Vendor profiles only: literal command prefixes the operator declares read-only. Everything else asks. |
+
+## Target platforms
+
+opsh does not assume every target is Linux. A host's `platform` and `shell` select the execution wrapper, the risk classifier, the file tools, and the privilege model:
+
+| `platform` | Default shell | Behavior |
+| --- | --- | --- |
+| `auto` | detected | Probe the host after connecting. The detected platform selects the default shell and profile. Detection never falls back to Linux. |
+| `linux` | `sh` | POSIX classifier, `sudo`, POSIX file metadata, process-group timeout kill. |
+| `darwin` | `sh` | POSIX classifier with macOS-specific read-only commands. `sudo` works. Without util-linux `setsid`, timeout kill uses a child-process fallback. |
+| `freebsd` | `sh` | POSIX classifier with BSD account-file rules and the same `setsid` fallback. |
+| `windows` | `powershell` | PowerShell classifier; commands run through `powershell.exe -EncodedCommand`. No `sudo`; SFTP file tools with no POSIX mode/owner preservation. |
+| `esxi` | `sh` | POSIX classifier plus read-only `esxcli` and `vim-cmd` checks. No `sudo`. |
+| `ios` | `vendor` | Read-only `show`, `dir`, `more`, `ping`, `traceroute`, and terminal-size commands. Configuration commands ask or are refused. |
+| `junos` | `vendor` | Read-only `show` and `monitor traffic` commands. `configure`, `set`, `delete`, `commit`, and rollback are refused without approval. |
+| `generic` | `vendor` | Only `commandAllowlist` prefixes are proven read-only; everything else asks. |
+
+Rules that apply to every non-Linux profile:
+
+- A single `run_command` cannot mix platform families (POSIX, Windows, vendor). Split the work by family; the engine refuses the whole call with a clear error.
+- An explicit `shell` overrides the platform default. `shell: cmd` has no classifier yet, so execution is blocked rather than guessed.
+- `commandAllowlist` is a literal prefix list for vendor profiles: `show version` allows `show version` and `show version ...`, not `show version2`.
+- Configuration output on IOS and Junos (`show running-config`, `show startup-config`, `show configuration`) asks before it reaches the model because it can contain secrets.
+- Runbooks refuse a target set that mixes platform families. Steps still narrow hosts within that family.
+
+### Auto-detection
+
+`platform: auto` is the default for new and imported hosts. opsh probes the host after it connects and before the first task uses it. The probe is fixed and read-only; it is recorded in the audit log with `rule: platform.auto`.
+
+- A successful detection fills the platform for the session and derives the default shell. It is not written back to `hosts.yaml`; run `opsh hosts detect <name> --write` or edit the host to persist it.
+- A detected platform can still be overridden with an explicit `shell`.
+- Vendor devices are not guessed: if detection cannot identify IOS, Junos, or a generic device, set `platform` explicitly.
+- If detection fails, the host stays unresolved. Remote commands and file tools are blocked for it, and a runbook that includes it is refused. opsh never falls back to Linux when `platform: auto` was requested.
+- Hosts with no `platform` field keep the historical Linux behavior. Existing inventories do not start probing until you set `platform: auto` explicitly.
 
 ## Authentication
 
@@ -72,17 +132,26 @@ opsh hosts import --update
 ```
 
 - `hosts import` adds missing hosts; existing entries are left alone.
-- `hosts import --update` replaces existing entries with values from `~/.ssh/config`.
+- `hosts import --update` replaces an existing host's connection fields with values from `~/.ssh/config`, but keeps its `platform`, `shell`, and `commandAllowlist`. SSH config has no equivalent for those fields, and resetting them would silently change the target's command language.
 - Wildcard `Host` blocks are not imported as hosts, but their options still apply as defaults to matching entries (for example, a trailing `Host *` block). `Match` blocks and `Include` directives are skipped rather than guessed. Add wildcard hosts explicitly to `hosts.yaml` if you need them.
 - Values follow OpenSSH's first-match rule: the first value found while reading the file wins. Put specific `Host` entries before general `Host *` defaults, or override the value in the specific entry.
+- Newly imported hosts are marked `platform: auto`, so opsh detects their platform when they connect. Edit `platform`/`shell` if you prefer a fixed profile, or run `opsh hosts detect <name> --write`.
 
 Other host commands:
 
 ```bash
 opsh hosts list
 opsh hosts add --name web-01 --address 10.0.0.11 --user deploy --key ~/.ssh/id_ed25519 --tags web,prod
+opsh hosts detect web-01
+opsh hosts detect web-01 --write
+opsh hosts add --name win-dc-01 --address 10.0.0.30 --user administrator --key ~/.ssh/id_ed25519 --platform windows --shell powershell --tags windows,dc
+opsh hosts add --name edge-router --address 10.0.0.1 --user ops --key ~/.ssh/id_ed25519 --platform ios --allow-command "show version,show ip interface brief"
 opsh hosts remove web-01
 ```
+
+When `hosts add` updates an existing host, omitted `--platform`, `--shell`, and `--allow-command` values keep that host's current target metadata. Specifying a new `--platform` resets the shell to that platform's default unless `--shell` is also given.
+
+`opsh hosts detect <name>` connects and runs fixed, read-only probes (`uname -s`, `cmd /c ver`, and the PowerShell OS platform value) through a raw SSH channel, then prints the `platform` and `shell` to set. `--write` stores the detected platform in `hosts.yaml`. It is operator-initiated, never an agent tool, and detection is recorded in the audit log. It intentionally does not guess IOS/Junos: those still need an explicit `platform`. It also cannot bypass password/key prompts, so use key or agent auth for non-interactive detection.
 
 Project-local `hosts:` entries in `./opsh.yaml` are merged over `hosts.yaml` by name; the project entry wins.
 
@@ -92,11 +161,13 @@ Use `a`, `e`, and `d` in the sidebar to add, edit, and delete hosts. Editing upd
 
 In the host form, the `auth` field is a selector rather than a free-text field. Focus it with `↑`/`↓` or `Tab`, then use `←`/`→` to choose `agent`, `key`, `password`, or `keyboard-interactive`. Typing into `auth` is ignored; use the arrow keys. While the field is focused, the help line explains the selected method: `agent` uses keys already loaded in `ssh-agent`, `key` reads a private key file, `password` prompts for the account password at connect time, and `keyboard-interactive` prompts for OTP/MFA challenges. Password and keyboard-interactive secrets are never stored.
 
+`platform` and `shell` are selectors too, with `←`/`→` cycling their values. New hosts start on `platform: auto`; the shell field is hidden and derived when the host connects. Choosing a concrete platform reveals the shell field, which follows that platform's default until you override it. `allow commands` appears only for `ios`, `junos`, and `generic` hosts; it takes a comma-separated list of literal read-only prefixes.
+
 `key path` is shown and navigable only when `auth` is `key`. It disappears for the other auth methods, and field navigation skips it automatically.
 
 When `key path` is focused, opsh offers the private keys it finds under `~/.ssh`. Use `↑`/`↓` to choose one, or type a custom path. Selecting `key` auth with an empty key path pre-fills the first detected key.
 
-The line below the fields describes the focused field: whether it is required or optional, what it expects, and any special keys such as `←`/`→` for `auth` or `↑`/`↓` for `key path`.
+The line below the fields describes the focused field: whether it is required or optional, what it expects, and any special keys such as `←`/`→` for `auth`, `platform`, or `shell`, or `↑`/`↓` for `key path`.
 
 The list follows the configured order: `hosts.yaml` order, with project `opsh.yaml` entries merged in by name. `opsh` does not alphabetically sort hosts, so a deliberate order (for example a primary host first) is preserved. Group headings follow the `groups` list first; any group only present on a host is appended, and `ungrouped` is always last. Groups persist even when they have no hosts.
 

@@ -1,7 +1,10 @@
 import { DEFAULT_RISK_RULES } from '../config/defaults.js';
-import type { RiskLevel, RiskRule } from '../config/types.js';
+import type { RiskLevel, RiskRule, TargetPlatform } from '../config/types.js';
+import { resolveTargetProfile, type TargetProfile } from '../core/profile.js';
 import { findEgressViolation, type EgressOptions } from './egress.js';
+import { classifyPowerShell } from './powershell.js';
 import { whyNotReadOnly } from './readOnly.js';
+import { classifyVendor } from './vendor.js';
 
 export interface RiskAssessment {
   level: RiskLevel;
@@ -16,6 +19,23 @@ const RANK: Record<RiskLevel, number> = { 'read-only': 0, modifying: 1, destruct
 
 export function maxRisk(a: RiskLevel, b: RiskLevel): RiskLevel {
   return RANK[a] >= RANK[b] ? a : b;
+}
+
+/** The assessment with the highest risk; the first one wins on a tie. */
+export function maxAssessment(assessments: RiskAssessment[]): RiskAssessment {
+  const [first, ...rest] = assessments;
+  if (!first) {
+    return {
+      level: 'read-only',
+      description: 'No target',
+      ruleId: 'empty',
+      known: true,
+    };
+  }
+  return rest.reduce(
+    (best, next) => (RANK[next.level] > RANK[best.level] ? next : best),
+    first,
+  );
 }
 
 /** Built-in destructive rules that match a bare word, which also appears in log searches and listings. */
@@ -59,9 +79,25 @@ export class RiskClassifier {
    * overrides the built-in pattern rules that would misread it, except
    * destructive ones, and never overrides a rule the operator wrote.
    */
-  classify(command: string): RiskAssessment {
+  classify(command: string, profile?: TargetProfile): RiskAssessment {
+    const effective = profile ?? resolveTargetProfile(undefined);
     const normalized = command.trim();
-    const assessment = this.assess(normalized);
+    if (effective.classifier === 'none') {
+      return {
+        level: 'modifying',
+        description: 'Unsupported target shell',
+        ruleId: 'unsupported-shell',
+        known: false,
+        reason: `The ${effective.shell} shell has no classifier, so opsh cannot prove a command read-only.`,
+      };
+    }
+    if (effective.classifier === 'powershell') {
+      return classifyPowerShell(normalized, this.egress);
+    }
+    if (effective.classifier === 'vendor') {
+      return classifyVendor(normalized, effective, this.egress);
+    }
+    const assessment = this.assess(normalized, effective.platform);
     if (assessment.level !== 'read-only' || !this.egress) return assessment;
     const destination = findEgressViolation(normalized, this.egress);
     if (!destination) return assessment;
@@ -74,11 +110,11 @@ export class RiskClassifier {
     };
   }
 
-  private assess(normalized: string): RiskAssessment {
+  private assess(normalized: string, platform: TargetPlatform): RiskAssessment {
     if (!normalized) {
       return { level: 'read-only', description: 'Empty command', ruleId: 'empty', known: true };
     }
-    const unproven = whyNotReadOnly(normalized);
+    const unproven = whyNotReadOnly(normalized, platform);
     const withoutDiscards = normalized.replace(HARMLESS_REDIRECTION, ' ');
     let best: RiskRule | undefined;
     for (const { rule, regex, builtIn } of this.compiled) {

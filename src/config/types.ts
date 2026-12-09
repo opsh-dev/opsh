@@ -15,6 +15,30 @@ export type AuthMethod =
   | { type: 'password' }
   | { type: 'keyboard-interactive' };
 
+/** Remote operating system families opsh can target. */
+export const TARGET_PLATFORMS = [
+  'linux',
+  'darwin',
+  'freebsd',
+  'windows',
+  'esxi',
+  'ios',
+  'junos',
+  'generic',
+] as const;
+
+export type TargetPlatform = (typeof TARGET_PLATFORMS)[number];
+
+/** Host platform values, including the auto-detection sentinel. */
+export const HOST_PLATFORMS = ['auto', ...TARGET_PLATFORMS] as const;
+
+export type HostPlatform = (typeof HOST_PLATFORMS)[number];
+
+/** Command language the remote side speaks. */
+export const TARGET_SHELLS = ['sh', 'bash', 'powershell', 'cmd', 'vendor'] as const;
+
+export type TargetShell = (typeof TARGET_SHELLS)[number];
+
 export interface HostConfig {
   name: string;
   address: string;
@@ -25,6 +49,18 @@ export interface HostConfig {
   tags: string[];
   group?: string;
   connect?: 'eager' | 'lazy';
+  /**
+   * Remote operating system. `auto` detects it after connecting; omitted keeps
+   * the historical Linux default for existing inventories.
+   */
+  platform?: HostPlatform;
+  /** Remote command language. Defaults from the platform. */
+  shell?: TargetShell;
+  /**
+   * Vendor profiles only: literal command prefixes that opsh may treat as
+   * read-only. Everything else asks. Ignored for POSIX and Windows targets.
+   */
+  commandAllowlist?: string[];
 }
 
 interface ReconnectConfig {

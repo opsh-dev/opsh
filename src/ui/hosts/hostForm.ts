@@ -1,3 +1,10 @@
+import {
+  HOST_PLATFORM_OPTIONS,
+  HOST_SHELL_OPTIONS,
+  isAutoPlatform,
+  isVendorPlatform,
+} from '../../core/hostTarget.js';
+
 export interface HostFormValues {
   name: string;
   address: string;
@@ -5,6 +12,9 @@ export interface HostFormValues {
   user: string;
   auth: string;
   keyPath: string;
+  platform: string;
+  shell: string;
+  allowCommands: string;
   tags: string;
   group: string;
   proxyJump: string;
@@ -17,6 +27,8 @@ export const HOST_AUTH_OPTIONS = [
   'keyboard-interactive',
 ] as const;
 
+export { HOST_PLATFORM_OPTIONS, HOST_SHELL_OPTIONS, isAutoPlatform, isVendorPlatform };
+
 export type HostAuthOption = (typeof HOST_AUTH_OPTIONS)[number];
 
 const HOST_FORM_KEYS: Array<keyof HostFormValues> = [
@@ -26,12 +38,20 @@ const HOST_FORM_KEYS: Array<keyof HostFormValues> = [
   'user',
   'auth',
   'keyPath',
+  'platform',
+  'shell',
+  'allowCommands',
   'tags',
   'group',
   'proxyJump',
 ];
 
-/** Fields shown for the selected auth method. `key path` only applies to key auth. */
-export function hostFormFields(auth: string): Array<keyof HostFormValues> {
-  return HOST_FORM_KEYS.filter((key) => key !== 'keyPath' || auth === 'key');
+/** Fields shown for the selected auth method and platform. */
+export function hostFormFields(auth: string, platform?: string): Array<keyof HostFormValues> {
+  return HOST_FORM_KEYS.filter(
+    (key) =>
+      (key !== 'keyPath' || auth === 'key') &&
+      (key !== 'shell' || !isAutoPlatform(platform)) &&
+      (key !== 'allowCommands' || isVendorPlatform(platform)),
+  );
 }

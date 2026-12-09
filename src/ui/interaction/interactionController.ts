@@ -4,10 +4,14 @@ import type { Tone } from '../format.js';
 import type { UIState } from '../state.js';
 import {
   HOST_AUTH_OPTIONS,
+  HOST_PLATFORM_OPTIONS,
+  HOST_SHELL_OPTIONS,
   hostFormFields,
   type HostAuthOption,
   type HostFormValues,
 } from '../hosts/hostForm.js';
+import { defaultShellForHost } from '../../core/profile.js';
+import type { HostPlatform, TargetShell } from '../../config/types.js';
 import type { Interaction, InteractionResult, PendingInteraction } from './types.js';
 
 export interface InteractionDeps {
@@ -437,6 +441,7 @@ export class InteractionController {
       return;
     }
     const auth = existing?.auth;
+    const platform = existing ? (existing.platform ?? 'linux') : 'auto';
     const values: HostFormValues = {
       name: existing?.name ?? '',
       address: existing?.address ?? '',
@@ -444,6 +449,9 @@ export class InteractionController {
       user: existing?.user ?? process.env.USER ?? '',
       auth: auth?.type ?? 'agent',
       keyPath: auth?.type === 'key' ? auth.keyPath : '',
+      platform,
+      shell: existing?.shell ?? defaultShellForHost(platform as HostPlatform) ?? '',
+      allowCommands: existing?.commandAllowlist?.join(',') ?? '',
       tags: existing?.tags.join(',') ?? '',
       group: existing?.group ?? defaults?.group ?? '',
       proxyJump: existing?.proxyJump ?? '',
@@ -517,7 +525,7 @@ export class InteractionController {
   hostFormNext(delta: number): void {
     const interaction = this.deps.getState().interaction;
     if (!interaction || interaction.type !== 'host-form') return;
-    const keys = hostFormFields(interaction.values.auth);
+    const keys = hostFormFields(interaction.values.auth, interaction.values.platform);
     const fieldIndex = Math.max(0, Math.min(keys.length - 1, interaction.fieldIndex + delta));
     this.deps.update({
       interaction: { ...interaction, fieldIndex },
@@ -525,25 +533,58 @@ export class InteractionController {
   }
 
   /**
-   * Cycle the auth method when the auth field is focused. Returns true when
-   * the key was handled so the caller does not also process it in the input.
+   * Cycle a list-valued host-form field. Returns true when the key was handled
+   * so the caller does not also process it in the input.
    */
-  hostFormCycleAuth(delta: number): boolean {
+  hostFormCycleChoice(delta: number): boolean {
     const interaction = this.deps.getState().interaction;
     if (!interaction || interaction.type !== 'host-form') return false;
-    if (hostFormFields(interaction.values.auth)[interaction.fieldIndex] !== 'auth') return false;
-    const current = HOST_AUTH_OPTIONS.indexOf(interaction.values.auth as HostAuthOption);
-    const start = current < 0 ? 0 : current;
-    const index = (start + delta + HOST_AUTH_OPTIONS.length) % HOST_AUTH_OPTIONS.length;
-    const auth = HOST_AUTH_OPTIONS[index]!;
-    const values = { ...interaction.values, auth };
-    if (auth === 'key' && !values.keyPath.trim() && interaction.keyOptions?.length) {
-      values.keyPath = interaction.keyOptions[0]!;
+    const key = hostFormFields(interaction.values.auth, interaction.values.platform)[interaction.fieldIndex];
+    if (key === 'auth') {
+      const current = HOST_AUTH_OPTIONS.indexOf(interaction.values.auth as HostAuthOption);
+      const start = current < 0 ? 0 : current;
+      const index = (start + delta + HOST_AUTH_OPTIONS.length) % HOST_AUTH_OPTIONS.length;
+      const auth = HOST_AUTH_OPTIONS[index]!;
+      const values = { ...interaction.values, auth };
+      if (auth === 'key' && !values.keyPath.trim() && interaction.keyOptions?.length) {
+        values.keyPath = interaction.keyOptions[0]!;
+      }
+      this.deps.update({ interaction: { ...interaction, values } });
+      return true;
     }
-    this.deps.update({
-      interaction: { ...interaction, values },
-    });
-    return true;
+    if (key === 'platform') {
+      const current = HOST_PLATFORM_OPTIONS.indexOf(interaction.values.platform as HostPlatform);
+      const start = current < 0 ? 0 : current;
+      const index = (start + delta + HOST_PLATFORM_OPTIONS.length) % HOST_PLATFORM_OPTIONS.length;
+      const platform = HOST_PLATFORM_OPTIONS[index]!;
+      const previousDefault = defaultShellForHost(interaction.values.platform as HostPlatform);
+      // Follow the platform default until the operator chooses a shell explicitly.
+      const followsDefault = !interaction.values.shell || interaction.values.shell === previousDefault;
+      const shell = followsDefault ? (defaultShellForHost(platform) ?? '') : interaction.values.shell;
+      const values = { ...interaction.values, platform, shell };
+      const keys = hostFormFields(values.auth, values.platform);
+      this.deps.update({
+        interaction: {
+          ...interaction,
+          values,
+          fieldIndex: Math.min(interaction.fieldIndex, keys.length - 1),
+        },
+      });
+      return true;
+    }
+    if (key === 'shell') {
+      const current = HOST_SHELL_OPTIONS.indexOf(interaction.values.shell as TargetShell);
+      const start = current < 0 ? 0 : current;
+      const index = (start + delta + HOST_SHELL_OPTIONS.length) % HOST_SHELL_OPTIONS.length;
+      this.deps.update({
+        interaction: {
+          ...interaction,
+          values: { ...interaction.values, shell: HOST_SHELL_OPTIONS[index]! },
+        },
+      });
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -553,7 +594,7 @@ export class InteractionController {
   hostFormKeyPathMove(delta: number): boolean {
     const interaction = this.deps.getState().interaction;
     if (!interaction || interaction.type !== 'host-form') return false;
-    if (hostFormFields(interaction.values.auth)[interaction.fieldIndex] !== 'keyPath') return false;
+    if (hostFormFields(interaction.values.auth, interaction.values.platform)[interaction.fieldIndex] !== 'keyPath') return false;
     const keyPath = nextKeyPath(interaction.keyOptions ?? [], interaction.values.keyPath, delta);
     if (keyPath === undefined) return false;
     this.deps.update({
@@ -568,8 +609,8 @@ export class InteractionController {
   hostFormSetValue(value: string): void {
     const interaction = this.deps.getState().interaction;
     if (!interaction || interaction.type !== 'host-form') return;
-    const key = hostFormFields(interaction.values.auth)[interaction.fieldIndex];
-    if (!key || key === 'auth') return;
+    const key = hostFormFields(interaction.values.auth, interaction.values.platform)[interaction.fieldIndex];
+    if (!key || key === 'auth' || key === 'platform' || key === 'shell') return;
     if (interaction.values[key] === value) return;
     this.deps.update({
       interaction: { ...interaction, values: { ...interaction.values, [key]: value.replace(/\r?\n/g, ' ') } },

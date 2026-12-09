@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import { LocalSshd, noPrompts, testAppConfig, testSshConfig } from './fixtures/sshd.js';
 import { ConnectionManager } from '../../src/ssh/manager.js';
 import { AgentEngine } from '../../src/agent/engine.js';
+import { TargetRuntime } from '../../src/core/targetRuntime.js';
 import { MockLLMProvider, textResponse, toolResponse } from '../support/mockProvider.js';
 import { DEFAULT_RISK_RULES } from '../../src/config/defaults.js';
 import { RiskClassifier } from '../../src/safety/risk.js';
@@ -46,6 +47,12 @@ describe.skipIf(!sshdAvailable)('real SSH + agent loop', () => {
     });
     const audit = new AuditLog({ enabled: true, path: path.join(dir, 'audit.jsonl') }, redactor);
     const classifier = new RiskClassifier(DEFAULT_RISK_RULES);
+    const targets = new TargetRuntime({
+      hosts,
+      status: (host) => manager.status(host),
+      connect: (host) => manager.connect(host),
+      probe: (host, timeoutMs) => manager.probePlatform(host, timeoutMs),
+    });
     const executor = new ToolExecutor({
       sessions: manager,
       classifier,
@@ -54,7 +61,7 @@ describe.skipIf(!sshdAvailable)('real SSH + agent loop', () => {
       redactor,
       sudo: new InMemorySudo(async () => 'unused'),
       config: { concurrency: 10, maxOutputBytes: 4096, commandTimeoutMs: 5000, failFast: false },
-      hosts,
+      targets,
     });
     const provider = new MockLLMProvider((_request, index) => {
       if (index === 0) return toolResponse('propose_plan', { plan: '1. Check disk usage on both web hosts.' });
@@ -73,8 +80,7 @@ describe.skipIf(!sshdAvailable)('real SSH + agent loop', () => {
       executor,
       approvals,
       redactor,
-      hosts,
-      getStatus: (host) => manager.status(host),
+      targets,
       maxToolIterations: 10,
       maxTokens: 4096,
       temperature: 0,

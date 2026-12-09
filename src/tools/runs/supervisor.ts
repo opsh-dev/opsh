@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { RiskLevel } from '../../config/types.js';
+import type { RiskLevel, TargetPlatform } from '../../config/types.js';
 import type {
   ConnectionStatus,
   ExecOptions,
@@ -26,10 +26,13 @@ export interface RunSpec {
   /** The command as shown and persisted; callers redact it. */
   displayCommand: string;
   risk: RiskLevel;
+  platform?: TargetPlatform;
   timeoutMs: number;
   sudoPassword?: string;
   maxCaptureBytes?: number;
   signal: AbortSignal;
+  /** A transport-level operation (SFTP) that replaces the SSH exec. */
+  execute?: (options: ExecOptions) => Promise<ExecResult>;
   onStdout?: (chunk: string) => void;
   onStderr?: (chunk: string) => void;
 }
@@ -92,6 +95,7 @@ export class RunSupervisor {
       host: spec.host,
       command: spec.displayCommand,
       risk: spec.risk,
+      ...(spec.platform ? { platform: spec.platform } : {}),
       timeoutMs: spec.timeoutMs,
       ownerPid: process.pid,
       startedAt: this.iso(),
@@ -124,7 +128,10 @@ export class RunSupervisor {
 
     try {
       let result: ExecResult;
-      if (this.sessions.startExec) {
+      if (spec.execute) {
+        record.status = 'running';
+        result = await spec.execute(execOptions);
+      } else if (this.sessions.startExec) {
         const handle = await this.sessions.startExec(spec.host, spec.command, execOptions);
         this.handles.set(id, handle);
         record.pid = handle.pid;

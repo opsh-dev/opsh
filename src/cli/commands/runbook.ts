@@ -7,17 +7,16 @@ import {
   loadRunbook,
   loadRunbooks,
   parseVariableAssignment,
-  renderCommand,
   resolveInvocationTarget,
-  resolveStepHosts,
   resolveVariables,
   validateRunbook,
   validateRunbooks,
-  type RenderedRunbookStep,
   type RunbookDocument,
   type RunbookValidation,
 } from '../../agent/runbooks.js';
+import { classifyRunbookSteps, checkRunbookTargets } from '../../agent/runbookPlan.js';
 import { createServices } from '../../agent/services.js';
+import { detectionFailureMessage } from '../../core/targetRuntime.js';
 import { APPROVAL_MODES, isApprovalMode } from '../../safety/modes.js';
 import { projectRunbooksDir, runbooksDir, tasksDir } from '../../util/paths.js';
 import { fail } from '../../startup.js';
@@ -59,26 +58,6 @@ function parseRunbookArgs(args: string[]): ParsedRunbookArgs {
     positional.push(arg);
   }
   return { flags, sets, positional };
-}
-
-function classifySteps(
-  runbook: RunbookDocument,
-  variables: Record<string, string>,
-  hostConfigs: Parameters<typeof resolveStepHosts>[1],
-  targetHosts: readonly string[],
-  classifier: { classify(command: string): { level: RenderedRunbookStep['risk'] } },
-): RenderedRunbookStep[] {
-  return runbook.steps.map((step) => {
-    const command = renderCommand(step.command, variables);
-    const base = classifier.classify(command);
-    return {
-      name: step.name,
-      command,
-      hosts: resolveStepHosts(step, hostConfigs, targetHosts),
-      risk: step.sudo === true && base.level === 'read-only' ? 'modifying' : base.level,
-      sudo: step.sudo === true,
-    };
-  });
 }
 
 function stepLabel(count: number): string {
@@ -295,13 +274,36 @@ export async function cmdRunbook(args: string[]): Promise<void> {
     if (resolvedTarget.hosts.length === 0) {
       fail(`opsh: runbook "${runbook.id}" target resolved to zero hosts.`);
     }
-    const steps = classifySteps(
+    const targetNames = resolvedTarget.hosts.map((host) => host.name);
+    if (resolvedTarget.hosts.some((host) => host.platform === 'auto')) {
+      const autoNames = resolvedTarget.hosts
+        .filter((host) => host.platform === 'auto')
+        .map((host) => host.name);
+      await services.targets.ensureConnected(autoNames);
+      const detection = await services.targets.detect(targetNames, {
+        taskId: `runbook-${runbook.id}`,
+        prompt: `/runbook ${runbook.id}`,
+      });
+      if (detection.unresolved.length > 0) {
+        fail(`opsh: ${detectionFailureMessage(detection.unresolved)}`);
+      }
+      const pendingDetection = targetNames.filter((host) => services.targets.needsDetection(host));
+      if (pendingDetection.length > 0) {
+        fail(
+          `opsh: could not detect the platform of ${pendingDetection.join(', ')}. Connect the host or set platform manually.`,
+        );
+      }
+    }
+    const targetCheck = checkRunbookTargets(services.targets, targetNames);
+    if (!targetCheck.ok) fail(`opsh: ${targetCheck.reason}`);
+    const steps = classifyRunbookSteps({
       runbook,
       variables,
-      services.hostConfigs,
-      resolvedTarget.hosts.map((host) => host.name),
-      services.executor.options.classifier,
-    );
+      targets: services.targets,
+      targetHosts: targetNames,
+      shell: targetCheck.shell,
+      classifier: services.executor.options.classifier,
+    });
     const preview = formatRunbookPreview(
       runbook,
       resolvedTarget.expression,
@@ -336,8 +338,7 @@ export async function cmdRunbook(args: string[]): Promise<void> {
       executor: services.executor,
       approvals: services.approvals,
       redactor: services.redactor,
-      hosts: services.hostConfigs,
-      getStatus: (host) => services.manager.status(host),
+      targets: services.targets,
       maxToolIterations: 1,
       maxTokens: 1,
       temperature: 0,
@@ -350,12 +351,6 @@ export async function cmdRunbook(args: string[]): Promise<void> {
       confirmThreshold: services.config.app.confirmThreshold,
       confirmMultiHost: preset.multiHostConfirmation,
       planFirst: preset.planFirst,
-      prepareHosts: async (hosts, signal) => {
-        if (services.config.app.connectMode !== 'lazy' || signal.aborted) return;
-        const pending = hosts.filter((host) => services.manager.status(host) === 'disconnected');
-        if (pending.length === 0) return;
-        await Promise.allSettled(pending.map((host) => services.manager.connect(host)));
-      },
       tasksDir: tasksDir(),
       onEvent: headlessEventPrinter(flags.has('json')),
     });

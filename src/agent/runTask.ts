@@ -10,6 +10,7 @@ import {
   type ToolResult,
 } from '../tools/executor.js';
 import { newTaskId } from './taskId.js';
+import { detectionFailureMessage } from '../core/targetRuntime.js';
 import { UserError } from '../util/errors.js';
 import type { TaskActivity, TaskPlan, TaskRecord } from '../core/types.js';
 import {
@@ -114,15 +115,25 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
   }
 
   try {
-    if (hasTargets && options.prepareHosts) {
-      await options.prepareHosts(run.targetHosts, signal);
-    }
-    if (hasTargets && options.getStatus) {
-      const connectedCount = run.targetHosts.filter((name) => options.getStatus!(name) === 'connected').length;
+    if (hasTargets) {
+      const detection = await options.targets.prepare(
+        run.targetHosts,
+        { taskId: task.id, prompt: task.prompt },
+        signal,
+      );
+      const connectedCount = run.targetHosts.filter(
+        (name) => options.targets.status(name) === 'connected',
+      ).length;
       if (connectedCount === 0) {
         task.status = 'cancelled';
         task.summary =
           'All hosts in the target set are disconnected. Nothing was executed. Connect hosts from /hosts, then retry.';
+        return runtime.finish(task, signal, run.signal, onAbort);
+      }
+      if (detection.unresolved.length > 0) {
+        task.status = 'failed';
+        task.summary = detectionFailureMessage(detection.unresolved);
+        runtime.emit({ type: 'error', message: task.summary });
         return runtime.finish(task, signal, run.signal, onAbort);
       }
     }
@@ -143,8 +154,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
     const system = buildSystemPrompt({
       targetExpression: run.targetExpression,
       targetHosts: run.targetHosts,
-      hosts: options.hosts,
-      ...(options.getStatus ? { getStatus: options.getStatus } : {}),
+      targets: options.targets,
       planFirst: options.planFirst,
       readOnly: runtime.readOnly,
       ...(run.workspace ? { workspaceRoot: run.workspace.root } : {}),

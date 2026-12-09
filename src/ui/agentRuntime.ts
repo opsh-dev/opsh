@@ -1,8 +1,9 @@
-import type { HostConfig, OpshConfig } from '../config/types.js';
+import type { OpshConfig } from '../config/types.js';
 import type { LlmModelConfig } from '../llm/config.js';
 import { tasksDir } from '../util/paths.js';
 import { AgentEngine, type AgentEvent } from '../agent/engine.js';
 import type { RunbookDocument } from '../agent/runbooks.js';
+import type { TargetRuntime } from '../core/targetRuntime.js';
 import { BTW_SYSTEM_PROMPT, btwMessages } from '../agent/btw.js';
 import { Workspace } from '../core/workspace.js';
 import type { PromptMention } from '../core/types.js';
@@ -27,7 +28,6 @@ import {
   type ApprovalMode,
 } from '../safety/modes.js';
 import type { Redactor } from '../safety/redaction.js';
-import type { ConnectionManager } from '../ssh/manager.js';
 import type { ToolExecutor } from '../tools/executor.js';
 import type { Tone } from './format.js';
 import type { UiPreferences } from './preferences.js';
@@ -44,8 +44,7 @@ export interface AgentRuntimeDeps {
   notice: (text: string, tone?: Tone) => void;
   error: (text: string) => void;
   config: () => OpshConfig;
-  hosts: () => HostConfig[];
-  manager: () => ConnectionManager;
+  targets: () => TargetRuntime;
   executor: () => ToolExecutor;
   approvals: () => ApprovalManager;
   redactor: () => Redactor;
@@ -657,16 +656,6 @@ export class AgentRuntime {
     };
   }
 
-  private async prepareTargetHosts(hosts: string[], signal: AbortSignal): Promise<void> {
-    const config = this.deps.config();
-    if (config.app.connectMode !== 'lazy' || signal.aborted) return;
-    const manager = this.deps.manager();
-    const pending = hosts.filter((name) => manager.status(name) === 'disconnected');
-    if (pending.length === 0) return;
-    // Connection state is shown in the sidebar; avoid adding transcript noise.
-    await Promise.allSettled(pending.map((name) => manager.connect(name)));
-  }
-
   private async ensureAgent(mode: ApprovalMode = this.deps.getState().approvalMode): Promise<AgentEngine> {
     if (this.agent) return this.agent;
     const config = this.deps.config();
@@ -686,8 +675,7 @@ export class AgentRuntime {
       executor: this.deps.executor(),
       approvals: this.deps.approvals(),
       redactor: this.deps.redactor(),
-      hosts: this.deps.hosts(),
-      getStatus: (host) => this.deps.manager().status(host),
+      targets: this.deps.targets(),
       maxToolIterations: config.app.maxToolIterations,
       maxToolResultChars: config.app.maxToolResultChars,
       maxContextChars: config.app.maxContextChars,
@@ -708,7 +696,6 @@ export class AgentRuntime {
       cacheWriteCostPerMTok: pricing.cacheWritePerMTok,
       confirmThreshold: config.app.confirmThreshold,
       ...this.approvalPolicy(mode),
-      prepareHosts: (hosts, signal) => this.prepareTargetHosts(hosts, signal),
       tasksDir: tasksDir(),
       onEvent: (event) => this.handleEvent(event),
     });

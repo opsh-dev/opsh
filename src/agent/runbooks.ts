@@ -336,10 +336,32 @@ export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
+/** Quote a literal for the target shell. Vendor values must not contain quotes. */
+export function shellQuoteFor(
+  value: string,
+  shell: 'sh' | 'powershell' | 'vendor' = 'sh',
+): string {
+  if (SHELL_UNSAFE.test(value)) {
+    throw new UserError('runbook variable values cannot contain newlines or NUL');
+  }
+  if (shell === 'powershell') return `'${value.replace(/'/g, "''")}'`;
+  if (shell === 'vendor') {
+    if (/["\\]/.test(value)) {
+      throw new UserError('vendor runbook variable values cannot contain quotes or backslashes');
+    }
+    return `"${value}"`;
+  }
+  return shellQuote(value);
+}
+
 /** Replace only declared `{{name}}` placeholders; other template syntax is left intact. */
-export function renderCommand(command: string, variables: Readonly<Record<string, string>>): string {
+export function renderCommand(
+  command: string,
+  variables: Readonly<Record<string, string>>,
+  shell: 'sh' | 'powershell' | 'vendor' = 'sh',
+): string {
   return command.replace(PLACEHOLDER, (_match, name: string) =>
-    name in variables ? shellQuote(variables[name]!) : `{{${name}}}`,
+    name in variables ? shellQuoteFor(variables[name]!, shell) : `{{${name}}}`,
   );
 }
 

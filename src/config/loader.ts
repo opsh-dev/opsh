@@ -13,7 +13,15 @@ import {
   rulesDir,
   tasksDir,
 } from '../util/paths.js';
-import type { HostConfig, HostsFile, LoadedConfig, OpshConfig, RiskRule } from './types.js';
+import {
+  HOST_PLATFORMS,
+  TARGET_SHELLS,
+  type HostConfig,
+  type HostsFile,
+  type LoadedConfig,
+  type OpshConfig,
+  type RiskRule,
+} from './types.js';
 import { deepMerge } from '../util/deepMerge.js';
 import { UserError } from '../util/errors.js';
 import { PROVIDER_PRESETS } from '../llm/presets.js';
@@ -183,6 +191,9 @@ const hostSchema = z
     tags: z.array(z.string().min(1)).default([]),
     group: z.string().min(1).optional(),
     connect: z.enum(['eager', 'lazy']).optional(),
+    platform: z.enum(HOST_PLATFORMS).optional(),
+    shell: z.enum(TARGET_SHELLS).optional(),
+    commandAllowlist: z.array(z.string().min(1)).optional(),
   })
   .strict();
 
@@ -242,6 +253,8 @@ export async function ensureInitialConfigFiles(): Promise<void> {
       hostsPath(),
       `# opsh hosts. Passwords and passphrases are NEVER stored here.
 # Auth types: agent, key, password, keyboard-interactive.
+# Optional per host: platform (auto|linux|darwin|freebsd|windows|esxi|ios|junos|generic),
+# shell (sh|bash|powershell|cmd|vendor), and commandAllowlist (vendor profiles).
 version: 1
 hosts: []
 `,

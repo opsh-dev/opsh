@@ -26,6 +26,7 @@ import type { SshSecretPrompts } from '../ssh/connection.js';
 import { ToolExecutor } from '../tools/executor.js';
 import { RunJournal } from '../tools/runs/journal.js';
 import { RunSupervisor } from '../tools/runs/supervisor.js';
+import { TargetRuntime } from '../core/targetRuntime.js';
 
 /**
  * Tone vocabulary shared by the engine assembly, the TUI, and headless output.
@@ -61,6 +62,8 @@ export interface Services {
   executor: ToolExecutor;
   /** A fresh executor with isolated task events and approval state, for one tab. */
   createExecutor: (approvals: ApprovalManager) => ToolExecutor;
+  /** Session target inventory, connection status, and resolved profiles. */
+  targets: TargetRuntime;
   savedState: OpshState;
   catalogStatus: CatalogLoadResult;
 }
@@ -80,7 +83,10 @@ async function autoImportHosts(
   }
   const imported = await importSshConfig();
   if (imported.hosts.length > 0) {
-    await saveHostsFile(imported.hosts, groups);
+    await saveHostsFile(
+      imported.hosts.map((host) => ({ ...host, platform: 'auto' as const })),
+      groups,
+    );
     notice(`Imported ${imported.hosts.length} host(s) from ~/.ssh/config.`, 'success');
     if (imported.skipped.length) {
       notice(`Skipped wildcard SSH config entries: ${imported.skipped.join(', ')}`, 'info');
@@ -124,6 +130,33 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     ssh: config.ssh,
     prompts: options.prompts,
   });
+  const targets = new TargetRuntime({
+    hosts: hostConfigs,
+    status: (host) => manager.status(host),
+    connect: (host) => manager.connect(host),
+    probe: (host, timeoutMs) => manager.probePlatform(host, timeoutMs),
+    audit: async (result, context) => {
+      await audit.append({
+        ts: new Date().toISOString(),
+        taskId: context.taskId,
+        host: result.host,
+        command: 'opsh platform auto-detect (fixed read-only probe)',
+        risk: 'read-only',
+        approvalSource: 'auto',
+        exitCode: result.platform ? 0 : 1,
+        durationMs: result.durationMs,
+        timedOut: false,
+        userPrompt: context.prompt,
+        cwd: process.cwd(),
+        action: 'target',
+        scope: 'remote',
+        decision: 'allow',
+        rule: result.platform ? 'platform.auto' : 'platform.auto.failed',
+        ...(result.platform ? { platform: result.platform } : {}),
+        capabilities: ['read'],
+      });
+    },
+  });
   const journal = new RunJournal();
   await journal.reconcile();
   await journal.prune();
@@ -154,7 +187,7 @@ export async function createServices(options: ServiceOptions): Promise<Services>
         commandTimeoutMs: config.app.commandTimeoutMs,
         failFast: config.app.failFast,
       },
-      hosts: hostConfigs,
+      targets,
     });
   const executor = createExecutor(approvals);
   const savedState = await loadState();
@@ -176,6 +209,7 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     sudo,
     executor,
     createExecutor,
+    targets,
     savedState,
     catalogStatus,
   };

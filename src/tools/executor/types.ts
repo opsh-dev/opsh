@@ -1,10 +1,11 @@
-import type { HostConfig } from '../../config/types.js';
+import type { TargetRuntime } from '../../core/targetRuntime.js';
 import type { Workspace } from '../../core/workspace.js';
 import type {
   CommandResult,
   ConnectionStatus,
   ExecOptions,
   ExecResult,
+  RemoteDirectoryEntry,
   RunningCommand,
   SudoPrompt,
   TaskPlan,
@@ -62,6 +63,11 @@ interface RemoteSessions {
     content: string,
     options: AtomicWriteOptions,
   ): Promise<AtomicWriteResult>;
+  /** SFTP directory listing; absent on transports that cannot list. */
+  listDirectory?(host: string, path: string, timeoutMs?: number): Promise<RemoteDirectoryEntry[]>;
+  deletePath?(host: string, path: string, recursive: boolean, timeoutMs?: number): Promise<void>;
+  movePath?(host: string, from: string, to: string, timeoutMs?: number): Promise<void>;
+  makeDirectory?(host: string, path: string, recursive: boolean, timeoutMs?: number): Promise<void>;
 }
 
 interface ToolExecutorConfig {
@@ -131,7 +137,8 @@ export interface ToolExecutorOptions {
   redactor: Redactor;
   sudo: SudoPrompt;
   config: ToolExecutorConfig;
-  hosts: HostConfig[];
+  /** Session target inventory and resolved profiles. */
+  targets: TargetRuntime;
   onEvent?: (event: ToolStreamEvent) => void;
   onCommandResult?: (result: CommandResult) => void;
 }

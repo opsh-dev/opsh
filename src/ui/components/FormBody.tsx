@@ -10,6 +10,8 @@ import { countLabel } from '../format.js';
 import type { OverlayTone } from '../theme.js';
 import {
   HOST_AUTH_OPTIONS,
+  HOST_PLATFORM_OPTIONS,
+  HOST_SHELL_OPTIONS,
   hostFormFields,
   type HostAuthOption,
   type HostFormValues,
@@ -30,6 +32,9 @@ const FORM_FIELDS: Array<{ key: keyof HostFormValues; label: string }> = [
   { key: 'user', label: 'User' },
   { key: 'auth', label: 'Auth' },
   { key: 'keyPath', label: 'Key path' },
+  { key: 'platform', label: 'Platform' },
+  { key: 'shell', label: 'Shell' },
+  { key: 'allowCommands', label: 'Allow commands' },
   { key: 'tags', label: 'Tags' },
   { key: 'group', label: 'Group' },
   { key: 'proxyJump', label: 'Proxy jump' },
@@ -43,6 +48,9 @@ const FIELD_HELP: Partial<Record<keyof HostFormValues, string>> = {
   address: 'hostname or IP address',
   port: 'SSH port, 1-65535',
   keyPath: `${KEY_LABELS.upDown} pick a discovered key or type a path`,
+  platform: `${KEY_LABELS.leftRight} remote OS; defaults to Linux`,
+  shell: `${KEY_LABELS.leftRight} command language; defaults from the platform`,
+  allowCommands: 'comma-separated literal prefixes treated as read-only (vendor profiles)',
   tags: 'comma-separated',
   proxyJump: 'host, user@host, or user@host:port',
 };
@@ -93,7 +101,7 @@ function HostFormBody(props: {
 }): React.ReactNode {
   const theme = useTheme();
   const { interaction } = props;
-  const visible = new Set(hostFormFields(interaction.values.auth));
+  const visible = new Set(hostFormFields(interaction.values.auth, interaction.values.platform));
   const fields = FORM_FIELDS.filter((field) => visible.has(field.key));
   const activeKey = fields[interaction.fieldIndex]?.key;
   const keyOptions = interaction.keyOptions ?? [];
@@ -106,9 +114,13 @@ function HostFormBody(props: {
   const choices =
     activeKey === 'auth'
       ? { options: HOST_AUTH_OPTIONS, visible: 3 }
-      : activeKey === 'keyPath' && keyOptions.length > 0
-        ? { options: keyOptions, visible: 2 }
-        : undefined;
+      : activeKey === 'platform'
+        ? { options: HOST_PLATFORM_OPTIONS, visible: 4 }
+        : activeKey === 'shell'
+          ? { options: HOST_SHELL_OPTIONS, visible: 3 }
+          : activeKey === 'keyPath' && keyOptions.length > 0
+            ? { options: keyOptions, visible: 2 }
+            : undefined;
   return (
     <>
       {fields.map((field) => {
@@ -124,7 +136,7 @@ function HostFormBody(props: {
               value={value}
               onInput={props.onValueChange}
             >
-              {field.key === 'auth' ? (
+              {field.key === 'auth' || field.key === 'platform' || field.key === 'shell' ? (
                 <text
                   attributes={textAttributes({ bold: active })}
                   fg={active ? theme.text.base : theme.text.muted}

@@ -7,6 +7,7 @@ import { Redactor } from '../../../src/safety/redaction.js';
 import { ToolExecutor } from '../../../src/tools/executor.js';
 import type { ToolContext } from '../../../src/tools/executor/types.js';
 import { host } from '../../support/fixtures.js';
+import { targetRuntime } from '../../support/targets.js';
 
 const dirs: string[] = [];
 
@@ -51,7 +52,7 @@ async function setup() {
       commandTimeoutMs: 30_000,
       failFast: false,
     },
-    hosts: [host('web-01')],
+    targets: targetRuntime([host('web-01')]),
   });
   const context: ToolContext = {
     taskId: 'task-local',
@@ -129,6 +130,7 @@ describe('local tools', () => {
       expect.any(String),
       expect.any(String),
       expect.anything(),
+      'linux',
     );
     expect(writeFileAtomic).toHaveBeenCalledWith(
       'web-01',

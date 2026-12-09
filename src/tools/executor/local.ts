@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { createTwoFilesPatch } from 'diff';
 import type { RiskLevel } from '../../config/types.js';
 import type { CommandApprovalResult } from '../../safety/approval.js';
-import { classifyReadPath } from '../../safety/paths.js';
+import { classifyReadPath, classifyWritePath } from '../../safety/paths.js';
+import { profileLabel } from '../../core/profile.js';
 import type { OperationScope } from '../../core/types.js';
 import type { Workspace } from '../../core/workspace.js';
 import { mapLimit } from '../../util/mapLimit.js';
@@ -163,7 +164,7 @@ export async function localRead(
   let approval: CommandApprovalResult | undefined;
   try {
     const absolute = workspace.resolve(path);
-    if (classifyReadPath(absolute) === 'sensitive') {
+    if (classifyReadPath(absolute, process.platform === 'win32' ? 'windows' : 'linux') === 'sensitive') {
       approval = await runtime.options.approvals.approveLocalRead(absolute, context.signal);
       if (!approval.approved) {
         await auditLocal(runtime, context, 'read', `read_file ${path}`, 'deny', path, approval);
@@ -357,7 +358,21 @@ export async function uploadFile(
     if (connected.length === 0) {
       return runtime.blockedResult('upload_file', validation.hosts, 'No connected hosts.');
     }
+    const unsupported = connected
+      .map((host) => runtime.options.targets.profile(host))
+      .find((profile) => !profile.supportsSftp);
+    if (unsupported) {
+      return runtime.blockedResult(
+        'upload_file',
+        connected,
+        `Target profile ${profileLabel(unsupported)} has no SFTP file access.`,
+      );
+    }
     const localHash = hash(file.content);
+    const platforms = connected.map((host) => runtime.options.targets.profile(host));
+    const critical = platforms.find(
+      (profile) => classifyWritePath(remotePath, profile.platform) === 'critical',
+    );
     const approval = await runtime.options.approvals.approveTransfer(
       'upload',
       localPath,
@@ -367,6 +382,7 @@ export async function uploadFile(
       localHash,
       file.content.length <= 20_000 ? file.content : undefined,
       context.signal,
+      (critical ?? platforms[0]!).platform,
     );
     if (!approval.approved) {
       await auditLocal(runtime, context, 'upload', `upload_file ${localPath} -> ${remotePath}`, 'deny', localPath, approval, 'transfer');
@@ -471,6 +487,14 @@ export async function downloadFile(
       );
     }
     const host = connected[0]!;
+    const profile = runtime.options.targets.profile(host);
+    if (!profile.supportsSftp) {
+      return runtime.blockedResult(
+        'download_file',
+        [host],
+        `Target profile ${profileLabel(profile)} has no SFTP file access.`,
+      );
+    }
     const file = await runtime.options.sessions.readFile(
       host,
       remotePath,
@@ -507,6 +531,7 @@ export async function downloadFile(
       contentHash,
       undefined,
       context.signal,
+      runtime.options.targets.profile(host).platform,
     );
     if (!approval.approved) {
       await auditLocal(runtime, context, 'download', `download_file ${remotePath} -> ${localPath}`, 'deny', localPath, approval, 'transfer', host);

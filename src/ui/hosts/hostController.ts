@@ -1,4 +1,9 @@
-import type { HostConfig } from '../../config/types.js';
+import type { HostConfig, HostPlatform, TargetShell } from '../../config/types.js';
+import {
+  normalizeHostTarget,
+  parseCommandAllowlist,
+  validateHostTarget,
+} from '../../core/hostTarget.js';
 import { groupOrder, hostGroup, reorderGroup, UNGROUPED } from '../../core/group.js';
 import { renameTargetHost } from './targetRename.js';
 import type { ConnectionManager } from '../../ssh/manager.js';
@@ -53,6 +58,14 @@ export class HostController {
       this.deps.error('Key auth requires a key path.');
       return;
     }
+    const platform = values.platform as HostPlatform;
+    const shell = values.shell.trim() ? (values.shell as TargetShell) : undefined;
+    const validationError = validateHostTarget(values.platform, shell);
+    if (validationError) {
+      this.deps.error(validationError);
+      return;
+    }
+    const commandAllowlist = parseCommandAllowlist(values.allowCommands);
     const hosts = this.deps.hosts();
     if (hosts.some((host) => host.name === values.name && host.name !== originalName)) {
       this.deps.error(`A host named ${values.name} already exists.`);
@@ -72,6 +85,7 @@ export class HostController {
               ? { type: 'keyboard-interactive' }
               : { type: 'agent' },
       ...(values.proxyJump.trim() ? { proxyJump: values.proxyJump.trim() } : {}),
+      ...normalizeHostTarget({ platform, shell, commandAllowlist }),
       tags: values.tags
         .split(',')
         .map((tag) => tag.trim())

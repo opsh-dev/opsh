@@ -28,6 +28,8 @@ Usage:
   opsh hosts import [--update] import concrete hosts from ~/.ssh/config
   opsh hosts list              list configured hosts and status
   opsh hosts add [options]     add or replace a host in hosts.yaml
+  opsh hosts detect <name>     probe a host for its platform and default shell
+  [--write]                    persist the detected platform in hosts.yaml
   opsh hosts remove <name>     remove a host
   opsh models list             list configured AI models and active selection
   opsh models use <id>         persist the selected model id (configured or preset)
@@ -44,6 +46,9 @@ hosts add options:
   --name <name> --address <host> --user <user> [--port 22]
   [--tags web,prod] [--group eu-west] [--key ~/.ssh/id_ed25519]
   [--password | --keyboard-interactive | --agent] [--proxy-jump bastion]
+  [--platform auto|linux|darwin|freebsd|windows|esxi|ios|junos|generic]
+  [--shell sh|bash|powershell|cmd|vendor]
+  [--allow-command "show version,show ip interface brief"]
 
 exec options:
   --target <expr>        hosts to act on (required)
@@ -222,6 +227,9 @@ async function main(): Promise<void> {
           return;
         case 'add':
           await (await import('./cli/commands/hosts.js')).cmdHostsAdd(rest.slice(1));
+          return;
+        case 'detect':
+          await (await import('./cli/commands/hosts.js')).cmdHostsDetect(rest.slice(1));
           return;
         case 'remove':
         case 'rm':

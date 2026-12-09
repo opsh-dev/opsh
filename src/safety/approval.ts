@@ -6,6 +6,7 @@ import { APPROVAL_MODES, type ApprovalModePreset } from './modes.js';
 import { commandCapabilities, readCapabilities, writeCapabilities } from './capabilities.js';
 import { normalizeCommandKey } from './commandKey.js';
 import { classifyReadPath, classifyWritePath, type PathSensitivity } from './paths.js';
+import type { TargetPlatform } from '../config/types.js';
 import { PolicyEngine, type PolicyDecision } from './policy.js';
 
 export class AutoApprover implements Approver {
@@ -690,11 +691,12 @@ export class ApprovalManager {
     hash: string,
     diff?: string,
     signal?: AbortSignal,
+    platform: TargetPlatform = 'linux',
   ): Promise<CommandApprovalResult> {
     const capability: Capability =
       direction === 'upload' ? 'local.transfer.up' : 'local.transfer.down';
     const capabilities: Capability[] = [capability];
-    if (direction === 'upload' && classifyWritePath(remotePath) === 'critical') {
+    if (direction === 'upload' && classifyWritePath(remotePath, platform) === 'critical') {
       capabilities.push('fs.write.critical');
     }
     const policy = this.policy.evaluate({
