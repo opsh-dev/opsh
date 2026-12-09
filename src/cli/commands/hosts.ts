@@ -11,7 +11,12 @@ import { importSshConfig } from '../../config/sshConfig.js';
 import { hostsPath } from '../../util/paths.js';
 import { fail } from '../../startup.js';
 import type { AuthMethod, HostConfig, HostPlatform, TargetPlatform, TargetShell } from '../../config/types.js';
-import { HOST_PLATFORMS, TARGET_SHELLS } from '../../config/types.js';
+import {
+  isVendorPlatform,
+  normalizeHostTarget,
+  parseCommandAllowlist,
+  validateHostTarget,
+} from '../../core/hostTarget.js';
 import { defaultShellForHost, profileLabel, resolveTargetProfile } from '../../core/profile.js';
 import { ConnectionManager } from '../../ssh/manager.js';
 import { AuditLog } from '../../safety/audit.js';
@@ -83,9 +88,6 @@ export async function cmdHostsAdd(args: string[]): Promise<void> {
   const platformExplicit = typeof platformFlag === 'string';
   const currentPlatform = existing ? (existing.platform ?? 'linux') : 'auto';
   const platformText = platformExplicit ? String(platformFlag) : currentPlatform;
-  if (!HOST_PLATFORMS.includes(platformText as HostPlatform)) {
-    fail(`opsh: invalid platform "${platformText}". Use: ${HOST_PLATFORMS.join(', ')}`);
-  }
   const platform = platformText as HostPlatform;
 
   const shellFlag = flags.get('shell');
@@ -97,21 +99,16 @@ export async function cmdHostsAdd(args: string[]): Promise<void> {
     : platformChanged
       ? (defaultShell ?? '')
       : (existing?.shell ?? defaultShell ?? '');
-  if (shellText && !TARGET_SHELLS.includes(shellText as TargetShell)) {
-    fail(`opsh: invalid shell "${shellText}". Use: ${TARGET_SHELLS.join(', ')}`);
-  }
   const shell = shellText ? (shellText as TargetShell) : undefined;
+  const validationError = validateHostTarget(platformText, shell);
+  if (validationError) fail(`opsh: ${validationError}`);
 
   const allowFlag = flags.get('allow-command');
   const allowCommands =
     typeof allowFlag === 'string'
-      ? allowFlag
-          .split(',')
-          .map((entry) => entry.trim())
-          .filter(Boolean)
+      ? parseCommandAllowlist(allowFlag)
       : (existing?.commandAllowlist ?? []);
-  const vendor = platform !== 'auto' && resolveTargetProfile({ platform }).family === 'vendor';
-  if (typeof allowFlag === 'string' && allowCommands.length > 0 && !vendor) {
+  if (typeof allowFlag === 'string' && allowCommands.length > 0 && !isVendorPlatform(platform)) {
     fail('opsh: --allow-command requires an ios, junos, or generic platform.');
   }
   const host: HostConfig = {
@@ -126,9 +123,7 @@ export async function cmdHostsAdd(args: string[]): Promise<void> {
       .filter(Boolean),
     ...(typeof flags.get('group') === 'string' ? { group: String(flags.get('group')) } : {}),
     ...(typeof flags.get('proxy-jump') === 'string' ? { proxyJump: String(flags.get('proxy-jump')) } : {}),
-    ...(platform !== 'linux' ? { platform } : {}),
-    ...(shell && shell !== defaultShell ? { shell } : {}),
-    ...(vendor && allowCommands.length > 0 ? { commandAllowlist: allowCommands } : {}),
+    ...normalizeHostTarget({ platform, shell, commandAllowlist: allowCommands }),
   };
   if (index >= 0) file.hosts[index] = host;
   else file.hosts.push(host);

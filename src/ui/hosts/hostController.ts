@@ -1,17 +1,15 @@
 import type { HostConfig, HostPlatform, TargetShell } from '../../config/types.js';
-import { HOST_PLATFORMS, TARGET_SHELLS } from '../../config/types.js';
-import { defaultShellForHost } from '../../core/profile.js';
+import {
+  normalizeHostTarget,
+  parseCommandAllowlist,
+  validateHostTarget,
+} from '../../core/hostTarget.js';
 import { groupOrder, hostGroup, reorderGroup, UNGROUPED } from '../../core/group.js';
 import { renameTargetHost } from './targetRename.js';
 import type { ConnectionManager } from '../../ssh/manager.js';
 import type { Tone } from '../format.js';
 import type { UIState } from '../state.js';
-import {
-  HOST_AUTH_OPTIONS,
-  isVendorPlatform,
-  type HostAuthOption,
-  type HostFormValues,
-} from './hostForm.js';
+import { HOST_AUTH_OPTIONS, type HostAuthOption, type HostFormValues } from './hostForm.js';
 import type { Interaction } from '../interaction/types.js';
 
 export interface HostControllerDeps {
@@ -61,20 +59,13 @@ export class HostController {
       return;
     }
     const platform = values.platform as HostPlatform;
-    if (!HOST_PLATFORMS.includes(platform)) {
-      this.deps.error(`Platform must be ${HOST_PLATFORMS.join(', ')}.`);
-      return;
-    }
     const shell = values.shell.trim() ? (values.shell as TargetShell) : undefined;
-    if (shell && !TARGET_SHELLS.includes(shell)) {
-      this.deps.error(`Shell must be ${TARGET_SHELLS.join(', ')}.`);
+    const validationError = validateHostTarget(values.platform, shell);
+    if (validationError) {
+      this.deps.error(validationError);
       return;
     }
-    const defaultShell = defaultShellForHost(platform);
-    const commandAllowlist = values.allowCommands
-      .split(',')
-      .map((entry) => entry.trim())
-      .filter(Boolean);
+    const commandAllowlist = parseCommandAllowlist(values.allowCommands);
     const hosts = this.deps.hosts();
     if (hosts.some((host) => host.name === values.name && host.name !== originalName)) {
       this.deps.error(`A host named ${values.name} already exists.`);
@@ -94,9 +85,7 @@ export class HostController {
               ? { type: 'keyboard-interactive' }
               : { type: 'agent' },
       ...(values.proxyJump.trim() ? { proxyJump: values.proxyJump.trim() } : {}),
-      ...(platform !== 'linux' ? { platform } : {}),
-      ...(shell && shell !== defaultShell ? { shell } : {}),
-      ...(isVendorPlatform(platform) && commandAllowlist.length > 0 ? { commandAllowlist } : {}),
+      ...normalizeHostTarget({ platform, shell, commandAllowlist }),
       tags: values.tags
         .split(',')
         .map((tag) => tag.trim())

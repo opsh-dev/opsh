@@ -1,38 +1,15 @@
 import type { TaskRecord } from '../core/types.js';
-import { mixedFamilyError, profileLabel, type TargetProfile } from '../core/profile.js';
 import type { AgentRuntime } from './runtime.js';
 import {
   formatRunbookPreview,
   oneLine,
-  renderCommand,
-  resolveStepHosts,
   resolveVariables,
   type RenderedRunbookStep,
 } from './runbooks.js';
+import { classifyRunbookSteps, checkRunbookTargets } from './runbookPlan.js';
 import { newTaskId } from './taskId.js';
 import { detectionFailureMessage } from '../core/targetRuntime.js';
 import type { RunbookRunOptions } from './types.js';
-
-function runbookShell(profile: TargetProfile): 'sh' | 'powershell' | 'vendor' {
-  return profile.family === 'windows' ? 'powershell' : profile.family === 'vendor' ? 'vendor' : 'sh';
-}
-
-function riskForStep(
-  runtime: AgentRuntime,
-  command: string,
-  sudo: boolean,
-  hosts: string[],
-): RenderedRunbookStep['risk'] {
-  const profiles = hosts.map((host) => runtime.options.targets.profile(host));
-  const assessments = profiles.map((profile) =>
-    runtime.options.executor.options.classifier.classify(command, profile),
-  );
-  const rank = { 'read-only': 0, modifying: 1, destructive: 2 } as const;
-  const base = assessments.reduce((best, next) =>
-    rank[next.level] > rank[best.level] ? next : best,
-  );
-  return sudo && base.level === 'read-only' ? 'modifying' : base.level;
-}
 
 /**
  * Execute a runbook sequentially without the LLM. Every step goes through
@@ -94,43 +71,27 @@ export async function runRunbook(
       return runtime.finish(task, signal, run.signal, onAbort);
     }
 
-    const targetProfiles = run.targetHosts.map((host) => options.targets.profile(host));
-    const unresolvedHosts = run.targetHosts.filter((_host, index) => !targetProfiles[index]!.resolved);
-    if (unresolvedHosts.length > 0) {
+    const targetCheck = checkRunbookTargets(options.targets, run.targetHosts);
+    if (!targetCheck.ok) {
       task.status = 'failed';
-      task.summary = `Runbook "${runbook.id}" is waiting for platform detection on ${unresolvedHosts.join(', ')}. Set platform/shell or retry auto-detection.`;
+      task.summary = `Runbook "${runbook.id}" cannot run: ${targetCheck.reason}`;
       runtime.emit({ type: 'error', message: task.summary });
       return runtime.finish(task, signal, run.signal, onAbort);
     }
-    const unsupported = targetProfiles.find((profile) => !profile.supportsExec);
-    if (unsupported) {
-      task.status = 'failed';
-      task.summary = `Runbook "${runbook.id}" cannot run on ${profileLabel(unsupported)}: that profile has no command execution.`;
-      runtime.emit({ type: 'error', message: task.summary });
-      return runtime.finish(task, signal, run.signal, onAbort);
-    }
-    const familyError = mixedFamilyError(targetProfiles);
-    if (familyError) {
-      task.status = 'failed';
-      task.summary = `Runbook "${runbook.id}" cannot run across mixed platforms. ${familyError}`;
-      runtime.emit({ type: 'error', message: task.summary });
-      return runtime.finish(task, signal, run.signal, onAbort);
-    }
-    const shell = runbookShell(targetProfiles[0]!);
 
     // Resolve and classify every step before running any of them. This lets a
     // plan-mode lock refuse the whole change runbook instead of partially
     // executing its read-only prefix.
-    const steps: RenderedRunbookStep[] = runbook.steps.map((step) => {
-      const command = renderCommand(step.command, variables, shell);
-      const hosts = resolveStepHosts(step, options.targets.hosts, run.targetHosts);
-      return {
-        name: oneLine(step.name),
-        command,
-        hosts,
-        risk: riskForStep(runtime, command, step.sudo === true, hosts),
-        sudo: step.sudo === true,
-      };
+    const steps = classifyRunbookSteps({
+      runbook: {
+        ...runbook,
+        steps: runbook.steps.map((step) => ({ ...step, name: oneLine(step.name) })),
+      },
+      variables,
+      targets: options.targets,
+      targetHosts: run.targetHosts,
+      shell: targetCheck.shell,
+      classifier: runtime.options.executor.options.classifier,
     });
     const preview = formatRunbookPreview(
       runbook,

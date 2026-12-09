@@ -21,6 +21,23 @@ export function maxRisk(a: RiskLevel, b: RiskLevel): RiskLevel {
   return RANK[a] >= RANK[b] ? a : b;
 }
 
+/** The assessment with the highest risk; the first one wins on a tie. */
+export function maxAssessment(assessments: RiskAssessment[]): RiskAssessment {
+  const [first, ...rest] = assessments;
+  if (!first) {
+    return {
+      level: 'read-only',
+      description: 'No target',
+      ruleId: 'empty',
+      known: true,
+    };
+  }
+  return rest.reduce(
+    (best, next) => (RANK[next.level] > RANK[best.level] ? next : best),
+    first,
+  );
+}
+
 /** Built-in destructive rules that match a bare word, which also appears in log searches and listings. */
 const BARE_WORD_RULES = new Set(['shutdown', 'disk-wipe']);
 

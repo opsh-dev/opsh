@@ -3,7 +3,7 @@ import type { AuditAction, Capability, CommandResult, ExecResult } from '../../c
 import { mixedFamilyError, profileLabel } from '../../core/profile.js';
 import { commandCapabilities } from '../../safety/capabilities.js';
 import { findSensitiveReadPath } from '../../safety/paths.js';
-import type { RiskAssessment } from '../../safety/risk.js';
+import { maxAssessment, type RiskAssessment } from '../../safety/risk.js';
 import { mapLimit } from '../../util/mapLimit.js';
 import type { ToolRuntime } from './runtime.js';
 import type { ToolContext, ToolResult, ToolHostResult } from './types.js';
@@ -19,25 +19,6 @@ function approvalReason(
   if (sensitivePath) reasons.push(`Reads a sensitive file: ${sensitivePath}`);
   if (reasons.length > 0) return reasons.join('; ');
   return (assessment.known ? undefined : assessment.reason) ?? assessment.description;
-}
-
-const RISK_RANK: Record<RiskLevel, number> = { 'read-only': 0, modifying: 1, destructive: 2 };
-
-/** Risk for a target set is the maximum across the profiles that will run it. */
-function maxAssessment(assessments: RiskAssessment[]): RiskAssessment {
-  const [first, ...rest] = assessments;
-  if (!first) {
-    return {
-      level: 'read-only',
-      description: 'No target',
-      ruleId: 'empty',
-      known: true,
-    };
-  }
-  return rest.reduce(
-    (best, next) => (RISK_RANK[next.level] > RISK_RANK[best.level] ? next : best),
-    first,
-  );
 }
 
 export async function runCommand(

@@ -7,19 +7,16 @@ import {
   loadRunbook,
   loadRunbooks,
   parseVariableAssignment,
-  renderCommand,
   resolveInvocationTarget,
-  resolveStepHosts,
   resolveVariables,
   validateRunbook,
   validateRunbooks,
-  type RenderedRunbookStep,
   type RunbookDocument,
   type RunbookValidation,
 } from '../../agent/runbooks.js';
+import { classifyRunbookSteps, checkRunbookTargets } from '../../agent/runbookPlan.js';
 import { createServices } from '../../agent/services.js';
-import { mixedFamilyError, profileLabel, type TargetProfile } from '../../core/profile.js';
-import { detectionFailureMessage, type TargetRuntime } from '../../core/targetRuntime.js';
+import { detectionFailureMessage } from '../../core/targetRuntime.js';
 import { APPROVAL_MODES, isApprovalMode } from '../../safety/modes.js';
 import { projectRunbooksDir, runbooksDir, tasksDir } from '../../util/paths.js';
 import { fail } from '../../startup.js';
@@ -61,44 +58,6 @@ function parseRunbookArgs(args: string[]): ParsedRunbookArgs {
     positional.push(arg);
   }
   return { flags, sets, positional };
-}
-
-function classifySteps(
-  runbook: RunbookDocument,
-  variables: Record<string, string>,
-  targets: TargetRuntime,
-  targetHosts: readonly string[],
-  classifier: { classify(command: string, profile?: TargetProfile): { level: RenderedRunbookStep['risk'] } },
-): RenderedRunbookStep[] {
-  const targetProfiles = targetHosts.map((host) => targets.profile(host));
-  const unsupported = targetProfiles.find((profile) => !profile.supportsExec);
-  if (unsupported) fail(`opsh: ${profileLabel(unsupported)} has no command execution; runbook cannot run there.`);
-  const familyError = mixedFamilyError(targetProfiles);
-  if (familyError) fail(`opsh: ${familyError}`);
-  const shell =
-    targetProfiles[0]!.family === 'windows'
-      ? 'powershell'
-      : targetProfiles[0]!.family === 'vendor'
-        ? 'vendor'
-        : 'sh';
-  const rank = { 'read-only': 0, modifying: 1, destructive: 2 } as const;
-  return runbook.steps.map((step) => {
-    const command = renderCommand(step.command, variables, shell);
-    const hosts = resolveStepHosts(step, targets.hosts, targetHosts);
-    const assessments = hosts.map((host) =>
-      classifier.classify(command, targets.profile(host)),
-    );
-    const base = assessments.reduce((best, next) =>
-      rank[next.level] > rank[best.level] ? next : best,
-    );
-    return {
-      name: step.name,
-      command,
-      hosts,
-      risk: step.sudo === true && base.level === 'read-only' ? 'modifying' : base.level,
-      sudo: step.sudo === true,
-    };
-  });
 }
 
 function stepLabel(count: number): string {
@@ -335,13 +294,16 @@ export async function cmdRunbook(args: string[]): Promise<void> {
         );
       }
     }
-    const steps = classifySteps(
+    const targetCheck = checkRunbookTargets(services.targets, targetNames);
+    if (!targetCheck.ok) fail(`opsh: ${targetCheck.reason}`);
+    const steps = classifyRunbookSteps({
       runbook,
       variables,
-      services.targets,
-      targetNames,
-      services.executor.options.classifier,
-    );
+      targets: services.targets,
+      targetHosts: targetNames,
+      shell: targetCheck.shell,
+      classifier: services.executor.options.classifier,
+    });
     const preview = formatRunbookPreview(
       runbook,
       resolvedTarget.expression,

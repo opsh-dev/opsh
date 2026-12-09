@@ -1,4 +1,9 @@
-import { HOST_PLATFORMS, TARGET_SHELLS, type TargetPlatform } from '../../config/types.js';
+import {
+  HOST_PLATFORM_OPTIONS,
+  HOST_SHELL_OPTIONS,
+  isAutoPlatform,
+  isVendorPlatform,
+} from '../../core/hostTarget.js';
 
 export interface HostFormValues {
   name: string;
@@ -22,22 +27,9 @@ export const HOST_AUTH_OPTIONS = [
   'keyboard-interactive',
 ] as const;
 
-export const HOST_PLATFORM_OPTIONS = HOST_PLATFORMS;
-export const HOST_SHELL_OPTIONS = TARGET_SHELLS;
+export { HOST_PLATFORM_OPTIONS, HOST_SHELL_OPTIONS, isAutoPlatform, isVendorPlatform };
 
 export type HostAuthOption = (typeof HOST_AUTH_OPTIONS)[number];
-export type HostPlatformOption = (typeof HOST_PLATFORM_OPTIONS)[number];
-export type HostShellOption = (typeof HOST_SHELL_OPTIONS)[number];
-
-const VENDOR_PLATFORMS = new Set<TargetPlatform>(['ios', 'junos', 'generic']);
-
-export function isVendorPlatform(platform: string | undefined): boolean {
-  return VENDOR_PLATFORMS.has((platform ?? 'linux') as TargetPlatform);
-}
-
-export function isAutoPlatform(platform: string | undefined): boolean {
-  return (platform ?? 'linux') === 'auto';
-}
 
 const HOST_FORM_KEYS: Array<keyof HostFormValues> = [
   'name',

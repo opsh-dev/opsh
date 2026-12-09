@@ -31,12 +31,14 @@ CLI (src/cli.ts → src/cli/commands/)
         ├─ agent/services.ts    config/SSH/tool assembly shared by TUI and CLI
         ├─ agent/headless.ts    one non-interactive task, flag-based approvals
         ├─ agent/runbooks.ts    runbook schema, loading, variables, step target narrowing
+        ├─ agent/runbookPlan.ts shared target checks and step classification for runbooks
         ├─ agent/runbookRunner.ts  sequential runbook execution through ToolExecutor
         ├─ core/agent.ts        agent facade: provider, context, persistence
         │    └─ core/agent/     task loop, direct path, tool dispatch, system prompt
         ├─ core/target.ts       target expression parser/resolver
         ├─ core/profile.ts      per-host platform/shell capability profile
         ├─ core/targetRuntime.ts session target state, detection, and resolved profiles
+        ├─ core/hostTarget.ts   shared host target validation and persisted-field rules
         ├─ tools/executor.ts    tool facade: validation, audit, events
         │    ├─ tools/executor/ per-tool handlers (commands, files, agent tools)
         │    └─ tools/runs/     run supervisor and durable run journal
