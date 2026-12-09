@@ -91,7 +91,7 @@ function powershellWrapper(command: string, executable: string): string {
 
 /** SFTP uses `/` separators even when the Windows target accepts backslashes. */
 function sftpPathFor(path: string, profile: TargetProfile): string {
-  return profile.family === 'windows' ? path.replace(/\\/g, '/') : path;
+  return profile.platform === 'windows' ? path.replace(/\\/g, '/') : path;
 }
 
 const DELETE_ENTRY_LIMIT = 10_000;

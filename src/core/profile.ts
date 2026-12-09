@@ -156,9 +156,9 @@ function buildProfile(
   const defaults = PLATFORMS[platform] ?? PLATFORMS.linux;
   const family = SHELL_FAMILY[shell] ?? defaults.family;
   const classifier = SHELL_CLASSIFIER[shell] ?? defaults.classifier;
-  // Privilege and metadata follow the OS family and the language that actually
-  // runs: PowerShell on a Linux host does not use sudo -S or POSIX chmod, and a
-  // POSIX shell on Windows does not gain Linux ownership semantics.
+  // Privilege follows the command language: PowerShell does not use the POSIX
+  // sudo wrapper. File metadata and SFTP availability are properties of the
+  // target OS, not of the shell used to run commands there.
   const supportsSudo = family === 'posix' && platform !== 'esxi' && platform !== 'windows';
   return {
     platform,
@@ -167,8 +167,8 @@ function buildProfile(
     classifier,
     supportsExec: classifier !== 'none',
     supportsSudo,
-    supportsPosixMetadata: family === 'posix' && platform !== 'windows',
-    supportsSftp: family !== 'vendor' && defaults.supportsSftp,
+    supportsPosixMetadata: defaults.supportsPosixMetadata,
+    supportsSftp: defaults.supportsSftp,
     commandAllowlist,
     resolved: true,
   };

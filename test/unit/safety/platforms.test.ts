@@ -82,6 +82,18 @@ describe('PowerShell and vendor classification', () => {
     expect(classifier.classify('Invoke-WebRequest https://example.com', windows).level).not.toBe('read-only');
   });
 
+  it('does not treat cmdlet names in arguments as executed cmdlets', () => {
+    expect(classifier.classify('Get-Help Remove-Item', windows)).toMatchObject({ level: 'read-only' });
+    expect(classifier.classify('Get-Command Remove-Item', windows)).toMatchObject({ level: 'read-only' });
+    expect(classifier.classify('Get-Help Update-Help', windows)).toMatchObject({ level: 'read-only' });
+    expect(classifier.classify('Get-Content C:\\Update-Plan.txt', windows)).toMatchObject({
+      level: 'read-only',
+    });
+    // An unparseable line still keeps the stronger label when it names a
+    // destructive cmdlet.
+    expect(classifier.classify('Remove-Item C:\\x.txt; Get-Date', windows).level).toBe('destructive');
+  });
+
   it('fails closed for cmd.exe', () => {
     expect(classifier.classify('dir C:\\', resolveTargetProfile({ platform: 'windows', shell: 'cmd' }))).toMatchObject({
       level: 'modifying',

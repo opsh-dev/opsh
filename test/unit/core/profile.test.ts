@@ -122,6 +122,25 @@ describe('target profiles', () => {
     expect(profileLabel(profile)).toBe('Auto (not detected)');
   });
 
+  it('derives file capabilities from the platform, not the shell', () => {
+    expect(resolveTargetProfile({ platform: 'linux', shell: 'powershell' })).toMatchObject({
+      platform: 'linux',
+      shell: 'powershell',
+      family: 'windows',
+      supportsPosixMetadata: true,
+      supportsSftp: true,
+      supportsSudo: false,
+    });
+    expect(resolveTargetProfile({ platform: 'windows', shell: 'sh' })).toMatchObject({
+      platform: 'windows',
+      shell: 'sh',
+      family: 'posix',
+      supportsPosixMetadata: false,
+      supportsSftp: true,
+      supportsSudo: false,
+    });
+  });
+
   it('resolves an auto host from detection while keeping an explicit shell override', () => {
     const detected = resolveTargetProfile({ platform: 'auto' }, { platform: 'windows' });
     expect(detected).toMatchObject({

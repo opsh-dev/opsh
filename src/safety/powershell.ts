@@ -144,6 +144,28 @@ function unproven(reason: string): RiskAssessment {
   };
 }
 
+function knownRisk(token: string): RiskAssessment | undefined {
+  if (DESTRUCTIVE.test(token)) {
+    return {
+      level: 'destructive',
+      description: 'Destructive PowerShell command',
+      ruleId: 'powershell-destructive',
+      known: true,
+      reason: 'This PowerShell command stops, removes, formats, or rewrites system state.',
+    };
+  }
+  if (MODIFYING.test(token)) {
+    return {
+      level: 'modifying',
+      description: 'Modifying PowerShell command',
+      ruleId: 'powershell-modifying',
+      known: true,
+      reason: 'This PowerShell command writes or changes state.',
+    };
+  }
+  return undefined;
+}
+
 function tokenize(source: string): string[] | undefined {
   const tokens: string[] = [];
   let current = '';
@@ -253,31 +275,20 @@ export function classifyPowerShell(
   if (!normalized) {
     return { level: 'read-only', description: 'Empty command', ruleId: 'empty', known: true };
   }
-  if (DESTRUCTIVE.test(normalized)) {
-    return {
-      level: 'destructive',
-      description: 'Destructive PowerShell command',
-      ruleId: 'powershell-destructive',
-      known: true,
-      reason: 'This PowerShell command stops, removes, formats, or rewrites system state.',
-    };
-  }
-  if (MODIFYING.test(normalized)) {
-    return {
-      level: 'modifying',
-      description: 'Modifying PowerShell command',
-      ruleId: 'powershell-modifying',
-      known: true,
-      reason: 'This PowerShell command writes or changes state.',
-    };
-  }
   const tokens = tokenize(normalized);
   if (!tokens || tokens.length === 0) {
-    return unproven('PowerShell syntax that opsh cannot analyze');
+    // The command is outside the simple proof. If the whole line still names a
+    // destructive/modifying cmdlet, keep the stronger label for the approval.
+    return knownRisk(normalized) ?? unproven('PowerShell syntax that opsh cannot analyze');
   }
-  const cmdlet = canonical(tokens[0]!);
+  const first = tokens[0]!;
+  // Only the command token decides the cmdlet risk. Arguments such as
+  // `Get-Help Remove-Item` are descriptions, not executed cmdlets.
+  const tokenRisk = knownRisk(first);
+  if (tokenRisk) return tokenRisk;
+  const cmdlet = canonical(first);
   if (!READ_ONLY_CMDLETS.has(cmdlet)) {
-    return unproven(`Not recognized as a read-only PowerShell cmdlet: ${tokens[0]}`);
+    return unproven(`Not recognized as a read-only PowerShell cmdlet: ${first}`);
   }
   const writeParameter = tokens.find((token) => WRITE_PARAMETERS.has(parameterName(token)));
   if (writeParameter) {
