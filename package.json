@@ -1,6 +1,6 @@
 {
   "name": "@opsh-dev/opsh",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Operator Shell - terminal AI assistant for system administrators",
   "homepage": "https://opsh.dev",
   "repository": {
