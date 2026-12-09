@@ -1,6 +1,5 @@
-import type { HostConfig } from '../config/types.js';
 import type { Workspace } from '../core/workspace.js';
-import type { ConnectionStatus, PromptMention, TaskPlan, TaskRecord } from '../core/types.js';
+import type { PromptMention, TaskPlan, TaskRecord } from '../core/types.js';
 import type { RunbookDocument } from './runbooks.js';
 import type { LLMProvider } from '../llm/types.js';
 import type { LLMFailureKind } from '../llm/errors.js';
@@ -8,11 +7,8 @@ import type { LlmRetryConfig } from '../llm/retry.js';
 import type { ReasoningEffort } from '../llm/effort.js';
 import type { ApprovalManager } from '../safety/approval.js';
 import type { Redactor } from '../safety/redaction.js';
+import type { TargetRuntime } from '../core/targetRuntime.js';
 import type { ToolExecutor, ToolStreamEvent } from '../tools/executor.js';
-import type {
-  TargetDetectionContext,
-  TargetDetectionResult,
-} from './targetDetection.js';
 
 export type AgentEvent =
   | { type: 'task-start'; task: TaskRecord }
@@ -52,8 +48,8 @@ export interface AgentEngineOptions {
   executor: ToolExecutor;
   approvals: ApprovalManager;
   redactor: Redactor;
-  hosts: HostConfig[];
-  getStatus?: (host: string) => ConnectionStatus;
+  /** Session target inventory, connection status, and resolved profiles. */
+  targets: TargetRuntime;
   maxToolIterations: number;
   /** Aggregate characters of one tool result sent to the model. */
   maxToolResultChars?: number;
@@ -74,16 +70,6 @@ export interface AgentEngineOptions {
   confirmThreshold: number;
   confirmMultiHost: boolean;
   planFirst: boolean;
-  prepareHosts?: (hosts: string[], signal: AbortSignal) => Promise<void>;
-  /**
-   * Resolve `platform: auto` hosts after connecting and before classification.
-   * Unresolved connected hosts block the run instead of falling back to Linux.
-   */
-  detectTargets?: (
-    hosts: readonly string[],
-    context: TargetDetectionContext,
-    signal: AbortSignal,
-  ) => Promise<TargetDetectionResult>;
   tasksDir: string;
   onEvent?: (event: AgentEvent) => void;
 }

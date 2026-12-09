@@ -1,5 +1,5 @@
 import type { ExecResult, RemoteDirectoryEntry } from '../../core/types.js';
-import { profileForHostName, profileLabel } from '../../core/profile.js';
+import { profileLabel } from '../../core/profile.js';
 import type { ToolContext, ToolResult } from './types.js';
 import type { ToolRuntime } from './runtime.js';
 import { runCommand as runRemoteCommand } from './commands.js';
@@ -82,7 +82,7 @@ function succeeded(stdout: string, started: number): ExecResult {
 /** Vendor profiles have no SFTP; file tools fail closed rather than fall back to a shell. */
 function unsupportedSftp(runtime: ToolRuntime, hosts: string[]) {
   return hosts
-    .map((host) => profileForHostName(host, runtime.options.hosts))
+    .map((host) => runtime.options.targets.profile(host))
     .find((profile) => !profile.supportsSftp);
 }
 

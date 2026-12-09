@@ -18,8 +18,9 @@ import { MAX_DIFF_INPUT_CHARS } from '../../../src/tools/executor/files.js';
 import { InMemorySudo } from '../../../src/safety/sudo.js';
 import { estimateMessagesChars, isCheckpointMessage } from '../../../src/agent/compaction.js';
 import type { ApprovalDecision, ApprovalRequest, Approver, ConnectionStatus, ExecOptions, ExecResult } from '../../../src/core/types.js';
-import type { ApprovalMode, HostConfig } from '../../../src/config/types.js';
+import type { ApprovalMode, HostConfig, TargetPlatform } from '../../../src/config/types.js';
 import { host } from '../../support/fixtures.js';
+import { targetRuntime } from '../../support/targets.js';
 
 class FakeSessions {
   calls: Array<{ host: string; command: string }> = [];
@@ -78,11 +79,7 @@ interface SetupOptions {
   maxToolResultChars?: number;
   contextWindow?: number;
   responder?: MockResponder;
-  detectTargets?: (
-    hosts: readonly string[],
-    context: { taskId: string; prompt: string },
-    signal: AbortSignal,
-  ) => Promise<{ unresolved: Array<{ host: string; reason: string }> }>;
+  probe?: (host: string, timeoutMs?: number) => Promise<TargetPlatform | undefined>;
 }
 
 async function setup(options: SetupOptions) {
@@ -98,6 +95,10 @@ async function setup(options: SetupOptions) {
   });
   const audit = new AuditLog({ enabled: true, path: path.join(dir, 'audit.jsonl') }, redactor);
   const sessions = options.sessions ?? new FakeSessions(options.hosts.map((entry) => entry.name));
+  const targets = targetRuntime(options.hosts, {
+    status: (name) => sessions.status(name),
+    ...(options.probe ? { probe: options.probe } : {}),
+  });
   const sudo = new InMemorySudo(async () => 'sudo-password');
   const executor = new ToolExecutor({
     sessions,
@@ -107,7 +108,7 @@ async function setup(options: SetupOptions) {
     redactor,
     sudo,
     config: { concurrency: 4, maxOutputBytes: 4096, commandTimeoutMs: 5000, failFast: false },
-    hosts: options.hosts,
+    targets,
   });
   const index = { value: 0 };
   const provider = new MockLLMProvider(
@@ -123,8 +124,7 @@ async function setup(options: SetupOptions) {
     executor,
     approvals,
     redactor,
-    hosts: options.hosts,
-    getStatus: (name) => sessions.status(name),
+    targets,
     maxToolIterations: 10,
     ...(options.maxContextChars !== undefined ? { maxContextChars: options.maxContextChars } : {}),
     ...(options.contextWindow !== undefined ? { contextWindow: options.contextWindow } : {}),
@@ -142,7 +142,6 @@ async function setup(options: SetupOptions) {
     confirmThreshold: options.confirmThreshold ?? 1,
     confirmMultiHost: true,
     planFirst: options.planFirst ?? true,
-    ...(options.detectTargets ? { detectTargets: options.detectTargets } : {}),
     tasksDir: path.join(dir, 'tasks'),
   });
   return { dir, redactor, approvals, audit, sessions, executor, provider, agent, classifier, index };
@@ -159,9 +158,7 @@ describe('agent loop', () => {
       target: ['auto-01'],
       targetExpression: 'auto-01',
       responses: [textResponse('should not run')],
-      detectTargets: async () => ({
-        unresolved: [{ host: 'auto-01', reason: 'probe failed' }],
-      }),
+      probe: async () => undefined,
     });
 
     const task = await setupResult.agent.runTask({

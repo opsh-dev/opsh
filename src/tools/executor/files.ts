@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createTwoFilesPatch } from 'diff';
-import { profileForHostName, profileLabel } from '../../core/profile.js';
+import { profileLabel } from '../../core/profile.js';
 import { classifyReadPath, classifyWritePath, type PathSensitivity } from '../../safety/paths.js';
 import { mapLimit } from '../../util/mapLimit.js';
 import type { ToolRuntime } from './runtime.js';
@@ -350,7 +350,7 @@ export async function readFile(
       : options.config.maxOutputBytes;
   runtime.emit({ type: 'tool-start', name: 'read_file', summary: `read ${options.redactor.redact(path)}`, hosts: validation.hosts });
 
-  const profiles = validation.hosts.map((host) => profileForHostName(host, options.hosts));
+  const profiles = validation.hosts.map((host) => options.targets.profile(host));
   const unsupported = profiles.find((profile) => !profile.supportsSftp);
   if (unsupported) {
     return runtime.blockedResult(
@@ -487,7 +487,7 @@ export async function writeFile(
     return runtime.blockedResult('write_file', validation.hosts, 'content exceeds the 1 MiB write limit');
   }
   const unsupportedWrite = validation.hosts
-    .map((host) => profileForHostName(host, options.hosts))
+    .map((host) => options.targets.profile(host))
     .find((profile) => !profile.supportsSftp);
   if (unsupportedWrite) {
     return runtime.blockedResult(
@@ -521,7 +521,7 @@ export async function writeFile(
       previous,
       started,
       context,
-      sensitivity: classifyWritePath(path, profileForHostName(host, options.hosts).platform),
+      sensitivity: classifyWritePath(path, options.targets.profile(host).platform),
     });
   });
   const result: ToolResult = {
@@ -566,7 +566,7 @@ export async function editFile(
     return runtime.blockedResult('edit_file', validation.hosts, 'new_text must be a string');
   }
   const unsupportedEdit = validation.hosts
-    .map((host) => profileForHostName(host, options.hosts))
+    .map((host) => options.targets.profile(host))
     .find((profile) => !profile.supportsSftp);
   if (unsupportedEdit) {
     return runtime.blockedResult(
@@ -632,7 +632,7 @@ export async function editFile(
       previous,
       started,
       context,
-      sensitivity: classifyWritePath(path, profileForHostName(host, options.hosts).platform),
+      sensitivity: classifyWritePath(path, options.targets.profile(host).platform),
     });
   });
   const result: ToolResult = {

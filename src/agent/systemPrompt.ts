@@ -1,13 +1,12 @@
-import type { HostConfig } from '../config/types.js';
-import { resolveTargetProfile, type TargetFamily } from '../core/profile.js';
-import type { ConnectionStatus } from '../core/types.js';
+import type { TargetFamily } from '../core/profile.js';
+import type { TargetRuntime } from '../core/targetRuntime.js';
 
-function hostMetadata(hosts: HostConfig[], target: Set<string>, status?: (host: string) => ConnectionStatus): string {
-  return hosts
+function hostMetadata(targets: TargetRuntime, target: Set<string>): string {
+  return targets.hosts
     .map((host) => {
       const selected = target.has(host.name) ? 'TARGET' : 'not-target';
-      const state = status?.(host.name) ?? 'unknown';
-      const profile = resolveTargetProfile(host);
+      const state = targets.status(host.name);
+      const profile = targets.profile(host.name);
       const platform = profile.resolved ? profile.platform : 'auto';
       const shell = profile.resolved ? profile.shell : 'auto';
       return `- ${host.name} (${host.user}@${host.address}:${host.port}) platform=${platform} shell=${shell} tags=[${host.tags.join(', ')}] group=${host.group ?? '-'} status=${state} ${selected}`;
@@ -15,24 +14,25 @@ function hostMetadata(hosts: HostConfig[], target: Set<string>, status?: (host: 
     .join('\n');
 }
 
-function targetFamilies(hosts: HostConfig[], target: Set<string>): Set<TargetFamily> {
+function targetFamilies(targets: TargetRuntime, target: Set<string>): Set<TargetFamily> {
   return new Set(
-    hosts.filter((host) => target.has(host.name)).map((host) => resolveTargetProfile(host).family),
+    targets.hosts
+      .filter((host) => target.has(host.name))
+      .map((host) => targets.profile(host.name).family),
   );
 }
 
 export function buildSystemPrompt(options: {
   targetExpression: string;
   targetHosts: string[];
-  hosts: HostConfig[];
-  getStatus?: (host: string) => ConnectionStatus;
+  targets: TargetRuntime;
   planFirst: boolean;
   readOnly: boolean;
   workspaceRoot?: string;
 }): string {
   const target = new Set(options.targetHosts);
   const localOnly = options.targetHosts.length === 0;
-  const families = targetFamilies(options.hosts, target);
+  const families = targetFamilies(options.targets, target);
   const family = families.size === 1 ? [...families][0]! : undefined;
   const mixed = families.size > 1 && !families.has('unknown');
   const unresolved = families.has('unknown');
@@ -104,7 +104,7 @@ TARGET PLATFORMS:
 CURRENT TARGET SET: "${options.targetExpression}" = ${options.targetHosts.join(', ') || '(none)'}
 
 HOST INVENTORY (metadata only; no secrets):
-${hostMetadata(options.hosts, target, options.getStatus)}
+${hostMetadata(options.targets, target)}
 ${local}${platformGuidance}${mode}
 HARD SAFETY RULES:
 - Every file or command tool takes scope "local" for the launch workspace or scope "remote" with hosts from CURRENT TARGET SET. Choose the scope the request needs; never mix local and remote in one call.

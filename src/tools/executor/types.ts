@@ -1,4 +1,4 @@
-import type { HostConfig } from '../../config/types.js';
+import type { TargetRuntime } from '../../core/targetRuntime.js';
 import type { Workspace } from '../../core/workspace.js';
 import type {
   CommandResult,
@@ -137,7 +137,8 @@ export interface ToolExecutorOptions {
   redactor: Redactor;
   sudo: SudoPrompt;
   config: ToolExecutorConfig;
-  hosts: HostConfig[];
+  /** Session target inventory and resolved profiles. */
+  targets: TargetRuntime;
   onEvent?: (event: ToolStreamEvent) => void;
   onCommandResult?: (result: CommandResult) => void;
 }

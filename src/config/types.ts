@@ -61,10 +61,6 @@ export interface HostConfig {
    * read-only. Everything else asks. Ignored for POSIX and Windows targets.
    */
   commandAllowlist?: string[];
-  /** Runtime-only auto-detection result. Never written to hosts.yaml. */
-  resolvedPlatform?: TargetPlatform;
-  /** Runtime-only shell derived from the detected platform. Never written. */
-  resolvedShell?: TargetShell;
 }
 
 interface ReconnectConfig {

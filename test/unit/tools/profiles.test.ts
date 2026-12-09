@@ -8,6 +8,7 @@ import { InMemorySudo } from '../../../src/safety/sudo.js';
 import { ToolExecutor } from '../../../src/tools/executor.js';
 import type { ToolContext } from '../../../src/tools/executor/types.js';
 import { host } from '../../support/fixtures.js';
+import { targetRuntime } from '../../support/targets.js';
 import type { HostConfig } from '../../../src/config/types.js';
 
 function setup(hosts: HostConfig[]) {
@@ -54,7 +55,7 @@ function setup(hosts: HostConfig[]) {
       commandTimeoutMs: 5_000,
       failFast: false,
     },
-    hosts,
+    targets: targetRuntime(hosts),
   });
   const context: ToolContext = {
     taskId: 'task-profiles',

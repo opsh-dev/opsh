@@ -127,8 +127,7 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
     executor: services.executor,
     approvals: services.approvals,
     redactor: services.redactor,
-    hosts: services.hostConfigs,
-    getStatus: (host) => services.manager.status(host),
+    targets: services.targets,
     maxToolIterations: config.app.maxToolIterations,
     maxToolResultChars: config.app.maxToolResultChars,
     maxContextChars: config.app.maxContextChars,
@@ -148,12 +147,6 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
     confirmThreshold: config.app.confirmThreshold,
     confirmMultiHost: preset.multiHostConfirmation,
     planFirst: preset.planFirst,
-    prepareHosts: async (hosts) => {
-      const pending = hosts.filter((name) => services.manager.status(name) !== 'connected');
-      if (pending.length === 0) return;
-      await Promise.allSettled(pending.map((name) => services.manager.connect(name)));
-    },
-    detectTargets: (hosts, context, signal) => services.detectTargets(hosts, context, signal),
     tasksDir: tasksDir(),
     ...(options.onEvent ? { onEvent: options.onEvent } : {}),
   });

@@ -29,7 +29,8 @@ import { MenuController } from './menu/menuController.js';
 import { ModelController } from './models/modelController.js';
 import { UiPreferences } from './preferences.js';
 import { loadCustomThemes } from './theme.js';
-import { createServices, type Services } from '../agent/services.js';
+import { createServices } from '../agent/services.js';
+import type { TargetRuntime } from '../core/targetRuntime.js';
 import {
   loadRunbook,
   loadRunbooks,
@@ -150,15 +151,13 @@ export class AppController implements Approver, SshSecretPrompts {
     notice: (text, tone) => this.notice(text, tone),
     error: (text) => this.error(text),
     config: () => this.config,
-    hosts: () => this.hostConfigs,
-    manager: () => this.manager,
+    targets: () => this.targets,
     executor: () => this.executor,
     approvals: () => this.approvals,
     redactor: () => this.redactor,
     stream: () => this.stream,
     enqueueInteraction: (interaction) => this.dialogs.enqueueInteraction(interaction),
     preferences: () => this.preferences,
-    detectTargets: (hosts, context, signal) => this.detectTargets(hosts, context, signal),
   });
   private createExecutor!: (approvals: ApprovalManager) => ToolExecutor;
   private sessions = new SessionController({
@@ -251,7 +250,7 @@ export class AppController implements Approver, SshSecretPrompts {
   private approvals!: ApprovalManager;
   private sudo!: InMemorySudo;
   private executor!: ToolExecutor;
-  private detectTargets!: Services['detectTargets'];
+  private targets!: TargetRuntime;
   private runs!: RunSupervisor;
   private journal!: RunJournal;
   private hostConfigs: HostConfig[] = [];
@@ -320,8 +319,7 @@ export class AppController implements Approver, SshSecretPrompts {
       notice: (text, tone) => view.notice(text, tone),
       error: (text) => view.error(text),
       config: () => this.config,
-      hosts: () => this.hostConfigs,
-      manager: () => this.manager,
+      targets: () => this.targets,
       executor: () => executor,
       approvals: () => approvals,
       redactor: () => this.redactor,
@@ -403,7 +401,7 @@ export class AppController implements Approver, SshSecretPrompts {
       this.sudo = services.sudo;
       this.manager = services.manager;
       this.executor = services.executor;
-      this.detectTargets = services.detectTargets;
+      this.targets = services.targets;
       this.runs = services.runs;
       this.journal = services.journal;
       this.createExecutor = services.createExecutor;

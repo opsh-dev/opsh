@@ -1,6 +1,5 @@
 import type { RiskLevel } from '../config/types.js';
 import type { AuditEntry, CommandResult } from '../core/types.js';
-import { resolveTargetProfile } from '../core/profile.js';
 import type { Redactor } from '../safety/redaction.js';
 import { truncateMiddle } from '../util/text.js';
 import { askUser, proposePlan, summarize } from './executor/agentTools.js';
@@ -77,8 +76,8 @@ export class ToolExecutor implements ToolRuntime {
       // a PowerShell command from a POSIX one without re-resolving the host.
       let record = entry;
       if (record.platform === undefined && record.scope === 'remote') {
-        const host = this.options.hosts.find((candidate) => candidate.name === record.host);
-        if (host) record = { ...record, platform: resolveTargetProfile(host).platform };
+        const profile = this.options.targets.profile(record.host);
+        if (profile.resolved) record = { ...record, platform: profile.platform };
       }
       await this.options.audit.append(record);
     } catch (error) {
@@ -103,7 +102,7 @@ export class ToolExecutor implements ToolRuntime {
     const unique = [...new Set(input.map((host) => host.trim()).filter(Boolean))];
     const outside = unique.filter((host) => !context.targetSet.has(host));
     if (outside.length > 0) return { hosts: [], blocked: outside };
-    const known = new Set(this.options.hosts.map((host) => host.name));
+    const known = new Set(this.options.targets.hosts.map((host) => host.name));
     const unknown = unique.filter((host) => !known.has(host));
     if (unknown.length > 0) return { hosts: [], blocked: unknown };
     return { hosts: unique };

@@ -4,7 +4,7 @@ import { createTwoFilesPatch } from 'diff';
 import type { RiskLevel } from '../../config/types.js';
 import type { CommandApprovalResult } from '../../safety/approval.js';
 import { classifyReadPath, classifyWritePath } from '../../safety/paths.js';
-import { profileForHostName, profileLabel } from '../../core/profile.js';
+import { profileLabel } from '../../core/profile.js';
 import type { OperationScope } from '../../core/types.js';
 import type { Workspace } from '../../core/workspace.js';
 import { mapLimit } from '../../util/mapLimit.js';
@@ -359,7 +359,7 @@ export async function uploadFile(
       return runtime.blockedResult('upload_file', validation.hosts, 'No connected hosts.');
     }
     const unsupported = connected
-      .map((host) => profileForHostName(host, runtime.options.hosts))
+      .map((host) => runtime.options.targets.profile(host))
       .find((profile) => !profile.supportsSftp);
     if (unsupported) {
       return runtime.blockedResult(
@@ -369,7 +369,7 @@ export async function uploadFile(
       );
     }
     const localHash = hash(file.content);
-    const platforms = connected.map((host) => profileForHostName(host, runtime.options.hosts));
+    const platforms = connected.map((host) => runtime.options.targets.profile(host));
     const critical = platforms.find(
       (profile) => classifyWritePath(remotePath, profile.platform) === 'critical',
     );
@@ -487,7 +487,7 @@ export async function downloadFile(
       );
     }
     const host = connected[0]!;
-    const profile = profileForHostName(host, runtime.options.hosts);
+    const profile = runtime.options.targets.profile(host);
     if (!profile.supportsSftp) {
       return runtime.blockedResult(
         'download_file',
@@ -531,7 +531,7 @@ export async function downloadFile(
       contentHash,
       undefined,
       context.signal,
-      profileForHostName(host, runtime.options.hosts).platform,
+      runtime.options.targets.profile(host).platform,
     );
     if (!approval.approved) {
       await auditLocal(runtime, context, 'download', `download_file ${remotePath} -> ${localPath}`, 'deny', localPath, approval, 'transfer', host);

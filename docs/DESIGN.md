@@ -36,6 +36,7 @@ CLI (src/cli.ts → src/cli/commands/)
         │    └─ core/agent/     task loop, direct path, tool dispatch, system prompt
         ├─ core/target.ts       target expression parser/resolver
         ├─ core/profile.ts      per-host platform/shell capability profile
+        ├─ core/targetRuntime.ts session target state, detection, and resolved profiles
         ├─ tools/executor.ts    tool facade: validation, audit, events
         │    ├─ tools/executor/ per-tool handlers (commands, files, agent tools)
         │    └─ tools/runs/     run supervisor and durable run journal
@@ -48,7 +49,7 @@ CLI (src/cli.ts → src/cli/commands/)
 
 `ToolExecutor` is the only path from the agent to the remote side. `ConnectionManager` is the only path to SSH. The sidebar can request connect/disconnect actions, but command execution always goes through the safety gate.
 
-`core/profile.ts` resolves a target profile from each host's optional `platform` and `shell`: the command family (`posix`, `windows`, `vendor`, or `unknown` while undetected), the classifier (`posix`, `powershell`, `vendor`, or `none`), whether sudo applies, whether SFTP metadata is meaningful, and whether SFTP is available. New and imported hosts use `platform: auto`; `agent/targetDetection.ts` runs the fixed probe after connect and before the system prompt or any classification, caches the result for the session, and leaves the host unresolved on failure. Missing fields in existing inventories default to Linux `sh`, so they are unchanged. The profile is not a UI label: `safety/risk.ts` selects a classifier with it, `ssh/connection.ts` selects the execution wrapper and stop strategy with it, `tools/executor/files.ts` selects path sensitivity and metadata behavior with it, and `tools/executor/commands.ts` refuses a target set that mixes command families. An unresolved profile has no capabilities and fails closed; a shell without a classifier (`cmd`) also fails closed.
+`core/profile.ts` resolves a target profile from each host's optional `platform` and `shell`: the command family (`posix`, `windows`, `vendor`, or `unknown` while undetected), the classifier (`posix`, `powershell`, `vendor`, or `none`), whether sudo applies, whether SFTP metadata is meaningful, and whether SFTP is available. New and imported hosts use `platform: auto`; `core/targetRuntime.ts` owns connection preparation, runs the fixed probe after connect and before the system prompt or any classification, caches the result for the session, and leaves the host unresolved on failure. Missing fields in existing inventories default to Linux `sh`, so they are unchanged. The profile is not a UI label: `safety/risk.ts` selects a classifier with it, `ssh/connection.ts` selects the execution wrapper and stop strategy with it, `tools/executor/files.ts` selects path sensitivity and metadata behavior with it, and `tools/executor/commands.ts` refuses a target set that mixes command families. An unresolved profile has no capabilities and fails closed; a shell without a classifier (`cmd`) also fails closed.
 
 ### UI module layout
 

@@ -1,5 +1,5 @@
 import type { TaskRecord } from '../core/types.js';
-import { mixedFamilyError, profileForHostName, profileLabel, type TargetProfile } from '../core/profile.js';
+import { mixedFamilyError, profileLabel, type TargetProfile } from '../core/profile.js';
 import type { AgentRuntime } from './runtime.js';
 import {
   formatRunbookPreview,
@@ -10,7 +10,7 @@ import {
   type RenderedRunbookStep,
 } from './runbooks.js';
 import { newTaskId } from './taskId.js';
-import { detectionFailureMessage } from './targetDetection.js';
+import { detectionFailureMessage } from '../core/targetRuntime.js';
 import type { RunbookRunOptions } from './types.js';
 
 function runbookShell(profile: TargetProfile): 'sh' | 'powershell' | 'vendor' {
@@ -23,7 +23,7 @@ function riskForStep(
   sudo: boolean,
   hosts: string[],
 ): RenderedRunbookStep['risk'] {
-  const profiles = hosts.map((host) => profileForHostName(host, runtime.options.hosts));
+  const profiles = hosts.map((host) => runtime.options.targets.profile(host));
   const assessments = profiles.map((profile) =>
     runtime.options.executor.options.classifier.classify(command, profile),
   );
@@ -81,24 +81,20 @@ export async function runRunbook(
     // A caller may pass only overrides. Resolve defaults and reject missing
     // required values before any host is touched.
     const variables = resolveVariables(runbook, run.variables);
-    if (options.prepareHosts) await options.prepareHosts(run.targetHosts, signal);
+    const detection = await options.targets.prepare(
+      run.targetHosts,
+      { taskId: task.id, prompt: task.prompt },
+      signal,
+    );
     if (signal.aborted) throw new Error('cancelled');
-
-    if (options.detectTargets) {
-      const detection = await options.detectTargets(
-        run.targetHosts,
-        { taskId: task.id, prompt: task.prompt },
-        signal,
-      );
-      if (detection.unresolved.length > 0) {
-        task.status = 'failed';
-        task.summary = detectionFailureMessage(detection.unresolved);
-        runtime.emit({ type: 'error', message: task.summary });
-        return runtime.finish(task, signal, run.signal, onAbort);
-      }
+    if (detection.unresolved.length > 0) {
+      task.status = 'failed';
+      task.summary = detectionFailureMessage(detection.unresolved);
+      runtime.emit({ type: 'error', message: task.summary });
+      return runtime.finish(task, signal, run.signal, onAbort);
     }
 
-    const targetProfiles = run.targetHosts.map((host) => profileForHostName(host, options.hosts));
+    const targetProfiles = run.targetHosts.map((host) => options.targets.profile(host));
     const unresolvedHosts = run.targetHosts.filter((_host, index) => !targetProfiles[index]!.resolved);
     if (unresolvedHosts.length > 0) {
       task.status = 'failed';
@@ -127,7 +123,7 @@ export async function runRunbook(
     // executing its read-only prefix.
     const steps: RenderedRunbookStep[] = runbook.steps.map((step) => {
       const command = renderCommand(step.command, variables, shell);
-      const hosts = resolveStepHosts(step, options.hosts, run.targetHosts);
+      const hosts = resolveStepHosts(step, options.targets.hosts, run.targetHosts);
       return {
         name: oneLine(step.name),
         command,

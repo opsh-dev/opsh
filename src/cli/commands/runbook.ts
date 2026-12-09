@@ -18,8 +18,8 @@ import {
   type RunbookValidation,
 } from '../../agent/runbooks.js';
 import { createServices } from '../../agent/services.js';
-import { mixedFamilyError, profileForHostName, profileLabel, type TargetProfile } from '../../core/profile.js';
-import { detectionFailureMessage } from '../../agent/targetDetection.js';
+import { mixedFamilyError, profileLabel, type TargetProfile } from '../../core/profile.js';
+import { detectionFailureMessage, type TargetRuntime } from '../../core/targetRuntime.js';
 import { APPROVAL_MODES, isApprovalMode } from '../../safety/modes.js';
 import { projectRunbooksDir, runbooksDir, tasksDir } from '../../util/paths.js';
 import { fail } from '../../startup.js';
@@ -66,11 +66,11 @@ function parseRunbookArgs(args: string[]): ParsedRunbookArgs {
 function classifySteps(
   runbook: RunbookDocument,
   variables: Record<string, string>,
-  hostConfigs: Parameters<typeof resolveStepHosts>[1],
+  targets: TargetRuntime,
   targetHosts: readonly string[],
   classifier: { classify(command: string, profile?: TargetProfile): { level: RenderedRunbookStep['risk'] } },
 ): RenderedRunbookStep[] {
-  const targetProfiles = targetHosts.map((host) => profileForHostName(host, hostConfigs));
+  const targetProfiles = targetHosts.map((host) => targets.profile(host));
   const unsupported = targetProfiles.find((profile) => !profile.supportsExec);
   if (unsupported) fail(`opsh: ${profileLabel(unsupported)} has no command execution; runbook cannot run there.`);
   const familyError = mixedFamilyError(targetProfiles);
@@ -84,9 +84,9 @@ function classifySteps(
   const rank = { 'read-only': 0, modifying: 1, destructive: 2 } as const;
   return runbook.steps.map((step) => {
     const command = renderCommand(step.command, variables, shell);
-    const hosts = resolveStepHosts(step, hostConfigs, targetHosts);
+    const hosts = resolveStepHosts(step, targets.hosts, targetHosts);
     const assessments = hosts.map((host) =>
-      classifier.classify(command, profileForHostName(host, hostConfigs)),
+      classifier.classify(command, targets.profile(host)),
     );
     const base = assessments.reduce((best, next) =>
       rank[next.level] > rank[best.level] ? next : best,
@@ -315,32 +315,31 @@ export async function cmdRunbook(args: string[]): Promise<void> {
     if (resolvedTarget.hosts.length === 0) {
       fail(`opsh: runbook "${runbook.id}" target resolved to zero hosts.`);
     }
+    const targetNames = resolvedTarget.hosts.map((host) => host.name);
     if (resolvedTarget.hosts.some((host) => host.platform === 'auto')) {
-      const pending = resolvedTarget.hosts.filter(
-        (host) => services.manager.status(host.name) === 'disconnected',
-      );
-      await Promise.allSettled(pending.map((host) => services.manager.connect(host.name)));
-      const detection = await services.detectTargets(
-        resolvedTarget.hosts.map((host) => host.name),
-        { taskId: `runbook-${runbook.id}`, prompt: `/runbook ${runbook.id}` },
-      );
-      if (detection.unresolved.length > 0) fail(`opsh: ${detectionFailureMessage(detection.unresolved)}`);
-      const pendingDetection = resolvedTarget.hosts.filter(
-        (host) => host.platform === 'auto' && !host.resolvedPlatform,
-      );
+      const autoNames = resolvedTarget.hosts
+        .filter((host) => host.platform === 'auto')
+        .map((host) => host.name);
+      await services.targets.ensureConnected(autoNames);
+      const detection = await services.targets.detect(targetNames, {
+        taskId: `runbook-${runbook.id}`,
+        prompt: `/runbook ${runbook.id}`,
+      });
+      if (detection.unresolved.length > 0) {
+        fail(`opsh: ${detectionFailureMessage(detection.unresolved)}`);
+      }
+      const pendingDetection = targetNames.filter((host) => services.targets.needsDetection(host));
       if (pendingDetection.length > 0) {
         fail(
-          `opsh: could not detect the platform of ${pendingDetection
-            .map((host) => host.name)
-            .join(', ')}. Connect the host or set platform manually.`,
+          `opsh: could not detect the platform of ${pendingDetection.join(', ')}. Connect the host or set platform manually.`,
         );
       }
     }
     const steps = classifySteps(
       runbook,
       variables,
-      services.hostConfigs,
-      resolvedTarget.hosts.map((host) => host.name),
+      services.targets,
+      targetNames,
       services.executor.options.classifier,
     );
     const preview = formatRunbookPreview(
@@ -377,8 +376,7 @@ export async function cmdRunbook(args: string[]): Promise<void> {
       executor: services.executor,
       approvals: services.approvals,
       redactor: services.redactor,
-      hosts: services.hostConfigs,
-      getStatus: (host) => services.manager.status(host),
+      targets: services.targets,
       maxToolIterations: 1,
       maxTokens: 1,
       temperature: 0,
@@ -391,13 +389,6 @@ export async function cmdRunbook(args: string[]): Promise<void> {
       confirmThreshold: services.config.app.confirmThreshold,
       confirmMultiHost: preset.multiHostConfirmation,
       planFirst: preset.planFirst,
-      prepareHosts: async (hosts, signal) => {
-        if (services.config.app.connectMode !== 'lazy' || signal.aborted) return;
-        const pending = hosts.filter((host) => services.manager.status(host) === 'disconnected');
-        if (pending.length === 0) return;
-        await Promise.allSettled(pending.map((host) => services.manager.connect(host)));
-      },
-      detectTargets: (hosts, context, signal) => services.detectTargets(hosts, context, signal),
       tasksDir: tasksDir(),
       onEvent: headlessEventPrinter(flags.has('json')),
     });

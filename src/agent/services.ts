@@ -26,11 +26,7 @@ import type { SshSecretPrompts } from '../ssh/connection.js';
 import { ToolExecutor } from '../tools/executor.js';
 import { RunJournal } from '../tools/runs/journal.js';
 import { RunSupervisor } from '../tools/runs/supervisor.js';
-import {
-  TargetDetector,
-  type TargetDetectionContext,
-  type TargetDetectionResult,
-} from './targetDetection.js';
+import { TargetRuntime } from '../core/targetRuntime.js';
 
 /**
  * Tone vocabulary shared by the engine assembly, the TUI, and headless output.
@@ -66,12 +62,8 @@ export interface Services {
   executor: ToolExecutor;
   /** A fresh executor with isolated task events and approval state, for one tab. */
   createExecutor: (approvals: ApprovalManager) => ToolExecutor;
-  /** Detect `platform: auto` target hosts after they connect. */
-  detectTargets: (
-    hosts: readonly string[],
-    context: TargetDetectionContext,
-    signal?: AbortSignal,
-  ) => Promise<TargetDetectionResult>;
+  /** Session target inventory, connection status, and resolved profiles. */
+  targets: TargetRuntime;
   savedState: OpshState;
   catalogStatus: CatalogLoadResult;
 }
@@ -138,8 +130,10 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     ssh: config.ssh,
     prompts: options.prompts,
   });
-  const detector = new TargetDetector(hostConfigs, {
-    isConnected: (host) => manager.status(host) === 'connected',
+  const targets = new TargetRuntime({
+    hosts: hostConfigs,
+    status: (host) => manager.status(host),
+    connect: (host) => manager.connect(host),
     probe: (host, timeoutMs) => manager.probePlatform(host, timeoutMs),
     audit: async (result, context) => {
       await audit.append({
@@ -193,7 +187,7 @@ export async function createServices(options: ServiceOptions): Promise<Services>
         commandTimeoutMs: config.app.commandTimeoutMs,
         failFast: config.app.failFast,
       },
-      hosts: hostConfigs,
+      targets,
     });
   const executor = createExecutor(approvals);
   const savedState = await loadState();
@@ -215,7 +209,7 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     sudo,
     executor,
     createExecutor,
-    detectTargets: (hosts, context, signal) => detector.ensure(hosts, context, signal),
+    targets,
     savedState,
     catalogStatus,
   };

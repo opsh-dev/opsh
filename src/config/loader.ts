@@ -387,17 +387,10 @@ export async function loadHostsFile(): Promise<HostsFile> {
 
 export async function saveHostsFile(hosts: HostConfig[], groups: string[] = []): Promise<void> {
   const trimmed = groups.map((group) => group.trim()).filter(Boolean);
-  // Detection results are session state; they must never become inventory.
-  const persisted = hosts.map((host) => {
-    const copy = { ...host };
-    delete copy.resolvedPlatform;
-    delete copy.resolvedShell;
-    return copy;
-  });
   const body = YAML.stringify({
     version: 1,
     ...(trimmed.length > 0 ? { groups: trimmed } : {}),
-    hosts: persisted,
+    hosts,
   });
   const tmp = `${hostsPath()}.tmp`;
   await fs.writeFile(

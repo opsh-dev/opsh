@@ -4,9 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import { cmdHostsAdd, cmdHostsImport } from '../../../src/cli/commands/hosts.js';
-import { saveHostsFile } from '../../../src/config/loader.js';
 import { hostsPath } from '../../../src/util/paths.js';
-import { host } from '../../support/fixtures.js';
 
 let home: string;
 
@@ -47,21 +45,6 @@ describe('host CLI target metadata', () => {
   it('defaults a new host to auto detection', async () => {
     await cmdHostsAdd(['--name', 'new-01', '--address', '10.0.0.20', '--user', 'ops']);
     expect(await storedHost('new-01')).toMatchObject({ platform: 'auto' });
-  });
-
-  it('does not persist runtime detection results', async () => {
-    await fs.mkdir(path.join(home, '.config', 'opsh'), { recursive: true });
-    await saveHostsFile([
-      {
-        ...host('auto-01', { platform: 'auto' }),
-        resolvedPlatform: 'windows',
-        resolvedShell: 'powershell',
-      },
-    ], []);
-    const saved = await storedHost('auto-01');
-    expect(saved).toMatchObject({ platform: 'auto' });
-    expect(saved).not.toHaveProperty('resolvedPlatform');
-    expect(saved).not.toHaveProperty('resolvedShell');
   });
 
   it('marks newly imported hosts for auto detection', async () => {

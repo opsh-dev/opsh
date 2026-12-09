@@ -174,17 +174,20 @@ function buildProfile(
   };
 }
 
+/** A session-scoped platform detected for a `platform: auto` host. */
+export interface ResolvedTarget {
+  platform: TargetPlatform;
+}
+
 /** Resolve the effective profile for a host; an unset platform keeps Linux behavior. */
 export function resolveTargetProfile(
-  host: Pick<
-    HostConfig,
-    'platform' | 'shell' | 'commandAllowlist' | 'resolvedPlatform' | 'resolvedShell'
-  > | undefined,
+  host: Pick<HostConfig, 'platform' | 'shell' | 'commandAllowlist'> | undefined,
+  resolved?: ResolvedTarget,
 ): TargetProfile {
   if (host?.platform === 'auto') {
-    if (!host.resolvedPlatform) return UNRESOLVED_PROFILE;
-    const shell = host.shell ?? host.resolvedShell ?? PLATFORMS[host.resolvedPlatform].shell;
-    return buildProfile(host.resolvedPlatform, shell, host.commandAllowlist ?? []);
+    if (!resolved) return UNRESOLVED_PROFILE;
+    const shell = host.shell ?? PLATFORMS[resolved.platform].shell;
+    return buildProfile(resolved.platform, shell, host.commandAllowlist ?? []);
   }
   const platform = host?.platform ?? 'linux';
   const defaults = PLATFORMS[platform] ?? PLATFORMS.linux;
@@ -226,11 +229,4 @@ export function mixedFamilyError(profiles: TargetProfile[]): string | undefined 
   if (families.size <= 1) return undefined;
   const labels = [...new Set(profiles.map(profileLabel))].sort().join(', ');
   return `This operation targets mixed command languages (${labels}). Split it into one call per platform family.`;
-}
-
-export function profileForHostName(
-  hostName: string,
-  hosts: readonly HostConfig[],
-): TargetProfile {
-  return resolveTargetProfile(hosts.find((host) => host.name === hostName));
 }

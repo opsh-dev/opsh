@@ -1,6 +1,6 @@
 import type { RiskLevel } from '../../config/types.js';
 import type { AuditAction, Capability, CommandResult, ExecResult } from '../../core/types.js';
-import { mixedFamilyError, profileForHostName, profileLabel } from '../../core/profile.js';
+import { mixedFamilyError, profileLabel } from '../../core/profile.js';
 import { commandCapabilities } from '../../safety/capabilities.js';
 import { findSensitiveReadPath } from '../../safety/paths.js';
 import type { RiskAssessment } from '../../safety/risk.js';
@@ -103,7 +103,7 @@ export async function runCommand(
     if (status === 'connected') connected.push(host);
     else skipped.push(host);
   }
-  const profiles = connected.map((host) => profileForHostName(host, options.hosts));
+  const profiles = connected.map((host) => options.targets.profile(host));
 
   // A shell command must match the target's language. File operations passed
   // through `execute` are transport-level (SFTP) and may span families.

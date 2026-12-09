@@ -3,7 +3,6 @@ import {
   defaultShellFor,
   defaultShellForHost,
   mixedFamilyError,
-  profileForHostName,
   profileLabel,
   resolveTargetProfile,
 } from '../../../src/core/profile.js';
@@ -98,10 +97,10 @@ describe('target profiles', () => {
     expect(mixedFamilyError([linux, windows])).toContain('Windows (powershell)');
   });
 
-  it('resolves a host by name and provides platform default shells', () => {
+  it('resolves host profiles and provides platform default shells', () => {
     const hosts = [host('web-01', { platform: 'windows' })];
-    expect(profileForHostName('web-01', hosts).shell).toBe('powershell');
-    expect(profileForHostName('missing', hosts)).toMatchObject({ platform: 'linux', shell: 'sh' });
+    expect(resolveTargetProfile(hosts[0]).shell).toBe('powershell');
+    expect(resolveTargetProfile(undefined)).toMatchObject({ platform: 'linux', shell: 'sh' });
     expect(defaultShellFor('windows')).toBe('powershell');
     expect(defaultShellFor('ios')).toBe('vendor');
     expect(defaultShellFor('linux')).toBe('sh');
@@ -124,11 +123,7 @@ describe('target profiles', () => {
   });
 
   it('resolves an auto host from detection while keeping an explicit shell override', () => {
-    const detected = resolveTargetProfile({
-      platform: 'auto',
-      resolvedPlatform: 'windows',
-      resolvedShell: 'powershell',
-    });
+    const detected = resolveTargetProfile({ platform: 'auto' }, { platform: 'windows' });
     expect(detected).toMatchObject({
       resolved: true,
       platform: 'windows',
@@ -138,12 +133,10 @@ describe('target profiles', () => {
       supportsExec: true,
     });
 
-    const override = resolveTargetProfile({
-      platform: 'auto',
-      shell: 'sh',
-      resolvedPlatform: 'windows',
-      resolvedShell: 'powershell',
-    });
+    const override = resolveTargetProfile(
+      { platform: 'auto', shell: 'sh' },
+      { platform: 'windows' },
+    );
     expect(override.shell).toBe('sh');
     expect(override.classifier).toBe('posix');
   });
