@@ -29,7 +29,7 @@ import { MenuController } from './menu/menuController.js';
 import { ModelController } from './models/modelController.js';
 import { UiPreferences } from './preferences.js';
 import { loadCustomThemes } from './theme.js';
-import { createServices } from '../agent/services.js';
+import { createServices, type Services } from '../agent/services.js';
 import {
   loadRunbook,
   loadRunbooks,
@@ -158,6 +158,7 @@ export class AppController implements Approver, SshSecretPrompts {
     stream: () => this.stream,
     enqueueInteraction: (interaction) => this.dialogs.enqueueInteraction(interaction),
     preferences: () => this.preferences,
+    detectTargets: (hosts, context, signal) => this.detectTargets(hosts, context, signal),
   });
   private createExecutor!: (approvals: ApprovalManager) => ToolExecutor;
   private sessions = new SessionController({
@@ -250,6 +251,7 @@ export class AppController implements Approver, SshSecretPrompts {
   private approvals!: ApprovalManager;
   private sudo!: InMemorySudo;
   private executor!: ToolExecutor;
+  private detectTargets!: Services['detectTargets'];
   private runs!: RunSupervisor;
   private journal!: RunJournal;
   private hostConfigs: HostConfig[] = [];
@@ -401,6 +403,7 @@ export class AppController implements Approver, SshSecretPrompts {
       this.sudo = services.sudo;
       this.manager = services.manager;
       this.executor = services.executor;
+      this.detectTargets = services.detectTargets;
       this.runs = services.runs;
       this.journal = services.journal;
       this.createExecutor = services.createExecutor;

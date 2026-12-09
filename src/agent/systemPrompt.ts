@@ -8,7 +8,9 @@ function hostMetadata(hosts: HostConfig[], target: Set<string>, status?: (host: 
       const selected = target.has(host.name) ? 'TARGET' : 'not-target';
       const state = status?.(host.name) ?? 'unknown';
       const profile = resolveTargetProfile(host);
-      return `- ${host.name} (${host.user}@${host.address}:${host.port}) platform=${profile.platform} shell=${profile.shell} tags=[${host.tags.join(', ')}] group=${host.group ?? '-'} status=${state} ${selected}`;
+      const platform = profile.resolved ? profile.platform : 'auto';
+      const shell = profile.resolved ? profile.shell : 'auto';
+      return `- ${host.name} (${host.user}@${host.address}:${host.port}) platform=${platform} shell=${shell} tags=[${host.tags.join(', ')}] group=${host.group ?? '-'} status=${state} ${selected}`;
     })
     .join('\n');
 }
@@ -32,7 +34,8 @@ export function buildSystemPrompt(options: {
   const localOnly = options.targetHosts.length === 0;
   const families = targetFamilies(options.hosts, target);
   const family = families.size === 1 ? [...families][0]! : undefined;
-  const mixed = families.size > 1;
+  const mixed = families.size > 1 && !families.has('unknown');
+  const unresolved = families.has('unknown');
   const mode = options.readOnly
     ? `
 MODE: PLAN
@@ -53,9 +56,11 @@ TARGET PLATFORMS:
 - Every selected host has a platform and shell in HOST INVENTORY. Match the command language to the target: POSIX sh for Linux/macOS/FreeBSD/ESXi, PowerShell for Windows, and the vendor CLI for IOS/Junos or a generic device.
 - Never send POSIX syntax to a Windows or vendor target, and never send PowerShell or a vendor command to a POSIX target.
 - ${
-      mixed
-        ? 'The target set mixes platform families. A single run_command cannot serve all of them; split the work by family.'
-        : `The selected targets share the ${family} family.`
+      unresolved
+        ? 'At least one target has not been platform-detected yet. Do not send remote commands or file operations to an undetected host; the engine blocks them. Ask the operator to connect the host, set its platform/shell, or retry detection.'
+        : mixed
+          ? 'The target set mixes platform families. A single run_command cannot serve all of them; split the work by family.'
+          : `The selected targets share the ${family} family.`
     }
 - Windows has no sudo and no POSIX file modes. Vendor devices have no SFTP file tools. If the engine blocks a call for the profile, report the limitation; do not work around it.
 `;
@@ -73,8 +78,8 @@ TARGET PLATFORMS:
 - Execute approved steps in order, using results from one step to inform the next.`;
   const focus = localOnly
     ? '- Answer exactly what was asked and touch only the files the task needs.'
-    : mixed
-      ? '- The target set mixes platforms. Answer each host in its own command language and split the work by platform family; do not send one command to all of them.'
+    : mixed || unresolved
+      ? '- The target set does not share one resolved platform. Answer each host in its own command language, split the work by platform family, and do not assume Linux for an undetected host.'
       : family === 'windows'
       ? '- Answer exactly what was asked with the fewest, simplest PowerShell cmdlets. Use Get-* cmdlets for inspection. Do not add fallbacks for missing tools; look at the result first.'
       : family === 'vendor'
@@ -82,11 +87,13 @@ TARGET PLATFORMS:
         : '- Answer exactly what was asked with the fewest, simplest commands: `date` for the time, `df -h` for disk space. Do not collect extra details, add fallbacks for missing tools, or reformat output in advance; look at the result first and run another command only if it does not answer the request.';
   const commandStyle = localOnly
     ? ''
-    : family === 'vendor'
-      ? '\n- Put one vendor command in each run_command call. Do not use shell separators, pipes, or configuration-mode commands.'
-      : family === 'windows'
-        ? '\n- Put one cmdlet in each run_command call. Do not use `;`, pipelines, script blocks, or subexpressions; the Windows classifier treats them as unproven and asks.'
-        : '\n- Put one command in each run_command call. Do not join independent commands with `;` or `echo` separators; make separate calls instead. Use a pipeline only to cut long output down to what is needed.';
+    : mixed || unresolved
+      ? '\n- Put one command in each run_command call, using the language of that host. Do not send one command string to hosts from different families or to an undetected host.'
+      : family === 'vendor'
+        ? '\n- Put one vendor command in each run_command call. Do not use shell separators, pipes, or configuration-mode commands.'
+        : family === 'windows'
+          ? '\n- Put one cmdlet in each run_command call. Do not use `;`, pipelines, script blocks, or subexpressions; the Windows classifier treats them as unproven and asks.'
+          : '\n- Put one command in each run_command call. Do not join independent commands with `;` or `echo` separators; make separate calls instead. Use a pipeline only to cut long output down to what is needed.';
   const finish = options.readOnly
     ? 'present your plan or findings as your final message'
     : localOnly

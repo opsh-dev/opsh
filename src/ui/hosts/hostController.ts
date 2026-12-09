@@ -1,6 +1,6 @@
-import type { HostConfig, TargetPlatform, TargetShell } from '../../config/types.js';
-import { TARGET_PLATFORMS, TARGET_SHELLS } from '../../config/types.js';
-import { defaultShellFor } from '../../core/profile.js';
+import type { HostConfig, HostPlatform, TargetShell } from '../../config/types.js';
+import { HOST_PLATFORMS, TARGET_SHELLS } from '../../config/types.js';
+import { defaultShellForHost } from '../../core/profile.js';
 import { groupOrder, hostGroup, reorderGroup, UNGROUPED } from '../../core/group.js';
 import { renameTargetHost } from './targetRename.js';
 import type { ConnectionManager } from '../../ssh/manager.js';
@@ -60,16 +60,17 @@ export class HostController {
       this.deps.error('Key auth requires a key path.');
       return;
     }
-    const platform = values.platform as TargetPlatform;
-    if (!TARGET_PLATFORMS.includes(platform)) {
-      this.deps.error(`Platform must be ${TARGET_PLATFORMS.join(', ')}.`);
+    const platform = values.platform as HostPlatform;
+    if (!HOST_PLATFORMS.includes(platform)) {
+      this.deps.error(`Platform must be ${HOST_PLATFORMS.join(', ')}.`);
       return;
     }
-    const shell = values.shell as TargetShell;
-    if (!TARGET_SHELLS.includes(shell)) {
+    const shell = values.shell.trim() ? (values.shell as TargetShell) : undefined;
+    if (shell && !TARGET_SHELLS.includes(shell)) {
       this.deps.error(`Shell must be ${TARGET_SHELLS.join(', ')}.`);
       return;
     }
+    const defaultShell = defaultShellForHost(platform);
     const commandAllowlist = values.allowCommands
       .split(',')
       .map((entry) => entry.trim())
@@ -94,7 +95,7 @@ export class HostController {
               : { type: 'agent' },
       ...(values.proxyJump.trim() ? { proxyJump: values.proxyJump.trim() } : {}),
       ...(platform !== 'linux' ? { platform } : {}),
-      ...(shell !== defaultShellFor(platform) ? { shell } : {}),
+      ...(shell && shell !== defaultShell ? { shell } : {}),
       ...(isVendorPlatform(platform) && commandAllowlist.length > 0 ? { commandAllowlist } : {}),
       tags: values.tags
         .split(',')

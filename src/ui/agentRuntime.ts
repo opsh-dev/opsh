@@ -3,6 +3,7 @@ import type { LlmModelConfig } from '../llm/config.js';
 import { tasksDir } from '../util/paths.js';
 import { AgentEngine, type AgentEvent } from '../agent/engine.js';
 import type { RunbookDocument } from '../agent/runbooks.js';
+import type { TargetDetectionContext, TargetDetectionResult } from '../agent/targetDetection.js';
 import { BTW_SYSTEM_PROMPT, btwMessages } from '../agent/btw.js';
 import { Workspace } from '../core/workspace.js';
 import type { PromptMention } from '../core/types.js';
@@ -52,6 +53,11 @@ export interface AgentRuntimeDeps {
   stream: () => TranscriptStream;
   enqueueInteraction: (interaction: Interaction) => void;
   preferences: () => UiPreferences;
+  detectTargets?: (
+    hosts: readonly string[],
+    context: TargetDetectionContext,
+    signal: AbortSignal,
+  ) => Promise<TargetDetectionResult>;
   onTaskEvent?: (event: AgentEvent) => void;
 }
 
@@ -658,10 +664,11 @@ export class AgentRuntime {
   }
 
   private async prepareTargetHosts(hosts: string[], signal: AbortSignal): Promise<void> {
-    const config = this.deps.config();
-    if (config.app.connectMode !== 'lazy' || signal.aborted) return;
+    if (signal.aborted) return;
     const manager = this.deps.manager();
-    const pending = hosts.filter((name) => manager.status(name) === 'disconnected');
+    // Await in-flight eager connections as well as starting lazy ones. Platform
+    // auto-detection needs a live connection, and `connect` is idempotent.
+    const pending = hosts.filter((name) => manager.status(name) !== 'connected');
     if (pending.length === 0) return;
     // Connection state is shown in the sidebar; avoid adding transcript noise.
     await Promise.allSettled(pending.map((name) => manager.connect(name)));
@@ -709,6 +716,7 @@ export class AgentRuntime {
       confirmThreshold: config.app.confirmThreshold,
       ...this.approvalPolicy(mode),
       prepareHosts: (hosts, signal) => this.prepareTargetHosts(hosts, signal),
+      ...(this.deps.detectTargets ? { detectTargets: this.deps.detectTargets } : {}),
       tasksDir: tasksDir(),
       onEvent: (event) => this.handleEvent(event),
     });

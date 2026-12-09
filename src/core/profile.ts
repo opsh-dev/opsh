@@ -1,4 +1,4 @@
-import type { HostConfig, TargetPlatform, TargetShell } from '../config/types.js';
+import type { HostConfig, HostPlatform, TargetPlatform, TargetShell } from '../config/types.js';
 
 /**
  * The remote side is not one language. A target profile names the operating
@@ -6,7 +6,7 @@ import type { HostConfig, TargetPlatform, TargetShell } from '../config/types.js
  * engine may rely on. Every classifier, execution wrapper, file tool, prompt,
  * and audit entry resolves the profile for its host instead of assuming Linux.
  */
-export type TargetFamily = 'posix' | 'windows' | 'vendor';
+export type TargetFamily = 'posix' | 'windows' | 'vendor' | 'unknown';
 
 /** How a command line is proven read-only. `none` fails closed for execution. */
 export type ClassifierKind = 'posix' | 'powershell' | 'vendor' | 'none';
@@ -24,6 +24,11 @@ export interface TargetProfile {
   supportsSftp: boolean;
   /** Vendor profiles: literal prefixes the operator declared read-only. */
   commandAllowlist: readonly string[];
+  /**
+   * False when the host asked for auto-detection but it has not succeeded.
+   * An unresolved profile never proves a command or file operation.
+   */
+  resolved: boolean;
 }
 
 interface PlatformDefaults {
@@ -130,13 +135,25 @@ export const PLATFORM_LABELS: Record<TargetPlatform, string> = {
   generic: 'Generic device',
 };
 
-/** Resolve the effective profile for a host; an unset platform keeps Linux behavior. */
-export function resolveTargetProfile(
-  host: Pick<HostConfig, 'platform' | 'shell' | 'commandAllowlist'> | undefined,
+const UNRESOLVED_PROFILE: TargetProfile = {
+  platform: 'linux',
+  shell: 'sh',
+  family: 'unknown',
+  classifier: 'none',
+  supportsExec: false,
+  supportsSudo: false,
+  supportsPosixMetadata: false,
+  supportsSftp: false,
+  commandAllowlist: [],
+  resolved: false,
+};
+
+function buildProfile(
+  platform: TargetPlatform,
+  shell: TargetShell,
+  commandAllowlist: readonly string[],
 ): TargetProfile {
-  const platform = host?.platform ?? 'linux';
   const defaults = PLATFORMS[platform] ?? PLATFORMS.linux;
-  const shell = host?.shell ?? defaults.shell;
   const family = SHELL_FAMILY[shell] ?? defaults.family;
   const classifier = SHELL_CLASSIFIER[shell] ?? defaults.classifier;
   // Privilege and metadata follow the OS family and the language that actually
@@ -152,22 +169,47 @@ export function resolveTargetProfile(
     supportsSudo,
     supportsPosixMetadata: family === 'posix' && platform !== 'windows',
     supportsSftp: family !== 'vendor' && defaults.supportsSftp,
-    commandAllowlist: host?.commandAllowlist ?? [],
+    commandAllowlist,
+    resolved: true,
   };
 }
 
+/** Resolve the effective profile for a host; an unset platform keeps Linux behavior. */
+export function resolveTargetProfile(
+  host: Pick<
+    HostConfig,
+    'platform' | 'shell' | 'commandAllowlist' | 'resolvedPlatform' | 'resolvedShell'
+  > | undefined,
+): TargetProfile {
+  if (host?.platform === 'auto') {
+    if (!host.resolvedPlatform) return UNRESOLVED_PROFILE;
+    const shell = host.shell ?? host.resolvedShell ?? PLATFORMS[host.resolvedPlatform].shell;
+    return buildProfile(host.resolvedPlatform, shell, host.commandAllowlist ?? []);
+  }
+  const platform = host?.platform ?? 'linux';
+  const defaults = PLATFORMS[platform] ?? PLATFORMS.linux;
+  const shell = host?.shell ?? defaults.shell;
+  return buildProfile(platform, shell, host?.commandAllowlist ?? []);
+}
+
 export function profileLabel(profile: TargetProfile): string {
+  if (!profile.resolved) return 'Auto (not detected)';
   return `${PLATFORM_LABELS[profile.platform]} (${profile.shell})`;
 }
 
-/** Default shell for a platform, shown when the host form selects an OS. */
+/** Default shell for a concrete platform, shown when the host form selects an OS. */
 export function defaultShellFor(platform: TargetPlatform): TargetShell {
   return PLATFORMS[platform]?.shell ?? 'sh';
 }
 
+/** Default shell for a host platform; `auto` has no default until detection. */
+export function defaultShellForHost(platform: HostPlatform): TargetShell | undefined {
+  return platform === 'auto' ? undefined : defaultShellFor(platform);
+}
+
 /** Stable key used to refuse a single command that mixes incompatible shells. */
 export function profileKey(profile: TargetProfile): string {
-  return `${profile.platform}:${profile.shell}`;
+  return profile.resolved ? `${profile.platform}:${profile.shell}` : 'auto:unresolved';
 }
 
 export function profileFamilies(profiles: TargetProfile[]): Set<TargetFamily> {

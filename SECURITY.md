@@ -27,7 +27,7 @@ The resolved target set is copied into every tool execution context. A remote-sc
 
 ### Target platforms
 
-Every host resolves a target profile from its `platform` and `shell` (`src/core/profile.ts`). An omitted platform defaults to Linux, preserving existing inventories. The profile selects the execution wrapper, the command classifier, the file tools, and the privilege model:
+Every host resolves a target profile from its `platform` and `shell` (`src/core/profile.ts`). An omitted platform defaults to Linux, preserving existing inventories. New and imported hosts use `platform: auto`, which is detected after connecting and before the first task classifies commands. The profile selects the execution wrapper, the command classifier, the file tools, and the privilege model:
 
 - **Linux and POSIX hosts** use the POSIX `sh` parser and allowlist. macOS and FreeBSD exclude Linux-only commands and add their own read-only commands. ESXi adds read-only `esxcli` and `vim-cmd` checks and has no `sudo`.
 - **Windows hosts** use a separate PowerShell classifier (`src/safety/powershell.ts`). It proves one simple read-only cmdlet with no separators, pipelines, script blocks, subexpressions, redirection, or write parameters; everything else asks. Running PowerShell through the POSIX classifier would be unsafe, so the two are never mixed. Windows has no `sudo`; elevation is out of scope.
@@ -37,7 +37,9 @@ Every host resolves a target profile from its `platform` and `shell` (`src/core/
 
 An unknown or unsupported profile never silently falls back to a weaker classifier. File tools use SFTP on POSIX and Windows and fail closed on vendor profiles. POSIX recursive delete removes symlinks instead of following them and is bounded by entry and depth limits.
 
-`opsh hosts detect <name>` is the one operator-only exception to the agent tool path. It sends fixed, read-only probe commands (`uname -s`, `cmd /c ver`, and the PowerShell OS platform value) over a raw SSH channel to learn the platform, because the wrapper depends on that answer. The model cannot call it, it takes no free-text command, and a successful detection is written to the audit log. All agent actions still go through `ToolExecutor`.
+Auto-detection is the one fixed-probe path outside the agent tool call. For a host with `platform: auto`, opsh sends fixed, read-only probes (`uname -s`, `cmd /c ver`, and the PowerShell OS platform value) over a raw SSH channel after the host connects and before the task builds its prompt or classifies a command. The probe strings are not model-controlled, the result is cached in memory only, and each detection is audited with `rule: platform.auto`. Detection is opt-in through `platform: auto`; an omitted platform keeps the Linux default.
+
+`opsh hosts detect <name>` exposes the same probe as an explicit operator command. It is never a model tool, takes no free-text command, and `--write` is the only path that persists a detected platform. If automatic detection fails, the host stays unresolved: commands and file tools are blocked, runbooks refuse the target set, and opsh never falls back to Linux. All agent actions still go through `ToolExecutor`.
 
 ### Local workspace
 

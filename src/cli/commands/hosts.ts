@@ -10,9 +10,9 @@ import {
 import { importSshConfig } from '../../config/sshConfig.js';
 import { hostsPath } from '../../util/paths.js';
 import { fail } from '../../startup.js';
-import type { AuthMethod, HostConfig, TargetPlatform, TargetShell } from '../../config/types.js';
-import { TARGET_PLATFORMS, TARGET_SHELLS } from '../../config/types.js';
-import { defaultShellFor, profileLabel, resolveTargetProfile } from '../../core/profile.js';
+import type { AuthMethod, HostConfig, HostPlatform, TargetPlatform, TargetShell } from '../../config/types.js';
+import { HOST_PLATFORMS, TARGET_SHELLS } from '../../config/types.js';
+import { defaultShellForHost, profileLabel, resolveTargetProfile } from '../../core/profile.js';
 import { ConnectionManager } from '../../ssh/manager.js';
 import { AuditLog } from '../../safety/audit.js';
 import { Redactor } from '../../safety/redaction.js';
@@ -33,12 +33,19 @@ export async function cmdHostsImport(args: string[]): Promise<void> {
     if (existing) updated++;
     else added++;
     // SSH config cannot express the target platform, shell, or vendor
-    // allowlist, so an update must not silently reset them to Linux defaults.
+    // allowlist. A new import asks opsh to detect the platform; an update
+    // preserves the existing target metadata instead of resetting it.
     byName.set(host.name, {
       ...host,
-      ...(existing?.platform ? { platform: existing.platform } : {}),
-      ...(existing?.shell ? { shell: existing.shell } : {}),
-      ...(existing?.commandAllowlist ? { commandAllowlist: existing.commandAllowlist } : {}),
+      ...(existing
+        ? {
+            ...(existing.platform ? { platform: existing.platform } : {}),
+            ...(existing.shell ? { shell: existing.shell } : {}),
+            ...(existing.commandAllowlist
+              ? { commandAllowlist: existing.commandAllowlist }
+              : {}),
+          }
+        : { platform: 'auto' as const }),
     });
   }
   const hosts = [...byName.values()];
@@ -74,24 +81,26 @@ export async function cmdHostsAdd(args: string[]): Promise<void> {
 
   const platformFlag = flags.get('platform');
   const platformExplicit = typeof platformFlag === 'string';
-  const platformText = platformExplicit ? String(platformFlag) : (existing?.platform ?? 'linux');
-  if (!TARGET_PLATFORMS.includes(platformText as TargetPlatform)) {
-    fail(`opsh: invalid platform "${platformText}". Use: ${TARGET_PLATFORMS.join(', ')}`);
+  const currentPlatform = existing ? (existing.platform ?? 'linux') : 'auto';
+  const platformText = platformExplicit ? String(platformFlag) : currentPlatform;
+  if (!HOST_PLATFORMS.includes(platformText as HostPlatform)) {
+    fail(`opsh: invalid platform "${platformText}". Use: ${HOST_PLATFORMS.join(', ')}`);
   }
-  const platform = platformText as TargetPlatform;
+  const platform = platformText as HostPlatform;
 
   const shellFlag = flags.get('shell');
   const shellExplicit = typeof shellFlag === 'string';
-  const platformChanged = platform !== (existing?.platform ?? 'linux');
+  const platformChanged = platform !== currentPlatform;
+  const defaultShell = defaultShellForHost(platform);
   const shellText = shellExplicit
     ? String(shellFlag)
     : platformChanged
-      ? defaultShellFor(platform)
-      : (existing?.shell ?? defaultShellFor(platform));
-  if (!TARGET_SHELLS.includes(shellText as TargetShell)) {
+      ? (defaultShell ?? '')
+      : (existing?.shell ?? defaultShell ?? '');
+  if (shellText && !TARGET_SHELLS.includes(shellText as TargetShell)) {
     fail(`opsh: invalid shell "${shellText}". Use: ${TARGET_SHELLS.join(', ')}`);
   }
-  const shell = shellText as TargetShell;
+  const shell = shellText ? (shellText as TargetShell) : undefined;
 
   const allowFlag = flags.get('allow-command');
   const allowCommands =
@@ -101,9 +110,9 @@ export async function cmdHostsAdd(args: string[]): Promise<void> {
           .map((entry) => entry.trim())
           .filter(Boolean)
       : (existing?.commandAllowlist ?? []);
-  const vendor = resolveTargetProfile({ platform }).family === 'vendor';
+  const vendor = platform !== 'auto' && resolveTargetProfile({ platform }).family === 'vendor';
   if (typeof allowFlag === 'string' && allowCommands.length > 0 && !vendor) {
-    fail('opsh: --allow-command is only valid for ios, junos, or generic platforms.');
+    fail('opsh: --allow-command requires an ios, junos, or generic platform.');
   }
   const host: HostConfig = {
     name,
@@ -118,7 +127,7 @@ export async function cmdHostsAdd(args: string[]): Promise<void> {
     ...(typeof flags.get('group') === 'string' ? { group: String(flags.get('group')) } : {}),
     ...(typeof flags.get('proxy-jump') === 'string' ? { proxyJump: String(flags.get('proxy-jump')) } : {}),
     ...(platform !== 'linux' ? { platform } : {}),
-    ...(shell !== defaultShellFor(platform) ? { shell } : {}),
+    ...(shell && shell !== defaultShell ? { shell } : {}),
     ...(vendor && allowCommands.length > 0 ? { commandAllowlist: allowCommands } : {}),
   };
   if (index >= 0) file.hosts[index] = host;
@@ -130,8 +139,9 @@ export async function cmdHostsAdd(args: string[]): Promise<void> {
 /** Detect a host's platform with fixed, read-only probes; operator-initiated. */
 export async function cmdHostsDetect(args: string[]): Promise<void> {
   await ensureInitialConfigFiles();
-  const name = args[0];
-  if (!name) fail('opsh: usage: opsh hosts detect <name>');
+  const write = args.includes('--write');
+  const name = args.find((arg) => !arg.startsWith('-'));
+  if (!name) fail('opsh: usage: opsh hosts detect <name> [--write]');
   const loaded = await loadConfig({ initialize: false });
   const user = await loadHostsFile();
   const hosts = mergeHosts(user.hosts, await loadProjectHosts());
@@ -160,9 +170,24 @@ export async function cmdHostsDetect(args: string[]): Promise<void> {
     );
   } else {
     const profile = resolveTargetProfile({ platform });
-    process.stdout.write(
-      `opsh: ${name} looks like ${profileLabel(profile)}. Set in ${hostsPath()}:\n  platform: ${platform}\n  shell: ${profile.shell}\n`,
-    );
+    if (write) {
+      const index = user.hosts.findIndex((entry) => entry.name === name);
+      if (index < 0) {
+        process.stdout.write(
+          `opsh: ${name} is defined in the project config, not ${hostsPath()}. Edit that file to set platform: ${platform}.\n`,
+        );
+      } else {
+        user.hosts[index] = { ...user.hosts[index]!, platform };
+        await saveHostsFile(user.hosts, user.groups ?? []);
+        process.stdout.write(
+          `opsh: ${name} is ${profileLabel(profile)}; wrote platform: ${platform} to ${hostsPath()}.\n`,
+        );
+      }
+    } else {
+      process.stdout.write(
+        `opsh: ${name} looks like ${profileLabel(profile)}. Set in ${hostsPath()}:\n  platform: ${platform}\n  shell: ${profile.shell}\n`,
+      );
+    }
   }
 
   try {
@@ -186,6 +211,7 @@ export async function cmdHostsDetect(args: string[]): Promise<void> {
       scope: 'remote',
       decision: 'allow',
       rule: 'platform.probe',
+      ...(platform ? { platform } : {}),
       capabilities: ['read'],
     });
   } catch {

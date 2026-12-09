@@ -14,7 +14,7 @@ import {
   tasksDir,
 } from '../util/paths.js';
 import {
-  TARGET_PLATFORMS,
+  HOST_PLATFORMS,
   TARGET_SHELLS,
   type HostConfig,
   type HostsFile,
@@ -191,7 +191,7 @@ const hostSchema = z
     tags: z.array(z.string().min(1)).default([]),
     group: z.string().min(1).optional(),
     connect: z.enum(['eager', 'lazy']).optional(),
-    platform: z.enum(TARGET_PLATFORMS).optional(),
+    platform: z.enum(HOST_PLATFORMS).optional(),
     shell: z.enum(TARGET_SHELLS).optional(),
     commandAllowlist: z.array(z.string().min(1)).optional(),
   })
@@ -253,7 +253,7 @@ export async function ensureInitialConfigFiles(): Promise<void> {
       hostsPath(),
       `# opsh hosts. Passwords and passphrases are NEVER stored here.
 # Auth types: agent, key, password, keyboard-interactive.
-# Optional per host: platform (linux|darwin|freebsd|windows|esxi|ios|junos|generic),
+# Optional per host: platform (auto|linux|darwin|freebsd|windows|esxi|ios|junos|generic),
 # shell (sh|bash|powershell|cmd|vendor), and commandAllowlist (vendor profiles).
 version: 1
 hosts: []
@@ -387,10 +387,17 @@ export async function loadHostsFile(): Promise<HostsFile> {
 
 export async function saveHostsFile(hosts: HostConfig[], groups: string[] = []): Promise<void> {
   const trimmed = groups.map((group) => group.trim()).filter(Boolean);
+  // Detection results are session state; they must never become inventory.
+  const persisted = hosts.map((host) => {
+    const copy = { ...host };
+    delete copy.resolvedPlatform;
+    delete copy.resolvedShell;
+    return copy;
+  });
   const body = YAML.stringify({
     version: 1,
     ...(trimmed.length > 0 ? { groups: trimmed } : {}),
-    hosts,
+    hosts: persisted,
   });
   const tmp = `${hostsPath()}.tmp`;
   await fs.writeFile(

@@ -149,10 +149,11 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
     confirmMultiHost: preset.multiHostConfirmation,
     planFirst: preset.planFirst,
     prepareHosts: async (hosts) => {
-      const pending = hosts.filter((name) => services.manager.status(name) === 'disconnected');
+      const pending = hosts.filter((name) => services.manager.status(name) !== 'connected');
       if (pending.length === 0) return;
       await Promise.allSettled(pending.map((name) => services.manager.connect(name)));
     },
+    detectTargets: (hosts, context, signal) => services.detectTargets(hosts, context, signal),
     tasksDir: tasksDir(),
     ...(options.onEvent ? { onEvent: options.onEvent } : {}),
   });

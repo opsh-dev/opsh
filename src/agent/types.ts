@@ -9,6 +9,10 @@ import type { ReasoningEffort } from '../llm/effort.js';
 import type { ApprovalManager } from '../safety/approval.js';
 import type { Redactor } from '../safety/redaction.js';
 import type { ToolExecutor, ToolStreamEvent } from '../tools/executor.js';
+import type {
+  TargetDetectionContext,
+  TargetDetectionResult,
+} from './targetDetection.js';
 
 export type AgentEvent =
   | { type: 'task-start'; task: TaskRecord }
@@ -71,6 +75,15 @@ export interface AgentEngineOptions {
   confirmMultiHost: boolean;
   planFirst: boolean;
   prepareHosts?: (hosts: string[], signal: AbortSignal) => Promise<void>;
+  /**
+   * Resolve `platform: auto` hosts after connecting and before classification.
+   * Unresolved connected hosts block the run instead of falling back to Linux.
+   */
+  detectTargets?: (
+    hosts: readonly string[],
+    context: TargetDetectionContext,
+    signal: AbortSignal,
+  ) => Promise<TargetDetectionResult>;
   tasksDir: string;
   onEvent?: (event: AgentEvent) => void;
 }

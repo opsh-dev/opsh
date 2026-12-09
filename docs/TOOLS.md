@@ -126,7 +126,9 @@ Remote operations keep the existing safety model:
   by the target profile's command classifier. Unknown commands are `modifying`;
   destructive commands ask with a danger badge.
 - The target's `platform` and `shell` select the classifier, the execution
-  wrapper, the file tools, and the privilege model. See
+  wrapper, the file tools, and the privilege model. `platform: auto` is
+  detected after connect; while it is unresolved, every remote tool stays
+  blocked rather than assuming Linux. See
   [Hosts and targets](HOSTS.md#target-platforms).
 - `read_file` and remote `list_files` are read-only; sensitive paths still ask.
   Windows paths use drive-letter-aware sensitivity rules.

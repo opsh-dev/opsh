@@ -19,7 +19,7 @@ Merge behavior:
 
 - Scalars and objects from the project file override the user file.
 - Project `hosts:` entries are merged by host name; project entries win.
-- Host entries also accept optional `platform`, `shell`, and `commandAllowlist`; see [Hosts and targets](HOSTS.md#target-platforms). An omitted platform defaults to Linux.
+- Host entries also accept optional `platform`, `shell`, and `commandAllowlist`; see [Hosts and targets](HOSTS.md#target-platforms). New hosts default to `platform: auto` (detected on connect); an omitted platform in an existing entry keeps the Linux default.
 - `app.redactionPatterns` are additive. A project file can extend the built-in patterns but cannot weaken them.
 - Arrays such as `llm.models` replace the lower-precedence array.
 

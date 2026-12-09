@@ -135,6 +135,24 @@ describe('target-profile enforcement in tool calls', () => {
     expect(listed.summary).toContain('no SFTP file access');
   });
 
+  it('fails closed while an auto host is still undetected', async () => {
+    const { executor, context, exec } = setup([host('auto-01', { platform: 'auto' })]);
+    const result = await executor.runCommand(
+      { scope: 'remote', hosts: ['auto-01'], command: 'df -h' },
+      context,
+    );
+    expect(result.ok).toBe(false);
+    expect(result.summary).toContain('Platform detection has not completed');
+    expect(exec).not.toHaveBeenCalled();
+
+    const listed = await executor.listFiles(
+      { scope: 'remote', hosts: ['auto-01'], path: '/' },
+      context,
+    );
+    expect(listed.ok).toBe(false);
+    expect(listed.summary).toContain('no SFTP file access');
+  });
+
   it('treats a Windows system path as a critical write', async () => {
     const { executor, context, sessions } = setup([host('win-dc', { platform: 'windows' })]);
     const result = await executor.writeFile(

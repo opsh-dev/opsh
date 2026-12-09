@@ -78,6 +78,11 @@ interface SetupOptions {
   maxToolResultChars?: number;
   contextWindow?: number;
   responder?: MockResponder;
+  detectTargets?: (
+    hosts: readonly string[],
+    context: { taskId: string; prompt: string },
+    signal: AbortSignal,
+  ) => Promise<{ unresolved: Array<{ host: string; reason: string }> }>;
 }
 
 async function setup(options: SetupOptions) {
@@ -137,6 +142,7 @@ async function setup(options: SetupOptions) {
     confirmThreshold: options.confirmThreshold ?? 1,
     confirmMultiHost: true,
     planFirst: options.planFirst ?? true,
+    ...(options.detectTargets ? { detectTargets: options.detectTargets } : {}),
     tasksDir: path.join(dir, 'tasks'),
   });
   return { dir, redactor, approvals, audit, sessions, executor, provider, agent, classifier, index };
@@ -146,6 +152,29 @@ const web = host('web-01', { tags: ['web', 'prod'], group: 'eu' });
 const db = host('db-01', { tags: ['db', 'prod'], group: 'eu' });
 
 describe('agent loop', () => {
+  it('blocks a task when auto platform detection fails', async () => {
+    const auto = host('auto-01', { platform: 'auto' });
+    const setupResult = await setup({
+      hosts: [auto],
+      target: ['auto-01'],
+      targetExpression: 'auto-01',
+      responses: [textResponse('should not run')],
+      detectTargets: async () => ({
+        unresolved: [{ host: 'auto-01', reason: 'probe failed' }],
+      }),
+    });
+
+    const task = await setupResult.agent.runTask({
+      prompt: 'check disk',
+      targetExpression: 'auto-01',
+      targetHosts: ['auto-01'],
+    });
+
+    expect(task.status).toBe('failed');
+    expect(task.summary).toContain('Could not detect the platform of auto-01');
+    expect(setupResult.provider.requests).toHaveLength(0);
+  });
+
   it('passes reasoning effort to model requests', async () => {
     const setupResult = await setup({
       hosts: [web],

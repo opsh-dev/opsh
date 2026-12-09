@@ -10,6 +10,7 @@ import {
   type RenderedRunbookStep,
 } from './runbooks.js';
 import { newTaskId } from './taskId.js';
+import { detectionFailureMessage } from './targetDetection.js';
 import type { RunbookRunOptions } from './types.js';
 
 function runbookShell(profile: TargetProfile): 'sh' | 'powershell' | 'vendor' {
@@ -76,29 +77,50 @@ export async function runRunbook(
     return runtime.finish(task, signal, run.signal, onAbort);
   }
 
-  const targetProfiles = run.targetHosts.map((host) => profileForHostName(host, options.hosts));
-  const unsupported = targetProfiles.find((profile) => !profile.supportsExec);
-  if (unsupported) {
-    task.status = 'failed';
-    task.summary = `Runbook "${runbook.id}" cannot run on ${profileLabel(unsupported)}: that profile has no command execution.`;
-    runtime.emit({ type: 'error', message: task.summary });
-    return runtime.finish(task, signal, run.signal, onAbort);
-  }
-  const familyError = mixedFamilyError(targetProfiles);
-  if (familyError) {
-    task.status = 'failed';
-    task.summary = `Runbook "${runbook.id}" cannot run across mixed platforms. ${familyError}`;
-    runtime.emit({ type: 'error', message: task.summary });
-    return runtime.finish(task, signal, run.signal, onAbort);
-  }
-  const shell = runbookShell(targetProfiles[0]!);
-
   try {
     // A caller may pass only overrides. Resolve defaults and reject missing
     // required values before any host is touched.
     const variables = resolveVariables(runbook, run.variables);
     if (options.prepareHosts) await options.prepareHosts(run.targetHosts, signal);
     if (signal.aborted) throw new Error('cancelled');
+
+    if (options.detectTargets) {
+      const detection = await options.detectTargets(
+        run.targetHosts,
+        { taskId: task.id, prompt: task.prompt },
+        signal,
+      );
+      if (detection.unresolved.length > 0) {
+        task.status = 'failed';
+        task.summary = detectionFailureMessage(detection.unresolved);
+        runtime.emit({ type: 'error', message: task.summary });
+        return runtime.finish(task, signal, run.signal, onAbort);
+      }
+    }
+
+    const targetProfiles = run.targetHosts.map((host) => profileForHostName(host, options.hosts));
+    const unresolvedHosts = run.targetHosts.filter((_host, index) => !targetProfiles[index]!.resolved);
+    if (unresolvedHosts.length > 0) {
+      task.status = 'failed';
+      task.summary = `Runbook "${runbook.id}" is waiting for platform detection on ${unresolvedHosts.join(', ')}. Set platform/shell or retry auto-detection.`;
+      runtime.emit({ type: 'error', message: task.summary });
+      return runtime.finish(task, signal, run.signal, onAbort);
+    }
+    const unsupported = targetProfiles.find((profile) => !profile.supportsExec);
+    if (unsupported) {
+      task.status = 'failed';
+      task.summary = `Runbook "${runbook.id}" cannot run on ${profileLabel(unsupported)}: that profile has no command execution.`;
+      runtime.emit({ type: 'error', message: task.summary });
+      return runtime.finish(task, signal, run.signal, onAbort);
+    }
+    const familyError = mixedFamilyError(targetProfiles);
+    if (familyError) {
+      task.status = 'failed';
+      task.summary = `Runbook "${runbook.id}" cannot run across mixed platforms. ${familyError}`;
+      runtime.emit({ type: 'error', message: task.summary });
+      return runtime.finish(task, signal, run.signal, onAbort);
+    }
+    const shell = runbookShell(targetProfiles[0]!);
 
     // Resolve and classify every step before running any of them. This lets a
     // plan-mode lock refuse the whole change runbook instead of partially

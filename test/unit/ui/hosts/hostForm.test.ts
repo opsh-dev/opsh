@@ -55,6 +55,7 @@ describe('host form editing', () => {
   });
 
   it('shows the vendor command allowlist only for vendor platforms', () => {
+    expect(hostFormFields('agent', 'auto')).not.toContain('allowCommands');
     expect(hostFormFields('agent', 'linux')).not.toContain('allowCommands');
     expect(hostFormFields('agent', 'windows')).not.toContain('allowCommands');
     expect(hostFormFields('agent', 'ios')).toContain('allowCommands');
@@ -62,12 +63,19 @@ describe('host form editing', () => {
     expect(hostFormFields('agent', 'generic')).toContain('allowCommands');
   });
 
+  it('hides the shell while auto-detection is selected', () => {
+    expect(hostFormFields('agent', 'auto')).not.toContain('shell');
+    expect(hostFormFields('agent', 'linux')).toContain('shell');
+  });
+
   it('cycles platforms and follows the platform default shell', () => {
     const controller = new AppController();
     controller.openHostForm('add');
     for (let index = 0; index < 5; index++) controller.hostFormNext(1);
     expect(hostFormFields(values(controller).auth, values(controller).platform)[hostForm(controller).fieldIndex]).toBe('platform');
+    expect(values(controller).platform).toBe('auto');
 
+    controller.hostFormCycleAuth(1); // linux
     controller.hostFormCycleAuth(1); // darwin
     controller.hostFormCycleAuth(1); // freebsd
     controller.hostFormCycleAuth(1); // windows
@@ -99,8 +107,8 @@ describe('host form editing', () => {
     controller.hostFormCycleAuth(1);
     expect(values(controller).auth).toBe('password');
 
-    for (let index = 0; index < 3; index++) controller.hostFormNext(1);
-    expect(hostForm(controller).fieldIndex).toBe(7);
+    for (let index = 0; index < 2; index++) controller.hostFormNext(1);
+    expect(hostForm(controller).fieldIndex).toBe(6);
     controller.hostFormSetValue('web,prod');
     expect(values(controller).tags).toBe('web,prod');
     expect(values(controller).keyPath).toBe('~/.ssh/id');

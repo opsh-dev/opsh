@@ -10,8 +10,8 @@ import {
   type HostAuthOption,
   type HostFormValues,
 } from '../hosts/hostForm.js';
-import { defaultShellFor } from '../../core/profile.js';
-import type { TargetPlatform, TargetShell } from '../../config/types.js';
+import { defaultShellForHost } from '../../core/profile.js';
+import type { HostPlatform, TargetShell } from '../../config/types.js';
 import type { Interaction, InteractionResult, PendingInteraction } from './types.js';
 
 export interface InteractionDeps {
@@ -441,7 +441,7 @@ export class InteractionController {
       return;
     }
     const auth = existing?.auth;
-    const platform = existing?.platform ?? 'linux';
+    const platform = existing ? (existing.platform ?? 'linux') : 'auto';
     const values: HostFormValues = {
       name: existing?.name ?? '',
       address: existing?.address ?? '',
@@ -450,7 +450,7 @@ export class InteractionController {
       auth: auth?.type ?? 'agent',
       keyPath: auth?.type === 'key' ? auth.keyPath : '',
       platform,
-      shell: existing?.shell ?? defaultShellFor(platform as TargetPlatform),
+      shell: existing?.shell ?? defaultShellForHost(platform as HostPlatform) ?? '',
       allowCommands: existing?.commandAllowlist?.join(',') ?? '',
       tags: existing?.tags.join(',') ?? '',
       group: existing?.group ?? defaults?.group ?? '',
@@ -553,15 +553,14 @@ export class InteractionController {
       return true;
     }
     if (key === 'platform') {
-      const current = HOST_PLATFORM_OPTIONS.indexOf(interaction.values.platform as TargetPlatform);
+      const current = HOST_PLATFORM_OPTIONS.indexOf(interaction.values.platform as HostPlatform);
       const start = current < 0 ? 0 : current;
       const index = (start + delta + HOST_PLATFORM_OPTIONS.length) % HOST_PLATFORM_OPTIONS.length;
       const platform = HOST_PLATFORM_OPTIONS[index]!;
-      const previousDefault = defaultShellFor(interaction.values.platform as TargetPlatform);
+      const previousDefault = defaultShellForHost(interaction.values.platform as HostPlatform);
       // Follow the platform default until the operator chooses a shell explicitly.
-      const shell = interaction.values.shell === previousDefault
-        ? defaultShellFor(platform)
-        : interaction.values.shell;
+      const followsDefault = !interaction.values.shell || interaction.values.shell === previousDefault;
+      const shell = followsDefault ? (defaultShellForHost(platform) ?? '') : interaction.values.shell;
       const values = { ...interaction.values, platform, shell };
       const keys = hostFormFields(values.auth, values.platform);
       this.deps.update({

@@ -10,6 +10,7 @@ import {
   type ToolResult,
 } from '../tools/executor.js';
 import { newTaskId } from './taskId.js';
+import { detectionFailureMessage } from './targetDetection.js';
 import { UserError } from '../util/errors.js';
 import type { TaskActivity, TaskPlan, TaskRecord } from '../core/types.js';
 import {
@@ -123,6 +124,19 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
         task.status = 'cancelled';
         task.summary =
           'All hosts in the target set are disconnected. Nothing was executed. Connect hosts from /hosts, then retry.';
+        return runtime.finish(task, signal, run.signal, onAbort);
+      }
+    }
+    if (hasTargets && options.detectTargets) {
+      const detection = await options.detectTargets(
+        run.targetHosts,
+        { taskId: task.id, prompt: task.prompt },
+        signal,
+      );
+      if (detection.unresolved.length > 0) {
+        task.status = 'failed';
+        task.summary = detectionFailureMessage(detection.unresolved);
+        runtime.emit({ type: 'error', message: task.summary });
         return runtime.finish(task, signal, run.signal, onAbort);
       }
     }

@@ -108,6 +108,14 @@ export async function runCommand(
   // A shell command must match the target's language. File operations passed
   // through `execute` are transport-level (SFTP) and may span families.
   if (!meta?.execute) {
+    const unresolvedHosts = connected.filter((_host, index) => !profiles[index]!.resolved);
+    if (unresolvedHosts.length > 0) {
+      return runtime.blockedResult(
+        toolName,
+        connected,
+        `Platform detection has not completed for ${unresolvedHosts.join(', ')}. Set platform/shell or retry auto-detection.`,
+      );
+    }
     const unsupported = profiles.find((profile) => !profile.supportsExec);
     if (unsupported) {
       return runtime.blockedResult(

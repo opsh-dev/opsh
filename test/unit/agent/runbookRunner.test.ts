@@ -3,9 +3,10 @@ import { runRunbook } from '../../../src/agent/runbookRunner.js';
 import type { RunbookDocument } from '../../../src/agent/runbooks.js';
 import type { AgentRuntime } from '../../../src/agent/runtime.js';
 import type { AgentEvent } from '../../../src/agent/types.js';
-import type { RiskLevel } from '../../../src/config/types.js';
+import type { HostConfig, RiskLevel } from '../../../src/config/types.js';
 import type { ApprovalRequest, TaskRecord } from '../../../src/core/types.js';
 import type { ToolResult } from '../../../src/tools/executor.js';
+import { host } from '../../support/fixtures.js';
 
 function runbook(patch: Partial<RunbookDocument> = {}): RunbookDocument {
   return {
@@ -45,6 +46,12 @@ function harness(options: {
   mode?: 'plan' | 'build';
   approveRunbook?: boolean;
   risk?: RiskLevel;
+  hosts?: HostConfig[];
+  detectTargets?: (
+    hosts: readonly string[],
+    context: { taskId: string; prompt: string },
+    signal: AbortSignal,
+  ) => Promise<{ unresolved: Array<{ host: string; reason: string }> }>;
 } = {}) {
   const responses = [...(options.responses ?? [])];
   const calls: Array<{ input: Record<string, unknown>; context: unknown }> = [];
@@ -91,18 +98,21 @@ function harness(options: {
       executor,
       approvals,
       redactor: { redact: (text: string) => text, redactObject: (value: unknown) => value },
-      hosts: ['web-01', 'web-02'].map((name) => ({
-        name,
-        address: name,
-        port: 22,
-        user: 'deploy',
-        auth: { type: 'agent' as const },
-        tags: ['web'],
-      })),
+      hosts:
+        options.hosts ??
+        ['web-01', 'web-02'].map((name) => ({
+          name,
+          address: name,
+          port: 22,
+          user: 'deploy',
+          auth: { type: 'agent' as const },
+          tags: ['web'],
+        })),
       confirmMultiHost: true,
       confirmThreshold: 1,
       confirmRunbook: false,
       prepareHosts: vi.fn(async () => undefined),
+      ...(options.detectTargets ? { detectTargets: options.detectTargets } : {}),
       getStatus: () => 'connected',
     },
     currentTask: undefined as TaskRecord | undefined,
@@ -137,6 +147,25 @@ describe('runbook runner', () => {
     expect(task.status).toBe('completed');
     expect(task.summary).toContain('completed 2 steps');
     expect(task.toolCalls).toHaveLength(2);
+  });
+
+  it('refuses to run when auto platform detection fails', async () => {
+    const h = harness({
+      hosts: [host('auto-01', { platform: 'auto' })],
+      detectTargets: async () => ({
+        unresolved: [{ host: 'auto-01', reason: 'probe failed' }],
+      }),
+    });
+    const task = await runRunbook(h.runtime, {
+      runbook: runbook({ steps: [{ name: 'check', command: 'uname -a' }] }),
+      variables: {},
+      targetExpression: 'auto-01',
+      targetHosts: ['auto-01'],
+      confirmRunbook: false,
+    });
+    expect(h.calls).toHaveLength(0);
+    expect(task.status).toBe('failed');
+    expect(task.summary).toContain('Could not detect the platform of auto-01');
   });
 
   it('stops at the first failed step by default', async () => {

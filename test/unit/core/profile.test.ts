@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   defaultShellFor,
+  defaultShellForHost,
   mixedFamilyError,
   profileForHostName,
   profileLabel,
@@ -104,5 +105,46 @@ describe('target profiles', () => {
     expect(defaultShellFor('windows')).toBe('powershell');
     expect(defaultShellFor('ios')).toBe('vendor');
     expect(defaultShellFor('linux')).toBe('sh');
+    expect(defaultShellForHost('auto')).toBeUndefined();
+    expect(defaultShellForHost('darwin')).toBe('sh');
+  });
+
+  it('keeps an auto host unresolved and closed until detection succeeds', () => {
+    const profile = resolveTargetProfile({ platform: 'auto' });
+    expect(profile).toMatchObject({
+      resolved: false,
+      family: 'unknown',
+      classifier: 'none',
+      supportsExec: false,
+      supportsSudo: false,
+      supportsSftp: false,
+      supportsPosixMetadata: false,
+    });
+    expect(profileLabel(profile)).toBe('Auto (not detected)');
+  });
+
+  it('resolves an auto host from detection while keeping an explicit shell override', () => {
+    const detected = resolveTargetProfile({
+      platform: 'auto',
+      resolvedPlatform: 'windows',
+      resolvedShell: 'powershell',
+    });
+    expect(detected).toMatchObject({
+      resolved: true,
+      platform: 'windows',
+      shell: 'powershell',
+      family: 'windows',
+      classifier: 'powershell',
+      supportsExec: true,
+    });
+
+    const override = resolveTargetProfile({
+      platform: 'auto',
+      shell: 'sh',
+      resolvedPlatform: 'windows',
+      resolvedShell: 'powershell',
+    });
+    expect(override.shell).toBe('sh');
+    expect(override.classifier).toBe('posix');
   });
 });

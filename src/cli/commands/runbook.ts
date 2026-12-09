@@ -19,6 +19,7 @@ import {
 } from '../../agent/runbooks.js';
 import { createServices } from '../../agent/services.js';
 import { mixedFamilyError, profileForHostName, profileLabel, type TargetProfile } from '../../core/profile.js';
+import { detectionFailureMessage } from '../../agent/targetDetection.js';
 import { APPROVAL_MODES, isApprovalMode } from '../../safety/modes.js';
 import { projectRunbooksDir, runbooksDir, tasksDir } from '../../util/paths.js';
 import { fail } from '../../startup.js';
@@ -314,6 +315,27 @@ export async function cmdRunbook(args: string[]): Promise<void> {
     if (resolvedTarget.hosts.length === 0) {
       fail(`opsh: runbook "${runbook.id}" target resolved to zero hosts.`);
     }
+    if (resolvedTarget.hosts.some((host) => host.platform === 'auto')) {
+      const pending = resolvedTarget.hosts.filter(
+        (host) => services.manager.status(host.name) === 'disconnected',
+      );
+      await Promise.allSettled(pending.map((host) => services.manager.connect(host.name)));
+      const detection = await services.detectTargets(
+        resolvedTarget.hosts.map((host) => host.name),
+        { taskId: `runbook-${runbook.id}`, prompt: `/runbook ${runbook.id}` },
+      );
+      if (detection.unresolved.length > 0) fail(`opsh: ${detectionFailureMessage(detection.unresolved)}`);
+      const pendingDetection = resolvedTarget.hosts.filter(
+        (host) => host.platform === 'auto' && !host.resolvedPlatform,
+      );
+      if (pendingDetection.length > 0) {
+        fail(
+          `opsh: could not detect the platform of ${pendingDetection
+            .map((host) => host.name)
+            .join(', ')}. Connect the host or set platform manually.`,
+        );
+      }
+    }
     const steps = classifySteps(
       runbook,
       variables,
@@ -375,6 +397,7 @@ export async function cmdRunbook(args: string[]): Promise<void> {
         if (pending.length === 0) return;
         await Promise.allSettled(pending.map((host) => services.manager.connect(host)));
       },
+      detectTargets: (hosts, context, signal) => services.detectTargets(hosts, context, signal),
       tasksDir: tasksDir(),
       onEvent: headlessEventPrinter(flags.has('json')),
     });

@@ -73,4 +73,18 @@ describe('system prompt', () => {
     expect(prompt).toContain('vendor CLI commands');
     expect(prompt).toContain('Do not attempt configuration mode');
   });
+
+  it('marks an undetected auto host without assuming Linux', () => {
+    const hosts = [host('auto-01', { platform: 'auto' })];
+    const prompt = buildSystemPrompt({
+      targetExpression: 'auto-01',
+      targetHosts: ['auto-01'],
+      hosts,
+      planFirst: true,
+      readOnly: false,
+    });
+    expect(prompt).toContain('platform=auto shell=auto');
+    expect(prompt).toContain('has not been platform-detected');
+    expect(prompt).not.toContain('share the linux family');
+  });
 });

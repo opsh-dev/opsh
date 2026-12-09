@@ -146,6 +146,8 @@ Runbooks have no top-level target. They execute on the target set selected in th
 
 A run is refused when the target set mixes platform families (POSIX, Windows, vendor): the same command cannot be correct in more than one language. Split the runbook by family. A PowerShell runbook uses cmdlets; a vendor runbook uses the device CLI and may need `commandAllowlist` prefixes in the host inventory to run read-only steps without approval.
 
+Hosts with `platform: auto` are detected after connecting and before steps are classified. A runbook is refused until every target in the set has a resolved platform; an unresolved auto host never falls back to Linux.
+
 A step can narrow that target with its own `hosts` expression:
 
 ```yaml
@@ -213,7 +215,7 @@ Validation exits `0` when everything is valid and `1` when any file is invalid o
 opsh runbook run deploy --target tag:web --set "message=hello world"
 ```
 
-`--dry-run` resolves variables and the target, classifies every step, and prints the commands and risks without connecting or executing. `--target` is required for every `runbook run` invocation.
+`--dry-run` resolves variables and the target, classifies every step, and prints the commands and risks without executing. It does not connect when every target has a concrete platform. If the target set contains `platform: auto`, dry-run connects to detect the platform first, because the command language and risk depend on it; a failed detection refuses the dry-run. `--target` is required for every `runbook run` invocation.
 
 `opsh runbook run` is non-interactive and fails closed, like `opsh exec`:
 

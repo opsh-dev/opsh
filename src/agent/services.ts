@@ -26,6 +26,11 @@ import type { SshSecretPrompts } from '../ssh/connection.js';
 import { ToolExecutor } from '../tools/executor.js';
 import { RunJournal } from '../tools/runs/journal.js';
 import { RunSupervisor } from '../tools/runs/supervisor.js';
+import {
+  TargetDetector,
+  type TargetDetectionContext,
+  type TargetDetectionResult,
+} from './targetDetection.js';
 
 /**
  * Tone vocabulary shared by the engine assembly, the TUI, and headless output.
@@ -61,6 +66,12 @@ export interface Services {
   executor: ToolExecutor;
   /** A fresh executor with isolated task events and approval state, for one tab. */
   createExecutor: (approvals: ApprovalManager) => ToolExecutor;
+  /** Detect `platform: auto` target hosts after they connect. */
+  detectTargets: (
+    hosts: readonly string[],
+    context: TargetDetectionContext,
+    signal?: AbortSignal,
+  ) => Promise<TargetDetectionResult>;
   savedState: OpshState;
   catalogStatus: CatalogLoadResult;
 }
@@ -80,7 +91,10 @@ async function autoImportHosts(
   }
   const imported = await importSshConfig();
   if (imported.hosts.length > 0) {
-    await saveHostsFile(imported.hosts, groups);
+    await saveHostsFile(
+      imported.hosts.map((host) => ({ ...host, platform: 'auto' as const })),
+      groups,
+    );
     notice(`Imported ${imported.hosts.length} host(s) from ~/.ssh/config.`, 'success');
     if (imported.skipped.length) {
       notice(`Skipped wildcard SSH config entries: ${imported.skipped.join(', ')}`, 'info');
@@ -123,6 +137,31 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     app: config.app,
     ssh: config.ssh,
     prompts: options.prompts,
+  });
+  const detector = new TargetDetector(hostConfigs, {
+    isConnected: (host) => manager.status(host) === 'connected',
+    probe: (host, timeoutMs) => manager.probePlatform(host, timeoutMs),
+    audit: async (result, context) => {
+      await audit.append({
+        ts: new Date().toISOString(),
+        taskId: context.taskId,
+        host: result.host,
+        command: 'opsh platform auto-detect (fixed read-only probe)',
+        risk: 'read-only',
+        approvalSource: 'auto',
+        exitCode: result.platform ? 0 : 1,
+        durationMs: result.durationMs,
+        timedOut: false,
+        userPrompt: context.prompt,
+        cwd: process.cwd(),
+        action: 'target',
+        scope: 'remote',
+        decision: 'allow',
+        rule: result.platform ? 'platform.auto' : 'platform.auto.failed',
+        ...(result.platform ? { platform: result.platform } : {}),
+        capabilities: ['read'],
+      });
+    },
   });
   const journal = new RunJournal();
   await journal.reconcile();
@@ -176,6 +215,7 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     sudo,
     executor,
     createExecutor,
+    detectTargets: (hosts, context, signal) => detector.ensure(hosts, context, signal),
     savedState,
     catalogStatus,
   };
