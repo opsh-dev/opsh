@@ -102,6 +102,27 @@ describe('PowerShell and vendor classification', () => {
     expect(external.ruleId).toBe('egress');
   });
 
+  it('does not treat local cmdlet names as network destinations', () => {
+    const egress = new RiskClassifier(DEFAULT_RISK_RULES, {
+      policy: 'inventory',
+      allowlist: [],
+      inventory: ['10.0.0.10'],
+    });
+    for (const command of [
+      'Get-Service -Name sshd',
+      'Get-Service sshd',
+      'Get-Process -Name powershell',
+      'Get-CimInstance -ClassName Win32_OperatingSystem',
+      'Get-EventLog -LogName System',
+      'Get-WinEvent -LogName System -MaxEvents 10',
+    ]) {
+      expect(egress.classify(command, windows), command).toMatchObject({ level: 'read-only' });
+    }
+    expect(egress.classify('Get-Service -ComputerName 10.0.0.10', windows).level).toBe('read-only');
+    expect(egress.classify('Get-Service -ComputerName dc.example.com', windows).ruleId).toBe('egress');
+    expect(egress.classify('Resolve-DnsName example.com', windows).ruleId).toBe('egress');
+  });
+
   it('proves IOS show commands and refuses configuration', () => {
     expect(classifier.classify('show version', ios)).toMatchObject({ level: 'read-only' });
     expect(classifier.classify('show ip interface brief', ios)).toMatchObject({ level: 'read-only' });

@@ -25,14 +25,18 @@ const RISK_RANK: Record<RiskLevel, number> = { 'read-only': 0, modifying: 1, des
 
 /** Risk for a target set is the maximum across the profiles that will run it. */
 function maxAssessment(assessments: RiskAssessment[]): RiskAssessment {
-  return assessments.reduce<RiskAssessment>(
-    (best, next) => (RISK_RANK[next.level] > RISK_RANK[best.level] ? next : best),
-    {
+  const [first, ...rest] = assessments;
+  if (!first) {
+    return {
       level: 'read-only',
       description: 'No target',
       ruleId: 'empty',
       known: true,
-    },
+    };
+  }
+  return rest.reduce(
+    (best, next) => (RISK_RANK[next.level] > RISK_RANK[best.level] ? next : best),
+    first,
   );
 }
 

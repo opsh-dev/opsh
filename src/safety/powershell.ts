@@ -195,13 +195,22 @@ const NON_HOST_VALUE_PARAMETERS = new Set([
   '-buffersize',
   '-delay',
   '-maxhops',
+  '-hops',
   '-ttl',
   '-type',
+  '-class',
   '-informationlevel',
-  '-quiet',
+  '-commontcpport',
   '-dnsname',
   '-recordtype',
 ]);
+
+/**
+ * Cmdlets whose first bare operand is a destination. For every other cmdlet a
+ * bare token is a local name (service, process, log, CIM class), not a host, so
+ * only an explicit host parameter may mark network egress.
+ */
+const POSITIONAL_HOST_CMDLETS = new Set(['test-connection', 'test-netconnection', 'resolve-dnsname']);
 
 function parameterName(token: string): string {
   return token.split('=', 1)[0]!.toLowerCase();
@@ -230,6 +239,7 @@ function egressHosts(tokens: string[], cmdlet: string): string[] {
       if (equals < 0) index++;
       continue;
     }
+    if (!POSITIONAL_HOST_CMDLETS.has(cmdlet)) continue;
     if (!token.startsWith('-') && !/^\d+$/.test(token)) hosts.push(token);
   }
   return hosts;

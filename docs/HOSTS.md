@@ -121,10 +121,10 @@ opsh hosts import --update
 ```
 
 - `hosts import` adds missing hosts; existing entries are left alone.
-- `hosts import --update` replaces existing entries with values from `~/.ssh/config`.
+- `hosts import --update` replaces an existing host's connection fields with values from `~/.ssh/config`, but keeps its `platform`, `shell`, and `commandAllowlist`. SSH config has no equivalent for those fields, and resetting them would silently change the target's command language.
 - Wildcard `Host` blocks are not imported as hosts, but their options still apply as defaults to matching entries (for example, a trailing `Host *` block). `Match` blocks and `Include` directives are skipped rather than guessed. Add wildcard hosts explicitly to `hosts.yaml` if you need them.
 - Values follow OpenSSH's first-match rule: the first value found while reading the file wins. Put specific `Host` entries before general `Host *` defaults, or override the value in the specific entry.
-- Imported hosts have no platform information, so they default to Linux `sh`. Edit `platform` and `shell` for macOS, Windows, ESXi, or vendor devices.
+- Newly imported hosts have no platform information, so they default to Linux `sh`. Edit `platform` and `shell` for macOS, Windows, ESXi, or vendor devices.
 
 Other host commands:
 
@@ -136,6 +136,8 @@ opsh hosts add --name win-dc-01 --address 10.0.0.30 --user administrator --key ~
 opsh hosts add --name edge-router --address 10.0.0.1 --user ops --key ~/.ssh/id_ed25519 --platform ios --allow-command "show version,show ip interface brief"
 opsh hosts remove web-01
 ```
+
+When `hosts add` updates an existing host, omitted `--platform`, `--shell`, and `--allow-command` values keep that host's current target metadata. Specifying a new `--platform` resets the shell to that platform's default unless `--shell` is also given.
 
 `opsh hosts detect <name>` connects and runs fixed, read-only probes (`uname -s`, `cmd /c ver`, and the PowerShell OS platform value) through a raw SSH channel, then prints the `platform` and `shell` to set. It is operator-initiated, never an agent tool, and a successful detection is recorded in the audit log. It intentionally does not guess IOS/Junos: those still need an explicit `platform`. It also cannot bypass password/key prompts, so use key or agent auth for non-interactive detection.
 

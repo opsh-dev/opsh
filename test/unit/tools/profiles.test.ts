@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ConnectionStatus, ExecOptions, ExecResult } from '../../../src/core/types.js';
+import type { AuditEntry, ConnectionStatus, ExecOptions, ExecResult } from '../../../src/core/types.js';
 import { DEFAULT_RISK_RULES } from '../../../src/config/defaults.js';
 import { ApprovalManager, AutoApprover } from '../../../src/safety/approval.js';
 import { Redactor } from '../../../src/safety/redaction.js';
@@ -39,11 +39,12 @@ function setup(hosts: HostConfig[]) {
     movePath: vi.fn(async () => undefined),
     makeDirectory: vi.fn(async () => undefined),
   };
+  const audit = { append: vi.fn(async (_entry: AuditEntry) => {}) };
   const executor = new ToolExecutor({
     sessions,
     classifier,
     approvals,
-    audit: { append: vi.fn(async () => {}) } as never,
+    audit: audit as never,
     redactor,
     sudo: new InMemorySudo(async () => 'sudo-password'),
     config: {
@@ -63,7 +64,7 @@ function setup(hosts: HostConfig[]) {
     targetSet: new Set(hosts.map((entry) => entry.name)),
     signal: new AbortController().signal,
   };
-  return { executor, context, exec, sessions };
+  return { executor, context, exec, sessions, audit };
 }
 
 describe('target-profile enforcement in tool calls', () => {
@@ -89,6 +90,21 @@ describe('target-profile enforcement in tool calls', () => {
     );
     expect(result.ok).toBe(true);
     expect(exec).toHaveBeenCalledWith('win-dc', 'Get-Date', expect.objectContaining({}));
+  });
+
+  it('reports the real classifier rule for a read-only command', async () => {
+    const { executor, context, audit } = setup([host('web-01')]);
+    const result = await executor.runCommand(
+      { scope: 'remote', hosts: ['web-01'], command: 'df -h' },
+      context,
+    );
+    expect(result.ok).toBe(true);
+    expect(result.data?.classification).toMatchObject({
+      level: 'read-only',
+      ruleId: 'safe-command',
+      description: 'Read-only command',
+    });
+    expect(audit.append.mock.calls[0]?.[0]?.rule).toBe('safe-command');
   });
 
   it('fails closed for cmd.exe and vendor sudo', async () => {
