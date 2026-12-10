@@ -465,7 +465,14 @@ export class AppController implements Approver, SshSecretPrompts {
           'warn',
         );
       }
-      if (this.warnings.length) for (const warning of this.warnings) this.notice(warning, 'warn');
+      if (this.warnings.length) {
+        for (const warning of this.warnings) {
+          // The welcome panel and the short startup notice below already cover
+          // a missing model; keep the long config-file warning out of the TUI.
+          if (warning.startsWith('opsh: no AI models are configured')) continue;
+          this.notice(warning, 'warn');
+        }
+      }
       this.models.warnAboutCatalog(services.catalogStatus);
       const keyStatus = modelKeySource(this.runtime.model);
       const keyEnv = modelApiKeyEnv(this.runtime.model);

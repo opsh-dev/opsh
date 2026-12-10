@@ -13,16 +13,21 @@ import { CommandTurnView } from './CommandTurn.js';
 import { Markdown, Rail, useActiveTicker } from './primitives.js';
 import { UserPrompt } from './UserPrompt.js';
 
-const READY_COMMANDS: ReadonlyArray<ReadonlyArray<readonly [string, string]>> = [
-  [
-    ['/target', 'choose hosts'],
-    ['/run', 'direct command'],
-  ],
-  [
-    ['/models', 'switch model'],
-    ['/help', 'commands and keys'],
-  ],
-];
+function readyCommands(
+  hasModel: boolean,
+  hasHosts: boolean,
+): ReadonlyArray<ReadonlyArray<readonly [string, string]>> {
+  return [
+    [
+      hasHosts ? ['/target', 'choose hosts'] : ['/hosts', 'add hosts'],
+      ['/run', 'direct command'],
+    ],
+    [
+      ['/models', hasModel ? 'switch model' : 'choose model'],
+      ['/help', 'commands and keys'],
+    ],
+  ];
+}
 
 function SetupLine(props: {
   ok: boolean;
@@ -83,8 +88,8 @@ function Welcome({ info }: { info: WelcomeInfo }): React.ReactNode {
       <SetupLine
         ok={hasHosts}
         label="Hosts"
-        value={hasHosts ? `${info.hostCount} configured` : 'none yet'}
-        {...(hasHosts ? {} : { action: 'a add · opsh hosts import' })}
+        value={hasHosts ? `${info.hostCount} configured` : 'not configured'}
+        {...(hasHosts ? {} : { action: '/hosts' })}
       />
       {hasHosts ? (
         <SetupLine
@@ -95,7 +100,7 @@ function Welcome({ info }: { info: WelcomeInfo }): React.ReactNode {
         />
       ) : null}
       <text> </text>
-      {READY_COMMANDS.map((line) => (
+      {readyCommands(hasModel, hasHosts).map((line) => (
         <text key={line.map(([command]) => command).join(' ')} wrapMode="none" truncate>
           {line.map(([command, description], index) => (
             <React.Fragment key={command}>
