@@ -196,12 +196,9 @@ export function InputBar(props: {
         : '';
     status = `${KEY_LABELS.tab} complete${counter}`;
     compactStatus = `${KEY_LABELS.tab}${counter}`;
-  } else if (props.totalInputLines > props.inputRows) {
-    status = `input · ${props.inputRows}/${props.totalInputLines} lines · ${KEY_LABELS.upDown} move`;
-    compactStatus = `input ${props.inputRows}/${props.totalInputLines}`;
-  } else if (props.focused && props.totalInputLines > 1) {
-    status = `${KEY_LABELS.upDown} lines · ${KEY_LABELS.ctrlJ} newline`;
-    compactStatus = `${KEY_LABELS.upDown} lines · ${KEY_LABELS.ctrlJ}`;
+  } else if (props.totalInputLines > 1) {
+    status = `${KEY_LABELS.upDown} move`;
+    compactStatus = `${KEY_LABELS.upDown} move`;
   }
   const statusWidth = Math.max(14, Math.floor((props.width - 2) * 0.52));
   const shownStatus = status.length <= statusWidth ? status : compactStatus;

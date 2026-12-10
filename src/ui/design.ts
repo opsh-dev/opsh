@@ -137,7 +137,6 @@ export const KEY_LABELS = {
   ctrlC: 'Ctrl+C',
   ctrlD: 'Ctrl+D',
   ctrlR: 'Ctrl+R',
-  ctrlJ: 'Ctrl+J',
   ctrlS: 'Ctrl+S',
   ctrlEnd: 'Ctrl+End',
 } as const;
