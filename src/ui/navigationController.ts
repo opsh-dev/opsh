@@ -10,6 +10,9 @@ export interface NavigationDeps {
   hostCount: () => number;
   persistSidebarWidth: (width: number) => void;
   persistSidebarHidden: (hidden: boolean) => void;
+  /** Shared prompt recall history. */
+  history: () => readonly string[];
+  appendHistory: (text: string) => void;
 }
 
 /**
@@ -17,7 +20,6 @@ export interface NavigationDeps {
  * calls directly.
  */
 export class NavigationController {
-  private inputHistory: string[] = [];
   private historyIndex = -1;
 
   constructor(private readonly deps: NavigationDeps) {}
@@ -100,17 +102,18 @@ export class NavigationController {
   submitInput(): void {
     const input = this.deps.getState().input;
     if (!input.trim()) return;
-    this.inputHistory.push(input);
+    this.deps.appendHistory(input);
     this.historyIndex = -1;
     this.deps.update({ input: '' });
     this.deps.runPrompt(input);
   }
 
   history(delta: number): void {
-    if (!this.inputHistory.length) return;
-    if (this.historyIndex === -1) this.historyIndex = this.inputHistory.length;
-    this.historyIndex = Math.max(0, Math.min(this.inputHistory.length - 1, this.historyIndex + delta));
-    this.setInput(this.inputHistory[this.historyIndex] ?? '');
+    const entries = this.deps.history();
+    if (!entries.length) return;
+    if (this.historyIndex === -1) this.historyIndex = entries.length;
+    this.historyIndex = Math.max(0, Math.min(entries.length - 1, this.historyIndex + delta));
+    this.setInput(entries[this.historyIndex] ?? '');
   }
 
 

@@ -18,6 +18,7 @@ import type { UIState } from './state.js';
 import { UIStore } from './store.js';
 import { InteractionController } from './interaction/interactionController.js';
 import { dispatchSlash } from './input/commands.js';
+import { PromptHistoryStore } from './input/promptHistory.js';
 import { Reporter } from './reports.js';
 import type { RunJournal } from '../tools/runs/journal.js';
 import type { RunSupervisor } from '../tools/runs/supervisor.js';
@@ -70,6 +71,7 @@ export class AppController implements Approver, SshSecretPrompts {
   /** Session row armed by the first Ctrl+D; a second press removes it. */
   private sessionDeleteArmed?: { id: string; at: number };
   private sessionDeleteArmTimer?: ReturnType<typeof setTimeout>;
+  private promptHistory = new PromptHistoryStore((message) => this.notice(message, 'warn'));
   private nav = new NavigationController({
     getState: () => this.state,
     update: (patch) => this.update(patch),
@@ -78,6 +80,8 @@ export class AppController implements Approver, SshSecretPrompts {
       void this.runPrompt(input);
     },
     hostCount: () => this.hostConfigs.length,
+    history: () => this.promptHistory.all,
+    appendHistory: (text) => this.promptHistory.append(text),
     // Before init the TUI is not interactive and state.json must stay untouched.
     persistSidebarWidth: (width) => {
       if (this.state.ready) this.preferences.setSidebarWidth(width);
@@ -452,6 +456,7 @@ export class AppController implements Approver, SshSecretPrompts {
       });
       await this.sessions.initialize(options.resume);
       for (const message of startupNotices) this.notice(message.text, message.tone);
+      await this.promptHistory.load();
       this.update({
         modelId: this.runtime.model?.id ?? '',
         modelLabel: modelDisplay(this.runtime.model),
@@ -1299,6 +1304,7 @@ export class AppController implements Approver, SshSecretPrompts {
     await this.sessions.saveOnShutdown();
     this.sudo?.clear();
     await this.preferences.flush();
+    await this.promptHistory.flush();
     await this.manager?.shutdown();
   }
 
