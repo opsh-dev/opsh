@@ -83,12 +83,29 @@ export type UpgradePhase =
   | 'installed'
   | 'error';
 
+export type UpgradeProgressStage =
+  | 'download'
+  | 'verify'
+  | 'unpack'
+  | 'replace'
+  | 'validate'
+  | 'npm';
+
+/** Download and install progress shown in the dialog while the upgrade runs. */
+export interface UpgradeProgressState {
+  stage: UpgradeProgressStage;
+  received?: number;
+  total?: number;
+}
+
 /** The single floating dialog that owns the `/upgrade` flow. */
 export interface UpgradeDialogState {
   phase: UpgradePhase;
   current: string;
   latest?: string;
   message?: string;
+  /** Present while the install is running. */
+  progress?: UpgradeProgressState;
   /** First visible line when an error or long status overflows. */
   scroll?: number;
 }

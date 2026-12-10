@@ -1,6 +1,18 @@
-import { checkForUpdate, upgrade, type UpdateCheck, type UpgradeOptions } from '../cli/upgrade.js';
+import {
+  checkForUpdate,
+  upgrade,
+  type UpdateCheck,
+  type UpgradeOptions,
+  type UpgradeProgress,
+} from '../cli/upgrade.js';
 import { OPSH_VERSION } from '../config/defaults.js';
-import type { UIState, UpdateState, UpgradeDialogState } from './state.js';
+import type {
+  UIState,
+  UpdateState,
+  UpgradeDialogState,
+  UpgradeProgressStage,
+  UpgradeProgressState,
+} from './state.js';
 
 export interface UpdateControllerDeps {
   getState: () => UIState;
@@ -23,6 +35,8 @@ export class UpdateController {
   private runningUpgrade = false;
   private operation?: AbortController;
   private decision?: (accepted: boolean) => void;
+  private progressAt = 0;
+  private progressStage: UpgradeProgressStage | undefined;
 
   constructor(private readonly deps: UpdateControllerDeps) {}
 
@@ -119,6 +133,27 @@ export class UpdateController {
     return (this.deps.check ?? checkForUpdate)(version, { signal });
   }
 
+  /** Throttle byte events so a download does not re-render the dialog per chunk. */
+  private reportProgress(progress: UpgradeProgress): void {
+    const dialog = this.dialog();
+    if (dialog?.phase !== 'installing' || progress.stage === 'check') return;
+    const at = Date.now();
+    const stageChanged = progress.stage !== this.progressStage;
+    const complete =
+      progress.stage === 'download' &&
+      progress.total !== undefined &&
+      (progress.received ?? 0) >= progress.total;
+    if (!stageChanged && !complete && at - this.progressAt < 100) return;
+    this.progressAt = at;
+    this.progressStage = progress.stage;
+    const next: UpgradeProgressState = {
+      stage: progress.stage,
+      ...(progress.received !== undefined ? { received: progress.received } : {}),
+      ...(progress.total !== undefined ? { total: progress.total } : {}),
+    };
+    this.show({ ...dialog, progress: next });
+  }
+
   async upgrade(): Promise<void> {
     if (this.runningUpgrade) {
       this.deps.error('An upgrade is already running.');
@@ -164,6 +199,8 @@ export class UpdateController {
       }
 
       stage = 'install';
+      this.progressAt = 0;
+      this.progressStage = undefined;
       this.deps.update({
         update: { status: 'installing', current: check.current, latest: check.latest },
       });
@@ -172,6 +209,7 @@ export class UpdateController {
         currentVersion: check.current,
         stdio: 'capture',
         signal: controller.signal,
+        onProgress: (progress) => this.reportProgress(progress),
         log: (line) => {
           if (line.trim()) captured.push(line.trim());
         },

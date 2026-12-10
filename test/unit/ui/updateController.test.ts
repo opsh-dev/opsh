@@ -108,6 +108,42 @@ describe('update controller', () => {
     });
   });
 
+  it('shows download progress while installing', async () => {
+    const harness = setup();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    harness.install.mockImplementation(async (options) => {
+      options.onProgress?.({
+        stage: 'download',
+        received: 6 * 1024 * 1024,
+        total: 12 * 1024 * 1024,
+      });
+      await gate;
+      return { current: '0.1.9', latest: '0.2.0', updated: true };
+    });
+
+    const running = harness.controller.upgrade();
+    await vi.waitFor(() =>
+      expect(harness.state().upgradeDialog?.phase).toBe('available'),
+    );
+    harness.controller.respond(true);
+    await vi.waitFor(() =>
+      expect(harness.state().upgradeDialog).toMatchObject({
+        phase: 'installing',
+        progress: {
+          stage: 'download',
+          received: 6 * 1024 * 1024,
+          total: 12 * 1024 * 1024,
+        },
+      }),
+    );
+    release();
+    await running;
+    expect(harness.state().upgradeDialog?.phase).toBe('installed');
+  });
+
   it('closes the dialog and keeps the available badge when cancelled', async () => {
     const harness = setup();
     const running = harness.controller.upgrade();

@@ -1,6 +1,7 @@
 import process from 'node:process';
 import { OPSH_VERSION } from '../../config/defaults.js';
 import { fail } from '../../startup.js';
+import { createUpgradeProgress } from '../progress.js';
 import { upgrade } from '../upgrade.js';
 
 const HELP = `Usage: opsh upgrade [options]
@@ -31,6 +32,21 @@ export async function cmdUpgrade(args: string[]): Promise<void> {
     }
   }
 
-  const result = await upgrade({ currentVersion: OPSH_VERSION, check, force });
-  if (check && result.outdated) process.exitCode = 1;
+  const reporter = check ? undefined : createUpgradeProgress();
+  const log = (line: string): void => {
+    reporter?.clear();
+    process.stdout.write(`${line}\n`);
+  };
+  try {
+    const result = await upgrade({
+      currentVersion: OPSH_VERSION,
+      check,
+      force,
+      log,
+      ...(reporter ? { onProgress: reporter.update } : {}),
+    });
+    if (check && result.outdated) process.exitCode = 1;
+  } finally {
+    reporter?.finish();
+  }
 }
