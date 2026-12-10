@@ -34,6 +34,7 @@ export const Header = React.memo(function Header(props: {
       border={['bottom']}
       borderColor={theme.border.base}
       justifyContent="space-between"
+      alignItems="center"
       paddingX={SPACING.xs}
       overflow="hidden"
       opacity={props.opacity}
