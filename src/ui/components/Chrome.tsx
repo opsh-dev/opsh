@@ -124,6 +124,8 @@ export function InputBar(props: {
   editor: React.ReactNode;
   inputRows: number;
   totalInputLines: number;
+  /** The first prompt line is the first visible textarea row. */
+  showPromptMarker: boolean;
   focused: boolean;
   targetLabel: string;
   modelLabel: string;
@@ -297,7 +299,7 @@ export function InputBar(props: {
                     : theme.text.faint
                 }
               >
-                {index === 0 ? `${GLYPHS.brand} ` : `${GLYPHS.gutter} `}
+                {index === 0 && props.showPromptMarker ? `${GLYPHS.brand} ` : '  '}
               </text>
             ))}
           </box>

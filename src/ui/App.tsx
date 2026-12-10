@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
+  CliRenderEvents,
   MacOSScrollAccel,
   SyntaxStyle,
   type KeyBinding,
@@ -157,6 +158,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   const [slashIndex, setSlashIndex] = useState(0);
   const [mentionTokens, setMentionTokens] = useState<string[]>([]);
   const [inputCursor, setInputCursor] = useState(0);
+  const [promptScrollY, setPromptScrollY] = useState(0);
   const pendingCursor = useRef<number | null>(null);
   const [transcriptScrollAcceleration] = React.useState(
     () => new TranscriptScrollAcceleration(),
@@ -332,8 +334,31 @@ export function App(props: { controller: AppController; onExit: () => void }): R
 
   const syncInputCursor = (): void => {
     const editor = inputEditor.current;
-    if (editor) setInputCursor(editor.editBuffer.cellOffsetToStringIndex(editor.cursorOffset));
+    if (editor) {
+      setInputCursor(editor.editBuffer.cellOffsetToStringIndex(editor.cursorOffset));
+      setPromptScrollY(editor.scrollY);
+    }
   };
+
+  useEffect(() => {
+    if (totalInputLines <= inputRows) {
+      setPromptScrollY(0);
+      return;
+    }
+    const editor = inputEditor.current;
+    if (!editor) return;
+    const sync = (): void => {
+      setPromptScrollY((current) => {
+        const next = editor.scrollY;
+        return next === current ? current : next;
+      });
+    };
+    sync();
+    renderer.on(CliRenderEvents.FRAME, sync);
+    return () => {
+      renderer.off(CliRenderEvents.FRAME, sync);
+    };
+  }, [renderer, totalInputLines, inputRows]);
 
   useEffect(() => {
     setSlashIndex(0);
@@ -815,6 +840,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 width={transcriptWidth}
                 inputRows={inputRows}
                 totalInputLines={totalInputLines}
+                showPromptMarker={totalInputLines <= inputRows || promptScrollY === 0}
                 editor={
                   <textarea
                     ref={inputEditor}

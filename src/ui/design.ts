@@ -100,7 +100,6 @@ export const GLYPHS = {
   dash: '—',
   reconnect: '↻',
   upgrade: '→',
-  gutter: '│',
   rule: '─',
   read: '→',
   write: '←',
