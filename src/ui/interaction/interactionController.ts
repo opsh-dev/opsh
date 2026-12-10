@@ -532,6 +532,16 @@ export class InteractionController {
     });
   }
 
+  hostFormFocus(index: number): void {
+    const interaction = this.deps.getState().interaction;
+    if (!interaction || interaction.type !== 'host-form') return;
+    const keys = hostFormFields(interaction.values.auth, interaction.values.platform);
+    const fieldIndex = Math.max(0, Math.min(keys.length - 1, Math.trunc(index)));
+    this.deps.update({
+      interaction: { ...interaction, fieldIndex },
+    });
+  }
+
   /**
    * Cycle a list-valued host-form field. Returns true when the key was handled
    * so the caller does not also process it in the input.

@@ -740,6 +740,20 @@ export class AppController implements Approver, SshSecretPrompts {
     this.updates.dismiss();
   }
 
+  setUpgradeScroll(offset: number): void {
+    const dialog = this.state.upgradeDialog;
+    if (!dialog) return;
+    const scroll = Math.max(0, Math.trunc(offset));
+    if (scroll === dialog.scroll) return;
+    this.update({ upgradeDialog: { ...dialog, scroll } });
+  }
+
+  scrollUpgrade(delta: number): void {
+    const dialog = this.state.upgradeDialog;
+    if (!dialog) return;
+    this.setUpgradeScroll((dialog.scroll ?? 0) + delta);
+  }
+
   setEffort(value: string): void {
     this.runtime.setEffort(value);
     this.sessions.scheduleSave();
@@ -1139,6 +1153,10 @@ export class AppController implements Approver, SshSecretPrompts {
     this.dialogs.hostFormNext(delta);
   }
 
+  hostFormFocus(index: number): void {
+    this.dialogs.hostFormFocus(index);
+  }
+
   hostFormCycleAuth(delta: number): boolean {
     return this.dialogs.hostFormCycleChoice(delta);
   }
@@ -1154,6 +1172,14 @@ export class AppController implements Approver, SshSecretPrompts {
   // Host management --------------------------------------------------------------
   saveHostForm(mode: 'add' | 'edit', originalName: string | undefined, values: HostFormValues): void {
     this.hostsUi.saveHostForm(mode, originalName, values);
+  }
+
+  submitHostForm(): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'host-form') return;
+    const values = interaction.values;
+    this.cancelInteraction();
+    this.saveHostForm(interaction.mode, interaction.originalName, values);
   }
 
   requestDeleteHost(name?: string, hosts = false): void {

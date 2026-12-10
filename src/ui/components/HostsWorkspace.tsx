@@ -4,15 +4,14 @@ import {
   GLYPHS,
   OVERLAY,
   SPACING,
-  fitHints,
   moreLabel,
   overlayBodyRows,
   overlayContentWidth,
-  type KeyHint,
 } from '../design.js';
+import type { DialogActionGroups } from '../dialogActions.js';
 import { hostStatusStyle } from '../hosts/hostStatus.js';
 import { buildSidebarEntries, windowSidebar } from '../hosts/sidebarModel.js';
-import { runningColor, type OverlayTone } from '../theme.js';
+import { runningColor } from '../theme.js';
 import { textAttributes } from './style.js';
 import { OverlayFrame } from './OverlayFrame.js';
 import { useTheme } from './ThemeProvider.js';
@@ -123,13 +122,12 @@ export function HostsWorkspace(props: {
   width: number;
   maxHeight: number;
   title: React.ReactNode;
-  hints: readonly KeyHint[];
-  tone?: OverlayTone;
+  actions?: DialogActionGroups;
+  onClose?: () => void;
   right: (size: { width: number; height: number }) => React.ReactNode;
 }): React.ReactNode {
   const width = Math.min(OVERLAY.workspaceWidth, Math.max(OVERLAY.minWidth, props.width));
-  const hints = fitHints(props.hints, overlayContentWidth(width));
-  const bodyRows = overlayBodyRows(props.maxHeight, { hints: hints.length > 0 });
+  const bodyRows = overlayBodyRows(props.maxHeight, { footer: Boolean(props.actions) });
   const wide = width >= 64;
   const previewWidth = Math.max(18, Math.min(30, Math.floor(width * 0.32)));
   const rightWidth = Math.max(
@@ -141,8 +139,8 @@ export function HostsWorkspace(props: {
     <OverlayFrame
       title={props.title}
       width={width}
-      tone={props.tone}
-      hints={hints}
+      actions={props.actions}
+      onClose={props.onClose}
       onMouseDown={(event) => event.stopPropagation()}
     >
       <box flexDirection="row">

@@ -89,6 +89,8 @@ export interface UpgradeDialogState {
   current: string;
   latest?: string;
   message?: string;
+  /** First visible line when an error or long status overflows. */
+  scroll?: number;
 }
 
 export interface UIState {

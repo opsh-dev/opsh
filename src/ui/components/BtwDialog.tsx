@@ -1,5 +1,4 @@
 import React from 'react';
-import { HINTS } from '../design.js';
 import type { BtwState } from '../state.js';
 import { TextDialog } from './TextDialog.js';
 
@@ -9,6 +8,8 @@ export function BtwDialog(props: {
   width: number;
   height: number;
   onScroll?: (offset: number) => void;
+  onClose?: () => void;
+  onCopy?: () => void;
 }): React.ReactNode {
   const body =
     props.btw.status === 'error'
@@ -17,6 +18,7 @@ export function BtwDialog(props: {
         (props.btw.status === 'loading' || props.btw.status === 'streaming'
           ? 'Waiting for the model…'
           : '(No answer text returned.)');
+  const canCopy = props.btw.status === 'done' || props.btw.status === 'error';
 
   return (
     <TextDialog
@@ -27,7 +29,13 @@ export function BtwDialog(props: {
       height={props.height}
       scroll={props.btw.scroll}
       onScroll={props.onScroll}
-      hints={[HINTS.copy, HINTS.close, HINTS.page]}
+      onClose={props.onClose}
+      actions={{
+        secondary:
+          canCopy && props.onCopy
+            ? [{ label: 'copy', key: 'c', onTrigger: props.onCopy }]
+            : undefined,
+      }}
     />
   );
 }

@@ -1,15 +1,25 @@
 import {
   GLYPHS,
-  HINTS,
   OVERLAY,
   OVERLAY_CHROME_COLUMNS,
-  hintText,
-  type KeyHint,
 } from './design.js';
-import type { OverlayTone } from './theme.js';
+import { actionsText, type DialogAction } from './dialogActions.js';
 import type { UpgradeDialogState } from './state.js';
 
 export const UPGRADE_DIALOG_TITLE = 'opsh upgrade';
+
+export type UpgradeActionId = 'install' | 'cancel' | 'close';
+
+export interface UpgradeActionSpec {
+  id: UpgradeActionId;
+  label: string;
+  key: string;
+}
+
+export interface UpgradeActionGroups {
+  secondary?: UpgradeActionSpec[];
+  primary?: UpgradeActionSpec[];
+}
 
 export function upgradeDialogBody(dialog: UpgradeDialogState): string {
   switch (dialog.phase) {
@@ -35,36 +45,36 @@ export function upgradeDialogBody(dialog: UpgradeDialogState): string {
   }
 }
 
-export function upgradeDialogHints(dialog: UpgradeDialogState): KeyHint[] {
-  if (dialog.phase === 'available') return [HINTS.install, HINTS.decline];
-  if (dialog.phase === 'up-to-date' || dialog.phase === 'installed' || dialog.phase === 'error') {
-    return [HINTS.close];
+export function upgradeDialogActions(dialog: UpgradeDialogState): UpgradeActionGroups {
+  if (dialog.phase === 'available') {
+    return {
+      secondary: [{ id: 'cancel', label: 'cancel', key: 'Esc' }],
+      primary: [{ id: 'install', label: 'install', key: 'y' }],
+    };
   }
-  return [];
+  if (dialog.phase === 'up-to-date' || dialog.phase === 'installed' || dialog.phase === 'error') {
+    return { primary: [{ id: 'close', label: 'close', key: 'Enter' }] };
+  }
+  return {};
 }
 
-export function upgradeDialogTone(dialog: UpgradeDialogState): OverlayTone {
-  switch (dialog.phase) {
-    case 'error':
-      return 'danger';
-    case 'installed':
-      return 'warning';
-    case 'up-to-date':
-      return 'info';
-    default:
-      return 'accent';
-  }
+function specsToActions(specs: readonly UpgradeActionSpec[] | undefined): DialogAction[] {
+  return (specs ?? []).map((spec) => ({ label: spec.label, key: spec.key }));
 }
 
 /** Content-sized width, capped like a menu so short messages stay compact. */
 export function upgradeDialogWidth(
   body: string,
-  hints: readonly KeyHint[],
+  actions: UpgradeActionGroups,
 ): number {
+  const footer = actionsText([
+    ...specsToActions(actions.secondary),
+    ...specsToActions(actions.primary),
+  ]);
   const longest = Math.max(
     UPGRADE_DIALOG_TITLE.length,
     ...body.split('\n').map((line) => line.length),
-    hintText(hints).length,
+    footer.length,
   );
   return Math.max(36, Math.min(OVERLAY.menuWidth, longest + OVERLAY_CHROME_COLUMNS));
 }

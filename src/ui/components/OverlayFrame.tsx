@@ -1,8 +1,8 @@
 import React from 'react';
 import type { MouseEvent as OpenTuiMouseEvent } from '@opentui/core';
-import { BORDER_STYLE, SPACING, type KeyHint } from '../design.js';
-import { overlayToneColor, type OverlayTone } from '../theme.js';
-import { KeyHints } from './KeyHints.js';
+import { BORDER_STYLE, SPACING, overlayContentWidth } from '../design.js';
+import type { DialogActionGroups } from '../dialogActions.js';
+import { DialogActions } from './DialogActions.js';
 import { textAttributes } from './style.js';
 import { ThemeSurfaceProvider, useTheme } from './ThemeProvider.js';
 
@@ -10,9 +10,9 @@ import { ThemeSurfaceProvider, useTheme } from './ThemeProvider.js';
  * One frame for every floating menu, picker, workspace, and modal.
  *
  * Structure is fixed: title row, optional subtitle row, body, then an optional
- * key-hint bar. Subtitles are for warnings and scope notes, never for repeating
- * the title. Callers own the body and the width/height budget; they must not
- * re-create the border chrome.
+ * action footer. Subtitles are for warnings and scope notes, never for
+ * repeating the title. Callers own the body and the width/height budget; they
+ * must not re-create the border chrome.
  */
 export function OverlayFrame(props: {
   title: React.ReactNode;
@@ -20,13 +20,13 @@ export function OverlayFrame(props: {
   subtitle?: React.ReactNode;
   /** Badge or tabs aligned to the right of the title. */
   headerRight?: React.ReactNode;
-  /** Standard footer key hints. */
-  hints?: readonly KeyHint[];
-  /** Positional text shown before the key hints, such as a line range. */
-  hintPrefix?: string;
+  /** Clickable close affordance in the header. */
+  onClose?: () => void;
+  /** Label for the header close affordance; defaults to `esc`. */
+  closeLabel?: string;
+  /** Footer actions. Secondary actions sit left, primary actions right. */
+  actions?: DialogActionGroups;
   width: number;
-  /** Semantic border tone; defaults to `neutral`. */
-  tone?: OverlayTone;
   children: React.ReactNode;
   onMouseDown?: (event: OpenTuiMouseEvent) => void;
 }): React.ReactNode {
@@ -41,10 +41,10 @@ function OverlayFrameBody(props: {
   title: React.ReactNode;
   subtitle?: React.ReactNode;
   headerRight?: React.ReactNode;
-  hints?: readonly KeyHint[];
-  hintPrefix?: string;
+  onClose?: () => void;
+  closeLabel?: string;
+  actions?: DialogActionGroups;
   width: number;
-  tone?: OverlayTone;
   children: React.ReactNode;
   onMouseDown?: (event: OpenTuiMouseEvent) => void;
 }): React.ReactNode {
@@ -55,7 +55,7 @@ function OverlayFrameBody(props: {
       width={props.width}
       flexDirection="column"
       borderStyle={BORDER_STYLE}
-      borderColor={overlayToneColor(theme, props.tone ?? 'neutral')}
+      borderColor={theme.border.base}
       backgroundColor={theme.background.base}
       paddingX={SPACING.xs}
       flexShrink={0}
@@ -66,7 +66,7 @@ function OverlayFrameBody(props: {
           flexGrow={1}
           flexShrink={1}
           minWidth={0}
-          marginRight={headerRight ? SPACING.xs : 0}
+          marginRight={headerRight || props.onClose ? SPACING.xs : 0}
         >
           <text
             attributes={textAttributes({ bold: true })}
@@ -78,6 +78,24 @@ function OverlayFrameBody(props: {
           </text>
         </box>
         {headerRight ? <box flexShrink={0}>{headerRight}</box> : null}
+        {props.onClose ? (
+          <box
+            flexShrink={0}
+            marginLeft={SPACING.xs}
+            onMouseDown={(event) => {
+              event.stopPropagation();
+            }}
+            onMouseUp={(event) => {
+              event.stopPropagation();
+              event.preventDefault();
+              props.onClose?.();
+            }}
+          >
+            <text selectable={false} fg={theme.text.muted}>
+              {props.closeLabel ?? 'esc'}
+            </text>
+          </box>
+        ) : null}
       </box>
       {props.subtitle ? (
         <text fg={theme.text.faint} wrapMode="none" truncate>
@@ -85,8 +103,11 @@ function OverlayFrameBody(props: {
         </text>
       ) : null}
       {props.children}
-      {props.hints && props.hints.length > 0 ? (
-        <KeyHints hints={props.hints} prefix={props.hintPrefix} />
+      {props.actions ? (
+        <DialogActions
+          actions={props.actions}
+          width={overlayContentWidth(props.width)}
+        />
       ) : null}
     </box>
   );

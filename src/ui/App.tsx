@@ -23,13 +23,13 @@ import { ReportDialog } from './components/ReportDialog.js';
 import { UpgradeDialog } from './components/UpgradeDialog.js';
 import { Toast } from './components/Toast.js';
 import { InfoBar } from './components/InfoBar.js';
-import { Menu, MenuBody, type MenuHandlers } from './components/Menu.js';
+import { Menu, MenuBody, menuActionGroups, type MenuHandlers } from './components/Menu.js';
 import { FloatingPanel } from './components/FloatingPanel.js';
 import { HostsWorkspace } from './components/HostsWorkspace.js';
-import { FormBody, formHints, formTitle, formTone } from './components/FormBody.js';
+import { FormBody, formActions, formTitle } from './components/FormBody.js';
 import { ThemeProvider } from './components/ThemeProvider.js';
 import { caretProps } from './components/Caret.js';
-import { menuHints, menuRoot, menuTitle } from './menu/menu.js';
+import { menuRoot, menuTitle } from './menu/menu.js';
 import { interactionForSession, isHostsInteraction } from './interaction/types.js';
 import { wrappedLineCount } from './input/promptText.js';
 import { slashSuggestions, type Suggestion } from './input/slash.js';
@@ -532,7 +532,16 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     controller.setFocus('sidebar');
   });
   const handleAppMouseDown = (event: OpenTuiMouseEvent): void => {
-    if (interaction) return;
+    if (event.button !== 0) return;
+    if (renderer.hasSelection) return;
+    if (interaction) {
+      controller.cancelInteraction();
+      return;
+    }
+    if (state.upgradeDialog) {
+      controller.respondUpgrade(false);
+      return;
+    }
     if (state.btw) {
       controller.closeBtw();
       return;
@@ -592,11 +601,35 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     onInputChange: (value) => controller.setMenuInput(value),
     onFocusInput: (focused) => controller.focusMenuInput(focused),
     onTab: (tab) => controller.switchMenuTab(tab),
+    onBack: () => controller.backMenu(),
+    onRename: () => controller.sessionRenameShortcut(),
+    onDelete: () => controller.sessionDeleteShortcut(),
   };
   const hostsForm =
     hostsInteraction && interaction && interaction.type !== 'approval'
       ? interaction
       : undefined;
+  const hostsActions = hostsForm
+    ? formActions(hostsForm, {
+        onCancel: () => controller.cancelInteraction(),
+        onSubmit:
+          hostsForm.type === 'host-form'
+            ? () => controller.submitHostForm()
+            : hostsForm.type === 'group-form'
+              ? () => controller.submitGroupPrompt()
+              : hostsForm.type === 'text-prompt'
+                ? () => controller.submitTextPrompt()
+                : hostsForm.type === 'secret'
+                  ? () => controller.submitSecret()
+                  : undefined,
+        onConfirm: (approved) => controller.respondConfirm(approved),
+      })
+    : hostMenu
+      ? menuActionGroups(hostMenu, menuHandlers)
+      : undefined;
+  const hostsClose = hostsForm
+    ? () => controller.cancelInteraction()
+    : () => controller.backMenu();
   const handleInputChange = (): void => {
     const editor = inputEditor.current;
     if (!editor) return;
@@ -716,10 +749,24 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 onSubmitAnswer={() => controller.submitApprovalAnswer()}
                 answerScrollRef={answerScroll}
                 onHostValueChange={(value) => controller.hostFormSetValue(value)}
+                onHostFocusField={(index) => controller.hostFormFocus(index)}
                 onGroupValueChange={(value) => controller.setGroupValue(value)}
                 onSubmitGroup={() => controller.submitGroupPrompt()}
                 onTextValueChange={(value) => controller.setTextPromptValue(value)}
                 onSubmitText={() => controller.submitTextPrompt()}
+                onSubmitSecret={() => controller.submitSecret()}
+                onApprove={() => controller.respondApproval(true)}
+                onDeny={() => controller.respondApproval(false)}
+                onEditPlan={() => controller.setApprovalMode('edit-plan')}
+                onBack={() => {
+                  if (interaction.type !== 'approval') return;
+                  if (interaction.mode === 'answer') controller.backToAnswerChoices();
+                  else controller.setApprovalMode('decide');
+                }}
+                onSavePlan={() => controller.submitApprovalAnswer()}
+                onConfirm={(approved) => controller.respondConfirm(approved)}
+                onCancelInteraction={() => controller.cancelInteraction()}
+                onSaveHostForm={() => controller.submitHostForm()}
               />
             ) : (
               <scrollbox
@@ -841,7 +888,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           opacity={dimOpacity}
         />
       </box>
-      {(modalMenu || Boolean(textDialog)) && !interaction ? (
+      {(modalMenu || Boolean(textDialog) || Boolean(upgradeDialog)) && !interaction ? (
         <box
           position="absolute"
           top={0}
@@ -866,6 +913,10 @@ export function App(props: { controller: AppController; onExit: () => void }): R
             dialog={upgradeDialog}
             width={transcriptWidth}
             height={visibleBodyHeight}
+            onInstall={() => controller.respondUpgrade(true)}
+            onCancel={() => controller.respondUpgrade(false)}
+            onClose={() => controller.dismissUpgrade()}
+            onScroll={(offset) => controller.setUpgradeScroll(offset)}
           />
         </FloatingPanel>
       ) : null}
@@ -882,6 +933,8 @@ export function App(props: { controller: AppController; onExit: () => void }): R
               width={transcriptWidth}
               height={visibleBodyHeight}
               onScroll={(offset) => controller.setBtwScroll(offset)}
+              onClose={() => controller.closeBtw()}
+              onCopy={() => controller.copyBtw()}
             />
           ) : reportDialog ? (
             <ReportDialog
@@ -889,6 +942,8 @@ export function App(props: { controller: AppController; onExit: () => void }): R
               width={transcriptWidth}
               height={visibleBodyHeight}
               onScroll={(offset) => controller.setReportScroll(offset)}
+              onClose={() => controller.closeReport()}
+              onCopy={() => controller.copyReport()}
             />
           ) : null}
         </FloatingPanel>
@@ -908,14 +963,15 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                   ? menuTitle(hostMenu)
                   : 'Hosts'
             }
-            hints={hostsForm ? formHints(hostsForm) : hostMenu ? menuHints(hostMenu) : []}
-            tone={hostsForm ? formTone(hostsForm) : undefined}
+            actions={hostsActions}
+            onClose={hostsClose}
             right={({ width, height }) =>
               hostsForm ? (
                 <FormBody
                   interaction={hostsForm}
                   width={width}
                   onHostValueChange={(value) => controller.hostFormSetValue(value)}
+                  onHostFocusField={(index) => controller.hostFormFocus(index)}
                   onGroupValueChange={(value) => controller.setGroupValue(value)}
                   onSubmitGroup={() => controller.submitGroupPrompt()}
                 />

@@ -21,7 +21,7 @@ import {
   filterMenuItems,
   menuColumns,
   menuEmptyMessage,
-  menuHints,
+  menuActions,
   menuTitle,
   NO_MATCH_MENU_ITEM,
   PROVIDERS_MENU_ITEM,
@@ -91,7 +91,7 @@ describe('minimal menu chrome', () => {
     expect(menu.items[0]?.selected).toBe(false);
     expect(menu.items[1]?.selected).toBe(true);
     expect(menu.items.some((item) => item.id === 'new')).toBe(false);
-    expect(menuHints(menu).map((hint) => hint.label)).toEqual(['rename', 'delete']);
+    expect(menuActions(menu).map((action) => action.label)).toEqual(['rename', 'delete']);
   });
 
   it('offers tab context actions in order', () => {
@@ -143,18 +143,18 @@ describe('minimal menu chrome', () => {
       updatedAt: '2026-11-26T10:00:00.000Z',
       turns: 1,
     };
-    expect(menuHints(buildSessionsMenu([current], current.id))).toEqual([
+    expect(menuActions(buildSessionsMenu([current], current.id))).toEqual([
       expect.objectContaining({ label: 'rename' }),
       expect.objectContaining({ label: 'delete' }),
     ]);
-    expect(menuHints(buildSessionsMenu([], undefined))).toEqual([]);
+    expect(menuActions(buildSessionsMenu([], undefined))).toEqual([]);
     expect(
-      menuHints(
+      menuActions(
         buildSessionsMenu(
           [current, { ...current, id: 'ses_other_2', title: 'Other' }],
           current.id,
         ),
-      ).map((hint) => hint.label),
+      ).map((action) => action.label),
     ).toEqual(['rename', 'delete']);
   });
 
@@ -170,13 +170,13 @@ describe('minimal menu chrome', () => {
     }
   });
 
-  it('hints only unconventional keys', () => {
-    expect(menuHints(buildEffortMenu('low'))).toEqual([]);
-    expect(menuHints(buildRunMenu())).toEqual([]);
-    expect(menuHints(buildHostPickMenu('connect', views)).map((hint) => hint.label)).toEqual([
+  it('only adds actions for unconventional keys', () => {
+    expect(menuActions(buildEffortMenu('low'))).toEqual([]);
+    expect(menuActions(buildRunMenu())).toEqual([]);
+    expect(menuActions(buildHostPickMenu('connect', views)).map((action) => action.label)).toEqual([
       'toggle',
     ]);
-    expect(menuHints(buildTargetMenu('', [], views)).map((hint) => hint.label)).toEqual([
+    expect(menuActions(buildTargetMenu('', [], views)).map((action) => action.label)).toEqual([
       'toggle',
       'edit',
     ]);

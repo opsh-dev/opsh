@@ -3,12 +3,12 @@ import {
   GLYPHS,
   OVERLAY,
   OVERLAY_ROWS,
-  fitHints,
   menuWidth,
   overlayBodyRows,
   overlayContentWidth,
 } from '../design.js';
-import { THEME_SWATCHES, menuColumns, menuEmptyMessage, menuHints, menuTitle } from '../menu/menu.js';
+import type { DialogAction, DialogActionGroups } from '../dialogActions.js';
+import { THEME_SWATCHES, menuActions, menuColumns, menuEmptyMessage, menuTitle } from '../menu/menu.js';
 import type { MenuState } from '../menu/types.js';
 import { themeModelFor } from '../theme.js';
 import { FormField } from './FormField.js';
@@ -24,6 +24,29 @@ export interface MenuHandlers {
   onInputChange: (value: string) => void;
   onFocusInput: (focused: boolean) => void;
   onTab: (tab: string) => void;
+  onBack: () => void;
+  onRename?: () => void;
+  onDelete?: () => void;
+}
+
+export function menuActionGroups(
+  menu: MenuState,
+  handlers: MenuHandlers,
+): DialogActionGroups | undefined {
+  const actions: DialogAction[] = menuActions(menu).flatMap((action) => {
+    const onTrigger =
+      action.id === 'toggle'
+        ? handlers.onToggle
+        : action.id === 'edit'
+          ? () => handlers.onFocusInput(true)
+          : action.id === 'list'
+            ? () => handlers.onFocusInput(false)
+            : action.id === 'rename'
+              ? handlers.onRename
+              : handlers.onDelete;
+    return [{ label: action.label, key: action.key, ...(onTrigger ? { onTrigger } : {}) }];
+  });
+  return actions.length > 0 ? { secondary: actions } : undefined;
 }
 
 /** Field and list of a menu, without the frame around them. */
@@ -128,10 +151,10 @@ export function Menu(props: {
     menu.tabs ? OVERLAY.listWidth : OVERLAY.menuWidth,
   );
   const contentWidth = overlayContentWidth(width);
-  const hints = fitHints(menuHints(menu), contentWidth);
+  const actions = menuActionGroups(menu, props.handlers);
   const maxRows = overlayBodyRows(props.height, {
     subtitle: Boolean(menu.warning),
-    hints: hints.length > 0,
+    footer: Boolean(actions),
   });
   const frame = (
     <OverlayFrame
@@ -143,7 +166,8 @@ export function Menu(props: {
       }
       headerRight={menu.tabs ? <MenuTabs menu={menu} onTab={props.handlers.onTab} /> : undefined}
       width={width}
-      hints={hints}
+      actions={actions}
+      onClose={menu.anchor ? undefined : props.handlers.onBack}
       onMouseDown={(event) => event.stopPropagation()}
     >
       <MenuBody
@@ -157,7 +181,10 @@ export function Menu(props: {
   );
   if (!menu.anchor) return frame;
   const height =
-    OVERLAY_ROWS.border + OVERLAY_ROWS.title + Math.min(maxRows, Math.max(1, menu.items.length));
+    OVERLAY_ROWS.border +
+    OVERLAY_ROWS.title +
+    (actions ? OVERLAY_ROWS.footer : 0) +
+    Math.min(maxRows, Math.max(1, menu.items.length));
   return (
     <box
       position="absolute"

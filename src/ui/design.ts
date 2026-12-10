@@ -44,14 +44,14 @@ export const OVERLAY_ROWS = {
   border: 2,
   title: 1,
   subtitle: 1,
-  hints: 1,
+  footer: 1,
 } as const;
 
 export function overlayBodyRows(
   maxHeight: number,
   options: {
     subtitle?: boolean;
-    hints?: boolean;
+    footer?: boolean;
     extra?: number;
   } = {},
 ): number {
@@ -59,7 +59,7 @@ export function overlayBodyRows(
     OVERLAY_ROWS.border +
     OVERLAY_ROWS.title +
     (options.subtitle ? OVERLAY_ROWS.subtitle : 0) +
-    (options.hints ? OVERLAY_ROWS.hints : 0) +
+    (options.footer ? OVERLAY_ROWS.footer : 0) +
     (options.extra ?? 0);
   return Math.max(1, maxHeight - chrome);
 }
@@ -124,8 +124,6 @@ export const GLYPHS = {
 /** Braille spinner shared by the info bar and live turn summary. */
 export const SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'] as const;
 
-export type KeyHint = { keys: string; label: string };
-
 export const KEY_LABELS = {
   escape: 'Esc',
   enter: 'Enter',
@@ -133,8 +131,6 @@ export const KEY_LABELS = {
   shiftTab: 'Shift+Tab',
   upDown: '↑/↓',
   leftRight: '←/→',
-  /** Compact page label for footers that share a row with several hints. */
-  pageCompact: 'PgUp/Dn',
   space: 'Space',
   ctrlP: 'Ctrl+P',
   ctrlO: 'Ctrl+O',
@@ -145,85 +141,11 @@ export const KEY_LABELS = {
   ctrlJ: 'Ctrl+J',
   ctrlS: 'Ctrl+S',
   ctrlEnd: 'Ctrl+End',
-  yes: 'y',
-  no: 'n',
-  edit: 'e',
 } as const;
-
-/**
- * The footer vocabulary. One meaning per label. Menus only hint keys that are
- * not conventional (`Space toggle`, `Tab edit`): arrows, Enter, and Esc work
- * the same everywhere and are never listed. Dialogs list their decision keys.
- *
- * - `Esc back` returns to the previous step of a dialog.
- * - `Esc cancel` abandons an edit or a pending input.
- * - `Enter select` picks a row; `submit` sends typed input; `save` persists a
- *   form.
- */
-export const HINTS = {
-  cancel: { keys: KEY_LABELS.escape, label: 'cancel' },
-  back: { keys: KEY_LABELS.escape, label: 'back' },
-  move: { keys: KEY_LABELS.upDown, label: 'move' },
-  select: { keys: KEY_LABELS.enter, label: 'select' },
-  submit: { keys: KEY_LABELS.enter, label: 'submit' },
-  save: { keys: KEY_LABELS.enter, label: 'save' },
-  toggle: { keys: KEY_LABELS.space, label: 'toggle' },
-  deleteSession: { keys: KEY_LABELS.ctrlD, label: 'delete' },
-  renameSession: { keys: KEY_LABELS.ctrlR, label: 'rename' },
-  switch: { keys: KEY_LABELS.tab, label: 'switch' },
-  nextField: { keys: KEY_LABELS.tab, label: 'next field' },
-  focusInput: { keys: KEY_LABELS.tab, label: 'edit' },
-  focusList: { keys: KEY_LABELS.tab, label: 'list' },
-  page: { keys: KEY_LABELS.pageCompact, label: 'page' },
-  approve: { keys: KEY_LABELS.yes, label: 'approve' },
-  confirm: { keys: KEY_LABELS.yes, label: 'confirm' },
-  install: { keys: KEY_LABELS.yes, label: 'install' },
-  copy: { keys: 'c', label: 'copy' },
-  close: { keys: KEY_LABELS.escape, label: 'close' },
-  editPlan: { keys: KEY_LABELS.edit, label: 'edit' },
-  approveEdit: { keys: KEY_LABELS.ctrlS, label: 'approve' },
-  deny: { keys: `${KEY_LABELS.no}/${KEY_LABELS.escape}`, label: 'deny' },
-  decline: { keys: `${KEY_LABELS.no}/${KEY_LABELS.escape}`, label: 'cancel' },
-} as const;
-
-function isEscapeHint(hint: KeyHint): boolean {
-  return hint.keys.split('/').includes(KEY_LABELS.escape);
-}
-
-function isMoveHint(hint: KeyHint): boolean {
-  return hint.keys === HINTS.move.keys && hint.label === HINTS.move.label;
-}
-
-/**
- * Keep a footer on one line. Arrow navigation is the first hint to go because
- * it is the most conventional, then secondary hints from the end. The primary
- * action (the first remaining hint) and the Esc hint always stay visible.
- */
-export function fitHints(hints: readonly KeyHint[], contentWidth: number): KeyHint[] {
-  if (hintText(hints).length <= contentWidth) return [...hints];
-  const kept = hints.filter((hint) => !isMoveHint(hint));
-  const primary = kept[0];
-  for (let index = kept.length - 1; index >= 0; index -= 1) {
-    if (hintText(kept).length <= contentWidth) break;
-    const hint = kept[index]!;
-    if (hint === primary || isEscapeHint(hint)) continue;
-    kept.splice(index, 1);
-  }
-  return kept;
-}
 
 /** Overflow row for a windowed list: `↑ 3 more`, `↓ 2 more`. */
 export function moreLabel(direction: 'up' | 'down', count: number): string {
   return `${direction === 'up' ? GLYPHS.moreUp : GLYPHS.moreDown} ${count} more`;
-}
-
-/** Format a key hint consistently: `Esc close`, `↑/↓ move`. */
-export function keyHint(keys: string, label: string): string {
-  return `${keys} ${label}`;
-}
-
-export function hintText(hints: readonly KeyHint[]): string {
-  return hints.map((hint) => keyHint(hint.keys, hint.label)).join(GLYPHS.separator);
 }
 
 /** Clamp an overlay to its pane and the shared max width. */
