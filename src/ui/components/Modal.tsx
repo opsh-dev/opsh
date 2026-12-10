@@ -74,6 +74,7 @@ export function Modal(props: {
   /** Native scrollbox for a wrapped answer list, paged by the key handler. */
   answerScrollRef?: React.RefObject<ScrollBoxRenderable | null>;
   onHostValueChange?: (value: string) => void;
+  onHostChooseChoice?: (value: string) => void;
   onHostFocusField?: (index: number) => void;
   onGroupValueChange?: (value: string) => void;
   onSubmitGroup?: () => void;
@@ -315,6 +316,7 @@ export function Modal(props: {
         interaction={interaction}
         width={contentWidth}
         onHostValueChange={props.onHostValueChange}
+        onHostChooseChoice={props.onHostChooseChoice}
         onHostFocusField={props.onHostFocusField}
         onGroupValueChange={props.onGroupValueChange}
         onSubmitGroup={props.onSubmitGroup}

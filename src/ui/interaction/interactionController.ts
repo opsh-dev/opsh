@@ -626,4 +626,46 @@ export class InteractionController {
       interaction: { ...interaction, values: { ...interaction.values, [key]: value.replace(/\r?\n/g, ' ') } },
     });
   }
+
+  /** Set a host-form list value from a mouse click, including selector fields. */
+  hostFormChooseChoice(value: string): void {
+    const interaction = this.deps.getState().interaction;
+    if (!interaction || interaction.type !== 'host-form') return;
+    const key = hostFormFields(interaction.values.auth, interaction.values.platform)[interaction.fieldIndex];
+    if (key === 'auth') {
+      const auth = value as HostAuthOption;
+      const values = { ...interaction.values, auth };
+      if (auth === 'key' && !values.keyPath.trim() && interaction.keyOptions?.length) {
+        values.keyPath = interaction.keyOptions[0]!;
+      }
+      this.deps.update({ interaction: { ...interaction, values } });
+      return;
+    }
+    if (key === 'platform') {
+      const platform = value as HostPlatform;
+      const previousDefault = defaultShellForHost(interaction.values.platform as HostPlatform);
+      const followsDefault = !interaction.values.shell || interaction.values.shell === previousDefault;
+      const shell = followsDefault ? (defaultShellForHost(platform) ?? '') : interaction.values.shell;
+      const values = { ...interaction.values, platform, shell };
+      const keys = hostFormFields(values.auth, values.platform);
+      this.deps.update({
+        interaction: {
+          ...interaction,
+          values,
+          fieldIndex: Math.min(interaction.fieldIndex, keys.length - 1),
+        },
+      });
+      return;
+    }
+    if (key === 'shell') {
+      this.deps.update({
+        interaction: {
+          ...interaction,
+          values: { ...interaction.values, shell: value as TargetShell },
+        },
+      });
+      return;
+    }
+    this.hostFormSetValue(value);
+  }
 }

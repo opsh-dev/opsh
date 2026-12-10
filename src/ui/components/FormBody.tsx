@@ -95,6 +95,7 @@ function HostFormBody(props: {
   interaction: HostForm;
   width: number;
   onValueChange?: (value: string) => void;
+  onChooseChoice?: (value: string) => void;
   onFocusField?: (index: number) => void;
 }): React.ReactNode {
   const theme = useTheme();
@@ -146,7 +147,7 @@ function HostFormBody(props: {
                 value={value}
                 visible={choices.visible}
                 indent={formLabelColumns(FORM_LABEL_WIDTH) + SPACING.xs}
-                onChoose={props.onValueChange}
+                onChoose={props.onChooseChoice ?? props.onValueChange}
               />
             ) : null}
           </box>
@@ -161,6 +162,7 @@ export function FormBody(props: {
   interaction: FormInteraction;
   width: number;
   onHostValueChange?: (value: string) => void;
+  onHostChooseChoice?: (value: string) => void;
   onHostFocusField?: (index: number) => void;
   onGroupValueChange?: (value: string) => void;
   onSubmitGroup?: () => void;
@@ -210,6 +212,7 @@ export function FormBody(props: {
           interaction={interaction}
           width={props.width}
           onValueChange={props.onHostValueChange}
+          onChooseChoice={props.onHostChooseChoice}
           onFocusField={props.onHostFocusField}
         />
       );

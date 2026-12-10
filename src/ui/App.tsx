@@ -749,6 +749,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 onSubmitAnswer={() => controller.submitApprovalAnswer()}
                 answerScrollRef={answerScroll}
                 onHostValueChange={(value) => controller.hostFormSetValue(value)}
+                onHostChooseChoice={(value) => controller.hostFormChooseChoice(value)}
                 onHostFocusField={(index) => controller.hostFormFocus(index)}
                 onGroupValueChange={(value) => controller.setGroupValue(value)}
                 onSubmitGroup={() => controller.submitGroupPrompt()}
@@ -972,6 +973,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                   interaction={hostsForm}
                   width={width}
                   onHostValueChange={(value) => controller.hostFormSetValue(value)}
+                  onHostChooseChoice={(value) => controller.hostFormChooseChoice(value)}
                   onHostFocusField={(index) => controller.hostFormFocus(index)}
                   onGroupValueChange={(value) => controller.setGroupValue(value)}
                   onSubmitGroup={() => controller.submitGroupPrompt()}

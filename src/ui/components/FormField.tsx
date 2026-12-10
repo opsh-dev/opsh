@@ -134,31 +134,11 @@ export function InlineChoices(props: {
               {GLYPHS.separator}
             </text>
           ) : null}
-          <box
-            flexShrink={0}
-            onMouseUp={
-              props.onChoose
-                ? (event) => {
-                    event.stopPropagation();
-                    props.onChoose?.(option);
-                  }
-                : undefined
-            }
-          >
-            {option === props.value ? (
-              <text
-                wrapMode="none"
-                attributes={textAttributes({ bold: true })}
-                fg={theme.hue.accent[200]}
-              >
-                {`[${option}]`}
-              </text>
-            ) : (
-              <text wrapMode="none" fg={theme.text.muted}>
-                {option}
-              </text>
-            )}
-          </box>
+          <InlineChoice
+            option={option}
+            selected={option === props.value}
+            onChoose={props.onChoose}
+          />
         </React.Fragment>
       ))}
       {more ? (
@@ -167,6 +147,48 @@ export function InlineChoices(props: {
           {GLYPHS.ellipsis}
         </text>
       ) : null}
+    </box>
+  );
+}
+
+function InlineChoice(props: {
+  option: string;
+  selected: boolean;
+  onChoose?: (value: string) => void;
+}): React.ReactNode {
+  const theme = useTheme();
+  const [hovered, setHovered] = React.useState(false);
+  const clickable = Boolean(props.onChoose);
+  return (
+    <box
+      flexShrink={0}
+      backgroundColor={hovered && clickable ? theme.background.raised.high : undefined}
+      onMouseOver={() => {
+        if (clickable) setHovered(true);
+      }}
+      onMouseOut={() => setHovered(false)}
+      onMouseUp={
+        props.onChoose
+          ? (event) => {
+              event.stopPropagation();
+              props.onChoose?.(props.option);
+            }
+          : undefined
+      }
+    >
+      {props.selected ? (
+        <text
+          wrapMode="none"
+          attributes={textAttributes({ bold: true })}
+          fg={theme.hue.accent[200]}
+        >
+          {`[${props.option}]`}
+        </text>
+      ) : (
+        <text wrapMode="none" fg={hovered ? theme.text.base : theme.text.muted}>
+          {props.option}
+        </text>
+      )}
     </box>
   );
 }

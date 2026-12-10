@@ -1169,6 +1169,10 @@ export class AppController implements Approver, SshSecretPrompts {
     this.dialogs.hostFormSetValue(value);
   }
 
+  hostFormChooseChoice(value: string): void {
+    this.dialogs.hostFormChooseChoice(value);
+  }
+
   // Host management --------------------------------------------------------------
   saveHostForm(mode: 'add' | 'edit', originalName: string | undefined, values: HostFormValues): void {
     this.hostsUi.saveHostForm(mode, originalName, values);
