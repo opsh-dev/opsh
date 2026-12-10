@@ -138,11 +138,7 @@ export class AppController implements Approver, SshSecretPrompts {
   private updates = new UpdateController({
     getState: () => this.state,
     update: (patch) => this.update(patch),
-    openReport: (title, body, subtitle) => this.openReport(title, body, subtitle),
     error: (text) => this.error(text),
-    showToast: (text, tone, durationMs) => this.showToast(text, tone, durationMs),
-    dismissToast: () => this.dismissToast(),
-    confirm: (current, latest) => this.dialogs.requestUpgradeConfirmation(current, latest),
   });
   private stream = new TranscriptStream({
     getState: () => this.state,
@@ -734,6 +730,14 @@ export class AppController implements Approver, SshSecretPrompts {
 
   async upgrade(): Promise<void> {
     await this.updates.upgrade();
+  }
+
+  respondUpgrade(accepted: boolean): void {
+    this.updates.respond(accepted);
+  }
+
+  dismissUpgrade(): void {
+    this.updates.dismiss();
   }
 
   setEffort(value: string): void {

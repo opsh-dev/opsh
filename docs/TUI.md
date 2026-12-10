@@ -185,7 +185,7 @@ File and command tools share one catalog and take a `scope`. With scope `local`,
 
 `Ctrl+P` and `/help` open the same overlay. It has two views: **Commands** lets you pick a slash command, and **Keys** is the in-app shortcut reference. Click a view name or use `Tab`, `←`, or `→` to switch views, `↑`/`↓` to move or scroll, `Enter` to run the selected command, and `Esc` to close. Selecting `/help` in the Commands view jumps to the Keys view.
 
-`/upgrade` always checks for the latest release, even when the launch check was disabled or failed. If opsh is current, it opens a read-only dialog saying so. If a newer release exists, the dialog shows the current and new versions and waits for `y install` or `n`/`Esc` cancel. The install uses the same verified download, atomic replacement, and `--version` smoke test as `opsh upgrade`; npm-managed copies update through npm. opsh keeps running the old build after a successful install, so the header shows `restart` until the TUI is restarted. Set `ui.checkForUpdates: false` to skip the automatic launch request; `/upgrade` still works.
+`/upgrade` opens one compact floating dialog and keeps it through the whole flow. It starts with `Checking for updates…`; the same dialog then shows an up-to-date message, the current and new versions with `y install` or `n`/`Esc` cancel, a check or install error, or the installed result. The launch check can still be disabled with `ui.checkForUpdates: false`; `/upgrade` always checks when invoked. The install uses the same verified download, atomic replacement, and `--version` smoke test as `opsh upgrade`; npm-managed copies update through npm. opsh keeps running the old build after a successful install, so the header shows `restart` until the TUI is restarted.
 
 ## Context
 

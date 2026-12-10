@@ -20,6 +20,7 @@ import { TranscriptViewState } from './components/transcript/viewState.js';
 import { BtwDialog } from './components/BtwDialog.js';
 import { Modal } from './components/Modal.js';
 import { ReportDialog } from './components/ReportDialog.js';
+import { UpgradeDialog } from './components/UpgradeDialog.js';
 import { Toast } from './components/Toast.js';
 import { InfoBar } from './components/InfoBar.js';
 import { Menu, MenuBody, type MenuHandlers } from './components/Menu.js';
@@ -174,13 +175,16 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   const normalInteraction = Boolean(interaction) && !hostsInteraction;
   const btwDialog = state.btw;
   const reportDialog = state.report;
-  const textDialog = btwDialog ?? reportDialog;
+  const upgradeDialog = state.upgradeDialog;
+  const textDialog = upgradeDialog ? undefined : (btwDialog ?? reportDialog);
   const btwRunning =
     state.btw?.status === 'loading' || state.btw?.status === 'streaming';
   const dimOpacity =
-    modalMenu || hostsInteraction || Boolean(textDialog) ? DIM_OPACITY : 1;
+    modalMenu || hostsInteraction || Boolean(textDialog) || Boolean(upgradeDialog)
+      ? DIM_OPACITY
+      : 1;
   const overlayOpen =
-    Boolean(interaction) || modalMenu || Boolean(textDialog);
+    Boolean(interaction) || modalMenu || Boolean(textDialog) || Boolean(upgradeDialog);
   // Menus, the command palette, and `/btw` float over the transcript and keep
   // the prompt visible. Non-host approval dialogs still take over the pane.
   // Host forms and confirmations render inside the /hosts workspace.
@@ -851,6 +855,20 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           }}
         />
       ) : null}
+      {upgradeDialog && !interaction && !hostsWorkspace ? (
+        <FloatingPanel
+          width={transcriptWidth}
+          height={visibleBodyHeight}
+          top={overlayTop}
+          left={overlayLeft}
+        >
+          <UpgradeDialog
+            dialog={upgradeDialog}
+            width={transcriptWidth}
+            height={visibleBodyHeight}
+          />
+        </FloatingPanel>
+      ) : null}
       {textDialog && !interaction && !hostsWorkspace ? (
         <FloatingPanel
           width={transcriptWidth}
@@ -913,7 +931,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
             }
           />
         </FloatingPanel>
-      ) : menu && !menu.anchor && !interaction ? (
+      ) : menu && !menu.anchor && !interaction && !upgradeDialog ? (
         <FloatingPanel width={transcriptWidth} height={visibleBodyHeight} top={overlayTop} left={overlayLeft}>
           <Menu
             menu={menu}
@@ -929,7 +947,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           maxWidth={Math.min(60, Math.max(12, appWidth - 6))}
         />
       ) : null}
-      {menu?.anchor && !interaction ? (
+      {menu?.anchor && !interaction && !upgradeDialog ? (
         <Menu menu={menu} width={appWidth} height={rows} handlers={menuHandlers} />
       ) : null}
       </box>

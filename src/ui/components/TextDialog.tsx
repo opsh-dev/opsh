@@ -25,10 +25,12 @@ export function TextDialog(props: {
   onScroll?: (offset: number) => void;
   hints: readonly KeyHint[];
   tone?: OverlayTone;
+  /** Override the standard report width for a compact dialog. */
+  dialogWidth?: number;
 }): React.ReactNode {
   const theme = useTheme();
   const scrollRef = React.useRef<ScrollBoxRenderable>(null);
-  const dialogWidth = approvalDialogWidth(props.width);
+  const dialogWidth = props.dialogWidth ?? approvalDialogWidth(props.width);
   const contentWidth = Math.max(10, overlayContentWidth(dialogWidth));
   const rows = Math.max(1, props.height - 8);
   const totalLines = Math.max(1, wrappedWordLineCount(props.body, contentWidth));

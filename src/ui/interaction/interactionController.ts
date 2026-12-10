@@ -288,25 +288,6 @@ export class InteractionController {
     this.deps.update({ interaction: { ...interaction, mode } });
   }
 
-  requestUpgradeConfirmation(current: string, latest: string): Promise<boolean> {
-    return new Promise((resolve) => {
-      this.enqueue(
-        {
-          type: 'confirm',
-          title: `Update opsh to ${latest}?`,
-          detail: [
-            `Current version   ${current}`,
-            `New version       ${latest}`,
-            '',
-            'Install now? opsh keeps running; restart it afterwards to use the new version.',
-          ].join('\n'),
-          action: 'upgrade',
-        },
-        (result) => resolve(result.approved === true),
-      );
-    });
-  }
-
   respondConfirm(approved: boolean): void {
     const interaction = this.deps.getState().interaction;
     if (!interaction || interaction.type !== 'confirm') return;

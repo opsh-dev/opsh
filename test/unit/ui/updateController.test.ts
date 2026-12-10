@@ -24,18 +24,9 @@ function setup(options: {
   checkError?: Error;
   installResult?: Install;
   installError?: Error;
-  confirmResult?: boolean;
-  confirm?: (current: string, latest: string) => Promise<boolean>;
 } = {}) {
   let state: UIState = { ...initialUIState(), ...options.state };
-  const openReport = vi.fn();
   const error = vi.fn();
-  const showToast = vi.fn();
-  const dismissToast = vi.fn();
-  const confirm = vi.fn(
-    options.confirm ??
-      (async () => options.confirmResult ?? true),
-  );
   const check = vi.fn(async () => {
     if (options.checkError) throw options.checkError;
     return options.checkResult ?? availableCheck();
@@ -49,26 +40,12 @@ function setup(options: {
     update: (patch) => {
       state = { ...state, ...patch };
     },
-    openReport,
     error,
-    showToast,
-    dismissToast,
-    confirm,
     check,
     install,
     currentVersion: '0.1.9',
   });
-  return {
-    controller,
-    state: () => state,
-    openReport,
-    error,
-    showToast,
-    dismissToast,
-    confirm,
-    check,
-    install,
-  };
+  return { controller, state: () => state, error, check, install };
 }
 
 describe('update controller', () => {
@@ -90,26 +67,33 @@ describe('update controller', () => {
         latest: '0.2.0',
       }),
     );
-    expect(harness.openReport).not.toHaveBeenCalled();
+    expect(harness.state().upgradeDialog).toBeUndefined();
     expect(harness.error).not.toHaveBeenCalled();
   });
 
-  it('reports an up-to-date result without asking or installing', async () => {
+  it('shows an up-to-date result in the dialog', async () => {
     const harness = setup({ checkResult: availableCheck(false) });
     await harness.controller.upgrade();
-    expect(harness.confirm).not.toHaveBeenCalled();
     expect(harness.install).not.toHaveBeenCalled();
-    expect(harness.openReport).toHaveBeenCalledWith(
-      'opsh upgrade',
-      'opsh 0.1.9 is up to date.',
-    );
+    expect(harness.state().upgradeDialog).toMatchObject({
+      phase: 'up-to-date',
+      current: '0.1.9',
+    });
     expect(harness.state().update).toMatchObject({ status: 'idle', latest: '0.1.9' });
   });
 
-  it('asks before installing and reports the installed release', async () => {
+  it('asks in the dialog before installing and then reports the installed release', async () => {
     const harness = setup();
-    await harness.controller.upgrade();
-    expect(harness.confirm).toHaveBeenCalledWith('0.1.9', '0.2.0');
+    const running = harness.controller.upgrade();
+    await vi.waitFor(() =>
+      expect(harness.state().upgradeDialog).toMatchObject({
+        phase: 'available',
+        current: '0.1.9',
+        latest: '0.2.0',
+      }),
+    );
+    harness.controller.respond(true);
+    await running;
     expect(harness.install).toHaveBeenCalledWith(
       expect.objectContaining({ currentVersion: '0.1.9', stdio: 'capture' }),
     );
@@ -118,24 +102,29 @@ describe('update controller', () => {
       current: '0.1.9',
       latest: '0.2.0',
     });
-    expect(harness.openReport).toHaveBeenCalledWith(
-      'opsh upgrade',
-      expect.stringContaining('opsh 0.2.0 installed.'),
-    );
-  });
-
-  it('keeps the available badge when the operator cancels', async () => {
-    const harness = setup({ confirmResult: false });
-    await harness.controller.upgrade();
-    expect(harness.install).not.toHaveBeenCalled();
-    expect(harness.state().update).toMatchObject({
-      status: 'available',
-      current: '0.1.9',
+    expect(harness.state().upgradeDialog).toMatchObject({
+      phase: 'installed',
       latest: '0.2.0',
     });
   });
 
-  it('does not check or install again after a release was installed in this process', async () => {
+  it('closes the dialog and keeps the available badge when cancelled', async () => {
+    const harness = setup();
+    const running = harness.controller.upgrade();
+    await vi.waitFor(() =>
+      expect(harness.state().upgradeDialog?.phase).toBe('available'),
+    );
+    harness.controller.respond(false);
+    await running;
+    expect(harness.install).not.toHaveBeenCalled();
+    expect(harness.state().upgradeDialog).toBeUndefined();
+    expect(harness.state().update).toMatchObject({
+      status: 'available',
+      latest: '0.2.0',
+    });
+  });
+
+  it('reports a release installed earlier in this process without checking again', async () => {
     const harness = setup({
       state: {
         update: { status: 'installed', current: '0.1.9', latest: '0.2.0' },
@@ -144,13 +133,13 @@ describe('update controller', () => {
     await harness.controller.upgrade();
     expect(harness.check).not.toHaveBeenCalled();
     expect(harness.install).not.toHaveBeenCalled();
-    expect(harness.openReport).toHaveBeenCalledWith(
-      'opsh upgrade',
-      expect.stringContaining('Restart opsh to use it.'),
-    );
+    expect(harness.state().upgradeDialog).toMatchObject({
+      phase: 'installed',
+      latest: '0.2.0',
+    });
   });
 
-  it('reports a failed check and keeps the known update available', async () => {
+  it('shows a check failure in the dialog and keeps the known update available', async () => {
     const harness = setup({
       state: {
         update: { status: 'available', current: '0.1.9', latest: '0.2.0' },
@@ -159,21 +148,28 @@ describe('update controller', () => {
     });
     await harness.controller.upgrade();
     expect(harness.install).not.toHaveBeenCalled();
-    expect(harness.error).toHaveBeenCalledWith(
-      expect.stringContaining('opsh upgrade failed: offline'),
-    );
+    expect(harness.state().upgradeDialog).toMatchObject({
+      phase: 'error',
+      message: expect.stringContaining('Could not check for updates: offline'),
+    });
     expect(harness.state().update).toMatchObject({
       status: 'available',
       latest: '0.2.0',
     });
   });
 
-  it('reports an install failure and keeps the update available for a retry', async () => {
+  it('shows an install failure in the dialog and keeps the update available for a retry', async () => {
     const harness = setup({ installError: new Error('checksum mismatch') });
-    await harness.controller.upgrade();
-    expect(harness.error).toHaveBeenCalledWith(
-      expect.stringContaining('opsh upgrade failed: checksum mismatch'),
+    const running = harness.controller.upgrade();
+    await vi.waitFor(() =>
+      expect(harness.state().upgradeDialog?.phase).toBe('available'),
     );
+    harness.controller.respond(true);
+    await running;
+    expect(harness.state().upgradeDialog).toMatchObject({
+      phase: 'error',
+      message: expect.stringContaining('Upgrade failed: checksum mismatch'),
+    });
     expect(harness.state().update).toMatchObject({
       status: 'available',
       latest: '0.2.0',
@@ -181,18 +177,26 @@ describe('update controller', () => {
   });
 
   it('refuses a second upgrade while one is already running', async () => {
-    let release: (value: boolean) => void = () => {};
-    const harness = setup({
-      confirm: () =>
-        new Promise<boolean>((resolve) => {
-          release = resolve;
-        }),
-    });
+    const harness = setup();
     const first = harness.controller.upgrade();
-    await vi.waitFor(() => expect(harness.confirm).toHaveBeenCalled());
+    await vi.waitFor(() =>
+      expect(harness.state().upgradeDialog?.phase).toBe('available'),
+    );
     await harness.controller.upgrade();
     expect(harness.error).toHaveBeenCalledWith('An upgrade is already running.');
-    release(false);
+    harness.controller.respond(false);
     await first;
+  });
+
+  it('dismisses only finished dialogs', async () => {
+    const harness = setup();
+    const running = harness.controller.upgrade();
+    await vi.waitFor(() =>
+      expect(harness.state().upgradeDialog?.phase).toBe('available'),
+    );
+    harness.controller.dismiss();
+    expect(harness.state().upgradeDialog?.phase).toBe('available');
+    harness.controller.respond(false);
+    await running;
   });
 });

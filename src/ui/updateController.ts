@@ -1,17 +1,11 @@
 import { checkForUpdate, upgrade, type UpdateCheck, type UpgradeOptions } from '../cli/upgrade.js';
 import { OPSH_VERSION } from '../config/defaults.js';
-import type { Tone } from './format.js';
-import type { UIState, UpdateState } from './state.js';
+import type { UIState, UpdateState, UpgradeDialogState } from './state.js';
 
 export interface UpdateControllerDeps {
   getState: () => UIState;
   update: (patch: Partial<UIState>) => void;
-  openReport: (title: string, body: string, subtitle?: string) => void;
   error: (text: string) => void;
-  showToast: (text: string, tone: Tone, durationMs: number) => void;
-  dismissToast: () => void;
-  /** Ask the operator before replacing the running copy. */
-  confirm: (current: string, latest: string) => Promise<boolean>;
   /** Injectable for tests. */
   check?: (version: string, options?: { signal?: AbortSignal }) => Promise<UpdateCheck>;
   install?: (options: UpgradeOptions) => Promise<{ latest: string; updated: boolean; current: string }>;
@@ -20,14 +14,15 @@ export interface UpdateControllerDeps {
 
 /**
  * One launch-time update check and the operator-initiated `/upgrade` flow.
- * It never installs from the background check: the header only advertises the
- * newer release, and `/upgrade` asks for confirmation before touching the
- * running binary.
+ * The background check only advertises a release in the header. `/upgrade`
+ * opens one compact dialog, checks, asks before installing, and reports the
+ * result in that same dialog.
  */
 export class UpdateController {
   private started = false;
   private runningUpgrade = false;
   private operation?: AbortController;
+  private decision?: (accepted: boolean) => void;
 
   constructor(private readonly deps: UpdateControllerDeps) {}
 
@@ -37,6 +32,24 @@ export class UpdateController {
 
   private currentState(): UpdateState {
     return this.deps.getState().update ?? { status: 'idle', current: this.version };
+  }
+
+  private dialog(): UpgradeDialogState | undefined {
+    return this.deps.getState().upgradeDialog;
+  }
+
+  private show(dialog: UpgradeDialogState): void {
+    this.deps.update({ upgradeDialog: dialog });
+  }
+
+  private close(): void {
+    this.deps.update({ upgradeDialog: undefined });
+  }
+
+  private decide(accepted: boolean): void {
+    const resolve = this.decision;
+    this.decision = undefined;
+    resolve?.(accepted);
   }
 
   /** Start the single launch-time check. The TUI renders without waiting for it. */
@@ -50,6 +63,33 @@ export class UpdateController {
   stop(): void {
     this.operation?.abort();
     this.operation = undefined;
+    if (this.decision) {
+      this.decide(false);
+      this.close();
+    }
+  }
+
+  /** Accept or cancel the available update, or close a finished dialog. */
+  respond(accepted: boolean): void {
+    const dialog = this.dialog();
+    if (!dialog) return;
+    if (dialog.phase === 'available') {
+      this.decide(accepted);
+      return;
+    }
+    if (!accepted) this.dismiss();
+  }
+
+  /** Close an informational result. Progress dialogs ignore this. */
+  dismiss(): void {
+    const phase = this.dialog()?.phase;
+    if (phase === 'up-to-date' || phase === 'installed' || phase === 'error') this.close();
+  }
+
+  private waitForDecision(): Promise<boolean> {
+    return new Promise((resolve) => {
+      this.decision = resolve;
+    });
   }
 
   private async checkNow(): Promise<void> {
@@ -80,16 +120,14 @@ export class UpdateController {
   }
 
   async upgrade(): Promise<void> {
-    const initial = this.currentState();
-    if (initial.status === 'installed' && initial.latest) {
-      this.deps.openReport(
-        'opsh upgrade',
-        `opsh ${initial.latest} is installed.\n\nRestart opsh to use it.`,
-      );
-      return;
-    }
     if (this.runningUpgrade) {
       this.deps.error('An upgrade is already running.');
+      return;
+    }
+
+    const initial = this.currentState();
+    if (initial.status === 'installed' && initial.latest) {
+      this.show({ phase: 'installed', current: initial.current, latest: initial.latest });
       return;
     }
 
@@ -98,8 +136,9 @@ export class UpdateController {
     const controller = new AbortController();
     this.operation = controller;
     let latest = initial.latest;
+    let stage: 'check' | 'install' = 'check';
     const captured: string[] = [];
-    this.deps.showToast('Checking for updates…', 'info', 8_000);
+    this.show({ phase: 'checking', current: this.version, ...(latest ? { latest } : {}) });
 
     try {
       const check = await this.check(this.version, controller.signal);
@@ -110,21 +149,25 @@ export class UpdateController {
         this.deps.update({
           update: { status: 'idle', current: check.current, latest: check.latest },
         });
-        this.deps.openReport('opsh upgrade', `opsh ${check.current} is up to date.`);
+        this.show({ phase: 'up-to-date', current: check.current, latest: check.latest });
         return;
       }
 
       this.deps.update({
         update: { status: 'available', current: check.current, latest: check.latest },
       });
-      this.deps.dismissToast();
-      const accepted = await this.deps.confirm(check.current, check.latest);
-      if (!accepted || controller.signal.aborted) return;
+      this.show({ phase: 'available', current: check.current, latest: check.latest });
+      const accepted = await this.waitForDecision();
+      if (!accepted || controller.signal.aborted) {
+        this.close();
+        return;
+      }
 
+      stage = 'install';
       this.deps.update({
         update: { status: 'installing', current: check.current, latest: check.latest },
       });
-      this.deps.showToast(`Upgrading to opsh ${check.latest}…`, 'info', 10_000);
+      this.show({ phase: 'installing', current: check.current, latest: check.latest });
       const result = await (this.deps.install ?? upgrade)({
         currentVersion: check.current,
         stdio: 'capture',
@@ -139,17 +182,14 @@ export class UpdateController {
         this.deps.update({
           update: { status: 'idle', current: result.current, latest: result.latest },
         });
-        this.deps.openReport('opsh upgrade', `opsh ${result.current} is up to date.`);
+        this.show({ phase: 'up-to-date', current: result.current, latest: result.latest });
         return;
       }
 
       this.deps.update({
         update: { status: 'installed', current: check.current, latest: result.latest || latest },
       });
-      this.deps.openReport(
-        'opsh upgrade',
-        `opsh ${result.latest} installed.\n\nRestart opsh to use the new version.`,
-      );
+      this.show({ phase: 'installed', current: check.current, latest: result.latest || latest });
     } catch (error) {
       if (controller.signal.aborted) return;
       const message = error instanceof Error ? error.message : String(error);
@@ -161,9 +201,15 @@ export class UpdateController {
           ...(latest ? { latest } : {}),
         },
       });
-      this.deps.error(`opsh upgrade failed: ${message}${detail ? `\n${detail}` : ''}`);
+      this.show({
+        phase: 'error',
+        current: this.version,
+        ...(latest ? { latest } : {}),
+        message: `${stage === 'check' ? 'Could not check for updates' : 'Upgrade failed'}: ${message}${
+          detail ? `\n${detail}` : ''
+        }`,
+      });
     } finally {
-      this.deps.dismissToast();
       if (this.operation === controller) this.operation = undefined;
       this.runningUpgrade = false;
     }
