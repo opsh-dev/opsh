@@ -5,10 +5,15 @@ import { promptHistoryPath } from '../../util/paths.js';
 /** Keep the same bounded history across tabs, sessions, and restarts. */
 export const MAX_PROMPT_HISTORY = 100;
 
+function eligible(text: string): boolean {
+  const trimmed = text.trimStart();
+  return Boolean(trimmed) && !trimmed.startsWith('/');
+}
+
 function normalize(entries: readonly string[]): string[] {
   const kept: string[] = [];
   for (const entry of entries) {
-    if (!entry.trim()) continue;
+    if (!eligible(entry)) continue;
     if (kept[kept.length - 1] === entry) continue;
     kept.push(entry);
   }
@@ -30,9 +35,9 @@ export function parsePromptHistory(text: string): string[] {
   return normalize(entries);
 }
 
-/** Append one submitted prompt, skipping an identical consecutive entry. */
+/** Append one submitted prompt, skipping slash commands and identical consecutive entries. */
 export function pushPromptHistory(entries: readonly string[], text: string): string[] {
-  if (!text.trim()) return entries as string[];
+  if (!eligible(text)) return entries as string[];
   if (entries[entries.length - 1] === text) return entries as string[];
   return [...entries, text].slice(-MAX_PROMPT_HISTORY);
 }

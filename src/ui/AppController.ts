@@ -72,6 +72,7 @@ export class AppController implements Approver, SshSecretPrompts {
   private sessionDeleteArmed?: { id: string; at: number };
   private sessionDeleteArmTimer?: ReturnType<typeof setTimeout>;
   private promptHistory = new PromptHistoryStore((message) => this.notice(message, 'warn'));
+  private pendingPromptCursor?: 'start' | 'end';
   private nav = new NavigationController({
     getState: () => this.state,
     update: (patch) => this.update(patch),
@@ -82,6 +83,10 @@ export class AppController implements Approver, SshSecretPrompts {
     hostCount: () => this.hostConfigs.length,
     history: () => this.promptHistory.all,
     appendHistory: (text) => this.promptHistory.append(text),
+    recallHistory: (input, cursor) => {
+      this.pendingPromptCursor = cursor;
+      this.update({ input });
+    },
     // Before init the TUI is not interactive and state.json must stay untouched.
     persistSidebarWidth: (width) => {
       if (this.state.ready) this.preferences.setSidebarWidth(width);
@@ -1035,6 +1040,12 @@ export class AppController implements Approver, SshSecretPrompts {
 
   history(delta: number): void {
     this.nav.history(delta);
+  }
+
+  takePromptCursor(): 'start' | 'end' | undefined {
+    const cursor = this.pendingPromptCursor;
+    this.pendingPromptCursor = undefined;
+    return cursor;
   }
 
 

@@ -10,7 +10,6 @@ import {
   answerChoiceMaxRows,
 } from '../interaction/approvalView.js';
 import { interactionForSession } from '../interaction/types.js';
-import { wrappedLineCount } from './promptText.js';
 import type { Suggestion } from './slash.js';
 import type { UIState } from '../state.js';
 
@@ -59,6 +58,10 @@ export interface KeyBindingContext {
   scrollAnswerList?: (delta: number) => boolean;
   /** Toggle a turn's execution block while keeping the current scroll position. */
   toggleTurn?: (id?: string) => void;
+  /** True when the prompt caret is on the first visual row. */
+  promptAtTop: () => boolean;
+  /** True when the prompt caret is on the last visual row. */
+  promptAtBottom: () => boolean;
 }
 
 /**
@@ -72,7 +75,7 @@ export function useKeyBindings(
   state: UIState,
   context: KeyBindingContext,
 ): void {
-  const { transcriptWidth, contentHeight, rows, promptWidth, suggestions, selectedSuggestion, setSlashIndex } = context;
+  const { transcriptWidth, contentHeight, rows, suggestions, selectedSuggestion, setSlashIndex } = context;
 
   useKeyboard((event) => {
     const { input, key } = normalizeKey(event);
@@ -529,13 +532,13 @@ export function useKeyBindings(
     // characters, cursor movement, selection, backspace/delete, undo, and
     // paste. Enter submits through the textarea keybinding.
     if (key.upArrow) {
-      if (state.input.includes('\n') || wrappedLineCount(state.input, promptWidth) > 1) return;
+      if (!context.promptAtTop()) return;
       consume();
       controller.history(-1);
       return;
     }
     if (key.downArrow) {
-      if (state.input.includes('\n') || wrappedLineCount(state.input, promptWidth) > 1) return;
+      if (!context.promptAtBottom()) return;
       consume();
       controller.history(1);
       return;

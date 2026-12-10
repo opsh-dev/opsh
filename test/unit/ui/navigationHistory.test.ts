@@ -21,6 +21,9 @@ function setup() {
     persistSidebarHidden: vi.fn(),
     history: () => history,
     appendHistory,
+    recallHistory: (input) => {
+      state = { ...state, input };
+    },
   });
   return {
     nav,
@@ -28,7 +31,7 @@ function setup() {
     runPrompt,
     state: () => state,
     setInput(input: string) {
-      state = { ...state, input };
+      nav.setInput(input);
     },
   };
 }
@@ -42,11 +45,52 @@ describe('prompt history navigation', () => {
     expect(harness.state().input).toBe('');
   });
 
+  it('does not record slash commands', () => {
+    const harness = setup();
+    harness.setInput('/status');
+    harness.nav.submitInput();
+    expect(harness.appendHistory).not.toHaveBeenCalled();
+    expect(harness.runPrompt).toHaveBeenCalledWith('/status');
+  });
+
   it('recalls shared history with the arrow action', () => {
     const harness = setup();
     harness.nav.submitInput();
     harness.setInput('');
     harness.nav.history(-1);
     expect(harness.state().input).toBe('hello');
+  });
+
+  it('navigates older entries and restores the draft', () => {
+    const harness = setup();
+    harness.nav.submitInput();
+    harness.setInput('second');
+    harness.nav.submitInput();
+    harness.setInput('draft');
+    harness.nav.history(-1);
+    expect(harness.state().input).toBe('second');
+    harness.nav.history(-1);
+    expect(harness.state().input).toBe('hello');
+    harness.nav.history(1);
+    expect(harness.state().input).toBe('second');
+    harness.nav.history(1);
+    expect(harness.state().input).toBe('draft');
+  });
+
+  it('restarts from the newest entry after editing a recalled prompt', () => {
+    const harness = setup();
+    harness.nav.submitInput();
+    harness.setInput('second');
+    harness.nav.submitInput();
+    harness.setInput('third');
+    harness.nav.submitInput();
+    harness.setInput('draft');
+
+    harness.nav.history(-1);
+    harness.nav.history(-1);
+    expect(harness.state().input).toBe('second');
+    harness.setInput('second edited');
+    harness.nav.history(-1);
+    expect(harness.state().input).toBe('third');
   });
 });

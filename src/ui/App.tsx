@@ -40,6 +40,7 @@ import {
   mentionDeletion,
   mentionRanges,
   mentionSuggestions,
+  mentionTokensInText,
 } from './input/mentions.js';
 import { Workspace } from '../core/workspace.js';
 import { buildTranscriptTurns, TranscriptTurnCache } from './transcript/transcriptModel.js';
@@ -381,15 +382,24 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   }, [renderer, state.input]);
 
   useEffect(() => {
+    const historyCursor = controller.takePromptCursor();
+    if (historyCursor !== undefined) {
+      setMentionTokens(mentionTokensInText(state.input));
+    }
     const editor = inputEditor.current;
     if (!editor || editor.plainText === state.input) return;
     // Controller-driven updates (history, slash completion, /clear, submit)
-    // replace the native buffer. Insertions place the cursor explicitly;
-    // everything else leaves it at the end.
+    // replace the native buffer. History recalls place the caret at the start
+    // going back and at the end going forward; other insertions place it
+    // explicitly, and everything else leaves it at the end.
     editor.setText(state.input);
     const target = pendingCursor.current;
     pendingCursor.current = null;
-    if (target !== null) {
+    if (historyCursor === 'start') {
+      editor.cursorOffset = 0;
+    } else if (historyCursor === 'end') {
+      editor.cursorOffset = editor.editBuffer.stringIndexToCellOffset(state.input.length);
+    } else if (target !== null) {
       const clamped = Math.max(0, Math.min(target, state.input.length));
       editor.cursorOffset = editor.editBuffer.stringIndexToCellOffset(clamped);
     } else {
@@ -544,6 +554,19 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       return true;
     },
     toggleTurn,
+    promptAtTop: () => {
+      const editor = inputEditor.current;
+      if (!editor) return true;
+      return editor.scrollY + editor.visualCursor.visualRow === 0;
+    },
+    promptAtBottom: () => {
+      const editor = inputEditor.current;
+      if (!editor) return true;
+      return (
+        editor.scrollY + editor.visualCursor.visualRow >=
+        Math.max(0, editor.virtualLineCount - 1)
+      );
+    },
   });
 
   // Covers the whole right pane: a click in the transcript or the prompt

@@ -13,6 +13,8 @@ export interface NavigationDeps {
   /** Shared prompt recall history. */
   history: () => readonly string[];
   appendHistory: (text: string) => void;
+  /** Replace the prompt from history and place the caret at the start or end. */
+  recallHistory: (input: string, cursor: 'start' | 'end') => void;
 }
 
 /**
@@ -21,6 +23,7 @@ export interface NavigationDeps {
  */
 export class NavigationController {
   private historyIndex = -1;
+  private historyDraft = '';
 
   constructor(private readonly deps: NavigationDeps) {}
 
@@ -96,14 +99,20 @@ export class NavigationController {
   }
 
   setInput(input: string): void {
+    // A direct edit (typing, deleting, clearing, completion) starts a new
+    // draft: the next Up should begin from the newest history entry instead of
+    // continuing from an older position.
+    this.historyIndex = -1;
+    this.historyDraft = '';
     this.deps.update({ input });
   }
 
   submitInput(): void {
     const input = this.deps.getState().input;
     if (!input.trim()) return;
-    this.deps.appendHistory(input);
+    if (!input.trimStart().startsWith('/')) this.deps.appendHistory(input);
     this.historyIndex = -1;
+    this.historyDraft = '';
     this.deps.update({ input: '' });
     this.deps.runPrompt(input);
   }
@@ -111,9 +120,22 @@ export class NavigationController {
   history(delta: number): void {
     const entries = this.deps.history();
     if (!entries.length) return;
-    if (this.historyIndex === -1) this.historyIndex = entries.length;
-    this.historyIndex = Math.max(0, Math.min(entries.length - 1, this.historyIndex + delta));
-    this.setInput(entries[this.historyIndex] ?? '');
+    if (this.historyIndex === -1 && delta < 0) {
+      this.historyDraft = this.deps.getState().input;
+    }
+    if (delta < 0) {
+      this.historyIndex = this.historyIndex === -1 ? entries.length - 1 : Math.max(0, this.historyIndex - 1);
+      this.deps.recallHistory(entries[this.historyIndex] ?? '', 'start');
+      return;
+    }
+    if (this.historyIndex === -1) return;
+    if (this.historyIndex < entries.length - 1) {
+      this.historyIndex += 1;
+      this.deps.recallHistory(entries[this.historyIndex] ?? '', 'end');
+      return;
+    }
+    this.historyIndex = -1;
+    this.deps.recallHistory(this.historyDraft, 'end');
   }
 
 

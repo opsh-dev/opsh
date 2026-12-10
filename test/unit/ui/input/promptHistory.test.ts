@@ -28,7 +28,10 @@ afterEach(async () => {
 
 describe('prompt history', () => {
   it('parses JSONL, skips corrupt lines, dedupes consecutive entries, and caps', () => {
-    expect(parsePromptHistory('"one"\n\nnot json\n"two"\n"two"\n')).toEqual(['one', 'two']);
+    expect(parsePromptHistory('"one"\n\nnot json\n"/status"\n"two"\n"two"\n')).toEqual([
+      'one',
+      'two',
+    ]);
     const many = Array.from({ length: MAX_PROMPT_HISTORY + 5 }, (_, index) =>
       JSON.stringify(`prompt ${index}`),
     ).join('\n');
@@ -40,6 +43,7 @@ describe('prompt history', () => {
 
   it('appends and dedupes consecutive submissions', () => {
     expect(pushPromptHistory([], '')).toEqual([]);
+    expect(pushPromptHistory([], '/status')).toEqual([]);
     expect(pushPromptHistory(['one'], 'one')).toEqual(['one']);
     expect(pushPromptHistory(['one'], 'two')).toEqual(['one', 'two']);
   });

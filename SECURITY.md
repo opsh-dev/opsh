@@ -132,7 +132,7 @@ Records are chained: each line includes `prevHash` and a SHA-256 `hash` over the
 
 Conversation sessions are stored under `~/.local/share/opsh/sessions/` as JSON with mode `0600`. A session contains the redacted conversation context (prompts, plans, summaries, and bounded action outcomes), the target selection, approval mode, model id, and effort. Full command output remains in task history. `/clear` removes the current session file; `/sessions` deletes a saved session, including the current one, after a double `Ctrl+D` confirmation; `opsh sessions remove <id>` deletes one from the CLI. Two opsh processes that open the same session are not coordinated: the last save wins.
 
-Shared prompt recall history is stored in `~/.local/share/opsh/prompt-history.jsonl` with mode `0600`. It contains the exact submitted prompt text, including slash commands, so treat it like shell history. It is separate from conversation sessions and is not redacted.
+Shared prompt recall history is stored in `~/.local/share/opsh/prompt-history.jsonl` with mode `0600`. It contains the exact submitted prompt text, so treat it like shell history. Slash commands are not stored. It is separate from conversation sessions and is not redacted.
 
 ### Direct commands
 

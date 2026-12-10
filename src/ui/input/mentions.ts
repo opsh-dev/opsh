@@ -53,6 +53,11 @@ export function mentionRanges(input: string, tokens: readonly string[]): Mention
   return ranges;
 }
 
+/** Mention tokens present in text, used when a recalled prompt restores its styling. */
+export function mentionTokensInText(input: string): string[] {
+  return [...input.matchAll(/(^|\s)(@\S+)/g)].map((match) => match[2]!);
+}
+
 /** Replace the active mention token and leave the cursor after one trailing space. */
 export function insertMention(
   input: string,
