@@ -42,6 +42,8 @@ export interface UpgradeOptions {
   signal?: AbortSignal;
   /** Keep the CLI's terminal output; the TUI captures npm output instead. */
   stdio?: 'inherit' | 'capture';
+  /** Report coarse stages and download bytes; the CLI and TUI render them. */
+  onProgress?: (progress: UpgradeProgress) => void;
 }
 
 export interface UpgradeResult {
@@ -57,6 +59,22 @@ export interface UpdateCheck {
   outdated: boolean;
   /** Raw release tag, preserving a leading `v` for download URLs. */
   tag: string;
+}
+
+export type UpgradeStage =
+  | 'check'
+  | 'download'
+  | 'verify'
+  | 'unpack'
+  | 'replace'
+  | 'validate'
+  | 'npm';
+
+/** One progress event from `upgrade()`; byte counts are the downloaded archive. */
+export interface UpgradeProgress {
+  stage: UpgradeStage;
+  received?: number;
+  total?: number;
 }
 
 export function normalizeVersion(version: string): string {
@@ -153,6 +171,8 @@ export async function upgrade(options: UpgradeOptions): Promise<UpgradeResult> {
   const log = options.log ?? ((line: string) => process.stdout.write(`${line}\n`));
   const fetchImpl = options.fetchImpl ?? fetch;
   const execPath = options.execPath ?? process.execPath;
+  const report = options.onProgress;
+  report?.({ stage: 'check' });
   const { current, latest, outdated, tag } = await checkForUpdate(options.currentVersion, {
     fetchImpl,
     ...(options.signal ? { signal: options.signal } : {}),
@@ -182,7 +202,11 @@ export async function upgrade(options: UpgradeOptions): Promise<UpgradeResult> {
 
   if (!isStandaloneInstall(execPath)) {
     log(`Upgrading opsh ${current} to ${latest} with npm...`);
-    await runNpmInstall(options.stdio ?? 'inherit', log, options.signal);
+    const stdio = options.stdio ?? 'inherit';
+    // npm draws its own progress when it owns the terminal; only the TUI,
+    // which captures npm output, needs an indeterminate stage.
+    if (stdio === 'capture') report?.({ stage: 'npm' });
+    await runNpmInstall(stdio, log, options.signal);
     log(`opsh ${latest} installed.`);
     return { current, latest, outdated, updated: true };
   }
@@ -196,6 +220,7 @@ export async function upgrade(options: UpgradeOptions): Promise<UpgradeResult> {
     target,
     execPath,
     ...(options.signal ? { signal: options.signal } : {}),
+    ...(report ? { onProgress: report } : {}),
   });
   log(`opsh ${latest} installed at ${execPath}.`);
   return { current, latest, outdated, updated: true };
@@ -290,6 +315,7 @@ async function downloadToFile(
   destination: string,
   userAgent: string,
   signal?: AbortSignal,
+  onProgress?: (received: number, total?: number) => void,
 ): Promise<void> {
   const response = await fetchImpl(url, {
     headers: { 'user-agent': userAgent },
@@ -298,14 +324,24 @@ async function downloadToFile(
   if (!response.ok) throw new Error(`download failed with HTTP ${response.status}: ${url}`);
   if (!response.body) throw new Error(`download returned an empty body: ${url}`);
 
+  const length = response.headers.get('content-length');
+  const total = length ? Number.parseInt(length, 10) : undefined;
+  let received = 0;
+  const report = (): void => {
+    onProgress?.(received, Number.isFinite(total) ? total : undefined);
+  };
+
   const handle = await fsp.open(destination, 'w', 0o600);
   try {
     for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
       await handle.write(chunk);
+      received += chunk.length;
+      report();
     }
   } finally {
     await handle.close();
   }
+  report();
 }
 
 async function sha256File(file: string): Promise<string> {
@@ -321,10 +357,11 @@ interface InstallArgs {
   target: Target;
   execPath: string;
   signal?: AbortSignal;
+  onProgress?: (progress: UpgradeProgress) => void;
 }
 
 async function installStandaloneBinary(args: InstallArgs): Promise<void> {
-  const { fetchImpl, userAgent, tag, target, execPath, signal } = args;
+  const { fetchImpl, userAgent, tag, target, execPath, signal, onProgress } = args;
   const directory = path.dirname(execPath);
   cleanupStaleUpgradeFiles(directory);
 
@@ -336,7 +373,22 @@ async function installStandaloneBinary(args: InstallArgs): Promise<void> {
   const asset = assetName(target);
 
   try {
-    await downloadToFile(fetchImpl, releaseAssetUrl(tag, asset), archive, userAgent, signal);
+    onProgress?.({ stage: 'download' });
+    await downloadToFile(
+      fetchImpl,
+      releaseAssetUrl(tag, asset),
+      archive,
+      userAgent,
+      signal,
+      (received, total) => {
+        onProgress?.({
+          stage: 'download',
+          received,
+          ...(total !== undefined ? { total } : {}),
+        });
+      },
+    );
+    onProgress?.({ stage: 'verify' });
     const checksums = parseChecksums(
       await fetchText(fetchImpl, releaseAssetUrl(tag, CHECKSUMS_FILE), userAgent, signal),
     );
@@ -347,9 +399,11 @@ async function installStandaloneBinary(args: InstallArgs): Promise<void> {
       throw new Error(`checksum mismatch for ${asset}; the download was discarded`);
     }
 
+    onProgress?.({ stage: 'unpack' });
     await pipeline(fs.createReadStream(archive), createGunzip(), fs.createWriteStream(staged, { mode: 0o700 }));
     await fsp.chmod(staged, 0o755).catch(() => {});
 
+    onProgress?.({ stage: 'replace' });
     try {
       await fsp.rename(execPath, backup);
     } catch {
@@ -362,6 +416,7 @@ async function installStandaloneBinary(args: InstallArgs): Promise<void> {
       throw error;
     }
 
+    onProgress?.({ stage: 'validate' });
     try {
       await verifyBinaryVersion(execPath, normalizeVersion(tag), signal);
     } catch (error) {

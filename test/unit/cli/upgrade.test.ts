@@ -19,6 +19,7 @@ import {
   releaseAssetUrl,
   upgrade,
   type UpgradeOptions,
+  type UpgradeProgress,
 } from '../../../src/cli/upgrade.js';
 
 const created: string[] = [];
@@ -229,6 +230,44 @@ describe('upgrade install', () => {
     expect(await fs.readFile(execPath, 'utf8')).toContain('opsh 0.1.0');
     const leftovers = (await fs.readdir(path.dirname(execPath))).filter((name) => name.startsWith('.opsh-'));
     expect(leftovers).toEqual([]);
+  });
+
+  it('reports install stages and downloaded bytes', async () => {
+    const execPath = await setup(binaryScript('0.1.0'));
+    const compressed = gzipSync(binaryScript('0.2.0'));
+    const hash = createHash('sha256').update(compressed).digest('hex');
+    const fetchImpl = fakeFetch({
+      'https://github.com/opsh-dev/opsh/releases/latest': redirect,
+      [downloadUrl(asset)]: () =>
+        new Response(new Uint8Array(compressed), {
+          headers: { 'content-length': String(compressed.length) },
+        }),
+      [downloadUrl('SHA256SUMS')]: () => new Response(`${hash}  ${asset}\n`),
+    });
+
+    const events: UpgradeProgress[] = [];
+    await upgrade({
+      ...baseOptions(execPath, fetchImpl),
+      onProgress: (event) => events.push(event),
+    });
+
+    const stages = events.map((event) => event.stage);
+    expect(stages[0]).toBe('check');
+    expect(stages).toContain('download');
+    expect(stages).toContain('verify');
+    expect(stages).toContain('unpack');
+    expect(stages).toContain('replace');
+    expect(stages).toContain('validate');
+    const downloads = events.filter((event) => event.stage === 'download');
+    expect(downloads.at(-1)).toMatchObject({
+      received: compressed.length,
+      total: compressed.length,
+    });
+    expect(
+      downloads
+        .filter((event) => event.received !== undefined)
+        .every((event) => event.total === compressed.length),
+    ).toBe(true);
   });
 
   it('reports an available update without downloading in check mode', async () => {

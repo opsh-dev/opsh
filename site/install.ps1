@@ -1,5 +1,6 @@
 # opsh installer for Windows: downloads a verified prebuilt binary into ~/.local/bin.
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'Continue'
 
 $Repo = 'opsh-dev/opsh'
 $InstallDir = if ($env:OPSH_INSTALL_DIR) { $env:OPSH_INSTALL_DIR } else { Join-Path $HOME '.local\bin' }
@@ -39,6 +40,7 @@ try {
 
   Write-Host "Installing to $InstallDir"
   New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+  Write-Host "Extracting binary"
   $Source = [System.IO.File]::OpenRead((Join-Path $Temp $Asset))
   $Destination = [System.IO.File]::Create((Join-Path $InstallDir 'opsh.exe'))
   try {

@@ -32,6 +32,34 @@ describe('upgrade dialog view', () => {
     ).toBe('Could not check for updates: offline');
   });
 
+  it('shows download progress and later install stages', () => {
+    const body = upgradeDialogBody({
+      phase: 'installing',
+      current: '0.1.9',
+      latest: '0.2.0',
+      progress: {
+        stage: 'download',
+        received: 6 * 1024 * 1024,
+        total: 12 * 1024 * 1024,
+      },
+    });
+    expect(body).toContain('Installing opsh 0.2.0');
+    expect(body).toContain('█');
+    expect(body).toContain('50%');
+    expect(body).toContain('6.0 MB/12.0 MB');
+    expect(
+      upgradeDialogBody({
+        phase: 'installing',
+        current: '0.1.9',
+        latest: '0.2.0',
+        progress: { stage: 'verify' },
+      }),
+    ).toContain('Verifying checksum');
+    expect(
+      upgradeDialogBody({ phase: 'installing', current: '0.1.9', latest: '0.2.0' }),
+    ).toBe('Installing opsh 0.2.0…');
+  });
+
   it('only offers actions when there is a decision or a result to close', () => {
     expect(
       upgradeDialogActions({ phase: 'available', current: '0.1.9', latest: '0.2.0' }),

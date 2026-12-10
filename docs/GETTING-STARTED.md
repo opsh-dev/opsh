@@ -14,7 +14,7 @@ Linux and macOS:
 curl -fsSL https://opsh.dev/install.sh | sh
 ```
 
-The installer places a verified, self-contained binary in `~/.local/bin` and adds that directory to your shell profile (Linux/macOS) or user PATH (Windows). On musl-based Linux it downloads the `-musl` build. Open a new shell or run the `source` command it prints. Set `OPSH_INSTALL_DIR` to choose another directory, `OPSH_VERSION` to install a specific release, or `OPSH_NO_MODIFY_PATH=1` to skip the profile change.
+The installer places a verified, self-contained binary in `~/.local/bin` and adds that directory to your shell profile (Linux/macOS) or user PATH (Windows). On musl-based Linux it downloads the `-musl` build. Open a new shell or run the `source` command it prints. Set `OPSH_INSTALL_DIR` to choose another directory, `OPSH_VERSION` to install a specific release, or `OPSH_NO_MODIFY_PATH=1` to skip the profile change. The network download shows progress when the terminal is interactive and plain stage lines when output is redirected.
 
 Windows (PowerShell):
 

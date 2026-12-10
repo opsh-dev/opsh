@@ -68,10 +68,20 @@ check_musl_runtime() {
 }
 
 download() {
+  # $3 = "quiet" for small files such as SHA256SUMS.
+  quiet="${3:-}"
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --retry 3 --proto '=https' -o "$2" "$1"
+    if [ -t 2 ] && [ "$quiet" != "quiet" ]; then
+      curl -fL --retry 3 --proto '=https' --progress-bar -o "$2" "$1"
+    else
+      curl -fsSL --retry 3 --proto '=https' -o "$2" "$1"
+    fi
   elif command -v wget >/dev/null 2>&1; then
-    wget -q --https-only -O "$2" "$1"
+    if [ -t 2 ] && [ "$quiet" != "quiet" ]; then
+      wget --https-only -O "$2" "$1"
+    else
+      wget -q --https-only -O "$2" "$1"
+    fi
   else
     err "curl or wget is required"
   fi
@@ -210,13 +220,14 @@ main() {
 
   say "Downloading $asset"
   download "$base/$asset" "$tmp/$asset"
-  download "$base/SHA256SUMS" "$tmp/SHA256SUMS"
+  download "$base/SHA256SUMS" "$tmp/SHA256SUMS" quiet
 
   say "Verifying checksum"
   verify_checksum "$tmp/$asset" "$tmp/SHA256SUMS" "$asset"
 
   say "Installing to $install_dir"
   mkdir -p "$install_dir"
+  say "Extracting binary"
   gzip -dc "$tmp/$asset" > "$tmp/$BIN"
   chmod 755 "$tmp/$BIN"
   mv -f "$tmp/$BIN" "$install_dir/$BIN"
