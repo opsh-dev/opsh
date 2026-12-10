@@ -45,6 +45,12 @@ export type Interaction =
       sessionId: string;
       sessionTitle: string;
     }
+  | {
+      type: 'confirm';
+      title: string;
+      detail: string;
+      action: 'upgrade';
+    }
   | { type: 'secret'; title: string; label: string; host: string; value: string; footer?: string }
   | {
       type: 'text-prompt';

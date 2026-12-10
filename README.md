@@ -52,6 +52,8 @@ opsh upgrade
 opsh upgrade --check   # report only; exits 1 when a newer release exists
 ```
 
+Inside the TUI, `/upgrade` performs the same check and asks before installing.
+
 To remove opsh:
 
 ```bash

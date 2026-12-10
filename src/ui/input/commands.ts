@@ -9,6 +9,7 @@ export interface CommandsHost {
   finishCommand: (command: string, start: number) => void;
   showStatus: () => void;
   showContext: () => void;
+  upgrade: () => Promise<void>;
   runBtw: (question: string) => Promise<void>;
   toggleSidebar: () => void;
   showAudit: () => Promise<void>;
@@ -53,6 +54,9 @@ export async function dispatchSlash(raw: string, host: CommandsHost): Promise<vo
     switch (command) {
       case '/status':
         host.showStatus();
+        return;
+      case '/upgrade':
+        await host.upgrade();
         return;
       case '/sidebar':
         // Visibility is self-evident; no transcript block.

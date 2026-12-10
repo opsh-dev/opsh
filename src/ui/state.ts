@@ -66,6 +66,15 @@ export interface BtwState {
   scroll?: number;
 }
 
+export type UpdateStatus = 'idle' | 'available' | 'installing' | 'installed';
+
+/** Application-wide state for the version indicator and `/upgrade`. */
+export interface UpdateState {
+  status: UpdateStatus;
+  current: string;
+  latest?: string;
+}
+
 export interface UIState {
   ready: boolean;
   startupError?: string;
@@ -130,6 +139,8 @@ export interface UIState {
   exitRequested: boolean;
   /** Lines scrolled up from the bottom of the transcript. 0 follows new output. */
   scrollBack: number;
+  /** Latest release check and in-flight upgrade state. */
+  update?: UpdateState;
   /** Transient top-right notification. */
   toast?: ToastState;
 }

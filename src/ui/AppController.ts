@@ -27,6 +27,7 @@ import { AgentRuntime } from './agentRuntime.js';
 import { NavigationController } from './navigationController.js';
 import { MenuController } from './menu/menuController.js';
 import { ModelController } from './models/modelController.js';
+import { UpdateController } from './updateController.js';
 import { UiPreferences } from './preferences.js';
 import { loadCustomThemes } from './theme.js';
 import { createServices } from '../agent/services.js';
@@ -133,6 +134,15 @@ export class AppController implements Approver, SshSecretPrompts {
     contextView: () => this.runtime.contextView(),
     activeModel: () => this.runtime.model,
     config: () => this.config,
+  });
+  private updates = new UpdateController({
+    getState: () => this.state,
+    update: (patch) => this.update(patch),
+    openReport: (title, body, subtitle) => this.openReport(title, body, subtitle),
+    error: (text) => this.error(text),
+    showToast: (text, tone, durationMs) => this.showToast(text, tone, durationMs),
+    dismissToast: () => this.dismissToast(),
+    confirm: (current, latest) => this.dialogs.requestUpgradeConfirmation(current, latest),
   });
   private stream = new TranscriptStream({
     getState: () => this.state,
@@ -470,6 +480,7 @@ export class AppController implements Approver, SshSecretPrompts {
         );
       }
       if (this.projectFile) this.notice(`Project config merged: ${this.projectFile}`, 'info');
+      this.updates.start(this.config.ui.checkForUpdates);
       this.manager
         .connectAllEager()
         .catch((error) => this.error(`Eager connect: ${(error as Error).message}`));
@@ -719,6 +730,10 @@ export class AppController implements Approver, SshSecretPrompts {
 
   showStatus(): void {
     this.reporter.showStatus();
+  }
+
+  async upgrade(): Promise<void> {
+    await this.updates.upgrade();
   }
 
   setEffort(value: string): void {
@@ -1234,6 +1249,7 @@ export class AppController implements Approver, SshSecretPrompts {
   }
 
   async shutdown(): Promise<void> {
+    this.updates.stop();
     this.runtime.cancel();
     this.dialogs.cancelAll();
     // Stop commands and let their exit records land before the connections close.

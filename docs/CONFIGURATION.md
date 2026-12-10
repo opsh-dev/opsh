@@ -104,6 +104,7 @@ audit:
 ui:
   color: true
   terminalTitle: true
+  checkForUpdates: true
 ```
 
 ## `llm`
@@ -239,6 +240,7 @@ Secrets are redacted before the line is written. The file is append-only; `opsh`
 | --- | --- | --- |
 | `color` | `true` | Accepted by the schema but currently unused; color output follows the terminal's capabilities. |
 | `terminalTitle` | `true` | Set the terminal tab/window title to `opsh · <target>` while the TUI runs, update it when the target changes, and clear it on exit. Set to `false` to leave the title alone. Uses the standard OSC 0 sequence. |
+| `checkForUpdates` | `true` | Check GitHub Releases once at launch and show the newer version in the header. Set to `false` to skip the automatic request. `/upgrade` still checks when invoked. |
 
 ## Runbooks
 

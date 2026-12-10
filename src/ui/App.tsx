@@ -642,6 +642,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
         width={appWidth}
         connected={connected}
         total={state.hosts.length}
+        update={state.update}
         opacity={dimOpacity}
       />
       {state.sessionTabs.length > 0 ? (

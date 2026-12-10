@@ -214,7 +214,7 @@ Pushing the `v*` tag runs `.github/workflows/release.yml`, which:
 
 One-time setup: make the repository public, configure the npm trusted publisher for `@opsh-dev/opsh` (repository `opsh-dev/opsh`, workflow `release.yml`), and set GitHub Pages to deploy from Actions for the `site/` directory and the `opsh.dev` domain.
 
-`opsh upgrade` downloads the asset for the running platform from the latest release, verifies it against `SHA256SUMS`, replaces the binary atomically, and runs `opsh --version` as a smoke test before deleting the previous copy. Installations managed by npm upgrade through `npm install -g @opsh-dev/opsh@latest`; Homebrew and Scoop installs are refused.
+`opsh upgrade` downloads the asset for the running platform from the latest release, verifies it against `SHA256SUMS`, replaces the binary atomically, and runs `opsh --version` as a smoke test before deleting the previous copy. Installations managed by npm upgrade through `npm install -g @opsh-dev/opsh@latest`; Homebrew and Scoop installs are refused. The TUI `/upgrade` command reuses the same `checkForUpdate()` and `upgrade()` functions; it runs one launch-time check for the header badge (`ui.checkForUpdates`) and otherwise only checks when the operator invokes the command.
 
 `opsh uninstall` removes the installed binary and the installer's PATH block. With `--purge` it also deletes `~/.config/opsh`, `~/.local/share/opsh`, and `~/.cache/opsh`; `--dry-run` prints the plan, and `--purge` requires `--yes` when stdin is not a terminal.
 

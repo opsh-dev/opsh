@@ -1,12 +1,13 @@
 import React from 'react';
-import { OPSH_VERSION } from '../../config/defaults.js';
 import type { ApprovalMode } from '../../config/types.js';
 import { BREAKPOINTS, GLYPHS, KEY_LABELS, SPACING } from '../design.js';
 import { stableSuggestionWindow, type Suggestion } from '../input/slash.js';
 import { wheelScrollStart } from '../menu/listModel.js';
 import { wheelRows } from '../input/mouse.js';
 import { formatStatus } from '../format.js';
+import type { UpdateState } from '../state.js';
 import { policyColor } from '../theme.js';
+import { updateBadge } from '../updates.js';
 import { textAttributes } from './style.js';
 import { useTheme } from './ThemeProvider.js';
 
@@ -18,11 +19,13 @@ export const Header = React.memo(function Header(props: {
   width: number;
   connected: number;
   total: number;
+  update?: UpdateState;
   opacity?: number;
 }): React.ReactNode {
   const theme = useTheme();
   const compact = props.width < BREAKPOINTS.compact;
   const minimal = props.width < BREAKPOINTS.minimal;
+  const badge = minimal ? undefined : updateBadge(props.update, props.width);
   return (
     <box
       flexDirection="row"
@@ -44,7 +47,18 @@ export const Header = React.memo(function Header(props: {
             {' '}
             opsh
           </span>
-          {minimal ? null : <span fg={theme.text.faint}> v{OPSH_VERSION}</span>}
+          {badge ? (
+            <span
+              fg={
+                badge.tone === 'warning'
+                  ? theme.text.feedback.warning.base
+                  : theme.text.faint
+              }
+            >
+              {' '}
+              {badge.text}
+            </span>
+          ) : null}
           {compact ? null : <span fg={theme.text.muted}> · operator shell</span>}
         </text>
       </box>

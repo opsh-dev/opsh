@@ -119,6 +119,8 @@ interface UiConfig {
   color: boolean;
   /** Set the terminal tab/window title while the TUI is running. */
   terminalTitle: boolean;
+  /** Check GitHub Releases once at launch for a newer opsh version. */
+  checkForUpdates: boolean;
 }
 
 export interface OpshConfig {

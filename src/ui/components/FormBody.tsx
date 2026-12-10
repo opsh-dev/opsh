@@ -69,14 +69,18 @@ export function formTitle(interaction: FormInteraction): string {
 }
 
 export function formTone(interaction: FormInteraction): OverlayTone {
-  if (interaction.type === 'confirm') return 'danger';
+  if (interaction.type === 'confirm') {
+    return interaction.action === 'upgrade' ? 'accent' : 'danger';
+  }
   return interaction.type === 'secret' ? 'warning' : 'accent';
 }
 
 export function formHints(interaction: FormInteraction): KeyHint[] {
   switch (interaction.type) {
     case 'confirm':
-      return [HINTS.confirm, HINTS.decline];
+      return interaction.action === 'upgrade'
+        ? [HINTS.install, HINTS.decline]
+        : [HINTS.confirm, HINTS.decline];
     case 'secret':
       return [HINTS.submit, HINTS.cancel];
     case 'text-prompt':

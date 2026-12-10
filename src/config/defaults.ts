@@ -77,6 +77,7 @@ export const DEFAULT_CONFIG: OpshConfig = {
   ui: {
     color: true,
     terminalTitle: true,
+    checkForUpdates: true,
   },
 };
 
@@ -391,4 +392,5 @@ audit:
 ui:
   color: true
   terminalTitle: true        # set the tab title to opsh · target while the TUI runs
+  checkForUpdates: true      # check GitHub Releases once at launch; /upgrade always checks
 `;
