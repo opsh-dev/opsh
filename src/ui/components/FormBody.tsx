@@ -1,5 +1,5 @@
 import React from 'react';
-import { GLYPHS, KEY_LABELS, SPACING } from '../design.js';
+import { GLYPHS, SPACING } from '../design.js';
 import type { DialogActionGroups } from '../dialogActions.js';
 import { countLabel } from '../format.js';
 import {
@@ -7,7 +7,6 @@ import {
   HOST_PLATFORM_OPTIONS,
   HOST_SHELL_OPTIONS,
   hostFormFields,
-  type HostAuthOption,
   type HostFormValues,
 } from '../hosts/hostForm.js';
 import type { Interaction } from '../interaction/types.js';
@@ -35,27 +34,6 @@ const FORM_FIELDS: Array<{ key: keyof HostFormValues; label: string }> = [
 ];
 
 const FORM_LABEL_WIDTH = Math.max(...FORM_FIELDS.map((field) => field.label.length));
-
-/** Help for the focused host-form field, only where the label is not enough. */
-const FIELD_HELP: Partial<Record<keyof HostFormValues, string>> = {
-  name: 'unique name used by /target and the sidebar',
-  address: 'hostname or IP address',
-  port: 'SSH port, 1-65535',
-  keyPath: `${KEY_LABELS.upDown} pick a discovered key or type a path`,
-  platform: `${KEY_LABELS.leftRight} remote OS; defaults to Linux`,
-  shell: `${KEY_LABELS.leftRight} command language; defaults from the platform`,
-  allowCommands: 'comma-separated literal prefixes treated as read-only (vendor profiles)',
-  tags: 'comma-separated',
-  proxyJump: 'host, user@host, or user@host:port',
-};
-
-/** What the selected SSH auth method does, shown while `auth` is focused. */
-const AUTH_HELP: Record<HostAuthOption, string> = {
-  agent: 'uses keys loaded in ssh-agent',
-  key: 'reads a private key file',
-  password: 'asks when connecting; never stored',
-  'keyboard-interactive': 'asks for OTP/MFA when connecting; never stored',
-};
 
 export function formTitle(interaction: FormInteraction): string {
   if (interaction.type !== 'host-form') return interaction.title;
@@ -125,12 +103,6 @@ function HostFormBody(props: {
   const fields = FORM_FIELDS.filter((field) => visible.has(field.key));
   const activeKey = fields[interaction.fieldIndex]?.key;
   const keyOptions = interaction.keyOptions ?? [];
-  const help =
-    activeKey === 'auth'
-      ? AUTH_HELP[interaction.values.auth as HostAuthOption]
-      : activeKey === 'keyPath' && keyOptions.length === 0
-        ? 'no keys found in ~/.ssh; type a path'
-        : activeKey && FIELD_HELP[activeKey];
   const choices =
     activeKey === 'auth'
       ? { options: HOST_AUTH_OPTIONS, visible: 3 }
@@ -180,9 +152,6 @@ function HostFormBody(props: {
           </box>
         );
       })}
-      <text fg={theme.text.faint} wrapMode="none" truncate>
-        {help ?? ' '}
-      </text>
     </>
   );
 }
