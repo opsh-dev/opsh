@@ -1,5 +1,5 @@
 import React from 'react';
-import type { ScrollBoxRenderable } from '@opentui/core';
+import type { ScrollBoxRenderable, SyntaxStyle } from '@opentui/core';
 import {
   BORDER_STYLE,
   GLYPHS,
@@ -24,6 +24,11 @@ export function TextDialog(props: {
   actions?: DialogActionGroups;
   onClose?: () => void;
   closeLabel?: string;
+  /** Render the body as OpenTUI Markdown instead of plain text. */
+  format?: 'text' | 'markdown';
+  /** Markdown stream in progress. */
+  streaming?: boolean;
+  syntaxStyle?: SyntaxStyle;
   /** Override the standard report width for a compact dialog. */
   dialogWidth?: number;
 }): React.ReactNode {
@@ -66,9 +71,18 @@ export function TextDialog(props: {
           }}
           horizontalScrollbarOptions={{ visible: false }}
         >
-          <text wrapMode="word" width="100%" fg={theme.text.base}>
-            {props.body || `${GLYPHS.ellipsis}`}
-          </text>
+          {props.format === 'markdown' && props.syntaxStyle ? (
+            <markdown
+              content={props.body}
+              syntaxStyle={props.syntaxStyle}
+              streaming={props.streaming}
+              conceal
+            />
+          ) : (
+            <text wrapMode="word" width="100%" fg={theme.text.base}>
+              {props.body || `${GLYPHS.ellipsis}`}
+            </text>
+          )}
         </scrollbox>
       </box>
     </OverlayFrame>

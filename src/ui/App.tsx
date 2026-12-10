@@ -932,6 +932,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
               btw={btwDialog}
               width={transcriptWidth}
               height={visibleBodyHeight}
+              syntaxStyle={syntaxStyle}
               onScroll={(offset) => controller.setBtwScroll(offset)}
               onClose={() => controller.closeBtw()}
               onCopy={() => controller.copyBtw()}
