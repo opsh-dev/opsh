@@ -532,6 +532,16 @@ export class InteractionController {
     });
   }
 
+  hostFormFocus(index: number): void {
+    const interaction = this.deps.getState().interaction;
+    if (!interaction || interaction.type !== 'host-form') return;
+    const keys = hostFormFields(interaction.values.auth, interaction.values.platform);
+    const fieldIndex = Math.max(0, Math.min(keys.length - 1, Math.trunc(index)));
+    this.deps.update({
+      interaction: { ...interaction, fieldIndex },
+    });
+  }
+
   /**
    * Cycle a list-valued host-form field. Returns true when the key was handled
    * so the caller does not also process it in the input.
@@ -615,5 +625,47 @@ export class InteractionController {
     this.deps.update({
       interaction: { ...interaction, values: { ...interaction.values, [key]: value.replace(/\r?\n/g, ' ') } },
     });
+  }
+
+  /** Set a host-form list value from a mouse click, including selector fields. */
+  hostFormChooseChoice(value: string): void {
+    const interaction = this.deps.getState().interaction;
+    if (!interaction || interaction.type !== 'host-form') return;
+    const key = hostFormFields(interaction.values.auth, interaction.values.platform)[interaction.fieldIndex];
+    if (key === 'auth') {
+      const auth = value as HostAuthOption;
+      const values = { ...interaction.values, auth };
+      if (auth === 'key' && !values.keyPath.trim() && interaction.keyOptions?.length) {
+        values.keyPath = interaction.keyOptions[0]!;
+      }
+      this.deps.update({ interaction: { ...interaction, values } });
+      return;
+    }
+    if (key === 'platform') {
+      const platform = value as HostPlatform;
+      const previousDefault = defaultShellForHost(interaction.values.platform as HostPlatform);
+      const followsDefault = !interaction.values.shell || interaction.values.shell === previousDefault;
+      const shell = followsDefault ? (defaultShellForHost(platform) ?? '') : interaction.values.shell;
+      const values = { ...interaction.values, platform, shell };
+      const keys = hostFormFields(values.auth, values.platform);
+      this.deps.update({
+        interaction: {
+          ...interaction,
+          values,
+          fieldIndex: Math.min(interaction.fieldIndex, keys.length - 1),
+        },
+      });
+      return;
+    }
+    if (key === 'shell') {
+      this.deps.update({
+        interaction: {
+          ...interaction,
+          values: { ...interaction.values, shell: value as TargetShell },
+        },
+      });
+      return;
+    }
+    this.hostFormSetValue(value);
   }
 }

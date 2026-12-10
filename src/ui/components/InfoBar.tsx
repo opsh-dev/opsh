@@ -72,9 +72,10 @@ export function InfoBar(props: {
       height={1}
       flexShrink={0}
       paddingX={SPACING.xs}
+      justifyContent="center"
       opacity={props.opacity}
     >
-      <box flexDirection="row" width="100%" justifyContent="space-between">
+      <box flexDirection="row" width="100%" alignItems="center" justifyContent="space-between">
         <box flexGrow={1} flexShrink={1} minWidth={0}>
           <text selectable={false} fg={leftColor} wrapMode="none" truncate>
             {left}

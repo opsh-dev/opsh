@@ -111,38 +111,84 @@ export function InlineChoices(props: {
   visible: number;
   /** Left indent, normally the label column so choices align with values. */
   indent: number;
+  /** Choose a value by clicking its label. */
+  onChoose?: (value: string) => void;
 }): React.ReactNode {
   const theme = useTheme();
   const selected = Math.max(0, props.options.indexOf(props.value));
   const view = suggestionWindow(props.options, selected, props.visible);
   const more = props.options.length > view.start + view.items.length;
   return (
-    <text wrapMode="none" truncate>
-      {' '.repeat(props.indent)}
+    <box flexDirection="row" height={1} overflow="hidden" flexShrink={0}>
+      <text wrapMode="none">{' '.repeat(props.indent)}</text>
       {view.start > 0 ? (
-        <span fg={theme.text.faint}>
+        <text wrapMode="none" fg={theme.text.faint}>
           {GLYPHS.ellipsis}
           {GLYPHS.separator}
-        </span>
+        </text>
       ) : null}
       {view.items.map((option, offset) => (
         <React.Fragment key={option}>
-          {offset > 0 ? <span fg={theme.text.faint}>{GLYPHS.separator}</span> : null}
-          {option === props.value ? (
-            <span attributes={textAttributes({ bold: true })} fg={theme.hue.accent[200]}>
-              [{option}]
-            </span>
-          ) : (
-            <span fg={theme.text.muted}>{option}</span>
-          )}
+          {offset > 0 ? (
+            <text wrapMode="none" fg={theme.text.faint}>
+              {GLYPHS.separator}
+            </text>
+          ) : null}
+          <InlineChoice
+            option={option}
+            selected={option === props.value}
+            onChoose={props.onChoose}
+          />
         </React.Fragment>
       ))}
       {more ? (
-        <span fg={theme.text.faint}>
+        <text wrapMode="none" fg={theme.text.faint}>
           {GLYPHS.separator}
           {GLYPHS.ellipsis}
-        </span>
+        </text>
       ) : null}
-    </text>
+    </box>
+  );
+}
+
+function InlineChoice(props: {
+  option: string;
+  selected: boolean;
+  onChoose?: (value: string) => void;
+}): React.ReactNode {
+  const theme = useTheme();
+  const [hovered, setHovered] = React.useState(false);
+  const clickable = Boolean(props.onChoose);
+  return (
+    <box
+      flexShrink={0}
+      backgroundColor={hovered && clickable ? theme.background.raised.high : undefined}
+      onMouseOver={() => {
+        if (clickable) setHovered(true);
+      }}
+      onMouseOut={() => setHovered(false)}
+      onMouseUp={
+        props.onChoose
+          ? (event) => {
+              event.stopPropagation();
+              props.onChoose?.(props.option);
+            }
+          : undefined
+      }
+    >
+      {props.selected ? (
+        <text
+          wrapMode="none"
+          attributes={textAttributes({ bold: true })}
+          fg={theme.hue.accent[200]}
+        >
+          {`[${props.option}]`}
+        </text>
+      ) : (
+        <text wrapMode="none" fg={hovered ? theme.text.base : theme.text.muted}>
+          {props.option}
+        </text>
+      )}
+    </box>
   );
 }

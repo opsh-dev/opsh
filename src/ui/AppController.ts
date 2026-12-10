@@ -27,6 +27,7 @@ import { AgentRuntime } from './agentRuntime.js';
 import { NavigationController } from './navigationController.js';
 import { MenuController } from './menu/menuController.js';
 import { ModelController } from './models/modelController.js';
+import { UpdateController } from './updateController.js';
 import { UiPreferences } from './preferences.js';
 import { loadCustomThemes } from './theme.js';
 import { createServices } from '../agent/services.js';
@@ -133,6 +134,11 @@ export class AppController implements Approver, SshSecretPrompts {
     contextView: () => this.runtime.contextView(),
     activeModel: () => this.runtime.model,
     config: () => this.config,
+  });
+  private updates = new UpdateController({
+    getState: () => this.state,
+    update: (patch) => this.update(patch),
+    error: (text) => this.error(text),
   });
   private stream = new TranscriptStream({
     getState: () => this.state,
@@ -459,7 +465,14 @@ export class AppController implements Approver, SshSecretPrompts {
           'warn',
         );
       }
-      if (this.warnings.length) for (const warning of this.warnings) this.notice(warning, 'warn');
+      if (this.warnings.length) {
+        for (const warning of this.warnings) {
+          // The welcome panel and the short startup notice below already cover
+          // a missing model; keep the long config-file warning out of the TUI.
+          if (warning.startsWith('opsh: no AI models are configured')) continue;
+          this.notice(warning, 'warn');
+        }
+      }
       this.models.warnAboutCatalog(services.catalogStatus);
       const keyStatus = modelKeySource(this.runtime.model);
       const keyEnv = modelApiKeyEnv(this.runtime.model);
@@ -470,6 +483,7 @@ export class AppController implements Approver, SshSecretPrompts {
         );
       }
       if (this.projectFile) this.notice(`Project config merged: ${this.projectFile}`, 'info');
+      this.updates.start(this.config.ui.checkForUpdates);
       this.manager
         .connectAllEager()
         .catch((error) => this.error(`Eager connect: ${(error as Error).message}`));
@@ -719,6 +733,32 @@ export class AppController implements Approver, SshSecretPrompts {
 
   showStatus(): void {
     this.reporter.showStatus();
+  }
+
+  async upgrade(): Promise<void> {
+    await this.updates.upgrade();
+  }
+
+  respondUpgrade(accepted: boolean): void {
+    this.updates.respond(accepted);
+  }
+
+  dismissUpgrade(): void {
+    this.updates.dismiss();
+  }
+
+  setUpgradeScroll(offset: number): void {
+    const dialog = this.state.upgradeDialog;
+    if (!dialog) return;
+    const scroll = Math.max(0, Math.trunc(offset));
+    if (scroll === dialog.scroll) return;
+    this.update({ upgradeDialog: { ...dialog, scroll } });
+  }
+
+  scrollUpgrade(delta: number): void {
+    const dialog = this.state.upgradeDialog;
+    if (!dialog) return;
+    this.setUpgradeScroll((dialog.scroll ?? 0) + delta);
   }
 
   setEffort(value: string): void {
@@ -1120,6 +1160,10 @@ export class AppController implements Approver, SshSecretPrompts {
     this.dialogs.hostFormNext(delta);
   }
 
+  hostFormFocus(index: number): void {
+    this.dialogs.hostFormFocus(index);
+  }
+
   hostFormCycleAuth(delta: number): boolean {
     return this.dialogs.hostFormCycleChoice(delta);
   }
@@ -1132,9 +1176,21 @@ export class AppController implements Approver, SshSecretPrompts {
     this.dialogs.hostFormSetValue(value);
   }
 
+  hostFormChooseChoice(value: string): void {
+    this.dialogs.hostFormChooseChoice(value);
+  }
+
   // Host management --------------------------------------------------------------
   saveHostForm(mode: 'add' | 'edit', originalName: string | undefined, values: HostFormValues): void {
     this.hostsUi.saveHostForm(mode, originalName, values);
+  }
+
+  submitHostForm(): void {
+    const interaction = this.state.interaction;
+    if (!interaction || interaction.type !== 'host-form') return;
+    const values = interaction.values;
+    this.cancelInteraction();
+    this.saveHostForm(interaction.mode, interaction.originalName, values);
   }
 
   requestDeleteHost(name?: string, hosts = false): void {
@@ -1234,6 +1290,7 @@ export class AppController implements Approver, SshSecretPrompts {
   }
 
   async shutdown(): Promise<void> {
+    this.updates.stop();
     this.runtime.cancel();
     this.dialogs.cancelAll();
     // Stop commands and let their exit records land before the connections close.

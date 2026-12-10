@@ -66,6 +66,33 @@ export interface BtwState {
   scroll?: number;
 }
 
+export type UpdateStatus = 'idle' | 'available' | 'installing' | 'installed';
+
+/** Application-wide state for the version indicator and `/upgrade`. */
+export interface UpdateState {
+  status: UpdateStatus;
+  current: string;
+  latest?: string;
+}
+
+export type UpgradePhase =
+  | 'checking'
+  | 'up-to-date'
+  | 'available'
+  | 'installing'
+  | 'installed'
+  | 'error';
+
+/** The single floating dialog that owns the `/upgrade` flow. */
+export interface UpgradeDialogState {
+  phase: UpgradePhase;
+  current: string;
+  latest?: string;
+  message?: string;
+  /** First visible line when an error or long status overflows. */
+  scroll?: number;
+}
+
 export interface UIState {
   ready: boolean;
   startupError?: string;
@@ -130,6 +157,10 @@ export interface UIState {
   exitRequested: boolean;
   /** Lines scrolled up from the bottom of the transcript. 0 follows new output. */
   scrollBack: number;
+  /** Latest release check and in-flight upgrade state. */
+  update?: UpdateState;
+  /** Floating `/upgrade` dialog; global so it survives tab switches. */
+  upgradeDialog?: UpgradeDialogState;
   /** Transient top-right notification. */
   toast?: ToastState;
 }

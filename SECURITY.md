@@ -150,7 +150,7 @@ A runbook is a YAML file of sequential commands and variables. It does not store
 
 ### Release integrity
 
-Prebuilt binaries are published on GitHub Releases with a `SHA256SUMS` file. The installers and `opsh upgrade` verify that checksum before writing anything, and `opsh upgrade` runs the new binary's `--version` before deleting the previous copy. npm releases are published with provenance from GitHub Actions. The checks defend against a corrupted download, not against a compromised upstream account; review release notes and prefer the official `opsh.dev` installer.
+Prebuilt binaries are published on GitHub Releases with a `SHA256SUMS` file. The installers, `opsh upgrade`, and the TUI `/upgrade` flow verify that checksum before writing anything, and they run the new binary's `--version` before deleting the previous copy. npm releases are published with provenance from GitHub Actions. The checks defend against a corrupted download, not against a compromised upstream account; review release notes and prefer the official `opsh.dev` installer.
 
 ## Known limitations
 

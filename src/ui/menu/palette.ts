@@ -21,6 +21,7 @@ export const PALETTE_COMMANDS: readonly CommandSpec[] = [
   { command: '/effort', description: 'Choose the reasoning effort', menu: 'effort' },
   { command: '/policy', description: 'Choose the approval mode', menu: 'policy' },
   { command: '/status', description: 'Show session status and usage' },
+  { command: '/upgrade', description: 'Check for and install the latest release' },
   { command: '/sidebar', description: 'Show or hide the sidebar' },
   { command: '/hosts', description: 'Manage hosts and groups', menu: 'hosts' },
   { command: '/audit', description: 'Show recent audit entries' },

@@ -38,6 +38,10 @@ export interface UpgradeOptions {
   libc?: TargetLibc;
   fetchImpl?: typeof fetch;
   log?: (line: string) => void;
+  /** Cancel an in-flight check or download, for example when the TUI exits. */
+  signal?: AbortSignal;
+  /** Keep the CLI's terminal output; the TUI captures npm output instead. */
+  stdio?: 'inherit' | 'capture';
 }
 
 export interface UpgradeResult {
@@ -47,8 +51,27 @@ export interface UpgradeResult {
   updated: boolean;
 }
 
+export interface UpdateCheck {
+  current: string;
+  latest: string;
+  outdated: boolean;
+  /** Raw release tag, preserving a leading `v` for download URLs. */
+  tag: string;
+}
+
 export function normalizeVersion(version: string): string {
   return version.trim().replace(/^v/i, '');
+}
+
+/** Look up the latest release without printing anything or touching the binary. */
+export async function checkForUpdate(
+  currentVersion: string,
+  options: { fetchImpl?: typeof fetch; signal?: AbortSignal } = {},
+): Promise<UpdateCheck> {
+  const current = normalizeVersion(currentVersion);
+  const tag = await fetchLatestTag(options.fetchImpl ?? fetch, `opsh/${current}`, options.signal);
+  const latest = normalizeVersion(tag);
+  return { current, latest, outdated: compareVersions(latest, current) > 0, tag };
 }
 
 export function detectTarget(
@@ -130,11 +153,11 @@ export async function upgrade(options: UpgradeOptions): Promise<UpgradeResult> {
   const log = options.log ?? ((line: string) => process.stdout.write(`${line}\n`));
   const fetchImpl = options.fetchImpl ?? fetch;
   const execPath = options.execPath ?? process.execPath;
-  const current = normalizeVersion(options.currentVersion);
+  const { current, latest, outdated, tag } = await checkForUpdate(options.currentVersion, {
+    fetchImpl,
+    ...(options.signal ? { signal: options.signal } : {}),
+  });
   const userAgent = `opsh/${current}`;
-  const tag = await fetchLatestTag(fetchImpl, userAgent);
-  const latest = normalizeVersion(tag);
-  const outdated = compareVersions(latest, current) > 0;
 
   if (options.check) {
     log(
@@ -159,14 +182,21 @@ export async function upgrade(options: UpgradeOptions): Promise<UpgradeResult> {
 
   if (!isStandaloneInstall(execPath)) {
     log(`Upgrading opsh ${current} to ${latest} with npm...`);
-    await runNpmInstall();
+    await runNpmInstall(options.stdio ?? 'inherit', log, options.signal);
     log(`opsh ${latest} installed.`);
     return { current, latest, outdated, updated: true };
   }
 
   const target = detectTarget(options.platform, options.arch, options.libc);
   log(`Upgrading opsh ${current} to ${latest}...`);
-  await installStandaloneBinary({ fetchImpl, userAgent, tag, target, execPath });
+  await installStandaloneBinary({
+    fetchImpl,
+    userAgent,
+    tag,
+    target,
+    execPath,
+    ...(options.signal ? { signal: options.signal } : {}),
+  });
   log(`opsh ${latest} installed at ${execPath}.`);
   return { current, latest, outdated, updated: true };
 }
@@ -209,18 +239,22 @@ async function managedInstallPath(execPath: string): Promise<string | undefined>
   return undefined;
 }
 
-async function fetchLatestTag(fetchImpl: typeof fetch, userAgent: string): Promise<string> {
+async function fetchLatestTag(
+  fetchImpl: typeof fetch,
+  userAgent: string,
+  signal?: AbortSignal,
+): Promise<string> {
   const response = await fetchImpl(LATEST_RELEASE_URL, {
     redirect: 'manual',
     headers: { 'user-agent': userAgent },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: requestSignal(signal, REQUEST_TIMEOUT_MS),
   });
   const tag = latestTagFromLocation(response.headers.get('location') ?? '');
   if (tag) return tag;
 
   const api = await fetchImpl(`https://api.github.com/repos/${REPO}/releases/latest`, {
     headers: { accept: 'application/vnd.github+json', 'user-agent': userAgent },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: requestSignal(signal, REQUEST_TIMEOUT_MS),
   });
   if (!api.ok) throw new Error(`could not determine the latest opsh release (HTTP ${api.status})`);
   const body = (await api.json()) as { tag_name?: unknown };
@@ -230,10 +264,21 @@ async function fetchLatestTag(fetchImpl: typeof fetch, userAgent: string): Promi
   return body.tag_name;
 }
 
-async function fetchText(fetchImpl: typeof fetch, url: string, userAgent: string): Promise<string> {
+function requestSignal(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
+  return signal
+    ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+    : AbortSignal.timeout(timeoutMs);
+}
+
+async function fetchText(
+  fetchImpl: typeof fetch,
+  url: string,
+  userAgent: string,
+  signal?: AbortSignal,
+): Promise<string> {
   const response = await fetchImpl(url, {
     headers: { 'user-agent': userAgent },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: requestSignal(signal, REQUEST_TIMEOUT_MS),
   });
   if (!response.ok) throw new Error(`download failed with HTTP ${response.status}: ${url}`);
   return response.text();
@@ -244,10 +289,11 @@ async function downloadToFile(
   url: string,
   destination: string,
   userAgent: string,
+  signal?: AbortSignal,
 ): Promise<void> {
   const response = await fetchImpl(url, {
     headers: { 'user-agent': userAgent },
-    signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+    signal: requestSignal(signal, DOWNLOAD_TIMEOUT_MS),
   });
   if (!response.ok) throw new Error(`download failed with HTTP ${response.status}: ${url}`);
   if (!response.body) throw new Error(`download returned an empty body: ${url}`);
@@ -274,10 +320,11 @@ interface InstallArgs {
   tag: string;
   target: Target;
   execPath: string;
+  signal?: AbortSignal;
 }
 
 async function installStandaloneBinary(args: InstallArgs): Promise<void> {
-  const { fetchImpl, userAgent, tag, target, execPath } = args;
+  const { fetchImpl, userAgent, tag, target, execPath, signal } = args;
   const directory = path.dirname(execPath);
   cleanupStaleUpgradeFiles(directory);
 
@@ -289,8 +336,10 @@ async function installStandaloneBinary(args: InstallArgs): Promise<void> {
   const asset = assetName(target);
 
   try {
-    await downloadToFile(fetchImpl, releaseAssetUrl(tag, asset), archive, userAgent);
-    const checksums = parseChecksums(await fetchText(fetchImpl, releaseAssetUrl(tag, CHECKSUMS_FILE), userAgent));
+    await downloadToFile(fetchImpl, releaseAssetUrl(tag, asset), archive, userAgent, signal);
+    const checksums = parseChecksums(
+      await fetchText(fetchImpl, releaseAssetUrl(tag, CHECKSUMS_FILE), userAgent, signal),
+    );
     const expected = checksums.get(asset);
     if (!expected) throw new Error(`release ${tag} does not publish a checksum for ${asset}`);
     const actual = await sha256File(archive);
@@ -314,7 +363,7 @@ async function installStandaloneBinary(args: InstallArgs): Promise<void> {
     }
 
     try {
-      await verifyBinaryVersion(execPath, normalizeVersion(tag));
+      await verifyBinaryVersion(execPath, normalizeVersion(tag), signal);
     } catch (error) {
       await fsp.rename(execPath, staged).catch(async () => {
         await fsp.unlink(execPath).catch(() => {});
@@ -337,52 +386,120 @@ async function installStandaloneBinary(args: InstallArgs): Promise<void> {
   }
 }
 
-function verifyBinaryVersion(execPath: string, expected: string): Promise<void> {
+function verifyBinaryVersion(
+  execPath: string,
+  expected: string,
+  signal?: AbortSignal,
+): Promise<void> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('cancelled'));
+      return;
+    }
     const child = spawn(execPath, ['--version'], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     let output = '';
-    const timer = setTimeout(() => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (fn: () => void): void => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      fn();
+    };
+    const onAbort = (): void => {
       child.kill();
-      reject(new Error('timed out'));
+      finish(() => reject(new Error('cancelled')));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    timer = setTimeout(() => {
+      child.kill();
+      finish(() => reject(new Error('timed out')));
     }, VERIFY_TIMEOUT_MS);
     child.stdout.on('data', (chunk: Buffer) => {
       output += chunk.toString();
     });
     child.once('error', (error) => {
-      clearTimeout(timer);
-      reject(error);
+      finish(() => reject(error));
     });
     child.once('exit', (code) => {
-      clearTimeout(timer);
-      if (code !== 0) {
-        reject(new Error(`exit code ${code}`));
-        return;
-      }
-      if (!output.includes(expected)) {
-        reject(new Error(`reported "${output.trim()}"`));
-        return;
-      }
-      resolve();
+      finish(() => {
+        if (code !== 0) {
+          reject(new Error(`exit code ${code}`));
+          return;
+        }
+        if (!output.includes(expected)) {
+          reject(new Error(`reported "${output.trim()}"`));
+          return;
+        }
+        resolve();
+      });
     });
   });
 }
 
-function runNpmInstall(): Promise<void> {
+function runNpmInstall(
+  stdio: 'inherit' | 'capture',
+  log: (line: string) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new Error('cancelled'));
   const command = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  const capture = stdio === 'capture';
   return new Promise((resolve, reject) => {
     const child = spawn(command, ['install', '--global', `${PACKAGE}@latest`], {
-      stdio: 'inherit',
+      stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
       windowsHide: true,
     });
+    let stdout = '';
+    let stderr = '';
+    const record = (chunk: Buffer, target: 'stdout' | 'stderr'): void => {
+      const text = chunk.toString();
+      if (target === 'stdout') stdout += text;
+      else stderr += text;
+      for (const line of text.split(/\r?\n/)) {
+        if (line.trim()) log(line);
+      }
+    };
+    if (capture) {
+      child.stdout?.on('data', (chunk: Buffer) => record(chunk, 'stdout'));
+      child.stderr?.on('data', (chunk: Buffer) => record(chunk, 'stderr'));
+    }
+    const onAbort = (): void => {
+      child.kill();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const cleanup = (): void => {
+      signal?.removeEventListener('abort', onAbort);
+    };
     child.once('error', (error) => {
+      cleanup();
       reject(new Error(`could not run npm: ${error.message}`));
     });
-    child.once('exit', (code, signal) => {
+    child.once('exit', (code, signalName) => {
+      cleanup();
       if (code === 0) {
         resolve();
         return;
       }
-      reject(new Error(signal ? `npm was terminated by ${signal}` : `npm exited with code ${code}`));
+      const detail = tailOutput(stderr || stdout);
+      reject(
+        new Error(
+          `${signalName ? `npm was terminated by ${signalName}` : `npm exited with code ${code}`}${
+            detail ? `: ${detail}` : ''
+          }`,
+        ),
+      );
     });
   });
+}
+
+function tailOutput(text: string, limit = 800): string {
+  const lines = text
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const tail = lines.slice(-6).join('\n');
+  return tail.length > limit ? `…${tail.slice(-limit)}` : tail;
 }

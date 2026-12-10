@@ -1,5 +1,4 @@
 import React from 'react';
-import { HINTS } from '../design.js';
 import type { ReportState } from '../state.js';
 import { TextDialog } from './TextDialog.js';
 
@@ -9,6 +8,8 @@ export function ReportDialog(props: {
   width: number;
   height: number;
   onScroll?: (offset: number) => void;
+  onClose?: () => void;
+  onCopy?: () => void;
 }): React.ReactNode {
   return (
     <TextDialog
@@ -19,7 +20,12 @@ export function ReportDialog(props: {
       height={props.height}
       scroll={props.report.scroll}
       onScroll={props.onScroll}
-      hints={[HINTS.copy, HINTS.close, HINTS.page]}
+      onClose={props.onClose}
+      actions={{
+        primary: props.onCopy
+          ? [{ label: 'copy', key: 'c', onTrigger: props.onCopy }]
+          : undefined,
+      }}
     />
   );
 }

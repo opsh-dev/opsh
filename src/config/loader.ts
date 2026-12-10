@@ -173,6 +173,7 @@ const configSchema = z
       .object({
         color: z.boolean(),
         terminalTitle: z.boolean(),
+        checkForUpdates: z.boolean(),
         // Accepted for configs written before /thinking was removed.
         thinking: z.boolean().optional(),
       })

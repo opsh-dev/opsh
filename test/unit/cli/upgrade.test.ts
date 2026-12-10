@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { gzipSync } from 'node:zlib';
 import {
   assetName,
+  checkForUpdate,
   compareVersions,
   detectTarget,
   isManagedInstall,
@@ -97,6 +98,25 @@ describe('upgrade version handling', () => {
     expect(isManagedInstall('/opt/homebrew/Cellar/opsh/0.1.0/bin/opsh')).toBe(true);
     expect(isManagedInstall('C:\\Users\\me\\scoop\\apps\\opsh\\opsh.exe')).toBe(true);
     expect(isManagedInstall('/home/user/.local/bin/opsh')).toBe(false);
+  });
+
+  it('checks the latest release without touching the binary', async () => {
+    const fetchImpl = (async () =>
+      new Response(null, {
+        status: 302,
+        headers: { location: 'https://github.com/opsh-dev/opsh/releases/tag/v0.2.0' },
+      })) as unknown as typeof fetch;
+
+    await expect(checkForUpdate('0.1.9', { fetchImpl })).resolves.toEqual({
+      current: '0.1.9',
+      latest: '0.2.0',
+      outdated: true,
+      tag: 'v0.2.0',
+    });
+    await expect(checkForUpdate('0.2.0', { fetchImpl })).resolves.toMatchObject({
+      outdated: false,
+      latest: '0.2.0',
+    });
   });
 });
 

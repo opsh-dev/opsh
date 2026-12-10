@@ -82,6 +82,44 @@ export function useKeyBindings(
     // shortcuts so they do not also edit or move inside the native textarea.
     const consume = (): void => event.preventDefault();
 
+    const upgradeDialog = state.upgradeDialog;
+    if (upgradeDialog && !interaction) {
+      if (upgradeDialog.phase !== 'checking' && upgradeDialog.phase !== 'installing') {
+        if (key.upArrow) {
+          consume();
+          controller.scrollUpgrade(-1);
+          return;
+        }
+        if (key.downArrow) {
+          consume();
+          controller.scrollUpgrade(1);
+          return;
+        }
+        if (key.pageUp) {
+          consume();
+          controller.scrollUpgrade(-Math.max(1, contentHeight - 8));
+          return;
+        }
+        if (key.pageDown) {
+          consume();
+          controller.scrollUpgrade(Math.max(1, contentHeight - 8));
+          return;
+        }
+      }
+      if (upgradeDialog.phase === 'available') {
+        if (input === 'y' || input === 'Y') controller.respondUpgrade(true);
+        else if (input === 'n' || input === 'N' || key.escape) controller.respondUpgrade(false);
+      } else if (
+        upgradeDialog.phase === 'up-to-date' ||
+        upgradeDialog.phase === 'installed' ||
+        upgradeDialog.phase === 'error'
+      ) {
+        if (key.escape || isEnter(key, input)) controller.dismissUpgrade();
+      }
+      consume();
+      return;
+    }
+
     if (key.escape && !interaction && !state.menu) {
       if (context.clearNativeSelection?.()) {
         consume();

@@ -1,12 +1,13 @@
 import React from 'react';
-import { OPSH_VERSION } from '../../config/defaults.js';
 import type { ApprovalMode } from '../../config/types.js';
 import { BREAKPOINTS, GLYPHS, KEY_LABELS, SPACING } from '../design.js';
 import { stableSuggestionWindow, type Suggestion } from '../input/slash.js';
 import { wheelScrollStart } from '../menu/listModel.js';
 import { wheelRows } from '../input/mouse.js';
 import { formatStatus } from '../format.js';
+import type { UpdateState } from '../state.js';
 import { policyColor } from '../theme.js';
+import { updateBadge } from '../updates.js';
 import { textAttributes } from './style.js';
 import { useTheme } from './ThemeProvider.js';
 
@@ -18,11 +19,13 @@ export const Header = React.memo(function Header(props: {
   width: number;
   connected: number;
   total: number;
+  update?: UpdateState;
   opacity?: number;
 }): React.ReactNode {
   const theme = useTheme();
   const compact = props.width < BREAKPOINTS.compact;
   const minimal = props.width < BREAKPOINTS.minimal;
+  const badge = minimal ? undefined : updateBadge(props.update, props.width);
   return (
     <box
       flexDirection="row"
@@ -31,6 +34,7 @@ export const Header = React.memo(function Header(props: {
       border={['bottom']}
       borderColor={theme.border.base}
       justifyContent="space-between"
+      alignItems="center"
       paddingX={SPACING.xs}
       overflow="hidden"
       opacity={props.opacity}
@@ -44,7 +48,18 @@ export const Header = React.memo(function Header(props: {
             {' '}
             opsh
           </span>
-          {minimal ? null : <span fg={theme.text.faint}> v{OPSH_VERSION}</span>}
+          {badge ? (
+            <span
+              fg={
+                badge.tone === 'warning'
+                  ? theme.text.feedback.warning.base
+                  : theme.text.faint
+              }
+            >
+              {' '}
+              {badge.text}
+            </span>
+          ) : null}
           {compact ? null : <span fg={theme.text.muted}> · operator shell</span>}
         </text>
       </box>
@@ -109,6 +124,8 @@ export function InputBar(props: {
   editor: React.ReactNode;
   inputRows: number;
   totalInputLines: number;
+  /** The first prompt line is the first visible textarea row. */
+  showPromptMarker: boolean;
   focused: boolean;
   targetLabel: string;
   modelLabel: string;
@@ -179,12 +196,9 @@ export function InputBar(props: {
         : '';
     status = `${KEY_LABELS.tab} complete${counter}`;
     compactStatus = `${KEY_LABELS.tab}${counter}`;
-  } else if (props.totalInputLines > props.inputRows) {
-    status = `input · ${props.inputRows}/${props.totalInputLines} lines · ${KEY_LABELS.upDown} move`;
-    compactStatus = `input ${props.inputRows}/${props.totalInputLines}`;
-  } else if (props.focused && props.totalInputLines > 1) {
-    status = `${KEY_LABELS.upDown} lines · ${KEY_LABELS.ctrlJ} newline`;
-    compactStatus = `${KEY_LABELS.upDown} lines · ${KEY_LABELS.ctrlJ}`;
+  } else if (props.totalInputLines > 1) {
+    status = `${KEY_LABELS.upDown} move`;
+    compactStatus = `${KEY_LABELS.upDown} move`;
   }
   const statusWidth = Math.max(14, Math.floor((props.width - 2) * 0.52));
   const shownStatus = status.length <= statusWidth ? status : compactStatus;
@@ -282,7 +296,7 @@ export function InputBar(props: {
                     : theme.text.faint
                 }
               >
-                {index === 0 ? `${GLYPHS.brand} ` : `${GLYPHS.gutter} `}
+                {index === 0 && props.showPromptMarker ? `${GLYPHS.brand} ` : '  '}
               </text>
             ))}
           </box>

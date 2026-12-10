@@ -1,19 +1,12 @@
 import React from 'react';
-import {
-  GLYPHS,
-  HINTS,
-  KEY_LABELS,
-  SPACING,
-  type KeyHint,
-} from '../design.js';
+import { GLYPHS, SPACING } from '../design.js';
+import type { DialogActionGroups } from '../dialogActions.js';
 import { countLabel } from '../format.js';
-import type { OverlayTone } from '../theme.js';
 import {
   HOST_AUTH_OPTIONS,
   HOST_PLATFORM_OPTIONS,
   HOST_SHELL_OPTIONS,
   hostFormFields,
-  type HostAuthOption,
   type HostFormValues,
 } from '../hosts/hostForm.js';
 import type { Interaction } from '../interaction/types.js';
@@ -42,49 +35,53 @@ const FORM_FIELDS: Array<{ key: keyof HostFormValues; label: string }> = [
 
 const FORM_LABEL_WIDTH = Math.max(...FORM_FIELDS.map((field) => field.label.length));
 
-/** Help for the focused host-form field, only where the label is not enough. */
-const FIELD_HELP: Partial<Record<keyof HostFormValues, string>> = {
-  name: 'unique name used by /target and the sidebar',
-  address: 'hostname or IP address',
-  port: 'SSH port, 1-65535',
-  keyPath: `${KEY_LABELS.upDown} pick a discovered key or type a path`,
-  platform: `${KEY_LABELS.leftRight} remote OS; defaults to Linux`,
-  shell: `${KEY_LABELS.leftRight} command language; defaults from the platform`,
-  allowCommands: 'comma-separated literal prefixes treated as read-only (vendor profiles)',
-  tags: 'comma-separated',
-  proxyJump: 'host, user@host, or user@host:port',
-};
-
-/** What the selected SSH auth method does, shown while `auth` is focused. */
-const AUTH_HELP: Record<HostAuthOption, string> = {
-  agent: 'uses keys loaded in ssh-agent',
-  key: 'reads a private key file',
-  password: 'asks when connecting; never stored',
-  'keyboard-interactive': 'asks for OTP/MFA when connecting; never stored',
-};
-
 export function formTitle(interaction: FormInteraction): string {
   if (interaction.type !== 'host-form') return interaction.title;
   return interaction.mode === 'add' ? 'Add host' : `Edit ${interaction.originalName ?? 'host'}`;
 }
 
-export function formTone(interaction: FormInteraction): OverlayTone {
-  if (interaction.type === 'confirm') return 'danger';
-  return interaction.type === 'secret' ? 'warning' : 'accent';
+export interface FormActionCallbacks {
+  onCancel?: () => void;
+  onSubmit?: () => void;
+  onConfirm?: (approved: boolean) => void;
 }
 
-export function formHints(interaction: FormInteraction): KeyHint[] {
+export function formActions(
+  interaction: FormInteraction,
+  callbacks: FormActionCallbacks = {},
+): DialogActionGroups {
+  const cancel = { label: 'cancel', key: 'Esc', onTrigger: callbacks.onCancel };
   switch (interaction.type) {
     case 'confirm':
-      return [HINTS.confirm, HINTS.decline];
+      return {
+        secondary: [
+          {
+            label: 'cancel',
+            key: 'n',
+            onTrigger: () => callbacks.onConfirm?.(false),
+          },
+        ],
+        primary: [
+          {
+            label: interaction.action.startsWith('delete-') ? 'delete' : 'confirm',
+            key: 'y',
+            tone: 'danger',
+            onTrigger: () => callbacks.onConfirm?.(true),
+          },
+        ],
+      };
     case 'secret':
-      return [HINTS.submit, HINTS.cancel];
     case 'text-prompt':
-      return [HINTS.submit, HINTS.cancel];
+      return {
+        secondary: [cancel],
+        primary: [{ label: 'submit', key: 'Enter', onTrigger: callbacks.onSubmit }],
+      };
     case 'group-form':
-      return [HINTS.save, HINTS.cancel];
     case 'host-form':
-      return [HINTS.save, HINTS.nextField, HINTS.cancel];
+      return {
+        secondary: [cancel],
+        primary: [{ label: 'save', key: 'Enter', onTrigger: callbacks.onSubmit }],
+      };
   }
 }
 
@@ -98,6 +95,8 @@ function HostFormBody(props: {
   interaction: HostForm;
   width: number;
   onValueChange?: (value: string) => void;
+  onChooseChoice?: (value: string) => void;
+  onFocusField?: (index: number) => void;
 }): React.ReactNode {
   const theme = useTheme();
   const { interaction } = props;
@@ -105,12 +104,6 @@ function HostFormBody(props: {
   const fields = FORM_FIELDS.filter((field) => visible.has(field.key));
   const activeKey = fields[interaction.fieldIndex]?.key;
   const keyOptions = interaction.keyOptions ?? [];
-  const help =
-    activeKey === 'auth'
-      ? AUTH_HELP[interaction.values.auth as HostAuthOption]
-      : activeKey === 'keyPath' && keyOptions.length === 0
-        ? 'no keys found in ~/.ssh; type a path'
-        : activeKey && FIELD_HELP[activeKey];
   const choices =
     activeKey === 'auth'
       ? { options: HOST_AUTH_OPTIONS, visible: 3 }
@@ -123,7 +116,7 @@ function HostFormBody(props: {
             : undefined;
   return (
     <>
-      {fields.map((field) => {
+      {fields.map((field, index) => {
         const value = interaction.values[field.key];
         const active = field.key === activeKey;
         return (
@@ -134,6 +127,7 @@ function HostFormBody(props: {
               width={props.width}
               focused={active}
               value={value}
+              onFocus={() => props.onFocusField?.(index)}
               onInput={props.onValueChange}
             >
               {field.key === 'auth' || field.key === 'platform' || field.key === 'shell' ? (
@@ -153,14 +147,12 @@ function HostFormBody(props: {
                 value={value}
                 visible={choices.visible}
                 indent={formLabelColumns(FORM_LABEL_WIDTH) + SPACING.xs}
+                onChoose={props.onChooseChoice ?? props.onValueChange}
               />
             ) : null}
           </box>
         );
       })}
-      <text fg={theme.text.faint} wrapMode="none" truncate>
-        {help ?? ' '}
-      </text>
     </>
   );
 }
@@ -170,6 +162,8 @@ export function FormBody(props: {
   interaction: FormInteraction;
   width: number;
   onHostValueChange?: (value: string) => void;
+  onHostChooseChoice?: (value: string) => void;
+  onHostFocusField?: (index: number) => void;
   onGroupValueChange?: (value: string) => void;
   onSubmitGroup?: () => void;
   onTextValueChange?: (value: string) => void;
@@ -218,6 +212,8 @@ export function FormBody(props: {
           interaction={interaction}
           width={props.width}
           onValueChange={props.onHostValueChange}
+          onChooseChoice={props.onHostChooseChoice}
+          onFocusField={props.onHostFocusField}
         />
       );
   }

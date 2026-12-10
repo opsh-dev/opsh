@@ -10,6 +10,7 @@ function host(): CommandsHost {
     finishCommand: vi.fn(),
     showStatus: vi.fn(),
     showContext: vi.fn(),
+    upgrade: vi.fn(async () => undefined),
     runBtw: vi.fn(async () => undefined),
     toggleSidebar: vi.fn(),
     showAudit: vi.fn(async () => undefined),
@@ -45,5 +46,12 @@ describe('slash command dispatch', () => {
     const commands = host();
     await dispatchSlash('/runbooks', commands);
     expect(commands.openMenu).toHaveBeenCalledWith('runbook');
+  });
+
+  it('dispatches /upgrade without folding it into a report', async () => {
+    const commands = host();
+    await dispatchSlash('/upgrade', commands);
+    expect(commands.upgrade).toHaveBeenCalledTimes(1);
+    expect(commands.finishCommand).not.toHaveBeenCalled();
   });
 });

@@ -5,13 +5,12 @@ import { EFFORT_SETTINGS, type EffortSetting } from '../../llm/effort.js';
 import { APPROVAL_MODE_ORDER, type ApprovalMode } from '../../safety/modes.js';
 import {
   GLYPHS,
-  HINTS,
+  KEY_LABELS,
   OVERLAY,
   OVERLAY_CHROME_COLUMNS,
-  hintText,
   overlayContentWidth,
-  type KeyHint,
 } from '../design.js';
+import { dialogActionsWidth } from '../dialogActions.js';
 import { formatStatus } from '../format.js';
 import { KEY_BINDINGS } from '../input/help.js';
 import {
@@ -84,19 +83,36 @@ export function menuTitle(menu: MenuState): string {
   return root === menu ? menu.title : `${root.title}${GLYPHS.breadcrumb}${menu.title}`;
 }
 
-/** Only unconventional keys are listed; plain menus have no footer. */
-export function menuHints(menu: MenuState): KeyHint[] {
-  if (menu.tabs) return [HINTS.switch];
-  if (menu.search || menu.listHidden) return [];
-  if (menu.input && menu.inputFocused) return [HINTS.focusList];
+export type MenuActionId = 'toggle' | 'edit' | 'list' | 'rename' | 'delete';
+
+export interface MenuAction {
+  id: MenuActionId;
+  label: string;
+  key: string;
+}
+
+/** Contextual actions for the shared footer. Plain menus have none. */
+export function menuActions(menu: MenuState): MenuAction[] {
   if (menu.kind === 'sessions') {
     const deletable = menu.items.some((item) => item.id.startsWith('session:'));
-    return deletable ? [HINTS.renameSession, HINTS.deleteSession] : [];
+    if (deletable) {
+      return [
+        { id: 'rename', label: 'rename', key: KEY_LABELS.ctrlR },
+        { id: 'delete', label: 'delete', key: KEY_LABELS.ctrlD },
+      ];
+    }
   }
-  return [
-    ...(menu.multiple ? [HINTS.toggle] : []),
-    ...(menu.input ? [HINTS.focusInput] : []),
-  ];
+  if (menu.search || menu.listHidden) return [];
+  const actions: MenuAction[] = [];
+  if (menu.multiple) actions.push({ id: 'toggle', label: 'toggle', key: KEY_LABELS.space });
+  if (menu.input) {
+    actions.push(
+      menu.inputFocused
+        ? { id: 'list', label: 'list', key: KEY_LABELS.tab }
+        : { id: 'edit', label: 'edit', key: KEY_LABELS.tab },
+    );
+  }
+  return actions;
 }
 
 /** Content columns a menu needs, stable while its rows are being filtered. */
@@ -108,7 +124,12 @@ export function menuColumns(menu: MenuState): number {
   return Math.max(
     menuTitle(menu).length,
     menu.warning?.length ?? 0,
-    hintText(menuHints(menu)).length,
+    dialogActionsWidth({
+      secondary: menuActions(menu).map((action) => ({
+        label: action.label,
+        key: action.key,
+      })),
+    }),
     menuEmptyMessage(menu).length,
     listColumns(menu.items, {
       multiple: menu.multiple,

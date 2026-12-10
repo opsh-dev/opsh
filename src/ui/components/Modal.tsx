@@ -3,14 +3,10 @@ import type { ScrollBoxRenderable, TextareaRenderable } from '@opentui/core';
 import {
   BORDER_STYLE,
   GLYPHS,
-  HINTS,
-  KEY_LABELS,
   SPACING,
-  fitHints,
   overlayContentWidth,
-  type KeyHint,
 } from '../design.js';
-import { riskTone, type OverlayTone } from '../theme.js';
+import type { DialogActionGroups } from '../dialogActions.js';
 import type { Interaction } from '../interaction/types.js';
 import {
   approvalDialogLayout,
@@ -22,7 +18,11 @@ import {
 } from '../interaction/approvalView.js';
 import { caretProps } from './Caret.js';
 import { RiskBadge } from './Badge.js';
-import { FormBody, formHints, formTitle, formTone } from './FormBody.js';
+import {
+  FormBody,
+  formActions,
+  formTitle,
+} from './FormBody.js';
 import { FormField } from './FormField.js';
 import { OverlayFrame } from './OverlayFrame.js';
 import { SearchableList } from './SearchableList.js';
@@ -31,12 +31,11 @@ import { useTheme } from './ThemeProvider.js';
 function Dialog(props: {
   width: number;
   height: number;
-  tone: OverlayTone;
   title: React.ReactNode;
   subtitle?: React.ReactNode;
   headerRight?: React.ReactNode;
-  hints?: readonly KeyHint[];
-  hintPrefix?: string;
+  actions?: DialogActionGroups;
+  onClose?: () => void;
   children: React.ReactNode;
 }): React.ReactNode {
   return (
@@ -51,10 +50,9 @@ function Dialog(props: {
         title={props.title}
         subtitle={props.subtitle}
         headerRight={props.headerRight}
-        hints={props.hints}
-        hintPrefix={props.hintPrefix}
+        actions={props.actions}
+        onClose={props.onClose}
         width={approvalDialogWidth(props.width)}
-        tone={props.tone}
         onMouseDown={(event) => event.stopPropagation()}
       >
         {props.children}
@@ -76,10 +74,21 @@ export function Modal(props: {
   /** Native scrollbox for a wrapped answer list, paged by the key handler. */
   answerScrollRef?: React.RefObject<ScrollBoxRenderable | null>;
   onHostValueChange?: (value: string) => void;
+  onHostChooseChoice?: (value: string) => void;
+  onHostFocusField?: (index: number) => void;
   onGroupValueChange?: (value: string) => void;
   onSubmitGroup?: () => void;
   onTextValueChange?: (value: string) => void;
   onSubmitText?: () => void;
+  onSubmitSecret?: () => void;
+  onApprove?: () => void;
+  onDeny?: () => void;
+  onEditPlan?: () => void;
+  onBack?: () => void;
+  onSavePlan?: () => void;
+  onConfirm?: (approved: boolean) => void;
+  onCancelInteraction?: () => void;
+  onSaveHostForm?: () => void;
 }): React.ReactNode {
   const theme = useTheme();
   const caret = caretProps(theme);
@@ -101,12 +110,6 @@ export function Modal(props: {
       request.risk ?? (request.kind === 'write-file' ? 'modifying' : undefined);
     // Plans are operator edits; questions and target-set confirmations carry
     // no command risk and read as informational.
-    const tone: OverlayTone =
-      request.kind === 'plan' || request.kind === 'runbook'
-        ? 'accent'
-        : risk
-          ? riskTone(risk)
-          : 'info';
     const editing = interaction.mode === 'edit-plan';
     const multiHost = request.kind === 'multi-host';
     const answer = interaction.mode === 'answer';
@@ -136,38 +139,50 @@ export function Modal(props: {
       subtitle: Boolean(subtitle),
     });
     const viewport = layout.viewport;
-    const scrollable = layout.maxScroll > 0;
-    const position =
-      scrollable && !editing
-        ? `Ln ${Math.min(layout.totalLines, interaction.detailScroll + 1)}/${layout.totalLines}`
-        : '';
-    const pageHint = scrollable ? HINTS.page : undefined;
-    const page = pageHint ? [pageHint] : [];
-    const hints: KeyHint[] = editing
-      ? [HINTS.approveEdit, HINTS.back]
+    const actions: DialogActionGroups = editing
+      ? {
+          secondary: [{ label: 'back', key: 'Esc', onTrigger: props.onBack }],
+          primary: [{ label: 'save', key: 'Ctrl+S', onTrigger: props.onSavePlan }],
+        }
       : answerSelecting
-        ? [HINTS.move, HINTS.select, HINTS.deny, ...page]
+        ? {
+            secondary: [{ label: 'cancel', key: 'Esc', onTrigger: props.onDeny }],
+            primary: [
+              {
+                label: 'choose',
+                key: 'Enter',
+                onTrigger: () => props.onChooseAnswer?.(interaction.answerIndex),
+              },
+            ],
+          }
         : answer
-          ? [
-              HINTS.submit,
-              options.length > 0
-                ? HINTS.back
-                : { keys: KEY_LABELS.escape, label: HINTS.deny.label },
-            ]
-          : request.kind === 'plan'
-            ? [HINTS.approve, HINTS.editPlan, HINTS.deny, ...page]
-            : request.kind === 'question'
-              ? [HINTS.submit, HINTS.deny, ...page]
-              : [HINTS.approve, HINTS.deny, ...page];
-    const fittedHints = fitHints(
-      hints,
-      contentWidth - (position ? position.length + GLYPHS.separator.length : 0),
-    );
+          ? {
+              secondary: [
+                {
+                  label: options.length > 0 ? 'back' : 'cancel',
+                  key: 'Esc',
+                  onTrigger: options.length > 0 ? props.onBack : props.onDeny,
+                },
+              ],
+              primary: [{ label: 'submit', key: 'Enter', onTrigger: props.onSubmitAnswer }],
+            }
+          : {
+              secondary: [
+                ...(request.kind === 'plan'
+                  ? [{ label: 'edit', key: 'e', onTrigger: props.onEditPlan }]
+                  : []),
+                { label: 'deny', key: 'n', onTrigger: props.onDeny },
+              ],
+              primary: [{ label: 'approve', key: 'y', onTrigger: props.onApprove }],
+            };
+    const onClose =
+      editing || (answer && !answerSelecting && options.length > 0)
+        ? props.onBack
+        : props.onDeny;
     return (
       <Dialog
         width={props.width}
         height={props.height}
-        tone={tone}
         title={request.title}
         subtitle={subtitle}
         headerRight={
@@ -179,8 +194,8 @@ export function Modal(props: {
             </text>
           ) : undefined
         }
-        hints={fittedHints}
-        hintPrefix={position}
+        actions={actions}
+        onClose={onClose}
       >
         <box
           flexDirection="column"
@@ -271,18 +286,38 @@ export function Modal(props: {
     );
   }
 
+  const submit =
+    interaction.type === 'secret'
+      ? props.onSubmitSecret
+      : interaction.type === 'text-prompt'
+        ? props.onSubmitText
+        : interaction.type === 'group-form'
+          ? props.onSubmitGroup
+          : interaction.type === 'host-form'
+            ? props.onSaveHostForm
+            : undefined;
   return (
     <Dialog
       width={props.width}
       height={props.height}
-      tone={formTone(interaction)}
       title={formTitle(interaction)}
-      hints={formHints(interaction)}
+      actions={formActions(interaction, {
+        onCancel: props.onCancelInteraction,
+        onSubmit: submit,
+        onConfirm: props.onConfirm,
+      })}
+      onClose={
+        interaction.type === 'confirm'
+          ? () => props.onConfirm?.(false)
+          : props.onCancelInteraction
+      }
     >
       <FormBody
         interaction={interaction}
         width={contentWidth}
         onHostValueChange={props.onHostValueChange}
+        onHostChooseChoice={props.onHostChooseChoice}
+        onHostFocusField={props.onHostFocusField}
         onGroupValueChange={props.onGroupValueChange}
         onSubmitGroup={props.onSubmitGroup}
         onTextValueChange={props.onTextValueChange}

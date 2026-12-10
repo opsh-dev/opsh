@@ -81,9 +81,9 @@ docs/                 user and developer documentation
 - Only `App.tsx`, `keys.ts`, `clipboard.ts`, and `src/ui/components/` may import React or OpenTUI.
 - `test/unit/architecture.test.ts` enforces these boundaries. Update its module lists when you move or add a module they name.
 - Color literals live in `src/ui/theme/assets/*.json` theme documents. TypeScript theme modules must derive colors from those documents. Components read the resolved v2 model with `useTheme()`.
-- `src/ui/design.ts` owns border style, spacing, overlay widths, glyphs, and key-hint wording; do not hardcode those in panels.
-- Menus, pickers, workspaces, and modals use `OverlayFrame`; picker/menu/answer lists use `SearchableList`; overlay footers use `KeyHints`; approval risk labels use `RiskBadge`.
-- Overlay borders use `OverlayFrame`'s semantic `tone` (`neutral`, `accent`, `info`, `warning`, `danger`), never a raw color. Text inputs in overlays use `FormField`; inline choice rows use `InlineChoices`. Footer hints come from `HINTS`; add a new entry rather than an inline `{ keys, label }`.
+- `src/ui/design.ts` owns border style, spacing, overlay widths, glyphs, and key labels; do not hardcode those in panels.
+- Menus, pickers, workspaces, and modals use `OverlayFrame`; picker/menu/answer lists use `SearchableList`; overlay footers use `DialogActions`; approval risk labels use `RiskBadge`.
+- Overlay borders are the shared neutral `OverlayFrame` border; semantic colors stay in risk badges, status text, and action tones. Text inputs in overlays use `FormField`; inline choice rows use `InlineChoices`. Footer actions come from `DialogAction` groups with `DialogActions`; every visible action must work with both its shown key and a click. Add a shared action rather than an inline footer string.
 - Menus stay minimal: a title and options. Add a description only when a label is not enough, a subtitle only for a warning, and a hint only for an unconventional key (never arrows, Enter, or Esc). Offer only context-menu actions that apply. The current value is a `●` left of its label; widths follow the content. Approval dialogs are exempt: never trim safety information.
 - Keep the main window and every overlay usable at `80x24`; long content scrolls instead of clipping borders.
 - The transcript is virtualized: rows mount only near the viewport, so keep row-local state in `useExpanded` and preserve object identity for unchanged turns and rows. See "Performance" in `docs/DEVELOPMENT.md`.
@@ -125,7 +125,7 @@ The safety layer is core. Do not weaken it to simplify UI work.
 - Keep source under `src/`; `dist/` is generated and gitignored.
 - Preserve existing naming, formatting, and component patterns.
 - Use v2 tokens (`text.*`, `background.*`, `border.*`, `scrollbar.*`, `hue.*`, `categorical`, `diff.*`, `syntax.*`, `markdown.*`, and feedback/action state colors). Never add raw colors or literal color props to panels.
-- Use `GLYPHS`, `KEY_LABELS`, `HINTS`, and `SPACING` from `src/ui/design.ts`; do not add one-off glyphs or key-hint wording.
+- Use `GLYPHS`, `KEY_LABELS`, and `SPACING` from `src/ui/design.ts`; do not add one-off glyphs or key-hint wording. Dialog sizing and action fitting live in `src/ui/dialogActions.ts`.
 - Tests use Vitest. Add or update tests for behavior changes, especially theme tokens/contrast, list windowing, command dispatch, menu state, policy behavior, and safety gates.
 - Update docs for user-facing commands, keys, config, or security behavior: `docs/TUI.md`, `docs/CONFIGURATION.md`, `docs/DESIGN.md`, `SECURITY.md`.
 - Do not commit secrets, credentials, or generated keys.
