@@ -68,6 +68,7 @@ For an edit-run loop, use `npm run dev` instead of building and linking.
 | `~/.local/share/opsh/tasks/<task_id>.json` | Redacted task history and full command output |
 | `~/.local/share/opsh/sessions/<session_id>.json` | Redacted conversation context, title, target, and UI metadata for `/sessions` and `opsh --continue`; mode `0600` |
 | `~/.local/share/opsh/state.json` | Persisted UI state, including the selected model id, per-model reasoning effort, color theme, sidebar layout, and the ordered ids of open session tabs |
+| `~/.local/share/opsh/prompt-history.jsonl` | Shared prompt recall history for `↑`/`↓`; last 100 submitted prompts, mode `0600` |
 | `~/.local/share/opsh/auth.json` | Stored model API keys written by `/models`; mode `0600` |
 | `~/.local/share/opsh/models.json` | Cached models.dev catalog used by `/models`; refreshed in the background |
 

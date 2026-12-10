@@ -9,6 +9,7 @@ import {
   mentionDeletion,
   mentionRanges,
   mentionSuggestions,
+  mentionTokensInText,
 } from '../../../../src/ui/input/mentions.js';
 
 const dirs: string[] = [];
@@ -128,8 +129,17 @@ describe('insertMention', () => {
   });
 });
 
-describe('mentionDeletion', () => {
-  it('removes the whole tracked token and one adjacent space', () => {
+describe('mention token recovery', () => {
+  it('finds mentions in recalled prompt text', () => {
+    expect(mentionTokensInText('What is this @README.md and @src/ ?')).toEqual([
+      '@README.md',
+      '@src/',
+    ]);
+    expect(mentionTokensInText('email a@b.com')).toEqual([]);
+  });
+});
+
+describe('mentionDeletion', () => {  it('removes the whole tracked token and one adjacent space', () => {
     expect(mentionDeletion('hello @src/ ', 11, 'backward', ['@src/'])).toMatchObject({
       token: '@src/',
       removeStart: 6,

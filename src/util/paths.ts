@@ -104,6 +104,11 @@ export function statePath(): string {
   return path.join(dataDir(), 'state.json');
 }
 
+/** Shared prompt recall history; one JSON string per line. */
+export function promptHistoryPath(): string {
+  return path.join(dataDir(), 'prompt-history.jsonl');
+}
+
 /** Stored model API keys. Kept separate from state.json so it is easy to audit. */
 export function authPath(): string {
   return path.join(dataDir(), 'auth.json');

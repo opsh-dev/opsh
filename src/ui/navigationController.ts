@@ -10,6 +10,11 @@ export interface NavigationDeps {
   hostCount: () => number;
   persistSidebarWidth: (width: number) => void;
   persistSidebarHidden: (hidden: boolean) => void;
+  /** Shared prompt recall history. */
+  history: () => readonly string[];
+  appendHistory: (text: string) => void;
+  /** Replace the prompt from history and place the caret at the start or end. */
+  recallHistory: (input: string, cursor: 'start' | 'end') => void;
 }
 
 /**
@@ -17,8 +22,8 @@ export interface NavigationDeps {
  * calls directly.
  */
 export class NavigationController {
-  private inputHistory: string[] = [];
   private historyIndex = -1;
+  private historyDraft = '';
 
   constructor(private readonly deps: NavigationDeps) {}
 
@@ -94,23 +99,43 @@ export class NavigationController {
   }
 
   setInput(input: string): void {
+    // A direct edit (typing, deleting, clearing, completion) starts a new
+    // draft: the next Up should begin from the newest history entry instead of
+    // continuing from an older position.
+    this.historyIndex = -1;
+    this.historyDraft = '';
     this.deps.update({ input });
   }
 
   submitInput(): void {
     const input = this.deps.getState().input;
     if (!input.trim()) return;
-    this.inputHistory.push(input);
+    if (!input.trimStart().startsWith('/')) this.deps.appendHistory(input);
     this.historyIndex = -1;
+    this.historyDraft = '';
     this.deps.update({ input: '' });
     this.deps.runPrompt(input);
   }
 
   history(delta: number): void {
-    if (!this.inputHistory.length) return;
-    if (this.historyIndex === -1) this.historyIndex = this.inputHistory.length;
-    this.historyIndex = Math.max(0, Math.min(this.inputHistory.length - 1, this.historyIndex + delta));
-    this.setInput(this.inputHistory[this.historyIndex] ?? '');
+    const entries = this.deps.history();
+    if (!entries.length) return;
+    if (this.historyIndex === -1 && delta < 0) {
+      this.historyDraft = this.deps.getState().input;
+    }
+    if (delta < 0) {
+      this.historyIndex = this.historyIndex === -1 ? entries.length - 1 : Math.max(0, this.historyIndex - 1);
+      this.deps.recallHistory(entries[this.historyIndex] ?? '', 'start');
+      return;
+    }
+    if (this.historyIndex === -1) return;
+    if (this.historyIndex < entries.length - 1) {
+      this.historyIndex += 1;
+      this.deps.recallHistory(entries[this.historyIndex] ?? '', 'end');
+      return;
+    }
+    this.historyIndex = -1;
+    this.deps.recallHistory(this.historyDraft, 'end');
   }
 
 
