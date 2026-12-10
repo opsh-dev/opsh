@@ -49,6 +49,7 @@ function OverlayFrameBody(props: {
   onMouseDown?: (event: OpenTuiMouseEvent) => void;
 }): React.ReactNode {
   const theme = useTheme();
+  const [closeHovered, setCloseHovered] = React.useState(false);
   const headerRight = props.headerRight;
   return (
     <box
@@ -82,6 +83,10 @@ function OverlayFrameBody(props: {
           <box
             flexShrink={0}
             marginLeft={SPACING.xs}
+            paddingX={SPACING.xs}
+            backgroundColor={closeHovered ? theme.background.raised.high : undefined}
+            onMouseOver={() => setCloseHovered(true)}
+            onMouseOut={() => setCloseHovered(false)}
             onMouseDown={(event) => {
               event.stopPropagation();
             }}
@@ -91,7 +96,7 @@ function OverlayFrameBody(props: {
               props.onClose?.();
             }}
           >
-            <text selectable={false} fg={theme.text.muted}>
+            <text selectable={false} fg={closeHovered ? theme.text.base : theme.text.muted}>
               {props.closeLabel ?? 'esc'}
             </text>
           </box>

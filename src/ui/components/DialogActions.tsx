@@ -57,11 +57,16 @@ function ActionButton(props: {
   const theme = useTheme();
   const [hovered, setHovered] = React.useState(false);
   const clickable = Boolean(props.action.onTrigger) && !props.action.disabled;
+  const secondary = props.variant === 'secondary';
   const color = props.action.disabled
     ? theme.text.action.primary.disabled
     : props.action.tone === 'danger'
       ? theme.text.feedback.error.base
-      : theme.text.base;
+      : secondary
+        ? hovered
+          ? (theme.text.action.secondary.hovered ?? theme.text.base)
+          : (theme.text.action.secondary.base ?? theme.text.muted)
+        : theme.text.base;
   const keyColor = props.action.disabled
     ? theme.text.action.primary.disabled
     : props.action.tone === 'danger'
@@ -71,7 +76,7 @@ function ActionButton(props: {
     hovered && clickable
       ? props.variant === 'primary'
         ? theme.background.action.primary.hovered
-        : theme.background.action.secondary.hovered
+        : (theme.background.action.secondary.hovered ?? theme.background.raised.high)
       : undefined;
   return (
     <box

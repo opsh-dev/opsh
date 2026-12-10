@@ -31,7 +31,7 @@ export function BtwDialog(props: {
       onScroll={props.onScroll}
       onClose={props.onClose}
       actions={{
-        secondary:
+        primary:
           canCopy && props.onCopy
             ? [{ label: 'copy', key: 'c', onTrigger: props.onCopy }]
             : undefined,

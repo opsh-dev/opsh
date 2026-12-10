@@ -22,7 +22,7 @@ export function ReportDialog(props: {
       onScroll={props.onScroll}
       onClose={props.onClose}
       actions={{
-        secondary: props.onCopy
+        primary: props.onCopy
           ? [{ label: 'copy', key: 'c', onTrigger: props.onCopy }]
           : undefined,
       }}
