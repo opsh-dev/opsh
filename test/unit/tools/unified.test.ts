@@ -134,12 +134,12 @@ describe('unified scope operations', () => {
     expect(sessions.writeFileAtomic).toHaveBeenCalled();
   });
 
-  it('requires an explicit local scope but accepts legacy remote calls with hosts', async () => {
+  it('requires a scope when both local and remote work are possible', async () => {
     const { executor, context } = await setup();
 
     const missingScope = await executor.readFile({ path: 'a.txt' }, context);
     expect(missingScope.ok).toBe(false);
-    expect(missingScope.summary).toMatch(/hosts is required/i);
+    expect(missingScope.summary).toMatch(/scope is required/i);
 
     const mixed = await executor.readFile(
       { scope: 'local', hosts: ['web-01'], path: 'a.txt' },
@@ -150,6 +150,28 @@ describe('unified scope operations', () => {
 
     const legacy = await executor.readFile({ hosts: ['web-01'], path: '/etc/app.conf' }, context);
     expect(legacy.ok).toBe(true);
+  });
+
+  it('infers local scope in a local-only task when scope is omitted', async () => {
+    const { executor, context } = await setup();
+    const localOnly: ToolContext = {
+      ...context,
+      targetExpression: 'manual',
+      targetHosts: [],
+      targetSet: new Set(),
+    };
+
+    const read = await executor.readFile({ path: 'a.txt' }, localOnly);
+    expect(read.ok).toBe(true);
+    expect(read.results[0]?.stdout).toContain('hello');
+
+    const listed = await executor.listFiles({}, localOnly);
+    expect(listed.ok).toBe(true);
+    expect(listed.results[0]?.stdout).toContain('a.txt');
+
+    const remote = await executor.readFile({ scope: 'remote', path: 'a.txt' }, localOnly);
+    expect(remote.ok).toBe(false);
+    expect(remote.summary).toMatch(/no remote hosts are selected/i);
   });
 
   it('deletes locally into the trash and moves or creates directories', async () => {

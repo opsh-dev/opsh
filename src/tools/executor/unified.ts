@@ -25,9 +25,13 @@ interface ScopeResolution {
 /**
  * Resolve the unified operation scope. `scope` is explicit for local work; an
  * omitted scope with hosts is accepted as remote for compatibility with older
- * model calls. Local work without a scope is never inferred.
+ * model calls. In a local-only task, an omitted scope can only mean the
+ * workspace, so it is inferred rather than failing the call.
  */
-function resolveScope(input: Record<string, unknown>): ScopeResolution | { error: string } {
+function resolveScope(
+  input: Record<string, unknown>,
+  context: ToolContext,
+): ScopeResolution | { error: string } {
   const raw = input.scope;
   if (raw !== undefined && raw !== 'local' && raw !== 'remote') {
     return { error: 'scope must be "local" or "remote"' };
@@ -39,10 +43,20 @@ function resolveScope(input: Record<string, unknown>): ScopeResolution | { error
     if (hosts.length > 0) return { error: 'hosts is not valid with scope "local"' };
     return { scope: 'local', hosts: [] };
   }
-  if (hosts.length === 0) {
-    return { error: 'hosts is required when scope is "remote"' };
+  if (raw === 'remote') {
+    if (hosts.length === 0) {
+      return {
+        error:
+          context.workspace && context.targetHosts.length === 0
+            ? 'No remote hosts are selected; use scope "local" for the workspace.'
+            : 'hosts is required when scope is "remote"',
+      };
+    }
+    return { scope: 'remote', hosts };
   }
-  return { scope: 'remote', hosts };
+  if (hosts.length > 0) return { scope: 'remote', hosts };
+  if (context.workspace && context.targetHosts.length === 0) return { scope: 'local', hosts: [] };
+  return { error: 'scope is required; use "local" for workspace files or "remote" with hosts' };
 }
 
 function retag(result: ToolResult, tool: string, summary?: string): ToolResult {
@@ -122,7 +136,7 @@ export async function listFiles(
   input: Record<string, unknown>,
   context: ToolContext,
 ): Promise<ToolResult> {
-  const scope = resolveScope(input);
+  const scope = resolveScope(input, context);
   if ('error' in scope) return scopedError(runtime, 'list_files', scope.error);
   const path = pathOf(input);
   if (scope.scope === 'local') {
@@ -163,7 +177,7 @@ export async function readFile(
   input: Record<string, unknown>,
   context: ToolContext,
 ): Promise<ToolResult> {
-  const scope = resolveScope(input);
+  const scope = resolveScope(input, context);
   if ('error' in scope) return scopedError(runtime, 'read_file', scope.error);
   if (scope.scope === 'local') {
     return retag(await localRead(runtime, input, context), 'read_file');
@@ -179,7 +193,7 @@ export async function writeFile(
   input: Record<string, unknown>,
   context: ToolContext,
 ): Promise<ToolResult> {
-  const scope = resolveScope(input);
+  const scope = resolveScope(input, context);
   if ('error' in scope) return scopedError(runtime, 'write_file', scope.error);
   if (scope.scope === 'local') {
     return retag(await localWrite(runtime, input, context), 'write_file');
@@ -195,7 +209,7 @@ export async function editFile(
   input: Record<string, unknown>,
   context: ToolContext,
 ): Promise<ToolResult> {
-  const scope = resolveScope(input);
+  const scope = resolveScope(input, context);
   if ('error' in scope) return scopedError(runtime, 'edit_file', scope.error);
   if (scope.scope === 'local') {
     return retag(await localEdit(runtime, input, context), 'edit_file');
@@ -211,7 +225,7 @@ export async function deleteFile(
   input: Record<string, unknown>,
   context: ToolContext,
 ): Promise<ToolResult> {
-  const scope = resolveScope(input);
+  const scope = resolveScope(input, context);
   if ('error' in scope) return scopedError(runtime, 'delete_file', scope.error);
   const path = pathOf(input);
   if (!path) return scopedError(runtime, 'delete_file', 'path must be a non-empty string');
@@ -260,7 +274,7 @@ export async function moveFile(
   input: Record<string, unknown>,
   context: ToolContext,
 ): Promise<ToolResult> {
-  const scope = resolveScope(input);
+  const scope = resolveScope(input, context);
   if ('error' in scope) return scopedError(runtime, 'move_file', scope.error);
   const from = typeof input.from === 'string' ? input.from.trim() : '';
   const to = typeof input.to === 'string' ? input.to.trim() : '';
@@ -307,7 +321,7 @@ export async function mkdir(
   input: Record<string, unknown>,
   context: ToolContext,
 ): Promise<ToolResult> {
-  const scope = resolveScope(input);
+  const scope = resolveScope(input, context);
   if ('error' in scope) return scopedError(runtime, 'mkdir', scope.error);
   const path = pathOf(input);
   if (!path) return scopedError(runtime, 'mkdir', 'path must be a non-empty string');
@@ -353,7 +367,7 @@ export async function runCommand(
   input: Record<string, unknown>,
   context: ToolContext,
 ): Promise<ToolResult> {
-  const scope = resolveScope(input);
+  const scope = resolveScope(input, context);
   if ('error' in scope) return scopedError(runtime, 'run_command', scope.error);
   if (scope.scope === 'local') {
     return runLocalCommand(runtime, input, context);
