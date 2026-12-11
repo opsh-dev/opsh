@@ -36,6 +36,8 @@ export function SessionTabs(props: {
   onNew: () => void;
   onHide: (id: string) => void;
   onMenu?: (id: string, x: number, y: number) => void;
+  /** Called before a tab-bar action so the app can dismiss transient UI. */
+  onPress?: () => void;
 }): React.ReactNode {
   const theme = useTheme();
   const [start, setStart] = React.useState(0);
@@ -250,6 +252,8 @@ export function SessionTabs(props: {
           flexShrink={0}
           onMouseDown={(event) => {
             event.stopPropagation();
+            props.onPress?.();
+            if (event.button !== 0) return;
             page(-maxVisible);
           }}
         >
@@ -307,6 +311,8 @@ export function SessionTabs(props: {
                 props.onMenu?.(tab.id, event.x, event.y);
                 return;
               }
+              if (event.button !== 0) return;
+              props.onPress?.();
               if (!props.disabled && !active) props.onSelect(tab.id);
             }}
           >
@@ -342,6 +348,8 @@ export function SessionTabs(props: {
                     props.onMenu?.(tab.id, event.x, event.y);
                     return;
                   }
+                  if (event.button !== 0) return;
+                  props.onPress?.();
                   setHoveredId(undefined);
                   props.onHide(tab.id);
                 }}
@@ -361,6 +369,8 @@ export function SessionTabs(props: {
           flexShrink={0}
           onMouseDown={(event) => {
             event.stopPropagation();
+            props.onPress?.();
+            if (event.button !== 0) return;
             page(maxVisible);
           }}
         >
@@ -376,6 +386,8 @@ export function SessionTabs(props: {
           flexShrink={0}
           onMouseDown={(event) => {
             event.stopPropagation();
+            props.onPress?.();
+            if (event.button !== 0) return;
             if (!props.disabled) props.onNew();
           }}
         >

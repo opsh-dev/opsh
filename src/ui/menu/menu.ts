@@ -77,6 +77,18 @@ export function menuRoot(menu: MenuState): MenuState {
   return root;
 }
 
+/**
+ * Whether a pointer press dismisses the menu. Floating menus have no backdrop
+ * of their own, so either primary or secondary press closes them; modal menus
+ * dismiss through their backdrop instead. Middle presses never dismiss.
+ */
+export function dismissesAnchoredMenu(
+  menu: Pick<MenuState, 'anchor'> | undefined,
+  button: number,
+): boolean {
+  return Boolean(menu?.anchor) && (button === 0 || button === 2);
+}
+
 /** Nested steps name the menu they started from: `Models › Anthropic`. */
 export function menuTitle(menu: MenuState): string {
   const root = menuRoot(menu);

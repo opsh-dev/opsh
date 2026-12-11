@@ -18,6 +18,7 @@ import {
   buildTabActionsMenu,
   buildTargetMenu,
   DISCONNECT_PROVIDER_MENU_ITEM,
+  dismissesAnchoredMenu,
   filterMenuItems,
   menuColumns,
   menuEmptyMessage,
@@ -1011,5 +1012,20 @@ describe('command menu interaction', () => {
     controller.choose();
     controller.back();
     expect(store.getSnapshot().menu).toMatchObject({ kind: 'hosts', index: 7 });
+  });
+});
+
+describe('outside press dismissal', () => {
+  const anchored = { anchor: { x: 3, y: 4 } };
+
+  it('dismisses a floating menu with either the primary or secondary button', () => {
+    expect(dismissesAnchoredMenu(anchored, 0)).toBe(true);
+    expect(dismissesAnchoredMenu(anchored, 2)).toBe(true);
+  });
+
+  it('leaves modal menus, middle presses, and no menu alone', () => {
+    expect(dismissesAnchoredMenu({}, 0)).toBe(false);
+    expect(dismissesAnchoredMenu(anchored, 1)).toBe(false);
+    expect(dismissesAnchoredMenu(undefined, 2)).toBe(false);
   });
 });
