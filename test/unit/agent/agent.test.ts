@@ -77,6 +77,7 @@ interface SetupOptions {
   planFirst?: boolean;
   maxContextChars?: number;
   maxToolResultChars?: number;
+  maxToolIterations?: number;
   contextWindow?: number;
   responder?: MockResponder;
   probe?: (host: string, timeoutMs?: number) => Promise<TargetPlatform | undefined>;
@@ -125,7 +126,7 @@ async function setup(options: SetupOptions) {
     approvals,
     redactor,
     targets,
-    maxToolIterations: 10,
+    maxToolIterations: options.maxToolIterations ?? 10,
     ...(options.maxContextChars !== undefined ? { maxContextChars: options.maxContextChars } : {}),
     ...(options.contextWindow !== undefined ? { contextWindow: options.contextWindow } : {}),
     ...(options.maxToolResultChars !== undefined
@@ -133,7 +134,6 @@ async function setup(options: SetupOptions) {
       : {}),
     maxTokens: 4096,
     temperature: 0,
-    maxTokensPerTask: 100_000,
     maxCostUsd: 10,
     inputCostPerMTok: 0,
     outputCostPerMTok: 0,
@@ -954,6 +954,54 @@ describe('agent loop', () => {
       targetHosts: ['web-01'],
     });
     expect(task.usage.costUsd).toBeCloseTo(0.0123, 9);
+  });
+
+  it('wraps up on the final tool round instead of failing', async () => {
+    let finalTools: unknown;
+    let finalPrompt = '';
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [],
+      maxToolIterations: 1,
+      responder: (request) => {
+        finalTools = request.tools;
+        finalPrompt = JSON.stringify(request.messages.at(-1));
+        return textResponse('Wrapped up.');
+      },
+    });
+    const task = await setupResult.agent.runTask({
+      prompt: 'review the source',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+    expect(task.status).toBe('completed');
+    expect(task.summary).toBe('Wrapped up.');
+    expect(task.iterations).toBe(1);
+    expect(finalTools).toEqual([]);
+    expect(finalPrompt).toContain('last model step');
+  });
+
+  it('does not cap cumulative task tokens', async () => {
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [
+        {
+          ...textResponse('done'),
+          usage: { inputTokens: 5_000_000, outputTokens: 10_000 },
+        },
+      ],
+    });
+    const task = await setupResult.agent.runTask({
+      prompt: 'review the source',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+    expect(task.status).toBe('completed');
+    expect(task.summary).toBe('done');
   });
 
   it('still applies risk approval to a direct destructive command', async () => {

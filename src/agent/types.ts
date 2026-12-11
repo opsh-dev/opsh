@@ -50,6 +50,7 @@ export interface AgentEngineOptions {
   redactor: Redactor;
   /** Session target inventory, connection status, and resolved profiles. */
   targets: TargetRuntime;
+  /** Model/tool rounds per task; 0 disables the cap. */
   maxToolIterations: number;
   /** Aggregate characters of one tool result sent to the model. */
   maxToolResultChars?: number;
@@ -61,7 +62,7 @@ export interface AgentEngineOptions {
   temperature: number;
   llmRetry?: LlmRetryConfig;
   reasoningEffort?: ReasoningEffort;
-  maxTokensPerTask: number;
+  /** Cumulative task cost cap; 0 disables it. */
   maxCostUsd: number;
   inputCostPerMTok: number;
   outputCostPerMTok: number;

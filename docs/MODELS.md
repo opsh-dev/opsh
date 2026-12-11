@@ -74,7 +74,7 @@ llm:
 | `outputCostPerMTok` | no | Per-model output price. Overrides the global price. |
 | `cacheReadCostPerMTok` / `cacheWriteCostPerMTok` | no | Cached-input prices; omitted values fall back to the input price. |
 
-Global request and task limits such as `maxTokens`, `maxTokensPerTask`, and `maxCostUsd` are covered in [Configuration](CONFIGURATION.md).
+Global request and task limits such as `maxTokens` and `maxCostUsd` are covered in [Configuration](CONFIGURATION.md). There is no cumulative task token cap: context compaction is the normal bound.
 
 ## Configuration presets
 
@@ -265,10 +265,10 @@ Reasoning is redacted before display and is not written to task history. It can 
 ## Compatibility notes
 
 - `baseURL` is the API root, usually ending in `/v1`, not the full `/chat/completions` URL.
-- `streamUsage: false` avoids sending `stream_options` to servers that reject it. Token usage is then approximated from text length for task caps.
+- `streamUsage: false` avoids sending `stream_options` to servers that reject it. Token usage is then approximated from text length for cost accounting.
 - `maxTokensField: max_completion_tokens` is for servers that reject `max_tokens`.
 - The model must support OpenAI-style tool/function calls to drive the agent loop. A chat-only model can be selected, but it cannot run remote commands; `/run` remains available.
-- `opsh` enforces a per-request output cap and a per-task token/cost cap. When `contextWindow` is set or discovered from an `openai-compatible` endpoint, it also drives token-aware compaction and context-overflow recovery; writing a checkpoint makes one extra model call, billed and counted toward the task caps. The inference server still enforces its own limit.
+- `opsh` enforces a per-request output cap and an optional per-task cost cap. Context compaction keeps each request inside the window; there is no cumulative token cap. When `contextWindow` is set or discovered from an `openai-compatible` endpoint, it drives token-aware compaction and context-overflow recovery; writing a checkpoint makes one extra model call, billed and counted toward `maxCostUsd`. The inference server still enforces its own limit.
 - Transient `408`, `409`, `425`, `429`, `5xx`, network failures, and stream timeouts are retried with exponential backoff and jitter. Retries stop at `llm.maxRetries`, `llm.retryMaxElapsedMs`, or when the provider reports an exhausted quota. A stalled stream is cancelled after `llm.streamIdleTimeoutMs`; one attempt is bounded by `llm.requestTimeoutMs`.
 - Provider failures are normalized before retry decisions. A `429` with rate-limit details is retried, while account/quota exhaustion (`insufficient_quota`, Google `QuotaFailure`, billing limits) fails immediately with an actionable message. Errors delivered inside a `200` SSE stream, such as a Gemini `RESOURCE_EXHAUSTED` event, are handled the same way as an HTTP failure.
 - The active turn shows a retry countdown and attempt number. Pressing Esc twice or running `/stop` cancels the request or the backoff wait. A model call is not retried after assistant text or reasoning has started, so partial answers are never duplicated.
@@ -277,7 +277,7 @@ Reasoning is redacted before display and is not written to task history. It can 
 
 ## Debug logging
 
-Set `OPSH_LLM_DEBUG=1` to write one JSON line per provider request/response to stderr, with the provider, model, status, attempt, tool count, and token caps. Prompts, response bodies, and API keys are never logged. This is useful when diagnosing retries or a provider that rejects `stream_options`/`max_tokens`.
+Set `OPSH_LLM_DEBUG=1` to write one JSON line per provider request/response to stderr, with the provider, model, status, attempt, tool count, and token usage. Prompts, response bodies, and API keys are never logged. This is useful when diagnosing retries or a provider that rejects `stream_options`/`max_tokens`.
 
 ## Troubleshooting
 

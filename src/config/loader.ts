@@ -103,7 +103,9 @@ const configSchema = z
         active: z.string().optional(),
         models: z.array(llmModelSchema),
         maxTokens: z.number().int().positive(),
-        maxTokensPerTask: z.number().int().positive(),
+        // Accepted for configs written before the cumulative task token cap
+        // was removed; ignored.
+        maxTokensPerTask: z.number().int().nonnegative().optional(),
         maxCostUsd: z.number().nonnegative(),
         inputCostPerMTok: z.number().nonnegative(),
         outputCostPerMTok: z.number().nonnegative(),
@@ -125,7 +127,7 @@ const configSchema = z
         concurrency: z.number().int().min(1).max(200),
         confirmThreshold: z.number().int().min(0),
         commandTimeoutMs: z.number().int().min(1000),
-        maxToolIterations: z.number().int().min(1).max(200),
+        maxToolIterations: z.number().int().min(0).max(200),
         maxOutputBytes: z.number().int().min(1024),
         maxCaptureBytes: z.number().int().min(1024),
         maxToolResultChars: z.number().int().min(1024),
@@ -334,6 +336,9 @@ export async function loadConfig(options: { cwd?: string; initialize?: boolean }
   if (!parsed.success) throw formatZodError(parsed.error, projectRaw !== undefined ? `${userFile} + ${projectFile}` : userFile);
 
   const config = resolveConfigPaths(parsed.data as OpshConfig, userFile);
+  // The cumulative token cap was removed. Drop a value from an older config
+  // instead of letting it look like a supported setting.
+  delete (config.llm as { maxTokensPerTask?: number }).maxTokensPerTask;
   const modelIds = new Set<string>();
   for (const model of config.llm.models) {
     if (modelIds.has(model.id)) {

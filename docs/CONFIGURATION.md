@@ -51,7 +51,6 @@ llm:
       outputCostPerMTok: 0
 
   maxTokens: 4096
-  maxTokensPerTask: 200000
   maxCostUsd: 2
   inputCostPerMTok: 3
   outputCostPerMTok: 15
@@ -66,7 +65,7 @@ app:
   concurrency: 10
   confirmThreshold: 1
   commandTimeoutMs: 60000
-  maxToolIterations: 25
+  maxToolIterations: 0
   maxOutputBytes: 16384
   # Hard ceiling per stdout/stderr stream kept in memory and task history.
   maxCaptureBytes: 1048576
@@ -116,7 +115,6 @@ Model entries and provider details are covered in [Models](MODELS.md). Global fi
 | `active` | empty | Default model id. A persisted selection in `state.json` overrides it. |
 | `models` | `[]` | Model registry entries. See [Models](MODELS.md). |
 | `maxTokens` | `4096` | Maximum output tokens requested per model call. |
-| `maxTokensPerTask` | `200000` | Token cap for a whole task. |
 | `maxCostUsd` | `2` | Cost cap per task. `0` disables the cost check. |
 | `inputCostPerMTok` | `3` | Fallback input price per million tokens. |
 | `outputCostPerMTok` | `15` | Fallback output price per million tokens. |
@@ -133,6 +131,8 @@ Model entries and provider details are covered in [Models](MODELS.md). Global fi
 
 Per-model pricing, timeout, retry, and caching fields override the global values. Set local prices to `0`.
 
+The cumulative `maxTokensPerTask` cap was removed. Context compaction bounds each request instead; a legacy `maxTokensPerTask` value in an existing config is accepted and ignored. `maxCostUsd` remains the optional per-task spend guard.
+
 Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, and optional `llm.baseURL`) are still accepted when `llm.models` is empty. They appear as a model with id `default`.
 
 ## `app`
@@ -143,7 +143,7 @@ Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, and op
 | `concurrency` | `10` | Maximum parallel host operations, 1–200. |
 | `confirmThreshold` | `1` | Targets with more hosts than this require confirmation. `0` means any non-empty target needs confirmation. |
 | `commandTimeoutMs` | `60000` | Default per-command timeout. |
-| `maxToolIterations` | `25` | Maximum agent tool rounds per task, 1–200. |
+| `maxToolIterations` | `0` | Maximum agent tool rounds per task, 0–200. `0` disables the cap; stop with `/stop` or Esc twice. A positive value asks the model to wrap up with no tools on the final round instead of failing the task. |
 | `maxOutputBytes` | `16384` | Maximum bytes per stdout/stderr stream and per file read sent to the model. |
 | `maxCaptureBytes` | `1048576` | Hard ceiling per stdout/stderr stream retained in memory and task history. Bytes beyond it are dropped (head and tail kept) and marked truncated. |
 | `maxToolResultChars` | `12000` | Aggregate characters of one tool result sent back to the model across all hosts. Full output remains in task history. |

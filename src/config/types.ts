@@ -75,6 +75,7 @@ export interface AppConfig {
   concurrency: number;
   confirmThreshold: number;
   commandTimeoutMs: number;
+  /** Model/tool rounds per task; 0 disables the cap. */
   maxToolIterations: number;
   maxOutputBytes: number;
   /** Hard ceiling per stdout/stderr stream retained in memory and task history. */

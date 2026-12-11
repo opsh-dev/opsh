@@ -137,7 +137,6 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
     ...(toReasoningEffort(options.effort ?? 'default')
       ? { reasoningEffort: toReasoningEffort(options.effort ?? 'default')! }
       : {}),
-    maxTokensPerTask: config.llm.maxTokensPerTask,
     maxCostUsd: config.llm.maxCostUsd,
     llmRetry: retryConfigFor(model, config.llm),
     inputCostPerMTok: pricing.inputPerMTok,

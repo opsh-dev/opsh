@@ -58,6 +58,10 @@ function isRemoteMutation(name: string, input: Record<string, unknown>): boolean
 const MAX_ACTIVITY_TEXT = 2_000;
 const MAX_ACTIVITY_STEPS = 50;
 
+/** Sent with no tools on the configured final step so the task ends with a report. */
+const FINAL_STEP_PROMPT =
+  'This is the last model step for this task: tools will not run. Reply with what you did, what remains, and the next steps.';
+
 function textFrom(content: LLMContentBlock[]): string {
   return content
     .filter((block): block is Extract<LLMContentBlock, { type: 'text' }> => block.type === 'text')
@@ -333,13 +337,25 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
       return changed;
     };
 
-    while (task.iterations < options.maxToolIterations) {
+    while (options.maxToolIterations === 0 || task.iterations < options.maxToolIterations) {
       if (signal.aborted) {
         task.status = 'cancelled';
         task.summary = 'Task cancelled by the operator.';
         break;
       }
       task.iterations++;
+      const lastStep =
+        options.maxToolIterations > 0 && task.iterations >= options.maxToolIterations;
+      if (lastStep) {
+        messages.push({
+          role: 'user',
+          content: [{ type: 'text', text: FINAL_STEP_PROMPT }],
+        });
+        runtime.emit({
+          type: 'notice',
+          message: `Tool-call limit reached (${options.maxToolIterations}); asking the model to wrap up.`,
+        });
+      }
       await compactContext(false);
       const response = await (async (): Promise<LLMResponse> => {
         for (;;) {
@@ -351,7 +367,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
               request: {
                 system,
                 messages,
-                tools,
+                tools: lastStep ? [] : tools,
                 maxTokens: options.maxTokens,
                 temperature: options.temperature,
                 ...(runtime.reasoningEffort ? { reasoningEffort: runtime.reasoningEffort } : {}),
@@ -440,11 +456,6 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
       })();
 
       recordUsage(response.usage);
-      if (task.usage.inputTokens + task.usage.outputTokens > options.maxTokensPerTask) {
-        throw new UserError(
-          `opsh: task token cap reached (${task.usage.inputTokens + task.usage.outputTokens} > ${options.maxTokensPerTask}).`,
-        );
-      }
       if (options.maxCostUsd > 0 && task.usage.costUsd > options.maxCostUsd) {
         throw new UserError(`opsh: task cost cap reached ($${task.usage.costUsd.toFixed(4)} > $${options.maxCostUsd}).`);
       }
@@ -484,6 +495,10 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
       thinkingStartedAt = undefined;
       thinkingDuration = undefined;
       assistantBuffer = '';
+      if (lastStep) {
+        finalSummary = assistantText || lastText || 'Stopped at the configured tool-call limit.';
+        break;
+      }
       if (toolUses.length > 0) {
         for (const toolUse of toolUses) {
           if (activity.length >= MAX_ACTIVITY_STEPS) break;
@@ -582,9 +597,6 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
       messages.push({ role: 'user', content: toolResults });
     }
 
-    if (task.iterations >= options.maxToolIterations && !finalSummary && task.status === 'running') {
-      throw new UserError(`opsh: tool-call iteration cap reached (${options.maxToolIterations}).`);
-    }
     if (task.status === 'running') {
       task.status = signal.aborted ? 'cancelled' : 'completed';
       task.summary = signal.aborted ? 'Task cancelled by the operator.' : finalSummary ?? lastText ?? 'Task complete.';

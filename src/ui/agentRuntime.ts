@@ -687,7 +687,6 @@ export class AgentRuntime {
       ...(toReasoningEffort(this.deps.getState().effort)
         ? { reasoningEffort: toReasoningEffort(this.deps.getState().effort)! }
         : {}),
-      maxTokensPerTask: config.llm.maxTokensPerTask,
       maxCostUsd: config.llm.maxCostUsd,
       llmRetry: retryConfigFor(this.activeModel, config.llm),
       inputCostPerMTok: pricing.inputPerMTok,
