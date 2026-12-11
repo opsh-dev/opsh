@@ -10,7 +10,7 @@ import { Redactor } from '../../../src/safety/redaction.js';
 import { RiskClassifier } from '../../../src/safety/risk.js';
 import { InMemorySudo } from '../../../src/safety/sudo.js';
 import { ToolExecutor } from '../../../src/tools/executor.js';
-import type { ToolContext } from '../../../src/tools/executor/types.js';
+import type { ToolContext, ToolStreamEvent } from '../../../src/tools/executor/types.js';
 import { host } from '../../support/fixtures.js';
 import { targetRuntime } from '../../support/targets.js';
 
@@ -29,6 +29,7 @@ async function setup(profile: 'build' | 'plan' = 'build') {
     approver: new AutoApprover(true),
   });
   const commands: string[] = [];
+  const events: ToolStreamEvent[] = [];
   const directoryEntries = [
     {
       name: 'a.txt',
@@ -83,6 +84,7 @@ async function setup(profile: 'build' | 'plan' = 'build') {
       failFast: false,
     },
     targets: targetRuntime([host('web-01')]),
+    onEvent: (event) => events.push(event),
   });
   const context: ToolContext = {
     taskId: 'task-unified',
@@ -93,7 +95,7 @@ async function setup(profile: 'build' | 'plan' = 'build') {
     signal: new AbortController().signal,
     workspace,
   };
-  return { root, workspace, executor, context, commands, sessions };
+  return { root, workspace, executor, context, commands, events, sessions };
 }
 
 afterEach(async () => {
@@ -172,6 +174,21 @@ describe('unified scope operations', () => {
     const remote = await executor.readFile({ scope: 'remote', path: 'a.txt' }, localOnly);
     expect(remote.ok).toBe(false);
     expect(remote.summary).toMatch(/no remote hosts are selected/i);
+  });
+
+  it('emits live tool events for local file tools', async () => {
+    const { executor, context, events } = await setup();
+
+    const read = await executor.readFile({ scope: 'local', path: 'a.txt' }, context);
+    expect(read.ok).toBe(true);
+    expect(events.map((event) => event.type)).toEqual(['tool-start', 'tool-result']);
+    expect(events[0]).toMatchObject({
+      type: 'tool-start',
+      name: 'read_file',
+      summary: 'read a.txt',
+      hosts: ['local'],
+    });
+    expect(events[1]).toMatchObject({ type: 'tool-result', name: 'read_file' });
   });
 
   it('deletes locally into the trash and moves or creates directories', async () => {

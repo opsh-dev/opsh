@@ -63,6 +63,19 @@ function retag(result: ToolResult, tool: string, summary?: string): ToolResult {
   return { ...result, tool, ...(summary !== undefined ? { summary } : {}) };
 }
 
+/** Emit the same live tool events for local work that remote handlers emit. */
+async function localTool(
+  runtime: ToolRuntime,
+  tool: string,
+  summary: string,
+  run: () => Promise<ToolResult>,
+): Promise<ToolResult> {
+  runtime.emit({ type: 'tool-start', name: tool, summary, hosts: ['local'] });
+  const result = await run();
+  runtime.emit({ type: 'tool-result', name: tool, result });
+  return retag(result, tool);
+}
+
 function scopedError(runtime: ToolRuntime, tool: string, reason: string): ToolResult {
   return runtime.blockedResult(tool, [], reason);
 }
@@ -140,7 +153,9 @@ export async function listFiles(
   if ('error' in scope) return scopedError(runtime, 'list_files', scope.error);
   const path = pathOf(input);
   if (scope.scope === 'local') {
-    return retag(await localList(runtime, { path }, context), 'list_files');
+    return localTool(runtime, 'list_files', path || '.', () =>
+      localList(runtime, { path }, context),
+    );
   }
   const target = path || '.';
   const unsupported = unsupportedSftp(runtime, scope.hosts);
@@ -180,7 +195,9 @@ export async function readFile(
   const scope = resolveScope(input, context);
   if ('error' in scope) return scopedError(runtime, 'read_file', scope.error);
   if (scope.scope === 'local') {
-    return retag(await localRead(runtime, input, context), 'read_file');
+    return localTool(runtime, 'read_file', `read ${pathOf(input)}`, () =>
+      localRead(runtime, input, context),
+    );
   }
   return retag(
     await readRemoteFile(runtime, { ...input, hosts: scope.hosts }, context),
@@ -196,7 +213,9 @@ export async function writeFile(
   const scope = resolveScope(input, context);
   if ('error' in scope) return scopedError(runtime, 'write_file', scope.error);
   if (scope.scope === 'local') {
-    return retag(await localWrite(runtime, input, context), 'write_file');
+    return localTool(runtime, 'write_file', `write ${pathOf(input)}`, () =>
+      localWrite(runtime, input, context),
+    );
   }
   return retag(
     await writeRemoteFile(runtime, { ...input, hosts: scope.hosts }, context),
@@ -212,7 +231,9 @@ export async function editFile(
   const scope = resolveScope(input, context);
   if ('error' in scope) return scopedError(runtime, 'edit_file', scope.error);
   if (scope.scope === 'local') {
-    return retag(await localEdit(runtime, input, context), 'edit_file');
+    return localTool(runtime, 'edit_file', `edit ${pathOf(input)}`, () =>
+      localEdit(runtime, input, context),
+    );
   }
   return retag(
     await editRemoteFile(runtime, { ...input, hosts: scope.hosts }, context),
@@ -231,9 +252,8 @@ export async function deleteFile(
   if (!path) return scopedError(runtime, 'delete_file', 'path must be a non-empty string');
   const recursive = input.recursive === true;
   if (scope.scope === 'local') {
-    return retag(
-      await deleteLocal(runtime, { path, recursive }, context),
-      'delete_file',
+    return localTool(runtime, 'delete_file', path, () =>
+      deleteLocal(runtime, { path, recursive }, context),
     );
   }
   const sessions = runtime.options.sessions;
@@ -281,7 +301,9 @@ export async function moveFile(
   if (!from) return scopedError(runtime, 'move_file', 'from must be a non-empty string');
   if (!to) return scopedError(runtime, 'move_file', 'to must be a non-empty string');
   if (scope.scope === 'local') {
-    return retag(await moveLocal(runtime, { from, to }, context), 'move_file');
+    return localTool(runtime, 'move_file', `${from} -> ${to}`, () =>
+      moveLocal(runtime, { from, to }, context),
+    );
   }
   const sessions = runtime.options.sessions;
   const unsupported = unsupportedSftp(runtime, scope.hosts);
@@ -327,7 +349,9 @@ export async function mkdir(
   if (!path) return scopedError(runtime, 'mkdir', 'path must be a non-empty string');
   const recursive = input.recursive !== false;
   if (scope.scope === 'local') {
-    return retag(await mkdirLocal(runtime, { path, recursive }, context), 'mkdir');
+    return localTool(runtime, 'mkdir', path, () =>
+      mkdirLocal(runtime, { path, recursive }, context),
+    );
   }
   const sessions = runtime.options.sessions;
   const unsupported = unsupportedSftp(runtime, scope.hosts);
@@ -370,7 +394,10 @@ export async function runCommand(
   const scope = resolveScope(input, context);
   if ('error' in scope) return scopedError(runtime, 'run_command', scope.error);
   if (scope.scope === 'local') {
-    return runLocalCommand(runtime, input, context);
+    const command = typeof input.command === 'string' ? input.command.trim() : '';
+    return localTool(runtime, 'run_command', command, () =>
+      runLocalCommand(runtime, input, context),
+    );
   }
   return runRemoteCommand(runtime, { ...input, hosts: scope.hosts }, context);
 }

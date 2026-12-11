@@ -7,6 +7,10 @@ const TOOL_LABELS: Record<string, string> = {
   read_file: 'read',
   write_file: 'write',
   edit_file: 'edit',
+  list_files: 'list',
+  delete_file: 'delete',
+  move_file: 'move',
+  mkdir: 'mkdir',
 };
 
 const TOOL_ICONS: Record<string, string> = {
