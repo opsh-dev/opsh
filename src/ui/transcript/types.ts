@@ -142,5 +142,6 @@ export interface AgentTurnState {
   commands: number;
   edits: number;
   reads: number;
+  searches: number;
   retry?: AgentTurnRetryState;
 }

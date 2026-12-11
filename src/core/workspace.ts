@@ -229,18 +229,19 @@ export class Workspace {
     };
   }
 
-  async read(input: string, maxBytes: number): Promise<WorkspaceFile> {
+  async read(input: string, maxBytes: number, offset = 0): Promise<WorkspaceFile> {
     const target = this.resolve(input);
     const base = await this.realActive();
     const real = await fsp.realpath(target);
     if (!within(base, real)) throw new UserError(`opsh: path escapes the workspace: ${input}`);
     const stat = await fsp.stat(real);
     if (!stat.isFile()) throw new UserError(`opsh: not a regular file: ${input}`);
+    const start = Math.max(0, Math.floor(offset));
     const handle = await fsp.open(real, 'r');
     try {
-      const length = Math.min(stat.size, Math.max(0, maxBytes));
+      const length = Math.min(Math.max(0, stat.size - start), Math.max(0, maxBytes));
       const buffer = Buffer.alloc(length);
-      await handle.read(buffer, 0, length, 0);
+      await handle.read(buffer, 0, length, start);
       const content = buffer.toString('utf8');
       return {
         path: this.relative(real),
@@ -248,7 +249,7 @@ export class Workspace {
         size: stat.size,
         mode: stat.mode & 0o777,
         ...(stat.mtimeMs ? { mtimeMs: stat.mtimeMs } : {}),
-        truncated: stat.size > length,
+        truncated: start + length < stat.size,
         hash: hashText(content),
       };
     } finally {

@@ -28,6 +28,7 @@ export interface TurnCounts {
   commands: number;
   edits: number;
   reads: number;
+  searches: number;
 }
 
 /** A user prompt and the agent work it triggered, rendered as one turn. */

@@ -12,6 +12,7 @@ import {
 import { newTaskId } from './taskId.js';
 import { detectionFailureMessage } from '../core/targetRuntime.js';
 import { UserError } from '../util/errors.js';
+import { mapLimit } from '../util/mapLimit.js';
 import type { TaskActivity, TaskPlan, TaskRecord } from '../core/types.js';
 import {
   checkpointText,
@@ -19,7 +20,7 @@ import {
   DEFAULT_MAX_CONTEXT_CHARS,
   estimateMessagesChars,
   hasSummarizableContent,
-  splitForSummary,
+  splitForSummaryByChars,
 } from './compaction.js';
 import {
   calibrateCharsPerToken,
@@ -36,6 +37,32 @@ import type { RunTaskOptions } from './types.js';
 
 /** A single context overflow may need one compaction; allow a second for a poor estimate. */
 const MAX_OVERFLOW_RECOVERIES = 2;
+
+/** Default recent history kept verbatim beside a checkpoint, in tokens. */
+const DEFAULT_COMPACTION_KEEP_TOKENS = 15_000;
+/** Start writing a summary this far before the context ceiling. */
+const PRECOMPUTE_LEAD_TOKENS = 60_000;
+const MAX_PRECOMPUTE_FAILURES = 2;
+
+/** Continue a response cut off by the output limit. */
+const MAX_OUTPUT_CONTINUATIONS = 2;
+const CONTINUE_AFTER_OUTPUT_LIMIT =
+  'Your last response hit the output token limit. Do not apologize, recap, or repeat yourself. Continue exactly where you stopped, in smaller pieces if needed.';
+
+function outputLimited(stopReason: string | null): boolean {
+  if (!stopReason) return false;
+  const reason = stopReason.toLowerCase();
+  return reason === 'max_tokens' || reason === 'length' || reason === 'max_output_tokens';
+}
+
+function joinContinuation(first: string, next: string): string {
+  if (!first) return next;
+  if (!next) return first;
+  return /[\s]$/.test(first) || /^[\s]/.test(next) ? `${first}${next}` : `${first} ${next}`;
+}
+
+/** Read-only tools that can safely run together in one model round. */
+const PARALLEL_READ_TOOLS = new Set(['read_file', 'list_files', 'glob', 'grep']);
 
 /** Tools that change a target and therefore need an approved plan on multi-host tasks. */
 const MUTATING_TOOLS = new Set([
@@ -57,6 +84,10 @@ function isRemoteMutation(name: string, input: Record<string, unknown>): boolean
 /** Bound reasoning/narrative kept for the restored transcript. */
 const MAX_ACTIVITY_TEXT = 2_000;
 const MAX_ACTIVITY_STEPS = 50;
+
+/** Sent with no tools on the configured final step so the task ends with a report. */
+const FINAL_STEP_PROMPT =
+  'This is the last model step for this task: tools will not run. Reply with what you did, what remains, and the next steps.';
 
 function textFrom(content: LLMContentBlock[]): string {
   return content
@@ -181,8 +212,19 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
       : undefined;
     let charsPerToken = DEFAULT_CHARS_PER_TOKEN;
     let overflowRecoveries = 0;
+    let outputContinuations = 0;
+    let continuedText = '';
+    type SummaryResult = Awaited<ReturnType<typeof summarizeHistory>>;
+    let precomputed:
+      | {
+          promise: Promise<SummaryResult>;
+          olderCount: number;
+          lastOlder?: LLMMessage;
+        }
+      | undefined;
+    let precomputeFailures = 0;
 
-    const recordUsage = (usage: LLMUsage, primary = true): void => {
+    const recordUsage = (usage: LLMUsage, primary = true, emit = true): void => {
       task.usage.inputTokens += usage.inputTokens;
       task.usage.outputTokens += usage.outputTokens;
       if (usage.cacheReadTokens) {
@@ -200,19 +242,112 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
         (cacheWrite / 1_000_000) * runtime.cacheWriteCostPerMTok +
         (usage.outputTokens / 1_000_000) * runtime.outputCostPerMTok;
       task.usage.costUsd += usage.costUsd ?? estimatedCost;
-      runtime.emit({
-        type: 'usage',
-        inputTokens: task.usage.inputTokens,
-        outputTokens: task.usage.outputTokens,
-        costUsd: task.usage.costUsd,
-        ...(primary ? { contextTokens: usage.inputTokens } : {}),
-        ...(task.usage.cacheReadTokens ? { cacheReadTokens: task.usage.cacheReadTokens } : {}),
-        ...(task.usage.cacheWriteTokens ? { cacheWriteTokens: task.usage.cacheWriteTokens } : {}),
-      });
+      if (emit) {
+        runtime.emit({
+          type: 'usage',
+          inputTokens: task.usage.inputTokens,
+          outputTokens: task.usage.outputTokens,
+          costUsd: task.usage.costUsd,
+          ...(primary ? { contextTokens: usage.inputTokens } : {}),
+          ...(task.usage.cacheReadTokens ? { cacheReadTokens: task.usage.cacheReadTokens } : {}),
+          ...(task.usage.cacheWriteTokens ? { cacheWriteTokens: task.usage.cacheWriteTokens } : {}),
+        });
+      }
     };
 
     const measureChars = (history: readonly LLMMessage[]): number =>
       system.length + toolsChars + estimateMessagesChars(history);
+
+    const keepChars = (targetTokens: number): number => {
+      const requested = options.compactionKeepTokens ?? DEFAULT_COMPACTION_KEEP_TOKENS;
+      // On a small window, keeping the full 15k default would prevent compaction
+      // from creating any room. Cap the tail to a share of the prompt budget.
+      const capped = Math.min(
+        requested,
+        Math.max(1_024, Math.floor(targetTokens * 0.25)),
+      );
+      return tokensToChars(capped, charsPerToken);
+    };
+
+    const summaryCharsFor = (targetTokens: number): number =>
+      Math.max(2_000, Math.floor(tokensToChars(targetTokens, charsPerToken) * 0.6));
+
+    const summaryLimitFor = (targetTokens: number): number =>
+      Math.max(2_000, Math.floor(tokensToChars(targetTokens, charsPerToken) * 0.5));
+
+    const summaryMaxTokensFor = (targetTokens: number): number =>
+      Math.max(128, Math.min(options.maxTokens, Math.floor(targetTokens / 4)));
+
+    const summarySource = (
+      older: readonly LLMMessage[],
+      targetTokens: number,
+    ): LLMMessage[] =>
+      compactMessages(older, {
+        maxChars: summaryCharsFor(targetTokens),
+        keepRecentToolResults: 0,
+        excerptChars: 2_000,
+        clipOpeningPrompt: true,
+      });
+
+    const summaryCandidate = (
+      summary: { text: string },
+      tail: readonly LLMMessage[],
+      targetTokens: number,
+    ): LLMMessage[] => {
+      const limit = summaryLimitFor(targetTokens);
+      const text =
+        summary.text.length > limit
+          ? `${summary.text.slice(0, limit)}\n[summary truncated]`
+          : summary.text;
+      return [
+        { role: 'user', content: [{ type: 'text', text: checkpointText(text) }] },
+        ...tail,
+      ];
+    };
+
+    /**
+     * Start writing a checkpoint while the next model call runs. The summary is
+     * only swapped in if it still covers the same older prefix and the live
+     * tail has not outgrown its budget.
+     */
+    const startPrecompute = (): void => {
+      if (!contextBudget || precomputed || precomputeFailures >= MAX_PRECOMPUTE_FAILURES) return;
+      const beforeTokens = estimateTokens(measureChars(messages), charsPerToken);
+      const lead = Math.min(
+        PRECOMPUTE_LEAD_TOKENS,
+        Math.max(1_024, Math.floor(contextBudget.promptTokens * 0.1)),
+      );
+      if (beforeTokens < contextBudget.promptTokens - lead) return;
+      const split = splitForSummaryByChars(
+        messages,
+        keepChars(contextBudget.promptTokens),
+      );
+      if (!split || !hasSummarizableContent(split.older)) return;
+      const lastOlder = split.older[split.older.length - 1];
+      const promise = summarizeHistory({
+        provider,
+        messages: summarySource(split.older, contextBudget.promptTokens),
+        signal,
+        policy: retryPolicy,
+        maxTokens: summaryMaxTokensFor(contextBudget.promptTokens),
+        redactor: options.redactor,
+      })
+        .then((summary) => {
+          if (summary) recordUsage(summary.usage, false, task.status === 'running');
+          return summary;
+        })
+        .catch(() => undefined);
+      precomputed = {
+        promise,
+        olderCount: split.older.length,
+        ...(lastOlder ? { lastOlder } : {}),
+      };
+      debugLog('context-precompute', {
+        iteration: task.iterations,
+        older: split.older.length,
+        tail: split.tail.length,
+      });
+    };
 
     /**
      * Fit the history into the model window. With no known window this keeps
@@ -250,49 +385,54 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
         : contextBudget.promptTokens;
       if (!aggressive && beforeTokens <= targetTokens) return false;
 
-      const split = splitForSummary(messages, 1);
+      if (precomputed) {
+        const held = precomputed;
+        precomputed = undefined;
+        const summary = await held.promise;
+        if (
+          summary &&
+          held.lastOlder &&
+          held.olderCount <= messages.length &&
+          messages[held.olderCount - 1] === held.lastOlder
+        ) {
+          const tail = messages.slice(held.olderCount);
+          const tailLimit = tokensToChars(
+            Math.floor(contextBudget.promptTokens * 0.4),
+            charsPerToken,
+          );
+          if (estimateMessagesChars(tail) <= tailLimit) {
+            const candidate = summaryCandidate(summary, tail, targetTokens);
+            if (measureChars(candidate) < beforeChars) {
+              messages = candidate;
+              precomputeFailures = 0;
+              runtime.emit({
+                type: 'notice',
+                message: `Context compacted from a background summary (${held.olderCount} earlier messages).`,
+              });
+              return true;
+            }
+          }
+        }
+        precomputeFailures++;
+      }
+
+      const split = splitForSummaryByChars(messages, keepChars(targetTokens));
       if (split && hasSummarizableContent(split.older)) {
-        // The summary request must itself fit the window, with room for its reply.
-        const summaryChars = Math.max(
-          2_000,
-          Math.floor(tokensToChars(targetTokens, charsPerToken) * 0.6),
-        );
-        const source = compactMessages(split.older, {
-          maxChars: summaryChars,
-          keepRecentToolResults: 0,
-          excerptChars: 2_000,
-          clipOpeningPrompt: true,
-        });
         const summary = await summarizeHistory({
           provider,
-          messages: source,
+          messages: summarySource(split.older, targetTokens),
           signal,
           policy: retryPolicy,
-          // Keep the checkpoint proportional to the window; it must leave room
-          // for the kept tail and the next reply.
-          maxTokens: Math.max(128, Math.min(options.maxTokens, Math.floor(targetTokens / 4))),
+          maxTokens: summaryMaxTokensFor(targetTokens),
           redactor: options.redactor,
         });
         if (summary) {
           recordUsage(summary.usage, false);
-          const summaryLimit = Math.max(
-            2_000,
-            Math.floor(tokensToChars(targetTokens, charsPerToken) * 0.5),
-          );
-          const summaryText =
-            summary.text.length > summaryLimit
-              ? `${summary.text.slice(0, summaryLimit)}\n[summary truncated]`
-              : summary.text;
-          const candidate: LLMMessage[] = [
-            {
-              role: 'user',
-              content: [{ type: 'text', text: checkpointText(summaryText) }],
-            },
-            ...split.tail,
-          ];
+          const candidate = summaryCandidate(summary, split.tail, targetTokens);
           // A summary that is larger than what it replaces is not progress.
           if (measureChars(candidate) < beforeChars) {
             messages = candidate;
+            precomputeFailures = 0;
             runtime.emit({
               type: 'notice',
               message: `Context compacted: summarized ${split.older.length} earlier message${
@@ -319,6 +459,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
 
       const afterChars = measureChars(messages);
       const changed = afterChars < beforeChars;
+      if (changed) precomputeFailures = 0;
       debugLog('context-compact', {
         iteration: task.iterations,
         aggressive,
@@ -333,14 +474,27 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
       return changed;
     };
 
-    while (task.iterations < options.maxToolIterations) {
+    while (options.maxToolIterations === 0 || task.iterations < options.maxToolIterations) {
       if (signal.aborted) {
         task.status = 'cancelled';
         task.summary = 'Task cancelled by the operator.';
         break;
       }
       task.iterations++;
-      await compactContext(false);
+      const lastStep =
+        options.maxToolIterations > 0 && task.iterations >= options.maxToolIterations;
+      if (lastStep) {
+        messages.push({
+          role: 'user',
+          content: [{ type: 'text', text: FINAL_STEP_PROMPT }],
+        });
+        runtime.emit({
+          type: 'notice',
+          message: `Tool-call limit reached (${options.maxToolIterations}); asking the model to wrap up.`,
+        });
+      }
+      const compacted = await compactContext(false);
+      if (!compacted && !lastStep) startPrecompute();
       const response = await (async (): Promise<LLMResponse> => {
         for (;;) {
           const requestChars = measureChars(messages);
@@ -351,7 +505,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
               request: {
                 system,
                 messages,
-                tools,
+                tools: lastStep ? [] : tools,
                 maxTokens: options.maxTokens,
                 temperature: options.temperature,
                 ...(runtime.reasoningEffort ? { reasoningEffort: runtime.reasoningEffort } : {}),
@@ -440,11 +594,6 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
       })();
 
       recordUsage(response.usage);
-      if (task.usage.inputTokens + task.usage.outputTokens > options.maxTokensPerTask) {
-        throw new UserError(
-          `opsh: task token cap reached (${task.usage.inputTokens + task.usage.outputTokens} > ${options.maxTokensPerTask}).`,
-        );
-      }
       if (options.maxCostUsd > 0 && task.usage.costUsd > options.maxCostUsd) {
         throw new UserError(`opsh: task cost cap reached ($${task.usage.costUsd.toFixed(4)} > $${options.maxCostUsd}).`);
       }
@@ -484,6 +633,10 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
       thinkingStartedAt = undefined;
       thinkingDuration = undefined;
       assistantBuffer = '';
+      if (lastStep) {
+        finalSummary = assistantText || lastText || 'Stopped at the configured tool-call limit.';
+        break;
+      }
       if (toolUses.length > 0) {
         for (const toolUse of toolUses) {
           if (activity.length >= MAX_ACTIVITY_STEPS) break;
@@ -491,53 +644,63 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
         }
       }
       if (toolUses.length === 0) {
-        finalSummary = assistantText || lastText || 'Task complete.';
+        if (outputLimited(response.stopReason)) {
+          continuedText = joinContinuation(continuedText, assistantText);
+          if (outputContinuations < MAX_OUTPUT_CONTINUATIONS) {
+            outputContinuations++;
+            messages.push({
+              role: 'user',
+              content: [{ type: 'text', text: CONTINUE_AFTER_OUTPUT_LIMIT }],
+            });
+            if (continuedText && !/[\s]$/.test(continuedText)) {
+              // Keep the live assistant block readable across the boundary.
+              runtime.emit({ type: 'assistant-text', text: ' ' });
+            }
+            runtime.emit({
+              type: 'notice',
+              message: `Output limit reached; continuing (${outputContinuations}/${MAX_OUTPUT_CONTINUATIONS}).`,
+            });
+            continue;
+          }
+          runtime.emit({
+            type: 'notice',
+            message: 'Output limit reached again; the final answer may be incomplete.',
+          });
+          finalSummary = continuedText || lastText || 'Task complete.';
+          break;
+        }
+        finalSummary =
+          joinContinuation(continuedText, assistantText) || lastText || 'Task complete.';
         break;
       }
 
       const toolResults: LLMContentBlock[] = [];
       let shouldStop = false;
-      for (const toolUse of toolUses) {
-        if (signal.aborted) {
-          toolResults.push({
-            type: 'tool_result',
-            tool_use_id: toolUse.id,
-            tool_name: toolUse.name,
-            content: 'Cancelled by operator before execution.',
-            is_error: true,
-          });
-          shouldStop = true;
-          break;
-        }
-        if (
-          options.planFirst &&
-          run.targetHosts.length > 1 &&
-          !planApproved &&
-          isRemoteMutation(toolUse.name, toolUse.input)
-        ) {
-          toolResults.push({
-            type: 'tool_result',
-            tool_use_id: toolUse.id,
-            tool_name: toolUse.name,
-            content:
-              'BLOCKED: a plan is required before running or writing on a multi-host target. Call propose_plan first.',
-            is_error: true,
-          });
-          continue;
-        }
+      const toolConcurrency = Math.max(
+        1,
+        Math.min(8, runtime.options.executor.options.config.concurrency),
+      );
 
-        let result: ToolResult;
-        try {
-          result = await runtime.executeTool(toolUse, task, targetSet, run, signal);
-        } catch (error) {
-          const message = options.redactor.redact(error instanceof Error ? error.message : String(error));
-          result = {
+      const runOne = async (toolUse: LLMToolUseBlock): Promise<ToolResult> => {
+        if (signal.aborted) {
+          return {
             tool: toolUse.name,
             ok: false,
-            summary: message,
+            summary: 'Cancelled by operator before execution.',
             results: [],
           };
         }
+        try {
+          return await runtime.executeTool(toolUse, task, targetSet, run, signal);
+        } catch (error) {
+          const message = options.redactor.redact(
+            error instanceof Error ? error.message : String(error),
+          );
+          return { tool: toolUse.name, ok: false, summary: message, results: [] };
+        }
+      };
+
+      const record = (toolUse: LLMToolUseBlock, result: ToolResult): void => {
         task.toolCalls.push({
           id: toolUse.id,
           name: toolUse.name,
@@ -556,6 +719,50 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
           ),
           ...(result.ok ? {} : { is_error: true }),
         });
+      };
+
+      for (let index = 0; index < toolUses.length; ) {
+        if (signal.aborted) {
+          shouldStop = true;
+          break;
+        }
+        const toolUse = toolUses[index]!;
+        if (
+          options.planFirst &&
+          run.targetHosts.length > 1 &&
+          !planApproved &&
+          isRemoteMutation(toolUse.name, toolUse.input)
+        ) {
+          toolResults.push({
+            type: 'tool_result',
+            tool_use_id: toolUse.id,
+            tool_name: toolUse.name,
+            content:
+              'BLOCKED: a plan is required before running or writing on a multi-host target. Call propose_plan first.',
+            is_error: true,
+          });
+          index++;
+          continue;
+        }
+
+        if (PARALLEL_READ_TOOLS.has(toolUse.name)) {
+          const group: LLMToolUseBlock[] = [];
+          let cursor = index;
+          while (cursor < toolUses.length && PARALLEL_READ_TOOLS.has(toolUses[cursor]!.name)) {
+            group.push(toolUses[cursor]!);
+            cursor++;
+          }
+          const results = await mapLimit(group, toolConcurrency, runOne);
+          for (let offset = 0; offset < group.length; offset++) {
+            record(group[offset]!, results[offset]!);
+          }
+          index = cursor;
+          if (signal.aborted) shouldStop = true;
+          continue;
+        }
+
+        const result = await runOne(toolUse);
+        record(toolUse, result);
         if (toolUse.name === 'propose_plan') {
           const plan = (result.data as { plan?: TaskPlan } | undefined)?.plan;
           if (plan?.status === 'approved' || plan?.status === 'edited') planApproved = true;
@@ -577,14 +784,12 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
           shouldStop = true;
           break;
         }
+        index++;
       }
       if (shouldStop) break;
       messages.push({ role: 'user', content: toolResults });
     }
 
-    if (task.iterations >= options.maxToolIterations && !finalSummary && task.status === 'running') {
-      throw new UserError(`opsh: tool-call iteration cap reached (${options.maxToolIterations}).`);
-    }
     if (task.status === 'running') {
       task.status = signal.aborted ? 'cancelled' : 'completed';
       task.summary = signal.aborted ? 'Task cancelled by the operator.' : finalSummary ?? lastText ?? 'Task complete.';

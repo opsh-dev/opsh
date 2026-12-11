@@ -205,6 +205,7 @@ export function buildSessionHistory(
       commands: 0,
       edits: 0,
       reads: 0,
+      searches: 0,
     };
     turns[turnId] = state;
 

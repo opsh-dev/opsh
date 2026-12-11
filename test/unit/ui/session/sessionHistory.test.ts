@@ -126,6 +126,7 @@ describe('session history', () => {
       commands: 1,
       edits: 0,
       reads: 0,
+      searches: 0,
     });
     expect(Object.keys(turns)).toHaveLength(2);
   });

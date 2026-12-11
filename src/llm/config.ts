@@ -45,7 +45,7 @@ export interface LlmConfig {
   active?: string;
   models: LlmModelConfig[];
   maxTokens: number;
-  maxTokensPerTask: number;
+  /** Cumulative task cost cap; 0 disables it. */
   maxCostUsd: number;
   inputCostPerMTok: number;
   outputCostPerMTok: number;

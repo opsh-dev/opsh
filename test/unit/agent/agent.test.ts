@@ -7,7 +7,7 @@ import { Workspace } from '../../../src/core/workspace.js';
 import { LLMError } from '../../../src/llm/errors.js';
 import { MockLLMProvider, textResponse, toolResponse } from '../../support/mockProvider.js';
 import type { MockResponder } from '../../support/mockProvider.js';
-import type { LLMProvider, LLMResponse } from '../../../src/llm/types.js';
+import type { LLMProvider, LLMRequest, LLMResponse } from '../../../src/llm/types.js';
 import { DEFAULT_RISK_RULES } from '../../../src/config/defaults.js';
 import { RiskClassifier } from '../../../src/safety/risk.js';
 import { Redactor } from '../../../src/safety/redaction.js';
@@ -77,6 +77,7 @@ interface SetupOptions {
   planFirst?: boolean;
   maxContextChars?: number;
   maxToolResultChars?: number;
+  maxToolIterations?: number;
   contextWindow?: number;
   responder?: MockResponder;
   probe?: (host: string, timeoutMs?: number) => Promise<TargetPlatform | undefined>;
@@ -125,7 +126,7 @@ async function setup(options: SetupOptions) {
     approvals,
     redactor,
     targets,
-    maxToolIterations: 10,
+    maxToolIterations: options.maxToolIterations ?? 10,
     ...(options.maxContextChars !== undefined ? { maxContextChars: options.maxContextChars } : {}),
     ...(options.contextWindow !== undefined ? { contextWindow: options.contextWindow } : {}),
     ...(options.maxToolResultChars !== undefined
@@ -133,7 +134,6 @@ async function setup(options: SetupOptions) {
       : {}),
     maxTokens: 4096,
     temperature: 0,
-    maxTokensPerTask: 100_000,
     maxCostUsd: 10,
     inputCostPerMTok: 0,
     outputCostPerMTok: 0,
@@ -954,6 +954,132 @@ describe('agent loop', () => {
       targetHosts: ['web-01'],
     });
     expect(task.usage.costUsd).toBeCloseTo(0.0123, 9);
+  });
+
+  it('wraps up on the final tool round instead of failing', async () => {
+    let finalTools: unknown;
+    let finalPrompt = '';
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [],
+      maxToolIterations: 1,
+      responder: (request) => {
+        finalTools = request.tools;
+        finalPrompt = JSON.stringify(request.messages.at(-1));
+        return textResponse('Wrapped up.');
+      },
+    });
+    const task = await setupResult.agent.runTask({
+      prompt: 'review the source',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+    expect(task.status).toBe('completed');
+    expect(task.summary).toBe('Wrapped up.');
+    expect(task.iterations).toBe(1);
+    expect(finalTools).toEqual([]);
+    expect(finalPrompt).toContain('last model step');
+  });
+
+  it('runs batched read tools with call ids and keeps result order', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-parallel-'));
+    await fs.writeFile(path.join(root, 'a.txt'), 'alpha');
+    await fs.writeFile(path.join(root, 'b.txt'), 'beta');
+    const workspace = new Workspace(root);
+    try {
+      const setupResult = await setup({
+        hosts: [web],
+        target: ['web-01'],
+        targetExpression: 'web-01',
+        responses: [],
+        responder: (_request, callIndex) => {
+          if (callIndex === 0) {
+            return {
+              content: [
+                { type: 'tool_use', id: 'read-a', name: 'read_file', input: { scope: 'local', path: 'a.txt' } },
+                { type: 'tool_use', id: 'read-b', name: 'read_file', input: { scope: 'local', path: 'b.txt' } },
+              ],
+              stopReason: 'tool_use',
+              usage: { inputTokens: 100, outputTokens: 50 },
+            };
+          }
+          return textResponse('done');
+        },
+      });
+      const events: AgentEvent[] = [];
+      const task = await setupResult.agent.runTask({
+        prompt: 'read both files',
+        targetExpression: 'web-01',
+        targetHosts: ['web-01'],
+        workspace,
+        onEvent: (event) => events.push(event),
+      });
+      expect(task.status).toBe('completed');
+      expect(task.toolCalls.map((call) => call.id)).toEqual(['read-a', 'read-b']);
+      const toolEvents = events
+        .filter(
+          (event): event is Extract<AgentEvent, { type: 'tool-event' }> =>
+            event.type === 'tool-event',
+        )
+        .map((event) => event.event);
+      const starts = toolEvents
+        .filter((event) => event.type === 'tool-start')
+        .map((event) => event.callId);
+      const results = toolEvents
+        .filter((event) => event.type === 'tool-result')
+        .map((event) => event.callId);
+      expect(new Set(starts)).toEqual(new Set(['read-a', 'read-b']));
+      expect(new Set(results)).toEqual(new Set(['read-a', 'read-b']));
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('continues a response cut off by the output limit', async () => {
+    const requests: LLMRequest[] = [];
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [],
+      responder: (request, callIndex) => {
+        requests.push(request);
+        if (callIndex === 0) return { ...textResponse('First half'), stopReason: 'length' };
+        return textResponse('second half');
+      },
+    });
+    const task = await setupResult.agent.runTask({
+      prompt: 'write a long answer',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+    expect(task.status).toBe('completed');
+    expect(task.summary).toBe('First half second half');
+    expect(requests).toHaveLength(2);
+    expect(JSON.stringify(requests[1]?.messages)).toContain('output token limit');
+  });
+
+  it('does not cap cumulative task tokens', async () => {
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [
+        {
+          ...textResponse('done'),
+          usage: { inputTokens: 5_000_000, outputTokens: 10_000 },
+        },
+      ],
+    });
+    const task = await setupResult.agent.runTask({
+      prompt: 'review the source',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+    expect(task.status).toBe('completed');
+    expect(task.summary).toBe('done');
   });
 
   it('still applies risk approval to a direct destructive command', async () => {

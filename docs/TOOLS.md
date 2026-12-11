@@ -18,7 +18,9 @@ approval, and audit rules.
 | Tool | `scope: "local"` | `scope: "remote"` |
 | --- | --- | --- |
 | `list_files` | Lists a workspace directory. | Runs a read-only `ls -la` on each target host. |
-| `read_file` | Reads a workspace-relative file; sensitive paths ask first. | Reads an absolute path on each target host; sensitive paths ask first. |
+| `glob` | Finds workspace paths matching a glob such as `**/*.ts`. | Finds paths on each target host over SFTP. |
+| `grep` | Searches workspace file contents by regex or literal text; sensitive files are skipped. | Searches target files over SFTP; sensitive files are skipped. |
+| `read_file` | Reads a workspace-relative file; sensitive paths ask first. `offset` and `max_bytes` select a range. | Reads an absolute path on each target host; sensitive paths ask first. `offset` and `max_bytes` select a range. |
 | `write_file` | Atomic write inside the workspace, with a diff and approval. | Atomic write on each target host, with a diff and approval. |
 | `edit_file` | Replaces one exact, unique text block in a workspace file. | Replaces one exact, unique text block on each target host. |
 | `delete_file` | Moves the entry to `.opsh/trash` after a destructive approval. | Runs `rm -f` or `rm -rf` on each target host. |
@@ -41,8 +43,9 @@ to inspect downloaded content.
 - `scope: "remote"` requires a non-empty `hosts` array from the current target
   set.
 - If `scope` is omitted, a call with `hosts` is treated as remote for
-  compatibility. A call with neither `scope` nor `hosts` is rejected; local work
-  must say `scope: "local"` explicitly.
+  compatibility. In a local-only task with an active workspace, an omitted
+  scope is treated as local. A call with neither scope nor hosts in a mixed task
+  is rejected and must say `scope: "local"` or `scope: "remote"`.
 - A target host outside the current target set is rejected before any I/O.
 - A local path that uses `..`, a symlink, or a path outside the launch directory
   is rejected. The workspace root is fixed at launch.
@@ -53,6 +56,15 @@ Examples:
 { "tool": "read_file", "scope": "local", "path": "src/main.ts" }
 ```
 
+`read_file` returns at most `max_bytes` starting at `offset` (bytes). A file
+larger than the requested range is truncated, not rejected; the result says so.
+Read later sections with a larger `offset`. Read ranges are capped to leave room
+for `app.maxToolResultChars`, so prefer ranges that fit that budget.
+
+Prefer `glob` to find files and `grep` to find code before reading whole files.
+Both search tools are read-only and remain available in plan mode. Local
+`run_command` stays blocked in plan mode.
+
 ```json
 {
   "tool": "read_file",
@@ -60,6 +72,14 @@ Examples:
   "hosts": ["web-01"],
   "path": "/etc/nginx/nginx.conf"
 }
+```
+
+```json
+{ "tool": "glob", "scope": "local", "pattern": "src/**/*.ts" }
+```
+
+```json
+{ "tool": "grep", "scope": "local", "pattern": "runTask", "include": "*.ts" }
 ```
 
 ```json

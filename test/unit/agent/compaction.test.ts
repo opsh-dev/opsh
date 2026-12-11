@@ -8,6 +8,7 @@ import {
   hasSummarizableContent,
   isCheckpointMessage,
   splitForSummary,
+  splitForSummaryByChars,
 } from '../../../src/agent/compaction.js';
 import type { LLMContentBlock, LLMMessage } from '../../../src/llm/types.js';
 
@@ -205,6 +206,30 @@ describe('summary split', () => {
     expect(split?.tail).toHaveLength(2);
     expect(split?.tail[0]?.role).toBe('assistant');
     expect(split?.tail[1]?.content[0]?.type).toBe('tool_result');
+  });
+
+  it('keeps a larger recent tail within the character budget', () => {
+    const messages = [
+      user('check disk'),
+      ...commandExchange('1', 'a'.repeat(1_000)),
+      ...commandExchange('2', 'b'.repeat(1_000)),
+      ...commandExchange('3', 'c'.repeat(1_000)),
+    ];
+
+    const split = splitForSummaryByChars(messages, 1_200);
+
+    expect(split?.tail[0]?.role).toBe('assistant');
+    expect(estimateMessagesChars(split!.tail)).toBeLessThanOrEqual(1_200);
+    expect(split!.older.length).toBeLessThan(messages.length);
+  });
+
+  it('keeps the newest assistant turn even when it exceeds the budget', () => {
+    const messages = [user('check disk'), ...commandExchange('1', 'x'.repeat(5_000))];
+
+    const split = splitForSummaryByChars(messages, 10);
+
+    expect(split?.tail).toHaveLength(2);
+    expect(split?.tail[0]?.role).toBe('assistant');
   });
 
   it('returns no split before the first assistant turn', () => {

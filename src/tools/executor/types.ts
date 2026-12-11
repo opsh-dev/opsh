@@ -55,7 +55,7 @@ interface RemoteSessions {
   exec(host: string, command: string, options: ExecOptions): Promise<ExecResult>;
   /** Optional: when present, commands become stoppable run handles. */
   startExec?(host: string, command: string, options: ExecOptions): Promise<RunningCommand>;
-  readFile(host: string, path: string, maxBytes: number, timeoutMs?: number): Promise<RemoteFileInfo>;
+  readFile(host: string, path: string, maxBytes: number, timeoutMs?: number, offset?: number): Promise<RemoteFileInfo>;
   writeFile(host: string, path: string, content: string, mode?: number, timeoutMs?: number): Promise<void>;
   writeFileAtomic(
     host: string,
@@ -75,6 +75,8 @@ interface ToolExecutorConfig {
   maxOutputBytes: number;
   /** Optional hard ceiling for captured stdout/stderr; SSH uses a default when omitted. */
   maxCaptureBytes?: number;
+  /** Characters returned to the model for one tool result; reads are capped to fit. */
+  maxToolResultChars?: number;
   commandTimeoutMs: number;
   failFast: boolean;
   auditPath?: string;
@@ -82,6 +84,8 @@ interface ToolExecutorConfig {
 
 export interface ToolContext {
   taskId: string;
+  /** Model tool-call id; keeps concurrent tool events associated. */
+  callId?: string;
   prompt: string;
   targetExpression: string;
   targetHosts: string[];
@@ -94,14 +98,15 @@ export interface ToolContext {
   workspace?: Workspace;
 }
 
-export type ToolStreamEvent =
+export type ToolStreamEvent = { callId?: string } & (
   | { type: 'tool-start'; name: string; summary: string; hosts: string[] }
   | { type: 'host-start'; name: string; host: string; command?: string }
   | { type: 'host-data'; host: string; stream: 'stdout' | 'stderr'; chunk: string }
   | { type: 'host-complete'; result: CommandResult }
   | { type: 'tool-result'; name: string; result: ToolResult }
   | { type: 'blocked'; name: string; reason: string; hosts: string[] }
-  | { type: 'plan'; plan: TaskPlan };
+  | { type: 'plan'; plan: TaskPlan }
+);
 
 export interface ToolHostResult {
   host: string;

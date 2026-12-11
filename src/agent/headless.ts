@@ -131,13 +131,13 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
     maxToolIterations: config.app.maxToolIterations,
     maxToolResultChars: config.app.maxToolResultChars,
     maxContextChars: config.app.maxContextChars,
+    compactionKeepTokens: config.app.compactionKeepTokens,
     ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
     maxTokens,
     temperature: config.llm.temperature,
     ...(toReasoningEffort(options.effort ?? 'default')
       ? { reasoningEffort: toReasoningEffort(options.effort ?? 'default')! }
       : {}),
-    maxTokensPerTask: config.llm.maxTokensPerTask,
     maxCostUsd: config.llm.maxCostUsd,
     llmRetry: retryConfigFor(model, config.llm),
     inputCostPerMTok: pricing.inputPerMTok,

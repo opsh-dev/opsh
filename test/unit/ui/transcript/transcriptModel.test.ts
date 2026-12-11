@@ -133,6 +133,7 @@ describe('agent turn layout', () => {
         commands: 1,
         edits: 0,
         reads: 0,
+        searches: 0,
       },
     });
 
@@ -149,12 +150,25 @@ describe('agent turn layout', () => {
     // The duplicate streamed answer wins over the task summary.
     expect(turn.final?.kind).toBe('assistant');
     expect(turn.final?.text).toBe('Disk usage is healthy.');
-    expect(turn.counts).toEqual({ thoughts: 1, commands: 1, edits: 0, reads: 0 });
-    expect(turnSummaryLine(turn)).toContain('1 command, 1 thought');
+    expect(turn.counts).toEqual({ thoughts: 1, commands: 1, edits: 0, reads: 0, searches: 0 });
+    expect(turnSummaryLine(turn)).toContain('1 thought, 1 tool call');
     expect(turnSummaryLine(turn)).toContain('18.4s');
     expect(turnSummaryLine(turn)).toContain('ctrl+o to expand');
     expect(turnSummaryLine(turn, { showHint: false })).not.toContain('ctrl+o');
-    expect(turnSummaryLine(turn, { showHint: false })).toContain('1 command, 1 thought');
+    expect(turnSummaryLine(turn, { showHint: false })).toContain('1 thought, 1 tool call');
+  });
+
+  it('shows thoughts and one total tool-call count', () => {
+    const line = turnSummaryLine({
+      counts: { thoughts: 9, commands: 2, edits: 1, reads: 3, searches: 4 },
+      startedAt: 0,
+      finishedAt: 5_000,
+      expanded: false,
+    });
+    expect(line).toContain('9 thoughts, 10 tool calls');
+    expect(line).not.toContain('command');
+    expect(line).not.toContain('read');
+    expect(line).not.toContain('search');
   });
 
   it('keeps queued prompts out of the running turn grouping', () => {
@@ -189,6 +203,7 @@ describe('agent turn layout', () => {
         commands: 1,
         edits: 0,
         reads: 0,
+        searches: 0,
       },
     });
 
@@ -215,6 +230,7 @@ describe('agent turn layout', () => {
         commands: 0,
         edits: 0,
         reads: 0,
+        searches: 0,
       },
     });
     const turn = blocks[0] as AgentTurnBlock;
@@ -239,6 +255,7 @@ describe('agent turn layout', () => {
         commands: 0,
         edits: 0,
         reads: 0,
+        searches: 0,
         retry: {
           attempt: 2,
           maxAttempts: 3,

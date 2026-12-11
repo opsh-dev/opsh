@@ -344,11 +344,14 @@ export async function readFile(
   }
   const path = attemptedPath;
   if (!path) return runtime.blockedResult('read_file', validation.hosts, 'path must be a non-empty string');
-  const maxBytes =
+  const resultLimit = Math.max(1_024, (options.config.maxToolResultChars ?? 12_000) - 1_024);
+  const requestedBytes =
     typeof input.max_bytes === 'number' && input.max_bytes > 0
       ? Math.min(input.max_bytes, options.config.maxOutputBytes)
       : options.config.maxOutputBytes;
-  runtime.emit({ type: 'tool-start', name: 'read_file', summary: `read ${options.redactor.redact(path)}`, hosts: validation.hosts });
+  const maxBytes = Math.min(requestedBytes, resultLimit);
+  const offset =
+    typeof input.offset === 'number' && input.offset > 0 ? Math.floor(input.offset) : 0;
 
   const profiles = validation.hosts.map((host) => options.targets.profile(host));
   const unsupported = profiles.find((profile) => !profile.supportsSftp);
@@ -403,7 +406,13 @@ export async function readFile(
     runtime.emit({ type: 'host-start', name: 'read_file', host });
     const started = Date.now();
     try {
-      const file = await options.sessions.readFile(host, path, maxBytes, options.config.commandTimeoutMs);
+      const file = await options.sessions.readFile(
+        host,
+        path,
+        maxBytes,
+        options.config.commandTimeoutMs,
+        offset,
+      );
       const content = options.redactor.redact(file.content);
       const result: ToolHostResult = {
         host,
@@ -451,10 +460,9 @@ export async function readFile(
   const result: ToolResult = {
     tool: 'read_file',
     ok: results.every((entry) => entry.status === 'ok' || entry.status === 'skipped'),
-    summary: `Read ${options.redactor.redact(path)} on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts`,
+    summary: `Read ${options.redactor.redact(path)}${offset > 0 ? ` from offset ${offset}` : ''} on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts${results.some((entry) => entry.truncated) ? ', truncated' : ''}`,
     results,
   };
-  runtime.emit({ type: 'tool-result', name: 'read_file', result });
   return result;
 }
 
@@ -500,7 +508,6 @@ export async function writeFile(
   if (explicitMode !== undefined && (!Number.isInteger(explicitMode) || explicitMode < 0 || explicitMode > 0o777)) {
     return runtime.blockedResult('write_file', validation.hosts, 'mode must be an integer between 0 and 0777');
   }
-  runtime.emit({ type: 'tool-start', name: 'write_file', summary: `write ${options.redactor.redact(path)}`, hosts: validation.hosts });
 
   const results = await mapLimit(validation.hosts, options.config.concurrency, async (host): Promise<ToolHostResult> => {
     if (options.sessions.status(host) !== 'connected') return skipped(host);
@@ -530,7 +537,6 @@ export async function writeFile(
     summary: `Wrote ${options.redactor.redact(path)} on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts`,
     results,
   };
-  runtime.emit({ type: 'tool-result', name: 'write_file', result });
   return result;
 }
 
@@ -575,7 +581,6 @@ export async function editFile(
       `Target profile ${profileLabel(unsupportedEdit)} has no SFTP file access.`,
     );
   }
-  runtime.emit({ type: 'tool-start', name: 'edit_file', summary: `edit ${options.redactor.redact(path)}`, hosts: validation.hosts });
 
   const results = await mapLimit(validation.hosts, options.config.concurrency, async (host): Promise<ToolHostResult> => {
     if (options.sessions.status(host) !== 'connected') return skipped(host);
@@ -641,6 +646,5 @@ export async function editFile(
     summary: `Edited ${options.redactor.redact(path)} on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts`,
     results,
   };
-  runtime.emit({ type: 'tool-result', name: 'edit_file', result });
   return result;
 }

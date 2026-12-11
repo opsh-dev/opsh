@@ -170,6 +170,7 @@ export class NavigationController {
           commands: existing?.commands ?? 0,
           edits: existing?.edits ?? 0,
           reads: existing?.reads ?? 0,
+          searches: existing?.searches ?? 0,
           ...(existing?.finishedAt !== undefined ? { finishedAt: existing.finishedAt } : {}),
         },
       },

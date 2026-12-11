@@ -50,18 +50,21 @@ export interface AgentEngineOptions {
   redactor: Redactor;
   /** Session target inventory, connection status, and resolved profiles. */
   targets: TargetRuntime;
+  /** Model/tool rounds per task; 0 disables the cap. */
   maxToolIterations: number;
   /** Aggregate characters of one tool result sent to the model. */
   maxToolResultChars?: number;
   /** Character budget for the in-task model message history when the model window is unknown. */
   maxContextChars?: number;
+  /** Recent tokens kept verbatim beside a compaction checkpoint. */
+  compactionKeepTokens?: number;
   /** Total model context window in tokens, when known. Enables token-aware compaction. */
   contextWindow?: number;
   maxTokens: number;
   temperature: number;
   llmRetry?: LlmRetryConfig;
   reasoningEffort?: ReasoningEffort;
-  maxTokensPerTask: number;
+  /** Cumulative task cost cap; 0 disables it. */
   maxCostUsd: number;
   inputCostPerMTok: number;
   outputCostPerMTok: number;

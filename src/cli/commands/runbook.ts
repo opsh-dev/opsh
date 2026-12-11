@@ -342,7 +342,6 @@ export async function cmdRunbook(args: string[]): Promise<void> {
       maxToolIterations: 1,
       maxTokens: 1,
       temperature: 0,
-      maxTokensPerTask: 1,
       maxCostUsd: 0,
       inputCostPerMTok: 0,
       outputCostPerMTok: 0,

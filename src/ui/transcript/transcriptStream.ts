@@ -30,6 +30,7 @@ export class TranscriptStream {
   private streamingAssistantId?: string;
   private streamingThinkingId?: string;
   private activeToolId?: string;
+  private readonly activeToolIds = new Map<string, string>();
   private directUserItemId?: string;
   private directTask = false;
   private activeTurnId?: string;
@@ -57,6 +58,7 @@ export class TranscriptStream {
       commands: 0,
       edits: 0,
       reads: 0,
+      searches: 0,
     };
     this.deps.update({ turns, activeTurnId: turnId });
     return turnId;
@@ -75,7 +77,7 @@ export class TranscriptStream {
     });
   }
 
-  private bumpTurn(field: 'thoughts' | 'commands' | 'edits' | 'reads'): void {
+  private bumpTurn(field: 'thoughts' | 'commands' | 'edits' | 'reads' | 'searches'): void {
     const id = this.turnId();
     if (!id) return;
     const state = this.deps.getState();
@@ -133,6 +135,7 @@ export class TranscriptStream {
     this.streamingAssistantId = undefined;
     this.streamingThinkingId = undefined;
     this.activeToolId = undefined;
+    this.activeToolIds.clear();
     // Keep directUserItemId: `/run` sets it before the task-start event, and
     // task-start resets streaming state before the first tool starts.
   }
@@ -246,6 +249,7 @@ export class TranscriptStream {
         if (!direct) this.finishTurn(Number.isFinite(endedAt) ? endedAt : Date.now());
         this.deps.update({ transcript, taskRunning: false });
         this.activeToolId = undefined;
+        this.activeToolIds.clear();
         this.directUserItemId = undefined;
         this.directTask = false;
         break;
@@ -338,12 +342,17 @@ export class TranscriptStream {
     this.deps.update({ transcript });
   }
 
+  private toolIdFor(callId?: string): string | undefined {
+    return callId ? this.activeToolIds.get(callId) : this.activeToolId;
+  }
+
   private handleToolEvent(event: ToolStreamEvent): void {
     switch (event.type) {
       case 'tool-start': {
         const risk = /^(read-only|modifying|destructive):/.exec(event.summary)?.[1];
         const id = this.deps.nextTranscriptId();
         this.activeToolId = id;
+        if (event.callId) this.activeToolIds.set(event.callId, id);
         const directId = this.directUserItemId;
         this.directUserItemId = undefined;
         const directItem = directId
@@ -375,12 +384,15 @@ export class TranscriptStream {
               ? 'edits'
               : event.name === 'read_file'
                 ? 'reads'
-                : undefined;
+                : event.name === 'grep' || event.name === 'glob'
+                  ? 'searches'
+                  : undefined;
         if (count) this.bumpTurn(count);
         this.deps.update({ transcript });
         break;
       }
       case 'host-start': {
+        const toolId = this.toolIdFor(event.callId);
         this.deps.addTranscript({
           id: this.deps.nextTranscriptId(),
           kind: 'host-output',
@@ -393,12 +405,13 @@ export class TranscriptStream {
           exitCode: null,
           durationMs: 0,
           collapsed: false,
-          ...(this.activeToolId ? { toolId: this.activeToolId } : {}),
+          ...(toolId ? { toolId } : {}),
           ...(this.turnId() ? { turnId: this.turnId() } : {}),
         });
         break;
       }
       case 'host-data': {
+        const toolId = this.toolIdFor(event.callId);
         const transcript = [...this.deps.getState().transcript];
         for (let i = transcript.length - 1; i >= 0; i--) {
           const item = transcript[i]!;
@@ -406,7 +419,7 @@ export class TranscriptStream {
             item.kind === 'host-output' &&
             item.host === event.host &&
             item.status === 'running' &&
-            (!item.toolId || item.toolId === this.activeToolId)
+            (!item.toolId || item.toolId === toolId)
           ) {
             const updated = {
               ...item,
@@ -421,6 +434,7 @@ export class TranscriptStream {
         break;
       }
       case 'host-complete': {
+        const toolId = this.toolIdFor(event.callId);
         const transcript = [...this.deps.getState().transcript];
         let matched = false;
         for (let i = transcript.length - 1; i >= 0; i--) {
@@ -429,7 +443,7 @@ export class TranscriptStream {
             item.kind === 'host-output' &&
             item.host === event.result.host &&
             item.status === 'running' &&
-            (!item.toolId || item.toolId === this.activeToolId)
+            (!item.toolId || item.toolId === toolId)
           ) {
             const status: 'ok' | 'failed' | 'timeout' | 'skipped' = event.result.skipped
               ? 'skipped'
@@ -475,7 +489,7 @@ export class TranscriptStream {
             exitCode: event.result.exitCode,
             durationMs: event.result.durationMs,
             collapsed: false,
-            ...(this.activeToolId ? { toolId: this.activeToolId } : {}),
+            ...(toolId ? { toolId } : {}),
             ...(event.result.skipReason ? { skippedReason: event.result.skipReason } : {}),
             ...(event.result.error ? { error: event.result.error } : {}),
             ...(this.turnId() ? { turnId: this.turnId() } : {}),
@@ -485,11 +499,12 @@ export class TranscriptStream {
         break;
       }
       case 'blocked':
-        this.applyBlocked(event.name, event.reason, event.hosts);
+        this.applyBlocked(event.name, event.reason, event.hosts, event.callId);
         break;
       case 'tool-result': {
-        const hadGroup = Boolean(this.activeToolId);
-        this.reconcileToolResults(event.result);
+        const toolId = this.toolIdFor(event.callId);
+        const hadGroup = Boolean(toolId);
+        this.reconcileToolResults(event.result, toolId);
         // Results with a tool block are self-explanatory. Keep a compact
         // notice for tools that never emitted a tool-start event.
         if (!hadGroup) {
@@ -498,7 +513,8 @@ export class TranscriptStream {
             event.result.ok ? 'info' : 'warn',
           );
         }
-        this.activeToolId = undefined;
+        if (event.callId) this.activeToolIds.delete(event.callId);
+        if (!event.callId || this.activeToolId === toolId) this.activeToolId = undefined;
         break;
       }
       case 'plan':
@@ -513,12 +529,17 @@ export class TranscriptStream {
    * notice instead. This keeps the block contiguous and removes the need for a
    * separate notice that would split grouped output.
    */
-  private applyBlocked(name: string, reason: string, hosts: readonly string[]): void {
-    if (!this.activeToolId) {
+  private applyBlocked(
+    name: string,
+    reason: string,
+    hosts: readonly string[],
+    callId?: string,
+  ): void {
+    const toolId = this.toolIdFor(callId);
+    if (!toolId) {
       this.deps.error(`Blocked ${name}: ${reason}`);
       return;
     }
-    const toolId = this.activeToolId;
     const transcript = [...this.deps.getState().transcript];
     let changed = false;
     for (const host of hosts) {
@@ -564,9 +585,8 @@ export class TranscriptStream {
    * do not emit host-complete. Reconcile their running blocks with the final
    * tool result so transcripts never stay stuck on "running".
    */
-  private reconcileToolResults(result: ToolResult): void {
-    if (!this.activeToolId) return;
-    const toolId = this.activeToolId;
+  private reconcileToolResults(result: ToolResult, toolId: string | undefined): void {
+    if (!toolId) return;
     const transcript = [...this.deps.getState().transcript];
     let changed = false;
     for (const hostResult of result.results) {

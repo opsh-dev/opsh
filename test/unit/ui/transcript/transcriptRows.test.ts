@@ -29,7 +29,7 @@ function turn(id: string, answer: string): TranscriptItem[] {
 }
 
 function state(id: string, expanded = false): AgentTurnState {
-  return { id, expanded, startedAt: 1, finishedAt: 10, thoughts: 1, commands: 1, edits: 0, reads: 0 };
+  return { id, expanded, startedAt: 1, finishedAt: 10, thoughts: 1, commands: 1, edits: 0, reads: 0, searches: 0 };
 }
 
 const kinds = (rows: readonly TranscriptRow[]): string[] => rows.map((row) => row.kind);

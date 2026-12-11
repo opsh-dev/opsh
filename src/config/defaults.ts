@@ -21,11 +21,13 @@ export const DEFAULT_CONFIG: OpshConfig = {
     concurrency: 10,
     confirmThreshold: 1,
     commandTimeoutMs: 60_000,
-    maxToolIterations: 25,
+    // 0 leaves the loop unbounded; stop with /stop or Esc twice, or set a cap.
+    maxToolIterations: 0,
     maxOutputBytes: 16_384,
     maxCaptureBytes: 1_048_576,
     maxToolResultChars: 12_000,
     maxContextChars: 80_000,
+    compactionKeepTokens: 15_000,
     autoTitle: true,
     failFast: false,
     reconnect: {
@@ -43,7 +45,6 @@ export const DEFAULT_CONFIG: OpshConfig = {
     models: [],
     active: '',
     maxTokens: 4096,
-    maxTokensPerTask: 200_000,
     maxCostUsd: 2,
     inputCostPerMTok: 3,
     outputCostPerMTok: 15,
@@ -324,7 +325,6 @@ llm:
   #    inputCostPerMTok: 0
   #    outputCostPerMTok: 0
   maxTokens: 4096
-  maxTokensPerTask: 200000
   maxCostUsd: 2
   # Set these to your provider's current per-million-token prices for cost accounting.
   inputCostPerMTok: 3
@@ -348,12 +348,16 @@ app:
   concurrency: 10
   confirmThreshold: 1        # >1 host requires confirmation
   commandTimeoutMs: 60000
-  maxToolIterations: 25
+  # Model/tool rounds per task. 0 is unlimited; a positive value wraps up on
+  # the last step with no tools instead of failing.
+  maxToolIterations: 0
   maxOutputBytes: 16384
   # Hard ceiling per stdout/stderr stream kept in memory and task history.
   maxCaptureBytes: 1048576
   maxToolResultChars: 12000
   maxContextChars: 80000
+  # Recent tokens kept verbatim beside a compaction checkpoint.
+  compactionKeepTokens: 15000
   autoTitle: true            # let the active model name a new session
   failFast: false
   reconnect:

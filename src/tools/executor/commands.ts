@@ -141,12 +141,6 @@ export async function runCommand(
       egress: baseRisk.ruleId === 'egress',
       sensitiveRead: sensitivePath !== undefined,
     });
-  runtime.emit({
-    type: 'tool-start',
-    name: toolName,
-    summary: `${risk}: ${options.redactor.redact(command)}`,
-    hosts: validation.hosts,
-  });
   if (connected.length === 0) {
     const skippedResults = runtime.skippedResults(validation.hosts, 'Host is not connected');
     for (const skippedResult of skippedResults) {
@@ -360,6 +354,5 @@ export async function runCommand(
       failFastAborted: abortedForFailFast,
     },
   };
-  runtime.emit({ type: 'tool-result', name: toolName, result });
   return result;
 }

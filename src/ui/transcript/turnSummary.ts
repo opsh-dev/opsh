@@ -6,12 +6,13 @@ import type { AgentTurnRetryState } from './types.js';
 
 /** Count the reasoning and tool steps inside one turn. */
 export function countTurnSteps(steps: readonly TranscriptBlock[]): TurnCounts {
-  const counts: TurnCounts = { thoughts: 0, commands: 0, edits: 0, reads: 0 };
+  const counts: TurnCounts = { thoughts: 0, commands: 0, edits: 0, reads: 0, searches: 0 };
   const addTool = (tool: ToolItem): void => {
     const name = toolParts(tool).name;
     if (name === 'run_command' || tool.tool === undefined) counts.commands += 1;
     else if (name === 'write_file' || name === 'edit_file') counts.edits += 1;
     else if (name === 'read_file') counts.reads += 1;
+    else if (name === 'grep' || name === 'glob') counts.searches += 1;
   };
   for (const step of steps) {
     if (step.kind === 'thinking') counts.thoughts += 1;
@@ -23,15 +24,9 @@ export function countTurnSteps(steps: readonly TranscriptBlock[]): TurnCounts {
   return counts;
 }
 
-/** Build the compact, comma-separated counter phrase for a turn. */
-export function turnStatsLine(counts: TurnCounts): string {
-  const parts = [
-    counts.commands > 0 ? countLabel(counts.commands, 'command') : undefined,
-    counts.edits > 0 ? countLabel(counts.edits, 'edit') : undefined,
-    counts.thoughts > 0 ? countLabel(counts.thoughts, 'thought') : undefined,
-    counts.reads > 0 ? countLabel(counts.reads, 'read') : undefined,
-  ].filter((part): part is string => Boolean(part));
-  return parts.length > 0 ? parts.join(', ') : 'no steps';
+/** Total tool calls in a turn: commands, edits, reads, and searches. */
+export function turnToolCount(counts: TurnCounts): number {
+  return counts.commands + counts.edits + counts.reads + counts.searches;
 }
 
 export const TURN_SPINNER_FRAMES = SPINNER_FRAMES;
@@ -72,11 +67,18 @@ export function turnSummaryLine(
         ]!
       : GLYPHS.ready);
   const duration = formatTurnDuration(turnDurationMs(turn, options.now));
+  const thoughts = turn.counts.thoughts;
+  const tools = turnToolCount(turn.counts);
+  const parts = [
+    thoughts > 0 ? countLabel(thoughts, 'thought') : undefined,
+    tools > 0 ? countLabel(tools, 'tool call') : undefined,
+  ].filter((part): part is string => Boolean(part));
+  const label = parts.length > 0 ? parts.join(', ') : active ? 'Thinking…' : 'no steps';
   // Only the turn Ctrl+O actually targets advertises the shortcut; older
   // summaries remain clickable but would otherwise show a dead hint.
   const hint =
     options.showHint === false
       ? ''
       : ` · ctrl+o to ${turn.expanded ? 'collapse' : 'expand'}`;
-  return `${spinner} ${turnStatsLine(turn.counts)} · ${duration}${hint}`;
+  return `${spinner} ${label} · ${duration}${hint}`;
 }

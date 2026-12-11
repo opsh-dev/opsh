@@ -84,7 +84,6 @@ describe.skipIf(!sshdAvailable)('real SSH + agent loop', () => {
       maxToolIterations: 10,
       maxTokens: 4096,
       temperature: 0,
-      maxTokensPerTask: 100_000,
       maxCostUsd: 10,
       inputCostPerMTok: 0,
       outputCostPerMTok: 0,

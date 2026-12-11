@@ -52,6 +52,34 @@ export function splitForSummary(
   return { older, tail };
 }
 
+/**
+ * Split so the tail stays under a character budget while starting at an
+ * assistant message. At least the newest assistant turn is kept even when it
+ * alone is larger than the budget; the caller clips that tail afterwards.
+ */
+export function splitForSummaryByChars(
+  messages: readonly LLMMessage[],
+  keepChars: number,
+): TailSplit | undefined {
+  const assistantIndices: number[] = [];
+  messages.forEach((message, index) => {
+    if (message.role === 'assistant') assistantIndices.push(index);
+  });
+  if (assistantIndices.length === 0) return undefined;
+  const limit = Math.max(0, keepChars);
+  let cut = assistantIndices[assistantIndices.length - 1]!;
+  for (let index = assistantIndices.length - 1; index >= 0; index--) {
+    const candidate = assistantIndices[index]!;
+    if (estimateMessagesChars(messages.slice(candidate)) > limit) break;
+    cut = candidate;
+  }
+  if (cut <= 0) return undefined;
+  const older = messages.slice(0, cut);
+  const tail = messages.slice(cut);
+  if (older.length === 0 || tail.length === 0) return undefined;
+  return { older, tail };
+}
+
 /** True when `older` contains something other than a previous checkpoint. */
 export function hasSummarizableContent(messages: readonly LLMMessage[]): boolean {
   return messages.some((message) => !isCheckpointMessage(message));

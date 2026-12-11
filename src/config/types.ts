@@ -75,6 +75,7 @@ export interface AppConfig {
   concurrency: number;
   confirmThreshold: number;
   commandTimeoutMs: number;
+  /** Model/tool rounds per task; 0 disables the cap. */
   maxToolIterations: number;
   maxOutputBytes: number;
   /** Hard ceiling per stdout/stderr stream retained in memory and task history. */
@@ -83,6 +84,8 @@ export interface AppConfig {
   maxToolResultChars: number;
   /** Character budget for the in-task model message history. */
   maxContextChars: number;
+  /** Recent tokens kept verbatim beside a compaction checkpoint. */
+  compactionKeepTokens: number;
   /** Let the active model name a new session from its first message. */
   autoTitle: boolean;
   failFast: boolean;

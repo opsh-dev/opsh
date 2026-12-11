@@ -1,4 +1,5 @@
 import type { ExecResult, RemoteDirectoryEntry } from '../../core/types.js';
+import type { RiskLevel } from '../../config/types.js';
 import { profileLabel } from '../../core/profile.js';
 import type { ToolContext, ToolResult } from './types.js';
 import type { ToolRuntime } from './runtime.js';
@@ -7,6 +8,8 @@ import { editFile as editRemoteFile, readFile as readRemoteFile, writeFile as wr
 import {
   deleteLocal,
   localEdit,
+  localGlob,
+  localGrep,
   localList,
   localRead,
   localWrite,
@@ -14,6 +17,7 @@ import {
   moveLocal,
   runLocalCommand,
 } from './local.js';
+import { remoteSearch } from './search.js';
 
 type Scope = 'local' | 'remote';
 
@@ -25,9 +29,13 @@ interface ScopeResolution {
 /**
  * Resolve the unified operation scope. `scope` is explicit for local work; an
  * omitted scope with hosts is accepted as remote for compatibility with older
- * model calls. Local work without a scope is never inferred.
+ * model calls. In a local-only task, an omitted scope can only mean the
+ * workspace, so it is inferred rather than failing the call.
  */
-function resolveScope(input: Record<string, unknown>): ScopeResolution | { error: string } {
+function resolveScope(
+  input: Record<string, unknown>,
+  context: ToolContext,
+): ScopeResolution | { error: string } {
   const raw = input.scope;
   if (raw !== undefined && raw !== 'local' && raw !== 'remote') {
     return { error: 'scope must be "local" or "remote"' };
@@ -39,14 +47,56 @@ function resolveScope(input: Record<string, unknown>): ScopeResolution | { error
     if (hosts.length > 0) return { error: 'hosts is not valid with scope "local"' };
     return { scope: 'local', hosts: [] };
   }
-  if (hosts.length === 0) {
-    return { error: 'hosts is required when scope is "remote"' };
+  if (raw === 'remote') {
+    if (hosts.length === 0) {
+      return {
+        error:
+          context.workspace && context.targetHosts.length === 0
+            ? 'No remote hosts are selected; use scope "local" for the workspace.'
+            : 'hosts is required when scope is "remote"',
+      };
+    }
+    return { scope: 'remote', hosts };
   }
-  return { scope: 'remote', hosts };
+  if (hosts.length > 0) return { scope: 'remote', hosts };
+  if (context.workspace && context.targetHosts.length === 0) return { scope: 'local', hosts: [] };
+  return { error: 'scope is required; use "local" for workspace files or "remote" with hosts' };
 }
 
-function retag(result: ToolResult, tool: string, summary?: string): ToolResult {
-  return { ...result, tool, ...(summary !== undefined ? { summary } : {}) };
+function retag(result: ToolResult, tool: string): ToolResult {
+  return { ...result, tool };
+}
+
+/**
+ * Emit one live start/result pair for every unified tool. Backends only run the
+ * work; this wrapper owns the event contract so local and remote cannot drift.
+ */
+async function runTool(
+  runtime: ToolRuntime,
+  tool: string,
+  summary: string,
+  hosts: string[],
+  run: () => Promise<ToolResult>,
+): Promise<ToolResult> {
+  runtime.emit({
+    type: 'tool-start',
+    name: tool,
+    summary: runtime.options.redactor.redact(summary),
+    hosts,
+  });
+  const result = await run();
+  runtime.emit({ type: 'tool-result', name: tool, result });
+  return retag(result, tool);
+}
+
+function withRisk(risk: RiskLevel, text: string): string {
+  return `${risk}: ${text}`;
+}
+
+function commandRisk(runtime: ToolRuntime, input: Record<string, unknown>): RiskLevel {
+  const command = typeof input.command === 'string' ? input.command.trim() : '';
+  const risk = runtime.options.classifier.classify(command).level;
+  return input.sudo === true && risk === 'read-only' ? 'modifying' : risk;
 }
 
 function scopedError(runtime: ToolRuntime, tool: string, reason: string): ToolResult {
@@ -122,13 +172,15 @@ export async function listFiles(
   input: Record<string, unknown>,
   context: ToolContext,
 ): Promise<ToolResult> {
-  const scope = resolveScope(input);
+  const scope = resolveScope(input, context);
   if ('error' in scope) return scopedError(runtime, 'list_files', scope.error);
   const path = pathOf(input);
-  if (scope.scope === 'local') {
-    return retag(await localList(runtime, { path }, context), 'list_files');
-  }
   const target = path || '.';
+  if (scope.scope === 'local') {
+    return runTool(runtime, 'list_files', withRisk('read-only', target), ['local'], () =>
+      localList(runtime, { path }, context),
+    );
+  }
   const unsupported = unsupportedSftp(runtime, scope.hosts);
   if (unsupported) {
     return scopedError(runtime, 'list_files', `Target profile ${profileLabel(unsupported)} has no SFTP file access.`);
@@ -138,24 +190,84 @@ export async function listFiles(
     return scopedError(runtime, 'list_files', 'This transport does not support SFTP directory listing.');
   }
   const timeoutMs = sftpTimeout(runtime, input);
-  const result = await runRemoteCommand(
-    runtime,
-    { hosts: scope.hosts, command: `list ${target}` },
-    context,
-    {
-      name: 'list_files',
-      action: 'read',
-      capabilities: ['read'],
-      risk: 'read-only',
-      reason: `Lists ${target} over SFTP.`,
-      execute: async (host) => {
-        const started = Date.now();
-        const entries = await sessions.listDirectory!(host, target, timeoutMs);
-        return succeeded(formatDirectoryEntries(entries), started);
+  return runTool(runtime, 'list_files', withRisk('read-only', target), scope.hosts, async () => {
+    const result = await runRemoteCommand(
+      runtime,
+      { hosts: scope.hosts, command: `list ${target}` },
+      context,
+      {
+        name: 'list_files',
+        action: 'read',
+        capabilities: ['read'],
+        risk: 'read-only',
+        reason: `Lists ${target} over SFTP.`,
+        execute: async (host) => {
+          const started = Date.now();
+          const entries = await sessions.listDirectory!(host, target, timeoutMs);
+          return succeeded(formatDirectoryEntries(entries), started);
+        },
       },
-    },
+    );
+    return { ...result, summary: `Listed ${target} on ${scope.hosts.length} host(s)` };
+  });
+}
+
+export async function glob(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolResult> {
+  const scope = resolveScope(input, context);
+  if ('error' in scope) return scopedError(runtime, 'glob', scope.error);
+  const pattern = typeof input.pattern === 'string' ? input.pattern.trim() : '';
+  if (!pattern) return scopedError(runtime, 'glob', 'pattern must be a non-empty string');
+  const path = pathOf(input);
+  const command = `glob ${pattern}${path ? ` ${path}` : ''}`;
+  const summary = withRisk('read-only', `${pattern}${path ? ` in ${path}` : ''}`);
+  if (scope.scope === 'local') {
+    return runTool(runtime, 'glob', summary, ['local'], () =>
+      localGlob(runtime, input, context),
+    );
+  }
+  const unsupported = unsupportedSftp(runtime, scope.hosts);
+  if (unsupported) {
+    return scopedError(runtime, 'glob', `Target profile ${profileLabel(unsupported)} has no SFTP file access.`);
+  }
+  if (!runtime.options.sessions.listDirectory) {
+    return scopedError(runtime, 'glob', 'This transport does not support SFTP directory listing.');
+  }
+  return runTool(runtime, 'glob', summary, scope.hosts, () =>
+    remoteSearch(runtime, input, context, scope.hosts, 'glob', command),
   );
-  return retag(result, 'list_files', `Listed ${target} on ${scope.hosts.length} host(s)`);
+}
+
+export async function grep(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolResult> {
+  const scope = resolveScope(input, context);
+  if ('error' in scope) return scopedError(runtime, 'grep', scope.error);
+  const pattern = typeof input.pattern === 'string' ? input.pattern.trim() : '';
+  if (!pattern) return scopedError(runtime, 'grep', 'pattern must be a non-empty string');
+  const path = pathOf(input);
+  const command = `grep ${pattern}${path ? ` ${path}` : ''}`;
+  const summary = withRisk('read-only', `${pattern}${path ? ` in ${path}` : ''}`);
+  if (scope.scope === 'local') {
+    return runTool(runtime, 'grep', summary, ['local'], () =>
+      localGrep(runtime, input, context),
+    );
+  }
+  const unsupported = unsupportedSftp(runtime, scope.hosts);
+  if (unsupported) {
+    return scopedError(runtime, 'grep', `Target profile ${profileLabel(unsupported)} has no SFTP file access.`);
+  }
+  if (!runtime.options.sessions.listDirectory) {
+    return scopedError(runtime, 'grep', 'This transport does not support SFTP directory listing.');
+  }
+  return runTool(runtime, 'grep', summary, scope.hosts, () =>
+    remoteSearch(runtime, input, context, scope.hosts, 'grep', command),
+  );
 }
 
 export async function readFile(
@@ -163,14 +275,16 @@ export async function readFile(
   input: Record<string, unknown>,
   context: ToolContext,
 ): Promise<ToolResult> {
-  const scope = resolveScope(input);
+  const scope = resolveScope(input, context);
   if ('error' in scope) return scopedError(runtime, 'read_file', scope.error);
+  const summary = withRisk('read-only', `read ${pathOf(input)}`);
   if (scope.scope === 'local') {
-    return retag(await localRead(runtime, input, context), 'read_file');
+    return runTool(runtime, 'read_file', summary, ['local'], () =>
+      localRead(runtime, input, context),
+    );
   }
-  return retag(
-    await readRemoteFile(runtime, { ...input, hosts: scope.hosts }, context),
-    'read_file',
+  return runTool(runtime, 'read_file', summary, scope.hosts, () =>
+    readRemoteFile(runtime, { ...input, hosts: scope.hosts }, context),
   );
 }
 
@@ -179,14 +293,16 @@ export async function writeFile(
   input: Record<string, unknown>,
   context: ToolContext,
 ): Promise<ToolResult> {
-  const scope = resolveScope(input);
+  const scope = resolveScope(input, context);
   if ('error' in scope) return scopedError(runtime, 'write_file', scope.error);
+  const summary = withRisk('modifying', `write ${pathOf(input)}`);
   if (scope.scope === 'local') {
-    return retag(await localWrite(runtime, input, context), 'write_file');
+    return runTool(runtime, 'write_file', summary, ['local'], () =>
+      localWrite(runtime, input, context),
+    );
   }
-  return retag(
-    await writeRemoteFile(runtime, { ...input, hosts: scope.hosts }, context),
-    'write_file',
+  return runTool(runtime, 'write_file', summary, scope.hosts, () =>
+    writeRemoteFile(runtime, { ...input, hosts: scope.hosts }, context),
   );
 }
 
@@ -195,14 +311,16 @@ export async function editFile(
   input: Record<string, unknown>,
   context: ToolContext,
 ): Promise<ToolResult> {
-  const scope = resolveScope(input);
+  const scope = resolveScope(input, context);
   if ('error' in scope) return scopedError(runtime, 'edit_file', scope.error);
+  const summary = withRisk('modifying', `edit ${pathOf(input)}`);
   if (scope.scope === 'local') {
-    return retag(await localEdit(runtime, input, context), 'edit_file');
+    return runTool(runtime, 'edit_file', summary, ['local'], () =>
+      localEdit(runtime, input, context),
+    );
   }
-  return retag(
-    await editRemoteFile(runtime, { ...input, hosts: scope.hosts }, context),
-    'edit_file',
+  return runTool(runtime, 'edit_file', summary, scope.hosts, () =>
+    editRemoteFile(runtime, { ...input, hosts: scope.hosts }, context),
   );
 }
 
@@ -211,15 +329,15 @@ export async function deleteFile(
   input: Record<string, unknown>,
   context: ToolContext,
 ): Promise<ToolResult> {
-  const scope = resolveScope(input);
+  const scope = resolveScope(input, context);
   if ('error' in scope) return scopedError(runtime, 'delete_file', scope.error);
   const path = pathOf(input);
   if (!path) return scopedError(runtime, 'delete_file', 'path must be a non-empty string');
   const recursive = input.recursive === true;
+  const summary = withRisk('destructive', path);
   if (scope.scope === 'local') {
-    return retag(
-      await deleteLocal(runtime, { path, recursive }, context),
-      'delete_file',
+    return runTool(runtime, 'delete_file', summary, ['local'], () =>
+      deleteLocal(runtime, { path, recursive }, context),
     );
   }
   const sessions = runtime.options.sessions;
@@ -231,28 +349,29 @@ export async function deleteFile(
     return scopedError(runtime, 'delete_file', 'This transport does not support SFTP deletion.');
   }
   const timeoutMs = sftpTimeout(runtime, input);
-  const result = await runRemoteCommand(
-    runtime,
-    { hosts: scope.hosts, command: `delete ${path}` },
-    context,
-    {
-      name: 'delete_file',
-      action: 'delete',
-      capabilities: ['delete'],
-      risk: 'destructive',
-      reason: 'Deletes a file or directory on the target.',
-      execute: async (host) => {
-        const started = Date.now();
-        await sessions.deletePath!(host, path, recursive, timeoutMs);
-        return succeeded(`Deleted ${path}${recursive ? ' (recursive)' : ''}`, started);
+  return runTool(runtime, 'delete_file', summary, scope.hosts, async () => {
+    const result = await runRemoteCommand(
+      runtime,
+      { hosts: scope.hosts, command: `delete ${path}` },
+      context,
+      {
+        name: 'delete_file',
+        action: 'delete',
+        capabilities: ['delete'],
+        risk: 'destructive',
+        reason: 'Deletes a file or directory on the target.',
+        execute: async (host) => {
+          const started = Date.now();
+          await sessions.deletePath!(host, path, recursive, timeoutMs);
+          return succeeded(`Deleted ${path}${recursive ? ' (recursive)' : ''}`, started);
+        },
       },
-    },
-  );
-  return retag(
-    result,
-    'delete_file',
-    result.ok ? `Deleted ${path}` : `Delete failed for ${path}`,
-  );
+    );
+    return {
+      ...result,
+      summary: result.ok ? `Deleted ${path}` : `Delete failed for ${path}`,
+    };
+  });
 }
 
 export async function moveFile(
@@ -260,14 +379,17 @@ export async function moveFile(
   input: Record<string, unknown>,
   context: ToolContext,
 ): Promise<ToolResult> {
-  const scope = resolveScope(input);
+  const scope = resolveScope(input, context);
   if ('error' in scope) return scopedError(runtime, 'move_file', scope.error);
   const from = typeof input.from === 'string' ? input.from.trim() : '';
   const to = typeof input.to === 'string' ? input.to.trim() : '';
   if (!from) return scopedError(runtime, 'move_file', 'from must be a non-empty string');
   if (!to) return scopedError(runtime, 'move_file', 'to must be a non-empty string');
+  const summary = withRisk('modifying', `${from} -> ${to}`);
   if (scope.scope === 'local') {
-    return retag(await moveLocal(runtime, { from, to }, context), 'move_file');
+    return runTool(runtime, 'move_file', summary, ['local'], () =>
+      moveLocal(runtime, { from, to }, context),
+    );
   }
   const sessions = runtime.options.sessions;
   const unsupported = unsupportedSftp(runtime, scope.hosts);
@@ -278,28 +400,29 @@ export async function moveFile(
     return scopedError(runtime, 'move_file', 'This transport does not support SFTP moves.');
   }
   const timeoutMs = sftpTimeout(runtime, input);
-  const result = await runRemoteCommand(
-    runtime,
-    { hosts: scope.hosts, command: `move ${from} -> ${to}` },
-    context,
-    {
-      name: 'move_file',
-      action: 'move',
-      capabilities: ['write'],
-      risk: 'modifying',
-      reason: 'Moves or renames a file or directory on the target.',
-      execute: async (host) => {
-        const started = Date.now();
-        await sessions.movePath!(host, from, to, timeoutMs);
-        return succeeded(`Moved ${from} to ${to}`, started);
+  return runTool(runtime, 'move_file', summary, scope.hosts, async () => {
+    const result = await runRemoteCommand(
+      runtime,
+      { hosts: scope.hosts, command: `move ${from} -> ${to}` },
+      context,
+      {
+        name: 'move_file',
+        action: 'move',
+        capabilities: ['write'],
+        risk: 'modifying',
+        reason: 'Moves or renames a file or directory on the target.',
+        execute: async (host) => {
+          const started = Date.now();
+          await sessions.movePath!(host, from, to, timeoutMs);
+          return succeeded(`Moved ${from} to ${to}`, started);
+        },
       },
-    },
-  );
-  return retag(
-    result,
-    'move_file',
-    result.ok ? `Moved ${from} to ${to}` : `Move failed for ${from}`,
-  );
+    );
+    return {
+      ...result,
+      summary: result.ok ? `Moved ${from} to ${to}` : `Move failed for ${from}`,
+    };
+  });
 }
 
 export async function mkdir(
@@ -307,13 +430,16 @@ export async function mkdir(
   input: Record<string, unknown>,
   context: ToolContext,
 ): Promise<ToolResult> {
-  const scope = resolveScope(input);
+  const scope = resolveScope(input, context);
   if ('error' in scope) return scopedError(runtime, 'mkdir', scope.error);
   const path = pathOf(input);
   if (!path) return scopedError(runtime, 'mkdir', 'path must be a non-empty string');
   const recursive = input.recursive !== false;
+  const summary = withRisk('modifying', path);
   if (scope.scope === 'local') {
-    return retag(await mkdirLocal(runtime, { path, recursive }, context), 'mkdir');
+    return runTool(runtime, 'mkdir', summary, ['local'], () =>
+      mkdirLocal(runtime, { path, recursive }, context),
+    );
   }
   const sessions = runtime.options.sessions;
   const unsupported = unsupportedSftp(runtime, scope.hosts);
@@ -324,28 +450,29 @@ export async function mkdir(
     return scopedError(runtime, 'mkdir', 'This transport does not support SFTP directory creation.');
   }
   const timeoutMs = sftpTimeout(runtime, input);
-  const result = await runRemoteCommand(
-    runtime,
-    { hosts: scope.hosts, command: `mkdir ${path}` },
-    context,
-    {
-      name: 'mkdir',
-      action: 'mkdir',
-      capabilities: ['write'],
-      risk: 'modifying',
-      reason: 'Creates a directory on the target.',
-      execute: async (host) => {
-        const started = Date.now();
-        await sessions.makeDirectory!(host, path, recursive, timeoutMs);
-        return succeeded(`Created directory ${path}`, started);
+  return runTool(runtime, 'mkdir', summary, scope.hosts, async () => {
+    const result = await runRemoteCommand(
+      runtime,
+      { hosts: scope.hosts, command: `mkdir ${path}` },
+      context,
+      {
+        name: 'mkdir',
+        action: 'mkdir',
+        capabilities: ['write'],
+        risk: 'modifying',
+        reason: 'Creates a directory on the target.',
+        execute: async (host) => {
+          const started = Date.now();
+          await sessions.makeDirectory!(host, path, recursive, timeoutMs);
+          return succeeded(`Created directory ${path}`, started);
+        },
       },
-    },
-  );
-  return retag(
-    result,
-    'mkdir',
-    result.ok ? `Created directory ${path}` : `mkdir failed for ${path}`,
-  );
+    );
+    return {
+      ...result,
+      summary: result.ok ? `Created directory ${path}` : `mkdir failed for ${path}`,
+    };
+  });
 }
 
 export async function runCommand(
@@ -353,10 +480,16 @@ export async function runCommand(
   input: Record<string, unknown>,
   context: ToolContext,
 ): Promise<ToolResult> {
-  const scope = resolveScope(input);
+  const scope = resolveScope(input, context);
   if ('error' in scope) return scopedError(runtime, 'run_command', scope.error);
+  const command = typeof input.command === 'string' ? input.command.trim() : '';
+  const summary = withRisk(commandRisk(runtime, input), command);
   if (scope.scope === 'local') {
-    return runLocalCommand(runtime, input, context);
+    return runTool(runtime, 'run_command', summary, ['local'], () =>
+      runLocalCommand(runtime, input, context),
+    );
   }
-  return runRemoteCommand(runtime, { ...input, hosts: scope.hosts }, context);
+  return runTool(runtime, 'run_command', summary, scope.hosts, () =>
+    runRemoteCommand(runtime, { ...input, hosts: scope.hosts }, context),
+  );
 }

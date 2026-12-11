@@ -30,7 +30,7 @@ import { HostsWorkspace } from './components/HostsWorkspace.js';
 import { FormBody, formActions, formTitle } from './components/FormBody.js';
 import { ThemeProvider } from './components/ThemeProvider.js';
 import { caretProps } from './components/Caret.js';
-import { menuRoot, menuTitle } from './menu/menu.js';
+import { dismissesAnchoredMenu, menuRoot, menuTitle } from './menu/menu.js';
 import { interactionForSession, isHostsInteraction } from './interaction/types.js';
 import { wrappedLineCount } from './input/promptText.js';
 import { slashSuggestions, type Suggestion } from './input/slash.js';
@@ -577,9 +577,14 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   };
   const handleSidebarMouseDown = useStableCallback((event: OpenTuiMouseEvent): void => {
     if (event.button !== 0 || overlayOpen) return;
+    controller.closeMenu();
     controller.setFocus('sidebar');
   });
   const handleAppMouseDown = (event: OpenTuiMouseEvent): void => {
+    // A floating menu has no backdrop, so either press dismisses it. Do this
+    // before the selection guard: OpenTUI starts a text selection on the press
+    // that lands in the transcript, before the event reaches the root.
+    if (dismissesAnchoredMenu(menu, event.button)) controller.closeMenu();
     if (event.button !== 0) return;
     if (renderer.hasSelection) return;
     if (interaction) {
@@ -598,7 +603,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       controller.closeReport();
       return;
     }
-    if (menu?.anchor || event.button === 0) controller.closeMenu();
+    if (menu && !menu.anchor) controller.closeMenu();
   };
   const handleSidebarResize = useStableCallback((width: number): void => {
     if (overlayOpen) return;
@@ -741,6 +746,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           onNew={() => void controller.newSession()}
           onHide={(id) => controller.hideSessionTab(id)}
           onMenu={handleSessionTabMenu}
+          onPress={() => controller.closeMenu()}
         />
       ) : null}
       <box flexDirection="row" flexGrow={1} flexShrink={1} minHeight={0}>

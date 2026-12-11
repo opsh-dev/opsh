@@ -27,7 +27,7 @@ export function computeLayout(
 ): AppLayout {
   // Use the full terminal width. The frame's components keep one column of
   // inner padding on each side, so the visible inset stays small without an
-  // outer margin. This matches the full-width root used by opencode.
+  // outer margin. This matches the full-width root.
   const appWidth = Math.max(1, columns);
   const requestedSidebar = Math.min(32, Math.max(21, Math.floor(appWidth * 0.25)));
   // Leave room for a usable transcript, and never let the sidebar take more

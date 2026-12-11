@@ -67,16 +67,54 @@ const TOOL_DEFINITIONS: LLMToolDefinition[] = [
     },
   },
   {
+    name: 'glob',
+    description:
+      'Find files by path. scope "local" searches the workspace; scope "remote" searches target hosts over SFTP. Prefer this over listing directories when you know the file pattern. Examples: "**/*.ts", "src/**/*.tsx".',
+    input_schema: {
+      type: 'object',
+      properties: {
+        scope: scopeProperty,
+        hosts: hostsProperty,
+        pattern: { type: 'string', description: 'Glob pattern matched against paths. Supports *, **, ?, {a,b}, and character classes.' },
+        path: { type: 'string', description: 'Directory to search. Local paths are workspace-relative; remote paths are on the host. Defaults to the workspace or home directory.' },
+        limit: { type: 'number', description: 'Maximum files to return (default 200, maximum 200).' },
+      },
+      required: ['scope', 'pattern'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'grep',
+    description:
+      'Search file contents. scope "local" searches the workspace; scope "remote" searches target hosts over SFTP. Use this to locate code, symbols, and text before reading whole files.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        scope: scopeProperty,
+        hosts: hostsProperty,
+        pattern: { type: 'string', description: 'Regular expression or literal text to match in file contents.' },
+        path: { type: 'string', description: 'File or directory to search. Local paths are workspace-relative; remote paths are on the host. Defaults to the workspace or home directory.' },
+        include: { type: 'string', description: 'Glob pattern to filter files, for example "*.ts" or "*.{ts,tsx}".' },
+        literal: { type: 'boolean', description: 'Treat pattern as exact text instead of a regular expression.' },
+        caseSensitive: { type: 'boolean', description: 'Use case-sensitive matching (default true).' },
+        limit: { type: 'number', description: 'Maximum matching lines to return (default 200, maximum 200).' },
+      },
+      required: ['scope', 'pattern'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'read_file',
     description:
-      'Read a text file with a byte limit. scope "local" reads a workspace-relative file; scope "remote" reads a path on each target host. Prefer this over cat for inspecting configuration files.',
+      'Read a text file with a byte limit. scope "local" reads a workspace-relative file; scope "remote" reads a path on each target host. Prefer grep and glob to find relevant files, then read targeted ranges with offset and max_bytes.',
     input_schema: {
       type: 'object',
       properties: {
         scope: scopeProperty,
         hosts: hostsProperty,
         path: { type: 'string' },
-        max_bytes: { type: 'number', description: 'Maximum bytes to return (capped by opsh config).' },
+        offset: { type: 'number', description: 'Byte offset to start reading from. Use with max_bytes to read later sections of a large file.' },
+        max_bytes: { type: 'number', description: 'Maximum bytes to return (capped by opsh config). The read is truncated, not rejected, when the file is larger.' },
       },
       required: ['scope', 'path'],
       additionalProperties: false,
@@ -210,7 +248,7 @@ const TOOL_DEFINITIONS: LLMToolDefinition[] = [
   {
     name: 'summarize',
     description:
-      'Finish the task with a concise report of findings, per-host impact, failures, skipped hosts, and recommended next actions. Call this exactly once when the task is complete.',
+      'Finish the task with a concise report of findings, per-host impact, failures, skipped hosts, and recommended next actions. Optional: a plain final assistant message also ends the task.',
     input_schema: {
       type: 'object',
       properties: {
