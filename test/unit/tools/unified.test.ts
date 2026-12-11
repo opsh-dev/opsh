@@ -185,10 +185,31 @@ describe('unified scope operations', () => {
     expect(events[0]).toMatchObject({
       type: 'tool-start',
       name: 'read_file',
-      summary: 'read a.txt',
+      summary: 'read-only: read a.txt',
       hosts: ['local'],
     });
     expect(events[1]).toMatchObject({ type: 'tool-result', name: 'read_file' });
+  });
+
+  it('emits one start/result pair for remote tools', async () => {
+    const { executor, context, events } = await setup();
+
+    await executor.readFile(
+      { scope: 'remote', hosts: ['web-01'], path: '/etc/app.conf' },
+      context,
+    );
+    expect(events.filter((event) => event.type === 'tool-start')).toHaveLength(1);
+    expect(events.filter((event) => event.type === 'tool-result')).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: 'tool-start',
+      name: 'read_file',
+      summary: 'read-only: read /etc/app.conf',
+      hosts: ['web-01'],
+    });
+    expect(events.find((event) => event.type === 'tool-result')).toMatchObject({
+      type: 'tool-result',
+      name: 'read_file',
+    });
   });
 
   it('deletes locally into the trash and moves or creates directories', async () => {

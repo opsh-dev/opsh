@@ -348,7 +348,6 @@ export async function readFile(
     typeof input.max_bytes === 'number' && input.max_bytes > 0
       ? Math.min(input.max_bytes, options.config.maxOutputBytes)
       : options.config.maxOutputBytes;
-  runtime.emit({ type: 'tool-start', name: 'read_file', summary: `read ${options.redactor.redact(path)}`, hosts: validation.hosts });
 
   const profiles = validation.hosts.map((host) => options.targets.profile(host));
   const unsupported = profiles.find((profile) => !profile.supportsSftp);
@@ -454,7 +453,6 @@ export async function readFile(
     summary: `Read ${options.redactor.redact(path)} on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts`,
     results,
   };
-  runtime.emit({ type: 'tool-result', name: 'read_file', result });
   return result;
 }
 
@@ -500,7 +498,6 @@ export async function writeFile(
   if (explicitMode !== undefined && (!Number.isInteger(explicitMode) || explicitMode < 0 || explicitMode > 0o777)) {
     return runtime.blockedResult('write_file', validation.hosts, 'mode must be an integer between 0 and 0777');
   }
-  runtime.emit({ type: 'tool-start', name: 'write_file', summary: `write ${options.redactor.redact(path)}`, hosts: validation.hosts });
 
   const results = await mapLimit(validation.hosts, options.config.concurrency, async (host): Promise<ToolHostResult> => {
     if (options.sessions.status(host) !== 'connected') return skipped(host);
@@ -530,7 +527,6 @@ export async function writeFile(
     summary: `Wrote ${options.redactor.redact(path)} on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts`,
     results,
   };
-  runtime.emit({ type: 'tool-result', name: 'write_file', result });
   return result;
 }
 
@@ -575,7 +571,6 @@ export async function editFile(
       `Target profile ${profileLabel(unsupportedEdit)} has no SFTP file access.`,
     );
   }
-  runtime.emit({ type: 'tool-start', name: 'edit_file', summary: `edit ${options.redactor.redact(path)}`, hosts: validation.hosts });
 
   const results = await mapLimit(validation.hosts, options.config.concurrency, async (host): Promise<ToolHostResult> => {
     if (options.sessions.status(host) !== 'connected') return skipped(host);
@@ -641,6 +636,5 @@ export async function editFile(
     summary: `Edited ${options.redactor.redact(path)} on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts`,
     results,
   };
-  runtime.emit({ type: 'tool-result', name: 'edit_file', result });
   return result;
 }
