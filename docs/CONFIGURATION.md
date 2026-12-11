@@ -114,7 +114,7 @@ Model entries and provider details are covered in [Models](MODELS.md). Global fi
 | --- | --- | --- |
 | `active` | empty | Default model id. A persisted selection in `state.json` overrides it. |
 | `models` | `[]` | Model registry entries. See [Models](MODELS.md). |
-| `maxTokens` | `4096` | Maximum output tokens requested per model call. |
+| `maxTokens` | `4096` | Maximum output tokens requested per model call. A response that hits the limit is continued automatically up to two times. |
 | `maxCostUsd` | `2` | Cost cap per task. `0` disables the cost check. |
 | `inputCostPerMTok` | `3` | Fallback input price per million tokens. |
 | `outputCostPerMTok` | `15` | Fallback output price per million tokens. |

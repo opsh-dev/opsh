@@ -37,6 +37,23 @@ import type { RunTaskOptions } from './types.js';
 /** A single context overflow may need one compaction; allow a second for a poor estimate. */
 const MAX_OVERFLOW_RECOVERIES = 2;
 
+/** Continue a response cut off by the output limit, as OpenCode does. */
+const MAX_OUTPUT_CONTINUATIONS = 2;
+const CONTINUE_AFTER_OUTPUT_LIMIT =
+  'Your last response hit the output token limit. Do not apologize, recap, or repeat yourself. Continue exactly where you stopped, in smaller pieces if needed.';
+
+function outputLimited(stopReason: string | null): boolean {
+  if (!stopReason) return false;
+  const reason = stopReason.toLowerCase();
+  return reason === 'max_tokens' || reason === 'length' || reason === 'max_output_tokens';
+}
+
+function joinContinuation(first: string, next: string): string {
+  if (!first) return next;
+  if (!next) return first;
+  return /[\s]$/.test(first) || /^[\s]/.test(next) ? `${first}${next}` : `${first} ${next}`;
+}
+
 /** Tools that change a target and therefore need an approved plan on multi-host tasks. */
 const MUTATING_TOOLS = new Set([
   'run_command',
@@ -185,6 +202,8 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
       : undefined;
     let charsPerToken = DEFAULT_CHARS_PER_TOKEN;
     let overflowRecoveries = 0;
+    let outputContinuations = 0;
+    let continuedText = '';
 
     const recordUsage = (usage: LLMUsage, primary = true): void => {
       task.usage.inputTokens += usage.inputTokens;
@@ -506,7 +525,33 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
         }
       }
       if (toolUses.length === 0) {
-        finalSummary = assistantText || lastText || 'Task complete.';
+        if (outputLimited(response.stopReason)) {
+          continuedText = joinContinuation(continuedText, assistantText);
+          if (outputContinuations < MAX_OUTPUT_CONTINUATIONS) {
+            outputContinuations++;
+            messages.push({
+              role: 'user',
+              content: [{ type: 'text', text: CONTINUE_AFTER_OUTPUT_LIMIT }],
+            });
+            if (continuedText && !/[\s]$/.test(continuedText)) {
+              // Keep the live assistant block readable across the boundary.
+              runtime.emit({ type: 'assistant-text', text: ' ' });
+            }
+            runtime.emit({
+              type: 'notice',
+              message: `Output limit reached; continuing (${outputContinuations}/${MAX_OUTPUT_CONTINUATIONS}).`,
+            });
+            continue;
+          }
+          runtime.emit({
+            type: 'notice',
+            message: 'Output limit reached again; the final answer may be incomplete.',
+          });
+          finalSummary = continuedText || lastText || 'Task complete.';
+          break;
+        }
+        finalSummary =
+          joinContinuation(continuedText, assistantText) || lastText || 'Task complete.';
         break;
       }
 

@@ -56,12 +56,16 @@ async function setup(profile: 'build' | 'plan' = 'build') {
         durationMs: 1,
       };
     }),
-    readFile: vi.fn(async () => ({
-      content: 'remote content',
-      truncated: false,
-      size: 14,
-      mode: 0o644,
-    })),
+    readFile: vi.fn(async (_host: string, _path: string, maxBytes: number, _timeout?: number, offset = 0) => {
+      const full = 'remote content';
+      const content = full.slice(offset, offset + maxBytes);
+      return {
+        content,
+        truncated: offset + content.length < full.length,
+        size: full.length,
+        mode: 0o644,
+      };
+    }),
     writeFile: vi.fn(async () => undefined),
     writeFileAtomic: vi.fn(async () => ({})),
     listDirectory: vi.fn(async () => directoryEntries),
@@ -210,6 +214,20 @@ describe('unified scope operations', () => {
       type: 'tool-result',
       name: 'read_file',
     });
+  });
+
+  it('truncates a large local file and supports reading from an offset', async () => {
+    const { root, executor, context } = await setup();
+    await fs.writeFile(path.join(root, 'big.txt'), '0123456789abcdefghij');
+
+    const read = await executor.readFile(
+      { scope: 'local', path: 'big.txt', max_bytes: 5, offset: 10 },
+      context,
+    );
+    expect(read.ok).toBe(true);
+    expect(read.results[0]?.stdout).toBe('abcde');
+    expect(read.summary).toContain('offset 10');
+    expect(read.summary).toContain('truncated');
   });
 
   it('deletes locally into the trash and moves or creates directories', async () => {

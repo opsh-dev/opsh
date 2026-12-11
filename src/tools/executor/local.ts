@@ -160,6 +160,8 @@ export async function localRead(
     typeof input.max_bytes === 'number' && input.max_bytes > 0
       ? Math.min(input.max_bytes, MAX_LOCAL_BYTES)
       : MAX_LOCAL_BYTES;
+  const offset =
+    typeof input.offset === 'number' && input.offset > 0 ? Math.floor(input.offset) : 0;
   const started = Date.now();
   let approval: CommandApprovalResult | undefined;
   try {
@@ -171,7 +173,10 @@ export async function localRead(
         return blocked('read_file', approval.reason ?? 'Local read denied');
       }
     }
-    const file = await workspace.readText(path, maxBytes);
+    const file = await workspace.read(path, maxBytes, offset);
+    if (file.content.includes('\u0000')) {
+      return blocked('read_file', `binary files are not supported for local text tools: ${path}`);
+    }
     const content = runtime.options.redactor.redact(file.content);
     await auditLocal(
       runtime,
@@ -184,7 +189,7 @@ export async function localRead(
     );
     return localResult(
       'read_file',
-      `Read ${path} (${file.size} bytes${file.truncated ? ', truncated' : ''})`,
+      `Read ${path} (${file.size} bytes${offset > 0 ? `, offset ${offset}` : ''}${file.truncated ? ', truncated' : ''})`,
       content,
       started,
     );

@@ -592,7 +592,7 @@ export class SshConnection {
     });
   }
 
-  async readFile(path: string, maxBytes: number, timeoutMs = 30_000): Promise<{
+  async readFile(path: string, maxBytes: number, timeoutMs = 30_000, offset = 0): Promise<{
     content: string;
     truncated: boolean;
     size: number;
@@ -627,14 +627,15 @@ export class SshConnection {
               return;
             }
             const size = Number(stats.size);
-            const length = Math.min(size, maxBytes);
+            const start = Math.max(0, Math.floor(offset));
+            const length = Math.min(Math.max(0, size - start), maxBytes);
             const buffer = Buffer.alloc(length);
             const done = (content: string): void => {
               clearTimeout(timer);
               sftp.close(handle, () => sftp.end());
               resolve({
                 content,
-                truncated: size > length,
+                truncated: start + length < size,
                 size,
                 ...(profile.supportsPosixMetadata
                   ? {
@@ -647,7 +648,7 @@ export class SshConnection {
               });
             };
             if (length === 0) return done('');
-            sftp.read(handle, buffer, 0, length, 0, (readError, bytesRead) => {
+            sftp.read(handle, buffer, 0, length, start, (readError, bytesRead) => {
               if (readError) {
                 clearTimeout(timer);
                 sftp.close(handle, () => sftp.end());

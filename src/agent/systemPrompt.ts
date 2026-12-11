@@ -120,6 +120,7 @@ HARD SAFETY RULES:
 WORKFLOW:
 ${focus}${commandStyle}
 ${workflow}
+- For a large file, read successive ranges with read_file offset and max_bytes instead of retrying the same call with a larger limit. A range past the response budget is truncated, not rejected.
 - When done, ${finish}. Keep it concise and operational.
 - If a result is truncated, say so and request a narrower command if more detail is essential.
 - If you need a decision, use ask_user.

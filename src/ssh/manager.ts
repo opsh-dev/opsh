@@ -347,7 +347,13 @@ export class ConnectionManager extends EventEmitter {
     return connection.startExec(command, options);
   }
 
-  async readFile(name: string, path: string, maxBytes: number, timeoutMs?: number): Promise<{
+  async readFile(
+    name: string,
+    path: string,
+    maxBytes: number,
+    timeoutMs?: number,
+    offset?: number,
+  ): Promise<{
     content: string;
     truncated: boolean;
     size: number;
@@ -358,7 +364,7 @@ export class ConnectionManager extends EventEmitter {
   }> {
     const connection = this.connection(name);
     if (!connection) throw new Error(`opsh: ${name} is not connected (${this.status(name)})`);
-    return connection.readFile(path, maxBytes, timeoutMs);
+    return connection.readFile(path, maxBytes, timeoutMs, offset);
   }
 
   async listDirectory(name: string, path: string, timeoutMs?: number): Promise<RemoteDirectoryEntry[]> {

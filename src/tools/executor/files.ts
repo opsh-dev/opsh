@@ -348,6 +348,8 @@ export async function readFile(
     typeof input.max_bytes === 'number' && input.max_bytes > 0
       ? Math.min(input.max_bytes, options.config.maxOutputBytes)
       : options.config.maxOutputBytes;
+  const offset =
+    typeof input.offset === 'number' && input.offset > 0 ? Math.floor(input.offset) : 0;
 
   const profiles = validation.hosts.map((host) => options.targets.profile(host));
   const unsupported = profiles.find((profile) => !profile.supportsSftp);
@@ -402,7 +404,13 @@ export async function readFile(
     runtime.emit({ type: 'host-start', name: 'read_file', host });
     const started = Date.now();
     try {
-      const file = await options.sessions.readFile(host, path, maxBytes, options.config.commandTimeoutMs);
+      const file = await options.sessions.readFile(
+        host,
+        path,
+        maxBytes,
+        options.config.commandTimeoutMs,
+        offset,
+      );
       const content = options.redactor.redact(file.content);
       const result: ToolHostResult = {
         host,
@@ -450,7 +458,7 @@ export async function readFile(
   const result: ToolResult = {
     tool: 'read_file',
     ok: results.every((entry) => entry.status === 'ok' || entry.status === 'skipped'),
-    summary: `Read ${options.redactor.redact(path)} on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts`,
+    summary: `Read ${options.redactor.redact(path)}${offset > 0 ? ` from offset ${offset}` : ''} on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts${results.some((entry) => entry.truncated) ? ', truncated' : ''}`,
     results,
   };
   return result;

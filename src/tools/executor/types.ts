@@ -55,7 +55,7 @@ interface RemoteSessions {
   exec(host: string, command: string, options: ExecOptions): Promise<ExecResult>;
   /** Optional: when present, commands become stoppable run handles. */
   startExec?(host: string, command: string, options: ExecOptions): Promise<RunningCommand>;
-  readFile(host: string, path: string, maxBytes: number, timeoutMs?: number): Promise<RemoteFileInfo>;
+  readFile(host: string, path: string, maxBytes: number, timeoutMs?: number, offset?: number): Promise<RemoteFileInfo>;
   writeFile(host: string, path: string, content: string, mode?: number, timeoutMs?: number): Promise<void>;
   writeFileAtomic(
     host: string,

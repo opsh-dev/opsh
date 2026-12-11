@@ -7,7 +7,7 @@ import { Workspace } from '../../../src/core/workspace.js';
 import { LLMError } from '../../../src/llm/errors.js';
 import { MockLLMProvider, textResponse, toolResponse } from '../../support/mockProvider.js';
 import type { MockResponder } from '../../support/mockProvider.js';
-import type { LLMProvider, LLMResponse } from '../../../src/llm/types.js';
+import type { LLMProvider, LLMRequest, LLMResponse } from '../../../src/llm/types.js';
 import { DEFAULT_RISK_RULES } from '../../../src/config/defaults.js';
 import { RiskClassifier } from '../../../src/safety/risk.js';
 import { Redactor } from '../../../src/safety/redaction.js';
@@ -981,6 +981,30 @@ describe('agent loop', () => {
     expect(task.iterations).toBe(1);
     expect(finalTools).toEqual([]);
     expect(finalPrompt).toContain('last model step');
+  });
+
+  it('continues a response cut off by the output limit', async () => {
+    const requests: LLMRequest[] = [];
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [],
+      responder: (request, callIndex) => {
+        requests.push(request);
+        if (callIndex === 0) return { ...textResponse('First half'), stopReason: 'length' };
+        return textResponse('second half');
+      },
+    });
+    const task = await setupResult.agent.runTask({
+      prompt: 'write a long answer',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+    expect(task.status).toBe('completed');
+    expect(task.summary).toBe('First half second half');
+    expect(requests).toHaveLength(2);
+    expect(JSON.stringify(requests[1]?.messages)).toContain('output token limit');
   });
 
   it('does not cap cumulative task tokens', async () => {
