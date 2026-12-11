@@ -27,6 +27,7 @@ export const DEFAULT_CONFIG: OpshConfig = {
     maxCaptureBytes: 1_048_576,
     maxToolResultChars: 12_000,
     maxContextChars: 80_000,
+    compactionKeepTokens: 15_000,
     autoTitle: true,
     failFast: false,
     reconnect: {
@@ -355,6 +356,8 @@ app:
   maxCaptureBytes: 1048576
   maxToolResultChars: 12000
   maxContextChars: 80000
+  # Recent tokens kept verbatim beside a compaction checkpoint.
+  compactionKeepTokens: 15000
   autoTitle: true            # let the active model name a new session
   failFast: false
   reconnect:

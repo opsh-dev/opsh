@@ -132,6 +132,7 @@ const configSchema = z
         maxCaptureBytes: z.number().int().min(1024),
         maxToolResultChars: z.number().int().min(1024),
         maxContextChars: z.number().int().min(4096),
+        compactionKeepTokens: z.number().int().min(0),
         autoTitle: z.boolean(),
         failFast: z.boolean(),
         reconnect: z

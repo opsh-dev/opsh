@@ -56,6 +56,8 @@ export interface AgentEngineOptions {
   maxToolResultChars?: number;
   /** Character budget for the in-task model message history when the model window is unknown. */
   maxContextChars?: number;
+  /** Recent tokens kept verbatim beside a compaction checkpoint. */
+  compactionKeepTokens?: number;
   /** Total model context window in tokens, when known. Enables token-aware compaction. */
   contextWindow?: number;
   maxTokens: number;

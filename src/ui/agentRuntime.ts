@@ -679,6 +679,7 @@ export class AgentRuntime {
       maxToolIterations: config.app.maxToolIterations,
       maxToolResultChars: config.app.maxToolResultChars,
       maxContextChars: config.app.maxContextChars,
+      compactionKeepTokens: config.app.compactionKeepTokens,
       ...(this.effectiveContextWindow()
         ? { contextWindow: this.effectiveContextWindow()! }
         : {}),

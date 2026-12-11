@@ -323,9 +323,12 @@ export async function localRead(
       path,
       approval,
     );
+    const nextOffset = offset + Buffer.byteLength(file.content, 'utf8');
     return localResult(
       'read_file',
-      `Read ${path} (${file.size} bytes${offset > 0 ? `, offset ${offset}` : ''}${file.truncated ? ', truncated' : ''})`,
+      `Read ${path} (${file.size} bytes${offset > 0 ? `, offset ${offset}` : ''}${
+        file.truncated ? `, truncated; next offset ${nextOffset}` : ''
+      })`,
       content,
       started,
     );

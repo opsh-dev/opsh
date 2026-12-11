@@ -131,6 +131,7 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
     maxToolIterations: config.app.maxToolIterations,
     maxToolResultChars: config.app.maxToolResultChars,
     maxContextChars: config.app.maxContextChars,
+    compactionKeepTokens: config.app.compactionKeepTokens,
     ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
     maxTokens,
     temperature: config.llm.temperature,
