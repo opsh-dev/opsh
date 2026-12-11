@@ -84,6 +84,8 @@ interface ToolExecutorConfig {
 
 export interface ToolContext {
   taskId: string;
+  /** Model tool-call id; keeps concurrent tool events associated. */
+  callId?: string;
   prompt: string;
   targetExpression: string;
   targetHosts: string[];
@@ -96,14 +98,15 @@ export interface ToolContext {
   workspace?: Workspace;
 }
 
-export type ToolStreamEvent =
+export type ToolStreamEvent = { callId?: string } & (
   | { type: 'tool-start'; name: string; summary: string; hosts: string[] }
   | { type: 'host-start'; name: string; host: string; command?: string }
   | { type: 'host-data'; host: string; stream: 'stdout' | 'stderr'; chunk: string }
   | { type: 'host-complete'; result: CommandResult }
   | { type: 'tool-result'; name: string; result: ToolResult }
   | { type: 'blocked'; name: string; reason: string; hosts: string[] }
-  | { type: 'plan'; plan: TaskPlan };
+  | { type: 'plan'; plan: TaskPlan }
+);
 
 export interface ToolHostResult {
   host: string;

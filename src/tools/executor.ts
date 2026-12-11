@@ -97,6 +97,19 @@ export class ToolExecutor implements ToolRuntime {
     this.options.onEvent?.(event);
   }
 
+  /**
+   * A per-call view that stamps every event with the tool-call id. Parallel
+   * read tools therefore keep their transcript blocks and host output apart.
+   */
+  private scoped(context: ToolContext): ToolRuntime {
+    if (!context.callId) return this;
+    const runtime = Object.create(this) as ToolRuntime;
+    Object.defineProperty(runtime, 'emit', {
+      value: (event: ToolStreamEvent) => this.emit({ ...event, callId: context.callId }),
+    });
+    return runtime;
+  }
+
   validateHosts(input: unknown, context: ToolContext): { hosts: string[]; blocked?: string[] } {
     if (!isStringArray(input) || input.length === 0) {
       return { hosts: [], blocked: ['hosts must be a non-empty array of host names'] };
@@ -217,79 +230,79 @@ export class ToolExecutor implements ToolRuntime {
   }
 
   runCommand(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return runCommandTool(this, input, context);
+    return runCommandTool(this.scoped(context), input, context);
   }
 
   readFile(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return readFileTool(this, input, context);
+    return readFileTool(this.scoped(context), input, context);
   }
 
   writeFile(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return writeFileTool(this, input, context);
+    return writeFileTool(this.scoped(context), input, context);
   }
 
   editFile(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return editFileTool(this, input, context);
+    return editFileTool(this.scoped(context), input, context);
   }
 
   listFiles(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return listFilesTool(this, input, context);
+    return listFilesTool(this.scoped(context), input, context);
   }
 
   glob(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return globTool(this, input, context);
+    return globTool(this.scoped(context), input, context);
   }
 
   grep(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return grepTool(this, input, context);
+    return grepTool(this.scoped(context), input, context);
   }
 
   deleteFile(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return deleteFileTool(this, input, context);
+    return deleteFileTool(this.scoped(context), input, context);
   }
 
   moveFile(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return moveFileTool(this, input, context);
+    return moveFileTool(this.scoped(context), input, context);
   }
 
   mkdir(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return mkdirTool(this, input, context);
+    return mkdirTool(this.scoped(context), input, context);
   }
 
   localList(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return localListTool(this, input, context);
+    return localListTool(this.scoped(context), input, context);
   }
 
   localRead(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return localReadTool(this, input, context);
+    return localReadTool(this.scoped(context), input, context);
   }
 
   localWrite(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return localWriteTool(this, input, context);
+    return localWriteTool(this.scoped(context), input, context);
   }
 
   localEdit(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return localEditTool(this, input, context);
+    return localEditTool(this.scoped(context), input, context);
   }
 
   uploadFile(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return uploadFileTool(this, input, context);
+    return uploadFileTool(this.scoped(context), input, context);
   }
 
   downloadFile(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return downloadFileTool(this, input, context);
+    return downloadFileTool(this.scoped(context), input, context);
   }
 
   askUser(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return askUser(this, input, context);
+    return askUser(this.scoped(context), input, context);
   }
 
   proposePlan(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return proposePlan(this, input, context);
+    return proposePlan(this.scoped(context), input, context);
   }
 
   summarize(input: Record<string, unknown>, context: ToolContext): ToolResult {
-    return summarize(this, input, context);
+    return summarize(this.scoped(context), input, context);
   }
 }
 

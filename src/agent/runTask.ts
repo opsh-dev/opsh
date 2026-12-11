@@ -12,6 +12,7 @@ import {
 import { newTaskId } from './taskId.js';
 import { detectionFailureMessage } from '../core/targetRuntime.js';
 import { UserError } from '../util/errors.js';
+import { mapLimit } from '../util/mapLimit.js';
 import type { TaskActivity, TaskPlan, TaskRecord } from '../core/types.js';
 import {
   checkpointText,
@@ -53,6 +54,9 @@ function joinContinuation(first: string, next: string): string {
   if (!next) return first;
   return /[\s]$/.test(first) || /^[\s]/.test(next) ? `${first}${next}` : `${first} ${next}`;
 }
+
+/** Read-only tools that can safely run together in one model round. */
+const PARALLEL_READ_TOOLS = new Set(['read_file', 'list_files', 'glob', 'grep']);
 
 /** Tools that change a target and therefore need an approved plan on multi-host tasks. */
 const MUTATING_TOOLS = new Set([
@@ -557,47 +561,31 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
 
       const toolResults: LLMContentBlock[] = [];
       let shouldStop = false;
-      for (const toolUse of toolUses) {
-        if (signal.aborted) {
-          toolResults.push({
-            type: 'tool_result',
-            tool_use_id: toolUse.id,
-            tool_name: toolUse.name,
-            content: 'Cancelled by operator before execution.',
-            is_error: true,
-          });
-          shouldStop = true;
-          break;
-        }
-        if (
-          options.planFirst &&
-          run.targetHosts.length > 1 &&
-          !planApproved &&
-          isRemoteMutation(toolUse.name, toolUse.input)
-        ) {
-          toolResults.push({
-            type: 'tool_result',
-            tool_use_id: toolUse.id,
-            tool_name: toolUse.name,
-            content:
-              'BLOCKED: a plan is required before running or writing on a multi-host target. Call propose_plan first.',
-            is_error: true,
-          });
-          continue;
-        }
+      const toolConcurrency = Math.max(
+        1,
+        Math.min(8, runtime.options.executor.options.config.concurrency),
+      );
 
-        let result: ToolResult;
-        try {
-          result = await runtime.executeTool(toolUse, task, targetSet, run, signal);
-        } catch (error) {
-          const message = options.redactor.redact(error instanceof Error ? error.message : String(error));
-          result = {
+      const runOne = async (toolUse: LLMToolUseBlock): Promise<ToolResult> => {
+        if (signal.aborted) {
+          return {
             tool: toolUse.name,
             ok: false,
-            summary: message,
+            summary: 'Cancelled by operator before execution.',
             results: [],
           };
         }
+        try {
+          return await runtime.executeTool(toolUse, task, targetSet, run, signal);
+        } catch (error) {
+          const message = options.redactor.redact(
+            error instanceof Error ? error.message : String(error),
+          );
+          return { tool: toolUse.name, ok: false, summary: message, results: [] };
+        }
+      };
+
+      const record = (toolUse: LLMToolUseBlock, result: ToolResult): void => {
         task.toolCalls.push({
           id: toolUse.id,
           name: toolUse.name,
@@ -616,6 +604,50 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
           ),
           ...(result.ok ? {} : { is_error: true }),
         });
+      };
+
+      for (let index = 0; index < toolUses.length; ) {
+        if (signal.aborted) {
+          shouldStop = true;
+          break;
+        }
+        const toolUse = toolUses[index]!;
+        if (
+          options.planFirst &&
+          run.targetHosts.length > 1 &&
+          !planApproved &&
+          isRemoteMutation(toolUse.name, toolUse.input)
+        ) {
+          toolResults.push({
+            type: 'tool_result',
+            tool_use_id: toolUse.id,
+            tool_name: toolUse.name,
+            content:
+              'BLOCKED: a plan is required before running or writing on a multi-host target. Call propose_plan first.',
+            is_error: true,
+          });
+          index++;
+          continue;
+        }
+
+        if (PARALLEL_READ_TOOLS.has(toolUse.name)) {
+          const group: LLMToolUseBlock[] = [];
+          let cursor = index;
+          while (cursor < toolUses.length && PARALLEL_READ_TOOLS.has(toolUses[cursor]!.name)) {
+            group.push(toolUses[cursor]!);
+            cursor++;
+          }
+          const results = await mapLimit(group, toolConcurrency, runOne);
+          for (let offset = 0; offset < group.length; offset++) {
+            record(group[offset]!, results[offset]!);
+          }
+          index = cursor;
+          if (signal.aborted) shouldStop = true;
+          continue;
+        }
+
+        const result = await runOne(toolUse);
+        record(toolUse, result);
         if (toolUse.name === 'propose_plan') {
           const plan = (result.data as { plan?: TaskPlan } | undefined)?.plan;
           if (plan?.status === 'approved' || plan?.status === 'edited') planApproved = true;
@@ -637,6 +669,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
           shouldStop = true;
           break;
         }
+        index++;
       }
       if (shouldStop) break;
       messages.push({ role: 'user', content: toolResults });

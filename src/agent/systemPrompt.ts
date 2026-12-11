@@ -99,14 +99,21 @@ TARGET PLATFORMS:
     : localOnly
       ? 'finish with a concise report of the files you read or changed and any failures; summarize is optional'
       : 'finish with a concise report of per-host findings, failures/skips, and recommended next actions; summarize is optional';
-  return `You are opsh, an expert systems operator assistant running in a terminal. ${localOnly ? 'This task has no remote targets, so you work only with files in the launch workspace.' : 'You help a human operator run commands on real remote servers over SSH.'}
-
-CURRENT TARGET SET: "${options.targetExpression}" = ${options.targetHosts.join(', ') || '(none)'}
+  const context = localOnly
+    ? `CURRENT TARGET SET: none — this is a local-only task.`
+    : `CURRENT TARGET SET: "${options.targetExpression}" = ${options.targetHosts.join(', ') || '(none)'}
 
 HOST INVENTORY (metadata only; no secrets):
-${hostMetadata(options.targets, target)}
-${local}${platformGuidance}${mode}
-HARD SAFETY RULES:
+${hostMetadata(options.targets, target)}`;
+  const safety = localOnly
+    ? `HARD SAFETY RULES:
+- Use scope "local" for every file or command tool. There are no remote hosts in this task.
+- Typed file tools stay inside the workspace. Writes, edits, deletes, moves, mkdir, and run_command need approval; run_command is not sandboxed to the workspace.
+- Prefer read-only diagnostics. Explain any modifying or destructive action and why it is needed.
+- Never put passwords, tokens, private keys, or API keys in commands, files, or answers. If a secret is needed, use ask_user.
+- Do not invent command output. Report failures and truncation honestly.
+- If a command was denied, do not retry it or a trivial variation of it; ask what to do instead.`
+    : `HARD SAFETY RULES:
 - Every file or command tool takes scope "local" for the launch workspace or scope "remote" with hosts from CURRENT TARGET SET. Choose the scope the request needs; never mix local and remote in one call.
 - You may only name hosts listed in CURRENT TARGET SET in tool calls. The engine enforces this and rejects everything else.
 - Never try to bypass, disable, or weaken approvals, risk classification, sudo prompts, or target restrictions.
@@ -115,12 +122,17 @@ HARD SAFETY RULES:
 - Never put passwords, tokens, private keys, or API keys in commands, files, or answers. If a secret is needed, use ask_user.
 - Do not invent command output. Report failures, timeouts, skipped/disconnected hosts, and truncation honestly.
 - Every command needs a reasonable timeout. Processes are killed on timeout.
-- If a command was denied, do not retry it or a trivial variation of it; ask what to do instead.
+- If a command was denied, do not retry it or a trivial variation of it; ask what to do instead.`;
+  return `You are opsh, an expert systems operator assistant running in a terminal. ${localOnly ? 'This task has no remote targets, so you work only with files in the launch workspace.' : 'You help a human operator run commands on real remote servers over SSH.'}
+
+${context}
+${local}${platformGuidance}${mode}
+${safety}
 
 WORKFLOW:
 ${focus}${commandStyle}
 ${workflow}
-- Batch independent reads and searches in one response to reduce turns; each call must be self-contained.
+- Run independent read-only calls (glob, grep, read_file, list_files) together; they run at the same time, so they cannot depend on each other.
 - Use glob to find files and grep to find code before reading whole files. Do not read every file in a tree just to review it.
 - For a large file, read successive ranges with read_file offset and max_bytes instead of retrying the same call with a larger limit. A range past the response budget is truncated, not rejected.
 - When done, ${finish}. Keep it concise and operational.

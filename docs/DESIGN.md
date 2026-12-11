@@ -174,7 +174,7 @@ Each task captures its mode when it is submitted. Changing `/policy` during a ru
 2. Send the model the fixed target list, host metadata, safety rules, and conversation.
 3. Stream text and structured tool calls.
 4. In build mode, refuse remote mutations (`run_command`, `write_file`, `edit_file`, `delete_file`, `move_file`, `mkdir`) on multi-host targets until `propose_plan` is approved. The operator can edit the plan inline; edits become the approved plan. In plan mode, `propose_plan` is not offered: the plan is the assistant's normal final answer, with no approval dialog, because nothing can execute.
-5. Execute one tool call at a time; a call may fan out across hosts in parallel (`app.concurrency`, default 10).
+5. Execute independent read-only tools in parallel; mutations, commands, plans, and approvals stay serial. A call may also fan out across hosts in parallel (`app.concurrency`, default 10).
 6. Send truncated tool results with omission notes back to the model. Full redacted results stay in `TaskRecord`.
 7. End on `summarize` or a plain final assistant message.
 8. Check the optional iteration cap and the cost cap every turn. `/stop` and pressing `Esc` twice abort streams and remote commands.

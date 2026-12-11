@@ -983,6 +983,60 @@ describe('agent loop', () => {
     expect(finalPrompt).toContain('last model step');
   });
 
+  it('runs batched read tools with call ids and keeps result order', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-parallel-'));
+    await fs.writeFile(path.join(root, 'a.txt'), 'alpha');
+    await fs.writeFile(path.join(root, 'b.txt'), 'beta');
+    const workspace = new Workspace(root);
+    try {
+      const setupResult = await setup({
+        hosts: [web],
+        target: ['web-01'],
+        targetExpression: 'web-01',
+        responses: [],
+        responder: (_request, callIndex) => {
+          if (callIndex === 0) {
+            return {
+              content: [
+                { type: 'tool_use', id: 'read-a', name: 'read_file', input: { scope: 'local', path: 'a.txt' } },
+                { type: 'tool_use', id: 'read-b', name: 'read_file', input: { scope: 'local', path: 'b.txt' } },
+              ],
+              stopReason: 'tool_use',
+              usage: { inputTokens: 100, outputTokens: 50 },
+            };
+          }
+          return textResponse('done');
+        },
+      });
+      const events: AgentEvent[] = [];
+      const task = await setupResult.agent.runTask({
+        prompt: 'read both files',
+        targetExpression: 'web-01',
+        targetHosts: ['web-01'],
+        workspace,
+        onEvent: (event) => events.push(event),
+      });
+      expect(task.status).toBe('completed');
+      expect(task.toolCalls.map((call) => call.id)).toEqual(['read-a', 'read-b']);
+      const toolEvents = events
+        .filter(
+          (event): event is Extract<AgentEvent, { type: 'tool-event' }> =>
+            event.type === 'tool-event',
+        )
+        .map((event) => event.event);
+      const starts = toolEvents
+        .filter((event) => event.type === 'tool-start')
+        .map((event) => event.callId);
+      const results = toolEvents
+        .filter((event) => event.type === 'tool-result')
+        .map((event) => event.callId);
+      expect(new Set(starts)).toEqual(new Set(['read-a', 'read-b']));
+      expect(new Set(results)).toEqual(new Set(['read-a', 'read-b']));
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('continues a response cut off by the output limit', async () => {
     const requests: LLMRequest[] = [];
     const setupResult = await setup({

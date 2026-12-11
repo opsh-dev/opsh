@@ -14,6 +14,7 @@ export function executeTool(
 ): Promise<ToolResult> | ToolResult {
   const context = {
     taskId: task.id,
+    callId: toolUse.id,
     prompt: run.prompt,
     targetExpression: run.targetExpression,
     targetHosts: run.targetHosts,

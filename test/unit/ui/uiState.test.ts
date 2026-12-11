@@ -390,6 +390,7 @@ describe('agent turn state', () => {
       commands: 1,
       edits: 0,
       reads: 0,
+      searches: 0,
     });
     expect(state.turns[turnId]?.finishedAt).toBeTypeOf('number');
     expect(state.activeTurnId).toBe(turnId);
@@ -399,6 +400,54 @@ describe('agent turn state', () => {
         (item) => item.kind === 'assistant' && item.text === 'All servers are healthy.',
       ),
     ).toBe(true);
+  });
+
+  it('keeps parallel tool output attached to its own call', () => {
+    const store = new UIStore();
+    const stream = makeStream(store);
+    stream.handleAgentEvent({
+      type: 'task-start',
+      task: { id: 'parallel-1', startedAt: new Date().toISOString() },
+    } as never);
+    const emit = (event: Record<string, unknown>): void =>
+      stream.handleAgentEvent({ type: 'tool-event', event } as never);
+
+    emit({ type: 'tool-start', callId: 'call-a', name: 'read_file', summary: 'read-only: read a.txt', hosts: ['local'] });
+    emit({ type: 'tool-start', callId: 'call-b', name: 'read_file', summary: 'read-only: read b.txt', hosts: ['local'] });
+    emit({ type: 'host-start', callId: 'call-a', name: 'read_file', host: 'local', command: 'read a.txt' });
+    emit({ type: 'host-start', callId: 'call-b', name: 'read_file', host: 'local', command: 'read b.txt' });
+    emit({ type: 'host-data', callId: 'call-a', host: 'local', stream: 'stdout', chunk: 'A' });
+    emit({ type: 'host-data', callId: 'call-b', host: 'local', stream: 'stdout', chunk: 'B' });
+    emit({
+      type: 'tool-result',
+      callId: 'call-a',
+      name: 'read_file',
+      result: {
+        tool: 'read_file',
+        ok: true,
+        summary: 'a',
+        results: [{ host: 'local', status: 'ok', exitCode: 0, durationMs: 1, stdout: 'A', stderr: '' }],
+      },
+    });
+    emit({
+      type: 'tool-result',
+      callId: 'call-b',
+      name: 'read_file',
+      result: {
+        tool: 'read_file',
+        ok: true,
+        summary: 'b',
+        results: [{ host: 'local', status: 'ok', exitCode: 0, durationMs: 1, stdout: 'B', stderr: '' }],
+      },
+    });
+
+    const transcript = store.getSnapshot().transcript;
+    const toolA = transcript.find((item) => item.kind === 'tool' && item.text.includes('a.txt'));
+    const toolB = transcript.find((item) => item.kind === 'tool' && item.text.includes('b.txt'));
+    const outputA = transcript.find((item) => item.kind === 'host-output' && item.toolId === toolA?.id);
+    const outputB = transcript.find((item) => item.kind === 'host-output' && item.toolId === toolB?.id);
+    expect(outputA?.stdout).toBe('A');
+    expect(outputB?.stdout).toBe('B');
   });
 
   it('toggles the active turn from the controller', () => {
