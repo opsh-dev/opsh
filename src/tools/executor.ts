@@ -6,6 +6,8 @@ import { askUser, proposePlan, summarize } from './executor/agentTools.js';
 import {
   deleteFile as deleteFileTool,
   editFile as editFileTool,
+  glob as globTool,
+  grep as grepTool,
   listFiles as listFilesTool,
   mkdir as mkdirTool,
   moveFile as moveFileTool,
@@ -232,6 +234,14 @@ export class ToolExecutor implements ToolRuntime {
 
   listFiles(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
     return listFilesTool(this, input, context);
+  }
+
+  glob(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    return globTool(this, input, context);
+  }
+
+  grep(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    return grepTool(this, input, context);
   }
 
   deleteFile(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {

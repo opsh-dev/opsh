@@ -75,6 +75,8 @@ interface ToolExecutorConfig {
   maxOutputBytes: number;
   /** Optional hard ceiling for captured stdout/stderr; SSH uses a default when omitted. */
   maxCaptureBytes?: number;
+  /** Characters returned to the model for one tool result; reads are capped to fit. */
+  maxToolResultChars?: number;
   commandTimeoutMs: number;
   failFast: boolean;
   auditPath?: string;

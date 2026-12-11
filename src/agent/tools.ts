@@ -51,6 +51,10 @@ export function executeTool(
       return executor.editFile(toolUse.input, context);
     case 'list_files':
       return executor.listFiles(toolUse.input, context);
+    case 'glob':
+      return executor.glob(toolUse.input, context);
+    case 'grep':
+      return executor.grep(toolUse.input, context);
     case 'delete_file':
       if (runtime.readOnly) {
         return {

@@ -10,6 +10,7 @@ import { Redactor } from '../../../src/safety/redaction.js';
 import { RiskClassifier } from '../../../src/safety/risk.js';
 import { InMemorySudo } from '../../../src/safety/sudo.js';
 import { ToolExecutor } from '../../../src/tools/executor.js';
+import { toolsForMode } from '../../../src/tools/definitions.js';
 import type { ToolContext, ToolStreamEvent } from '../../../src/tools/executor/types.js';
 import { host } from '../../support/fixtures.js';
 import { targetRuntime } from '../../support/targets.js';
@@ -107,6 +108,13 @@ afterEach(async () => {
 });
 
 describe('unified scope operations', () => {
+  it('offers glob and grep in plan mode', () => {
+    const names = toolsForMode(true, true, false).map((tool) => tool.name);
+    expect(names).toContain('glob');
+    expect(names).toContain('grep');
+    expect(names).not.toContain('write_file');
+  });
+
   it('routes read_file and write_file by scope', async () => {
     const { root, executor, context, sessions } = await setup();
 
@@ -228,6 +236,45 @@ describe('unified scope operations', () => {
     expect(read.results[0]?.stdout).toBe('abcde');
     expect(read.summary).toContain('offset 10');
     expect(read.summary).toContain('truncated');
+  });
+
+  it('searches local files with glob and grep', async () => {
+    const { root, executor, context } = await setup();
+    await fs.writeFile(path.join(root, 'match.ts'), 'export const needle = 1;\n');
+
+    const globbed = await executor.glob(
+      { scope: 'local', pattern: '**/*.ts' },
+      context,
+    );
+    expect(globbed.ok).toBe(true);
+    expect(globbed.results[0]?.stdout).toContain('match.ts');
+
+    const grepped = await executor.grep(
+      { scope: 'local', pattern: 'needle', literal: true, include: '**/*.ts' },
+      context,
+    );
+    expect(grepped.ok).toBe(true);
+    expect(grepped.results[0]?.stdout).toContain('match.ts');
+    expect(grepped.results[0]?.stdout).toContain('Line 1:');
+  });
+
+  it('searches remote files over SFTP with glob and grep', async () => {
+    const { executor, context } = await setup();
+
+    const globbed = await executor.glob(
+      { scope: 'remote', hosts: ['web-01'], pattern: '*.txt' },
+      context,
+    );
+    expect(globbed.ok).toBe(true);
+    expect(globbed.results[0]?.stdout).toContain('a.txt');
+
+    const grepped = await executor.grep(
+      { scope: 'remote', hosts: ['web-01'], pattern: 'remote', literal: true },
+      context,
+    );
+    expect(grepped.ok).toBe(true);
+    expect(grepped.results[0]?.stdout).toContain('a.txt');
+    expect(grepped.results[0]?.stdout).toContain('remote content');
   });
 
   it('deletes locally into the trash and moves or creates directories', async () => {

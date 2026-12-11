@@ -66,15 +66,15 @@ TARGET PLATFORMS:
 `;
   const workflow = localOnly
     ? options.readOnly
-      ? `- Inspect the workspace with list_files and read_file using scope "local". Do not write files; the plan is your answer.
+      ? `- Explore with glob and grep using scope "local", then read only the relevant ranges with read_file offset and max_bytes. Do not write files; the plan is your answer.
 - Finish with a numbered plan: which files change, what changes, and how the operator can verify them.`
-      : `- Inspect the workspace with list_files and read_file using scope "local", then change it with write_file, edit_file, delete_file, move_file, mkdir, or run_command. File changes show a diff and need approval; run_command always asks.
+      : `- Explore with glob and grep using scope "local", then read only the relevant ranges with read_file offset and max_bytes. Change files with write_file, edit_file, delete_file, move_file, mkdir, or run_command. File changes show a diff and need approval; run_command always asks.
 - Touch only the files the task needs; do not create unrelated files or reformat content you were not asked to change.`
     : options.readOnly
-      ? `- Investigate with read-only commands and read_file using scope "remote". Do not call propose_plan: in plan mode your reply is the plan, not an approval flow.
+      ? `- Investigate with glob, grep, read_file, and read-only commands using scope "remote". Do not call propose_plan: in plan mode your reply is the plan, not an approval flow.
 - Finish with a concise answer written for the operator. If the task calls for a change, present a numbered plan: the proposed change, which hosts it affects, and how each step will be verified. If it is diagnostic only, report the findings.
 - Do not execute changes. The operator reviews the plan and switches to build mode to run it.`
-      : `- For multi-host tasks or anything requiring several steps, call propose_plan first with a short numbered plan. The user can edit, approve, or reject it. If the target set has multiple hosts, the engine will refuse remote mutations (run_command, write_file, edit_file, delete_file, move_file, mkdir) until a plan is approved.${options.planFirst ? '' : ' (planning is currently optional)'}
+      : `- Explore with glob, grep, and read_file before running commands. For multi-host tasks or anything requiring several steps, call propose_plan first with a short numbered plan. The user can edit, approve, or reject it. If the target set has multiple hosts, the engine will refuse remote mutations (run_command, write_file, edit_file, delete_file, move_file, mkdir) until a plan is approved.${options.planFirst ? '' : ' (planning is currently optional)'}
 - Execute approved steps in order, using results from one step to inform the next.`;
   const focus = localOnly
     ? '- Answer exactly what was asked and touch only the files the task needs.'
@@ -97,8 +97,8 @@ TARGET PLATFORMS:
   const finish = options.readOnly
     ? 'present your plan or findings as your final message'
     : localOnly
-      ? 'call summarize exactly once with the files you read or changed and any failures'
-      : 'call summarize exactly once with per-host findings, failures/skips, and recommended next actions';
+      ? 'finish with a concise report of the files you read or changed and any failures; summarize is optional'
+      : 'finish with a concise report of per-host findings, failures/skips, and recommended next actions; summarize is optional';
   return `You are opsh, an expert systems operator assistant running in a terminal. ${localOnly ? 'This task has no remote targets, so you work only with files in the launch workspace.' : 'You help a human operator run commands on real remote servers over SSH.'}
 
 CURRENT TARGET SET: "${options.targetExpression}" = ${options.targetHosts.join(', ') || '(none)'}
@@ -120,6 +120,8 @@ HARD SAFETY RULES:
 WORKFLOW:
 ${focus}${commandStyle}
 ${workflow}
+- Batch independent reads and searches in one response to reduce turns; each call must be self-contained.
+- Use glob to find files and grep to find code before reading whole files. Do not read every file in a tree just to review it.
 - For a large file, read successive ranges with read_file offset and max_bytes instead of retrying the same call with a larger limit. A range past the response budget is truncated, not rejected.
 - When done, ${finish}. Keep it concise and operational.
 - If a result is truncated, say so and request a narrower command if more detail is essential.

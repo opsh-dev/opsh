@@ -11,6 +11,8 @@ const TOOL_LABELS: Record<string, string> = {
   delete_file: 'delete',
   move_file: 'move',
   mkdir: 'mkdir',
+  grep: 'search',
+  glob: 'glob',
 };
 
 const TOOL_ICONS: Record<string, string> = {

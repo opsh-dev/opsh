@@ -344,10 +344,12 @@ export async function readFile(
   }
   const path = attemptedPath;
   if (!path) return runtime.blockedResult('read_file', validation.hosts, 'path must be a non-empty string');
-  const maxBytes =
+  const resultLimit = Math.max(1_024, (options.config.maxToolResultChars ?? 12_000) - 1_024);
+  const requestedBytes =
     typeof input.max_bytes === 'number' && input.max_bytes > 0
       ? Math.min(input.max_bytes, options.config.maxOutputBytes)
       : options.config.maxOutputBytes;
+  const maxBytes = Math.min(requestedBytes, resultLimit);
   const offset =
     typeof input.offset === 'number' && input.offset > 0 ? Math.floor(input.offset) : 0;
 

@@ -133,6 +133,7 @@ describe('agent turn layout', () => {
         commands: 1,
         edits: 0,
         reads: 0,
+        searches: 0,
       },
     });
 
@@ -149,7 +150,7 @@ describe('agent turn layout', () => {
     // The duplicate streamed answer wins over the task summary.
     expect(turn.final?.kind).toBe('assistant');
     expect(turn.final?.text).toBe('Disk usage is healthy.');
-    expect(turn.counts).toEqual({ thoughts: 1, commands: 1, edits: 0, reads: 0 });
+    expect(turn.counts).toEqual({ thoughts: 1, commands: 1, edits: 0, reads: 0, searches: 0 });
     expect(turnSummaryLine(turn)).toContain('1 command, 1 thought');
     expect(turnSummaryLine(turn)).toContain('18.4s');
     expect(turnSummaryLine(turn)).toContain('ctrl+o to expand');
@@ -189,6 +190,7 @@ describe('agent turn layout', () => {
         commands: 1,
         edits: 0,
         reads: 0,
+        searches: 0,
       },
     });
 
@@ -215,6 +217,7 @@ describe('agent turn layout', () => {
         commands: 0,
         edits: 0,
         reads: 0,
+        searches: 0,
       },
     });
     const turn = blocks[0] as AgentTurnBlock;
@@ -239,6 +242,7 @@ describe('agent turn layout', () => {
         commands: 0,
         edits: 0,
         reads: 0,
+        searches: 0,
         retry: {
           attempt: 2,
           maxAttempts: 3,

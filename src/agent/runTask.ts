@@ -37,7 +37,7 @@ import type { RunTaskOptions } from './types.js';
 /** A single context overflow may need one compaction; allow a second for a poor estimate. */
 const MAX_OVERFLOW_RECOVERIES = 2;
 
-/** Continue a response cut off by the output limit, as OpenCode does. */
+/** Continue a response cut off by the output limit. */
 const MAX_OUTPUT_CONTINUATIONS = 2;
 const CONTINUE_AFTER_OUTPUT_LIMIT =
   'Your last response hit the output token limit. Do not apologize, recap, or repeat yourself. Continue exactly where you stopped, in smaller pieces if needed.';

@@ -18,6 +18,8 @@ approval, and audit rules.
 | Tool | `scope: "local"` | `scope: "remote"` |
 | --- | --- | --- |
 | `list_files` | Lists a workspace directory. | Runs a read-only `ls -la` on each target host. |
+| `glob` | Finds workspace paths matching a glob such as `**/*.ts`. | Finds paths on each target host over SFTP. |
+| `grep` | Searches workspace file contents by regex or literal text; sensitive files are skipped. | Searches target files over SFTP; sensitive files are skipped. |
 | `read_file` | Reads a workspace-relative file; sensitive paths ask first. `offset` and `max_bytes` select a range. | Reads an absolute path on each target host; sensitive paths ask first. `offset` and `max_bytes` select a range. |
 | `write_file` | Atomic write inside the workspace, with a diff and approval. | Atomic write on each target host, with a diff and approval. |
 | `edit_file` | Replaces one exact, unique text block in a workspace file. | Replaces one exact, unique text block on each target host. |
@@ -56,9 +58,12 @@ Examples:
 
 `read_file` returns at most `max_bytes` starting at `offset` (bytes). A file
 larger than the requested range is truncated, not rejected; the result says so.
-Read later sections with a larger `offset`. The model-facing result may be
-clipped further by `app.maxToolResultChars`, so prefer ranges that fit that
-budget.
+Read later sections with a larger `offset`. Read ranges are capped to leave room
+for `app.maxToolResultChars`, so prefer ranges that fit that budget.
+
+Prefer `glob` to find files and `grep` to find code before reading whole files.
+Both search tools are read-only and remain available in plan mode. Local
+`run_command` stays blocked in plan mode.
 
 ```json
 {
@@ -67,6 +72,14 @@ budget.
   "hosts": ["web-01"],
   "path": "/etc/nginx/nginx.conf"
 }
+```
+
+```json
+{ "tool": "glob", "scope": "local", "pattern": "src/**/*.ts" }
+```
+
+```json
+{ "tool": "grep", "scope": "local", "pattern": "runTask", "include": "*.ts" }
 ```
 
 ```json

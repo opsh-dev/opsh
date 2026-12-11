@@ -8,6 +8,8 @@ import { editFile as editRemoteFile, readFile as readRemoteFile, writeFile as wr
 import {
   deleteLocal,
   localEdit,
+  localGlob,
+  localGrep,
   localList,
   localRead,
   localWrite,
@@ -15,6 +17,7 @@ import {
   moveLocal,
   runLocalCommand,
 } from './local.js';
+import { remoteSearch } from './search.js';
 
 type Scope = 'local' | 'remote';
 
@@ -207,6 +210,64 @@ export async function listFiles(
     );
     return { ...result, summary: `Listed ${target} on ${scope.hosts.length} host(s)` };
   });
+}
+
+export async function glob(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolResult> {
+  const scope = resolveScope(input, context);
+  if ('error' in scope) return scopedError(runtime, 'glob', scope.error);
+  const pattern = typeof input.pattern === 'string' ? input.pattern.trim() : '';
+  if (!pattern) return scopedError(runtime, 'glob', 'pattern must be a non-empty string');
+  const path = pathOf(input);
+  const command = `glob ${pattern}${path ? ` ${path}` : ''}`;
+  const summary = withRisk('read-only', `${pattern}${path ? ` in ${path}` : ''}`);
+  if (scope.scope === 'local') {
+    return runTool(runtime, 'glob', summary, ['local'], () =>
+      localGlob(runtime, input, context),
+    );
+  }
+  const unsupported = unsupportedSftp(runtime, scope.hosts);
+  if (unsupported) {
+    return scopedError(runtime, 'glob', `Target profile ${profileLabel(unsupported)} has no SFTP file access.`);
+  }
+  if (!runtime.options.sessions.listDirectory) {
+    return scopedError(runtime, 'glob', 'This transport does not support SFTP directory listing.');
+  }
+  return runTool(runtime, 'glob', summary, scope.hosts, () =>
+    remoteSearch(runtime, input, context, scope.hosts, 'glob', command),
+  );
+}
+
+export async function grep(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolResult> {
+  const scope = resolveScope(input, context);
+  if ('error' in scope) return scopedError(runtime, 'grep', scope.error);
+  const pattern = typeof input.pattern === 'string' ? input.pattern.trim() : '';
+  if (!pattern) return scopedError(runtime, 'grep', 'pattern must be a non-empty string');
+  const path = pathOf(input);
+  const command = `grep ${pattern}${path ? ` ${path}` : ''}`;
+  const summary = withRisk('read-only', `${pattern}${path ? ` in ${path}` : ''}`);
+  if (scope.scope === 'local') {
+    return runTool(runtime, 'grep', summary, ['local'], () =>
+      localGrep(runtime, input, context),
+    );
+  }
+  const unsupported = unsupportedSftp(runtime, scope.hosts);
+  if (unsupported) {
+    return scopedError(runtime, 'grep', `Target profile ${profileLabel(unsupported)} has no SFTP file access.`);
+  }
+  if (!runtime.options.sessions.listDirectory) {
+    return scopedError(runtime, 'grep', 'This transport does not support SFTP directory listing.');
+  }
+  return runTool(runtime, 'grep', summary, scope.hosts, () =>
+    remoteSearch(runtime, input, context, scope.hosts, 'grep', command),
+  );
 }
 
 export async function readFile(

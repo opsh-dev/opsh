@@ -9,6 +9,18 @@ import type { OperationScope } from '../../core/types.js';
 import type { Workspace } from '../../core/workspace.js';
 import { mapLimit } from '../../util/mapLimit.js';
 import type { ToolRuntime } from './runtime.js';
+import {
+  compileSearchPattern,
+  findMatches,
+  formatGlob,
+  formatGrep,
+  globToRegExp,
+  matchGlob,
+  MAX_SEARCH_BYTES,
+  MAX_SEARCH_FILES,
+  searchLimit,
+  type GrepMatch,
+} from './search.js';
 import type { ToolContext, ToolHostResult, ToolResult } from './types.js';
 
 const MAX_LOCAL_BYTES = 1_048_576;
@@ -147,6 +159,125 @@ export async function localList(
   }
 }
 
+interface LocalSearchEntry {
+  path: string;
+  relative: string;
+}
+
+function localSearchEntries(
+  workspace: Workspace,
+  path: string,
+): LocalSearchEntry[] {
+  const prefix = path ? workspace.relative(workspace.resolve(path)) : '';
+  const entries: LocalSearchEntry[] = [];
+  for (const entry of workspace.listTreeSync()) {
+    if (entry.type !== 'file') continue;
+    if (prefix && entry.path !== prefix && !entry.path.startsWith(`${prefix}/`)) continue;
+    const relative =
+      !prefix || entry.path === prefix
+        ? (entry.path.split('/').pop() ?? entry.path)
+        : entry.path.slice(prefix.length + 1);
+    entries.push({ path: entry.path, relative });
+  }
+  return entries;
+}
+
+export async function localGlob(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolResult> {
+  const workspace = workspaceOf(context);
+  if (!workspace) return blocked('glob', 'No local workspace is active.');
+  const pattern = typeof input.pattern === 'string' ? input.pattern.trim() : '';
+  if (!pattern) return blocked('glob', 'pattern must be a non-empty string');
+  const path = typeof input.path === 'string' ? input.path.trim() : '';
+  const limit = searchLimit(input.limit);
+  const started = Date.now();
+  try {
+    const matcher = globToRegExp(pattern);
+    const entries = localSearchEntries(workspace, path);
+    const paths: string[] = [];
+    for (const entry of entries) {
+      const candidate = pattern.includes('/')
+        ? entry.relative
+        : (entry.relative.split('/').pop() ?? entry.relative);
+      if (!matcher.test(candidate)) continue;
+      paths.push(entry.relative);
+      if (paths.length >= limit) break;
+    }
+    const truncated = entries.length > MAX_SEARCH_FILES || paths.length >= limit;
+    const text = runtime.options.redactor.redact(formatGlob(paths.slice(0, limit), truncated));
+    await auditLocal(runtime, context, 'read', `glob ${pattern} ${path}`.trim(), 'allow', path || '.');
+    return localResult(
+      'glob',
+      paths.length > 0 ? `Found ${paths.length} files` : 'No files found',
+      text,
+      started,
+    );
+  } catch (error) {
+    return blocked('glob', runtime.options.redactor.redact((error as Error).message));
+  }
+}
+
+export async function localGrep(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolResult> {
+  const workspace = workspaceOf(context);
+  if (!workspace) return blocked('grep', 'No local workspace is active.');
+  const pattern = typeof input.pattern === 'string' ? input.pattern.trim() : '';
+  if (!pattern) return blocked('grep', 'pattern must be a non-empty string');
+  const path = typeof input.path === 'string' ? input.path.trim() : '';
+  const include = typeof input.include === 'string' ? input.include.trim() : '';
+  const literal = input.literal === true;
+  const caseSensitive = input.caseSensitive !== false;
+  const limit = searchLimit(input.limit);
+  const started = Date.now();
+  try {
+    const matcher = compileSearchPattern(pattern, literal, caseSensitive);
+    const entries = localSearchEntries(workspace, path).slice(0, MAX_SEARCH_FILES);
+    const matches: GrepMatch[] = [];
+    let skippedSensitive = 0;
+    let truncatedFiles = 0;
+    const platform = process.platform === 'win32' ? 'windows' : 'linux';
+    for (const entry of entries) {
+      if (matches.length >= limit) break;
+      if (include && !matchGlob(entry.relative, include)) continue;
+      const absolute = workspace.resolve(entry.path);
+      if (classifyReadPath(absolute, platform) === 'sensitive') {
+        skippedSensitive++;
+        continue;
+      }
+      const file = await workspace.read(entry.path, MAX_SEARCH_BYTES);
+      if (file.truncated) truncatedFiles++;
+      if (file.content.includes('\u0000')) continue;
+      matches.push(...findMatches(entry.relative, file.content, matcher, limit - matches.length));
+    }
+    const truncated = entries.length >= MAX_SEARCH_FILES || matches.length >= limit;
+    const text = runtime.options.redactor.redact(
+      formatGrep(matches, { truncated, skippedSensitive, truncatedFiles }),
+    );
+    await auditLocal(
+      runtime,
+      context,
+      'read',
+      `grep ${pattern} ${path}`.trim(),
+      'allow',
+      path || '.',
+    );
+    return localResult(
+      'grep',
+      matches.length > 0 ? `Found ${matches.length} matches` : 'No matches found',
+      text,
+      started,
+    );
+  } catch (error) {
+    return blocked('grep', runtime.options.redactor.redact((error as Error).message));
+  }
+}
+
 export async function localRead(
   runtime: ToolRuntime,
   input: Record<string, unknown>,
@@ -156,10 +287,15 @@ export async function localRead(
   if (!workspace) return blocked('read_file', 'No local workspace is active.');
   const path = typeof input.path === 'string' ? input.path.trim() : '';
   if (!path) return blocked('read_file', 'path must be a non-empty string');
-  const maxBytes =
+  const resultLimit = Math.max(
+    1_024,
+    (runtime.options.config.maxToolResultChars ?? 12_000) - 1_024,
+  );
+  const requestedBytes =
     typeof input.max_bytes === 'number' && input.max_bytes > 0
       ? Math.min(input.max_bytes, MAX_LOCAL_BYTES)
       : MAX_LOCAL_BYTES;
+  const maxBytes = Math.min(requestedBytes, resultLimit);
   const offset =
     typeof input.offset === 'number' && input.offset > 0 ? Math.floor(input.offset) : 0;
   const started = Date.now();

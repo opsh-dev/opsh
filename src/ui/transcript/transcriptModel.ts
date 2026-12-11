@@ -398,7 +398,7 @@ export function buildTranscriptTurns(
       notes: [],
       startedAt: item.at,
       expanded: false,
-      counts: { thoughts: 0, commands: 0, edits: 0, reads: 0 },
+      counts: { thoughts: 0, commands: 0, edits: 0, reads: 0, searches: 0 },
     });
   }
   return output;

@@ -57,6 +57,7 @@ export class TranscriptStream {
       commands: 0,
       edits: 0,
       reads: 0,
+      searches: 0,
     };
     this.deps.update({ turns, activeTurnId: turnId });
     return turnId;
@@ -75,7 +76,7 @@ export class TranscriptStream {
     });
   }
 
-  private bumpTurn(field: 'thoughts' | 'commands' | 'edits' | 'reads'): void {
+  private bumpTurn(field: 'thoughts' | 'commands' | 'edits' | 'reads' | 'searches'): void {
     const id = this.turnId();
     if (!id) return;
     const state = this.deps.getState();
@@ -375,7 +376,9 @@ export class TranscriptStream {
               ? 'edits'
               : event.name === 'read_file'
                 ? 'reads'
-                : undefined;
+                : event.name === 'grep' || event.name === 'glob'
+                  ? 'searches'
+                  : undefined;
         if (count) this.bumpTurn(count);
         this.deps.update({ transcript });
         break;

@@ -184,6 +184,7 @@ export async function createServices(options: ServiceOptions): Promise<Services>
         concurrency: config.app.concurrency,
         maxOutputBytes: config.app.maxOutputBytes,
         maxCaptureBytes: config.app.maxCaptureBytes,
+        maxToolResultChars: config.app.maxToolResultChars,
         commandTimeoutMs: config.app.commandTimeoutMs,
         failFast: config.app.failFast,
       },

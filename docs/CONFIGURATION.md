@@ -146,7 +146,7 @@ Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, and op
 | `maxToolIterations` | `0` | Maximum agent tool rounds per task, 0–200. `0` disables the cap; stop with `/stop` or Esc twice. A positive value asks the model to wrap up with no tools on the final round instead of failing the task. |
 | `maxOutputBytes` | `16384` | Maximum bytes per stdout/stderr stream and per file read sent to the model. |
 | `maxCaptureBytes` | `1048576` | Hard ceiling per stdout/stderr stream retained in memory and task history. Bytes beyond it are dropped (head and tail kept) and marked truncated. |
-| `maxToolResultChars` | `12000` | Aggregate characters of one tool result sent back to the model across all hosts. Full output remains in task history. |
+| `maxToolResultChars` | `12000` | Aggregate characters of one tool result sent back to the model across all hosts. Read chunks are capped to fit, so use `offset` for more. Full output remains in task history. |
 | `maxContextChars` | `80000` | Fallback character budget for the in-task history when the selected model has no `contextWindow`. With a known window, opsh uses token budgeting instead. |
 | `autoTitle` | `true` | Enable automatic session titles. Normal prompts use the active model in a separate tool-free request with low reasoning effort when supported. `/run` and `/runbooks` use a local title from the command or runbook name and make no model request. A manual rename always wins. |
 | `failFast` | `false` | Abort remaining hosts after the first failure. |

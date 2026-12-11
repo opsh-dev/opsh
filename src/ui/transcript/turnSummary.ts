@@ -6,12 +6,13 @@ import type { AgentTurnRetryState } from './types.js';
 
 /** Count the reasoning and tool steps inside one turn. */
 export function countTurnSteps(steps: readonly TranscriptBlock[]): TurnCounts {
-  const counts: TurnCounts = { thoughts: 0, commands: 0, edits: 0, reads: 0 };
+  const counts: TurnCounts = { thoughts: 0, commands: 0, edits: 0, reads: 0, searches: 0 };
   const addTool = (tool: ToolItem): void => {
     const name = toolParts(tool).name;
     if (name === 'run_command' || tool.tool === undefined) counts.commands += 1;
     else if (name === 'write_file' || name === 'edit_file') counts.edits += 1;
     else if (name === 'read_file') counts.reads += 1;
+    else if (name === 'grep' || name === 'glob') counts.searches += 1;
   };
   for (const step of steps) {
     if (step.kind === 'thinking') counts.thoughts += 1;
@@ -30,6 +31,7 @@ export function turnStatsLine(counts: TurnCounts): string {
     counts.edits > 0 ? countLabel(counts.edits, 'edit') : undefined,
     counts.thoughts > 0 ? countLabel(counts.thoughts, 'thought') : undefined,
     counts.reads > 0 ? countLabel(counts.reads, 'read') : undefined,
+    counts.searches > 0 ? countLabel(counts.searches, 'search') : undefined,
   ].filter((part): part is string => Boolean(part));
   return parts.length > 0 ? parts.join(', ') : 'no steps';
 }

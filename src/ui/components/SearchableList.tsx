@@ -324,9 +324,7 @@ function WindowedSearchableList<T extends SearchListItem>(
 
 /**
  * Answer-list variant: every row grows to fit its wrapped label, the list is a
- * native scrollbox, and the selected row is revealed as the cursor moves. This
- * mirrors the way opencode renders form choices; menus keep the one-row list
- * above.
+ * native scrollbox, and the selected row is revealed as the cursor moves. Menus keep the one-row list above.
  */
 function WrappedSearchableList<T extends SearchListItem>(
   props: SearchableListProps<T>,
