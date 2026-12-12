@@ -1,0 +1,93 @@
+name: Auto-tag release
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: auto-tag-release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Tag release
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+      - name: Detect version bump
+        id: release
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          node --input-type=module - <<'NODE' >> "$GITHUB_OUTPUT"
+          import { execFileSync } from 'node:child_process';
+          import fs from 'node:fs';
+
+          const version = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
+          const defaults = fs.readFileSync('src/config/defaults.ts', 'utf8');
+          if (!defaults.includes(`export const OPSH_VERSION = '${version}';`)) {
+            console.error('OPSH_VERSION does not match package.json');
+            process.exit(1);
+          }
+
+          const sha = process.env.SHA;
+          const parent = JSON.parse(
+            execFileSync('git', ['show', `${sha}^:package.json`], { encoding: 'utf8' }),
+          );
+          if (parent.version === version) {
+            console.log('release=false');
+            process.exit(0);
+          }
+
+          console.log('release=true');
+          console.log(`version=${version}`);
+          console.log(`tag=v${version}`);
+          NODE
+      - name: Check tag
+        id: tag
+        if: steps.release.outputs.release == 'true'
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          git fetch --tags origin
+          if git rev-parse --verify --quiet "refs/tags/$TAG" >/dev/null; then
+            existing="$(git rev-list -n 1 "$TAG")"
+            if [ "$existing" != "$SHA" ]; then
+              echo "tag $TAG already exists at $existing, expected $SHA" >&2
+              exit 1
+            fi
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Create tag
+        if: steps.release.outputs.release == 'true' && steps.tag.outputs.exists == 'false'
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" "$SHA" -m "opsh $TAG"
+          git push origin "refs/tags/$TAG"
+      - name: Dispatch release
+        if: steps.release.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: gh workflow run release.yml --ref main -f "tag=$TAG"

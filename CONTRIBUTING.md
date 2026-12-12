@@ -110,13 +110,16 @@ the full CI workflow before it is merged.
 
 ## Releases
 
-Maintainers release in two steps; see the release section in
+Maintainers create a release pull request; see the release section in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 1. From an up-to-date `main`, `npm run release -- minor` creates a
    `release/vX.Y.Z` branch, updates the version, pushes it, and opens a pull
    request.
-2. After that pull request is merged, update `main` and run
-   `npm run release -- tag` to create and push `vX.Y.Z`.
+2. After that pull request is merged, CI runs on `main`. When it succeeds, the
+   auto-tag workflow creates and pushes `vX.Y.Z` and starts the release
+   workflow.
+3. If the tag is not created automatically, run
+   `npm run release -- tag` from an up-to-date `main` as a manual fallback.
 
-Release tags are created only from reviewed `main` commits.
+Release tags are created only from reviewed `main` commits with successful CI.

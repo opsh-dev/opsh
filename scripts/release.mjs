@@ -14,9 +14,9 @@ const USAGE = `Usage:
 Bump mode creates release/vX.Y.Z from an up-to-date main, runs the local checks,
 updates the version, pushes the branch, and opens a pull request.
 
-After that pull request is merged, run tag mode from an up-to-date main. It
-creates and pushes v<package version>. Pushing the tag runs
-.github/workflows/release.yml.
+After that pull request is merged, CI runs on main. When it passes,
+.github/workflows/auto-tag.yml creates and pushes v<package version> and starts
+.github/workflows/release.yml. Tag mode remains available as a manual fallback.
 
 Options:
   --dry-run      Print the planned steps without changing anything.
@@ -158,6 +158,34 @@ function remoteBranchExists(branch) {
   return output.length > 0;
 }
 
+function successfulCiFor(sha) {
+  if (!hasCommand('gh')) return undefined;
+  try {
+    const output = execFileSync(
+      'gh',
+      [
+        'run',
+        'list',
+        '--workflow',
+        'ci.yml',
+        '--branch',
+        'main',
+        '--commit',
+        sha,
+        '--limit',
+        '20',
+        '--json',
+        'conclusion',
+      ],
+      { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    const runs = JSON.parse(output);
+    return Array.isArray(runs) && runs.some((run) => run?.conclusion === 'success');
+  } catch {
+    return undefined;
+  }
+}
+
 function pullRequestUrl(repository, branch) {
   return repository ? `${repository}/compare/main...${branch}?expand=1` : undefined;
 }
@@ -171,9 +199,12 @@ function printManualPullRequest(repository, branch) {
 
 function printAfterMerge() {
   console.log('\nAfter the pull request is merged:');
-  console.log('  git switch main');
-  console.log('  git pull --ff-only');
-  console.log('  npm run release -- tag');
+  console.log('  CI runs on main. If it passes, the auto-tag workflow creates the release tag');
+  console.log('  and starts the release workflow. If the tag is not created automatically, use');
+  console.log('  the manual fallback from an up-to-date main:');
+  console.log('    git switch main');
+  console.log('    git pull --ff-only');
+  console.log('    npm run release -- tag');
 }
 
 function printReleaseWorkflow(repository, tag) {
@@ -197,7 +228,10 @@ function openPullRequest(repository, branch, target, noPr) {
     '',
     'This updates `package.json`, `package-lock.json`, and `OPSH_VERSION`.',
     '',
-    'After this pull request is merged, create the release tag from `main`:',
+    'After this pull request is merged, CI runs on `main`. If it passes, the',
+    `auto-tag workflow creates \`v${target}\` and starts the release workflow.`,
+    '',
+    'If the tag is not created automatically, use the manual fallback from `main`:',
     '',
     '```bash',
     'git switch main',
@@ -386,12 +420,22 @@ async function tagMode(values, repository) {
     console.warn(`release: warning: HEAD is not the ${tag} release commit; tagging current main anyway`);
   }
 
-  console.log(`\nTag release ${tag} on main.`);
+  console.log(`\nTag release ${tag} on main (manual fallback).`);
   if (values['dry-run']) {
     console.log('\nDry run. Would run:');
     console.log(`  git tag -a ${tag} -m "opsh ${tag}"`);
     if (!values['no-push']) console.log(`  git push origin ${tag}`);
     return;
+  }
+
+  const ci = successfulCiFor(git('rev-parse', 'HEAD'));
+  if (ci === false) {
+    fail('no successful CI run for HEAD on main; wait for CI to pass before tagging');
+  }
+  if (ci === undefined) {
+    console.warn(
+      'release: warning: could not confirm CI status; the release workflow will verify it before publishing',
+    );
   }
 
   if (!values.yes) {

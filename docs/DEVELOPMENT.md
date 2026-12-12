@@ -159,11 +159,16 @@ Releases use a release pull request, so `main` stays protected:
    `release/vX.Y.Z`, updates the version and `OPSH_VERSION`, pushes the branch,
    and opens a pull request.
 2. Review and merge the pull request after CI passes.
-3. From the updated `main`, `npm run release -- tag` creates and pushes
-   `vX.Y.Z`.
+3. CI runs on the merge commit. When it succeeds,
+   `.github/workflows/auto-tag.yml` creates and pushes `vX.Y.Z`, then starts
+   `.github/workflows/release.yml` for that tag.
 
-The tag push starts the release workflow. Do not bypass `main` protection for
-ordinary feature, fix, or version-bump commits.
+The tag is created only from a successful `main` CI run. If CI fails, no tag or
+release is created; fix the failure and rerun CI. `npm run release -- tag`
+remains available as a manual fallback from an up-to-date `main`.
+
+Do not bypass `main` protection for ordinary feature, fix, or version-bump
+commits.
 
 ## Packaging
 
@@ -192,7 +197,16 @@ steps, `--no-push` to stop after the local branch and commit, `--no-pr` to print
 the compare URL instead of creating the pull request, `--skip-checks` only when
 CI already passed, and `--yes` for non-interactive use.
 
-After the release pull request is merged:
+After the release pull request is merged, CI runs on `main`. When it succeeds,
+`.github/workflows/auto-tag.yml` creates the annotated `vX.Y.Z` tag and
+dispatches the release workflow. No manual tag step is needed in the normal
+path. The workflow only acts when the merge commit changes the `package.json`
+version; ordinary `main` commits are ignored. It uses the repository
+`GITHUB_TOKEN`; no release PAT is required. If tag protection blocks it, use the
+manual fallback.
+
+If the tag is not created automatically, wait for `main` CI to pass and use the
+manual fallback:
 
 ```bash
 git switch main
@@ -200,14 +214,17 @@ git pull --ff-only
 npm run release -- tag
 ```
 
-Tag mode checks that `main` is clean and current and that `OPSH_VERSION` matches
-`package.json`, creates the annotated `vX.Y.Z` tag, and pushes it. Use
-`--dry-run` or `--no-push` for a preview or a local-only tag. The release
-workflow re-runs CI; tag mode does not repeat the local check suite.
+Tag mode checks that `main` is clean and current, that `OPSH_VERSION` matches
+`package.json`, and, when `gh` is available, that CI passed for `HEAD`; it then
+creates the annotated `vX.Y.Z` tag and pushes it. Use `--dry-run` or
+`--no-push` for a preview or a local-only tag.
 
-Pushing the `v*` tag runs `.github/workflows/release.yml`, which:
+Pushing a `v*` tag or dispatching `.github/workflows/release.yml` runs it, and
+it:
 
-1. runs the CI workflow;
+1. checks that the tag matches the package version and that CI passed for the
+   tag commit on `main`, reusing that result instead of repeating the full
+   suite;
 2. builds and smoke-tests `opsh-<os>-<arch>[-musl].gz` for Linux (glibc and musl), macOS, and Windows; musl binaries are tested inside an Alpine container;
 3. publishes `@opsh-dev/opsh` to npm with provenance (trusted publishing, no `NPM_TOKEN`);
 4. creates the GitHub release with the binaries and `SHA256SUMS`.
