@@ -17,6 +17,10 @@ permissions:
 env:
   TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}
 
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   # The tag is created only after CI passes on main. Reuse that result instead
   # of running the full test suite again; the binaries are still smoke-tested
@@ -168,7 +172,7 @@ jobs:
 
   publish-npm:
     name: Publish to npm
-    needs: verify
+    needs: [verify, binaries]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
