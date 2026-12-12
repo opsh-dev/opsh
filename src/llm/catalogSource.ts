@@ -138,14 +138,22 @@ function keyEnvFor(providerId: string, env: readonly string[]): string | undefin
   return env[0] ?? presetFor(providerId)?.apiKeyEnv;
 }
 
+/**
+ * models.dev publishes base URLs in AI SDK form, where Anthropic-compatible
+ * providers include the `/v1` version segment. The Anthropic SDK appends
+ * `/v1/messages` itself, so drop the segment to avoid `/v1/v1/messages`.
+ */
+function anthropicBaseURLFor(api: string): string {
+  return api.replace(/\/+$/, '').replace(/\/v1$/, '');
+}
+
 function baseURLFor(
   providerId: string,
   providerApi: string | undefined,
   kind: LlmProviderKind,
 ): string | undefined {
-  if (providerApi) return providerApi;
-  const preset = presetFor(providerId)?.baseURL;
-  if (preset) return preset;
+  const base = providerApi ?? presetFor(providerId)?.baseURL;
+  if (base) return kind === 'anthropic' ? anthropicBaseURLFor(base) : base;
   if (kind === 'openai-responses') return 'https://api.openai.com/v1';
   return undefined;
 }

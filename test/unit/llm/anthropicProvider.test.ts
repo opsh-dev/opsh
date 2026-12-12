@@ -105,6 +105,21 @@ describe('Anthropic prompt caching', () => {
     });
   });
 
+  it('does not duplicate /v1 when the base URL includes it', async () => {
+    process.env.OPSH_TEST_ANTHROPIC_KEY = 'anthropic-test-key';
+    let requestPath: string | undefined;
+    server = http.createServer((req, res) => {
+      requestPath = req.url;
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ type: 'error', error: { type: 'not_found_error', message: 'nope' } }));
+    });
+    await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
+    const address = server.address() as AddressInfo;
+    const provider = new AnthropicProvider(model(`http://127.0.0.1:${address.port}/anthropic/v1`));
+    await provider.stream(request, () => undefined).catch(() => undefined);
+    expect(requestPath).toBe('/anthropic/v1/messages');
+  });
+
   it('cancels a stream that stalls after response headers', async () => {
     process.env.OPSH_TEST_ANTHROPIC_KEY = 'anthropic-test-key';
     server = http.createServer((_req, res) => {

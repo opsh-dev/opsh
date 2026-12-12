@@ -89,6 +89,16 @@ export function anthropicUsageOf(usage: Anthropic.Usage): LLMUsage {
   return result;
 }
 
+/**
+ * The Anthropic SDK appends `/v1/messages` to its base URL. Accept both the
+ * SDK form (`https://host/anthropic`) and the AI SDK form that includes the
+ * version segment (`https://host/anthropic/v1`) so catalog and config URLs
+ * do not produce `/v1/v1/messages`.
+ */
+function baseURLForSdk(baseURL: string): string {
+  return baseURL.replace(/\/+$/, '').replace(/\/v1$/, '');
+}
+
 function timeoutOf(config: LlmModelConfig): number {
   return config.requestTimeoutMs ?? 120_000;
 }
@@ -128,7 +138,7 @@ export class AnthropicProvider implements LLMProvider {
       const sdk = await import('@anthropic-ai/sdk');
       this.client ??= new sdk.Anthropic({
         apiKey: this.apiKey,
-        ...(this.config.baseURL ? { baseURL: this.config.baseURL } : {}),
+        ...(this.config.baseURL ? { baseURL: baseURLForSdk(this.config.baseURL) } : {}),
         // Retries are owned by runModelCall so they are bounded, visible, and
         // consistent with every other provider.
         maxRetries: 0,
