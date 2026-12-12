@@ -5,20 +5,29 @@
 ```bash
 npm install
 npm run dev       # tsx src/cli.ts
-npm run build     # tsc to dist/
 npm run typecheck
+npm test
+npm run build     # tsc to dist/
 ```
 
-Node.js 26.4 or newer is required; OpenTUI uses Node's FFI. The TUI requires an interactive terminal; non-interactive use is available through CLI subcommands such as `hosts`, `models`, `audit`, `config`, `sessions`, `runs`, `exec`, and `attach`.
+Node.js 26.4 or newer is required; OpenTUI uses Node's FFI. The TUI requires an
+interactive terminal; non-interactive use is available through CLI subcommands
+such as `hosts`, `models`, `audit`, `config`, `sessions`, `runs`, `exec`, and
+`attach`.
 
-npm 12 blocks dependency lifecycle scripts by default. A fresh `npm ci` warns that `esbuild`, `ssh2`, and `cpu-features` were skipped; installs and tests still work because esbuild uses its platform package and `ssh2` falls back to pure JavaScript. To build the optional native crypto binding with npm 12, approve the scripts and rebuild:
+npm 12 and newer block dependency lifecycle scripts by default. A fresh `npm ci`
+with those versions warns that `esbuild`, `ssh2`, and `cpu-features` were
+skipped; installs and tests still work because esbuild uses its platform package
+and `ssh2` falls back to pure JavaScript. To build the optional native crypto
+binding, approve the scripts and rebuild:
 
 ```bash
 npm install-scripts approve esbuild ssh2 cpu-features
 npm rebuild
 ```
 
-The npm bundled with Node 26.4 predates this policy.
+The npm version bundled with Node 26.4 predates this policy, so this only
+applies if you installed a newer npm separately.
 
 ## Scripts
 
@@ -31,6 +40,7 @@ The npm bundled with Node 26.4 predates this policy.
 | `npm test` | Run unit and integration tests. |
 | `npm run test:unit` | Run only `test/unit`. |
 | `npm run test:integration` | Run only `test/integration`. |
+| `npm run release` | Create a release pull request or manually tag a release. See [Releases](#releases). |
 
 ## Project layout
 
@@ -71,6 +81,8 @@ test/
   support/        shared fixtures and the mock LLM provider
   unit/           mirrors src/
   integration/    real OpenSSH fixtures and Docker fixture
+scripts/          release, packaging, and version helpers
+.github/          CI and release workflows
 docs/             user and developer documentation
 ```
 
@@ -127,7 +139,12 @@ See [the Docker fixture README](../test/integration/docker/README.md) for the fu
 
 ## Adding a provider
 
-Implement the `LLMProvider` interface in `src/llm/`, register the provider kind in `src/llm/config.ts` and `src/llm/registry.ts`, and add validation plus tests. Provider construction must not write secrets. Local providers should support cancellation and streaming tool calls if they are intended to drive the agent.
+Implement the `LLMProvider` interface in `src/llm/`, register the provider kind
+in `src/llm/config.ts` and `src/llm/registry.ts`, and add validation plus tests.
+Add a preset in `src/llm/presets.ts` for fixed base URLs or key names, and map
+catalog providers in `src/llm/catalogSource.ts`. Provider construction must not
+write secrets. Local providers should support cancellation and streaming tool
+calls if they are intended to drive the agent.
 
 ## Contributing and review workflow
 
@@ -145,43 +162,38 @@ Recommended `main` protection:
 - require no approvals while the project has one maintainer, and one approval
   after a second regular maintainer joins.
 
-Do not push feature or fix commits directly to `main`. Dependabot opens grouped
-minor and patch updates for npm and GitHub Actions; major updates are reviewed
-individually and every dependency pull request goes through CI. Create the
-`dependencies` and `github-actions` labels in repository settings so Dependabot
-can apply them.
+Dependabot opens grouped minor and patch updates for npm and GitHub Actions;
+major updates are reviewed individually and every dependency pull request goes
+through CI. Create the `dependencies` and `github-actions` labels in repository
+settings so Dependabot can apply them.
 
-### Protected `main` and releases
+### Protected `main`
 
-Releases use a release pull request, so `main` stays protected:
-
-1. From an up-to-date `main`, `npm run release -- minor` creates
-   `release/vX.Y.Z`, updates the version and `OPSH_VERSION`, pushes the branch,
-   and opens a pull request.
-2. Review and merge the pull request after CI passes.
-3. CI runs on the merge commit. When it succeeds,
-   `.github/workflows/auto-tag.yml` creates and pushes `vX.Y.Z`, then starts
-   `.github/workflows/release.yml` for that tag.
-
-The tag is created only from a successful `main` CI run. If CI fails, no tag or
-release is created; fix the failure and rerun CI. `npm run release -- tag`
-remains available as a manual fallback from an up-to-date `main`.
-
-Do not bypass `main` protection for ordinary feature, fix, or version-bump
-commits.
+Do not push feature, fix, or version-bump commits directly to `main`. Releases
+also land through a pull request; see [Releases](#releases).
 
 ## Packaging
 
-`npm run build` writes the executable to `dist/cli.js`. The package includes `dist`, `README.md`, `SECURITY.md`, and `docs`, and is published as `@opsh-dev/opsh`.
+`npm run build` writes the executable to `dist/cli.js`. The package includes
+`dist`, `README.md`, `SECURITY.md`, and `docs`, and is published as
+`@opsh-dev/opsh`.
 
-The primary distribution is a standalone binary built with Bun, because the npm package requires Node.js 26.4+ for `node:ffi`:
+The primary distribution is a standalone binary built with Bun, because the npm
+package requires Node.js 26.4+ for `node:ffi`:
 
 ```bash
 npm run build:binary
 ./dist/opsh --version
 ```
 
-Releases are tag-driven. Create a release pull request first:
+## Releases
+
+Releases are tag-driven and use a release pull request so `main` stays
+protected.
+
+### Create the release pull request
+
+From an up-to-date `main`:
 
 ```bash
 git switch main
@@ -196,6 +208,10 @@ opens a pull request with `gh` when available. Use `--dry-run` to preview the
 steps, `--no-push` to stop after the local branch and commit, `--no-pr` to print
 the compare URL instead of creating the pull request, `--skip-checks` only when
 CI already passed, and `--yes` for non-interactive use.
+
+Review and merge the pull request after CI passes.
+
+### Tag and publish
 
 After the release pull request is merged, CI runs on `main`. When it succeeds,
 `.github/workflows/auto-tag.yml` creates the annotated `vX.Y.Z` tag and
@@ -225,14 +241,39 @@ it:
 1. checks that the tag matches the package version and that CI passed for the
    tag commit on `main`, reusing that result instead of repeating the full
    suite;
-2. builds and smoke-tests `opsh-<os>-<arch>[-musl].gz` for Linux (glibc and musl), macOS, and Windows; musl binaries are tested inside an Alpine container;
-3. publishes `@opsh-dev/opsh` to npm with provenance (trusted publishing, no `NPM_TOKEN`);
+2. builds and smoke-tests `opsh-<os>-<arch>[-musl].gz` for Linux (glibc and
+   musl), macOS, and Windows; musl binaries are tested inside an Alpine
+   container;
+3. publishes `@opsh-dev/opsh` to npm with provenance (trusted publishing, no
+   `NPM_TOKEN`);
 4. creates the GitHub release with the binaries and `SHA256SUMS`.
 
-One-time setup: make the repository public, configure the npm trusted publisher for `@opsh-dev/opsh` (repository `opsh-dev/opsh`, workflow `release.yml`), and set GitHub Pages to deploy from Actions for the `site/` directory and the `opsh.dev` domain.
+### One-time release setup
 
-`opsh upgrade` downloads the asset for the running platform from the latest release, verifies it against `SHA256SUMS`, replaces the binary atomically, and runs `opsh --version` as a smoke test before deleting the previous copy. Installations managed by npm upgrade through `npm install -g @opsh-dev/opsh@latest`; Homebrew and Scoop installs are refused. The TUI `/upgrade` command reuses the same `checkForUpdate()` and `upgrade()` functions; it runs one launch-time check for the header badge (`ui.checkForUpdates`) and otherwise only checks when the operator invokes the command. `upgrade()` reports stages and download bytes through `onProgress`; the CLI renders them in place when stdout is a terminal, and the TUI dialog throttles them into a small bar.
+Make the repository public, configure the npm trusted publisher for
+`@opsh-dev/opsh` (repository `opsh-dev/opsh`, workflow `release.yml`), and set
+GitHub Pages to deploy from Actions for the `site/` directory and the
+`opsh.dev` domain.
 
-`opsh uninstall` removes the installed binary and the installer's PATH block. With `--purge` it also deletes `~/.config/opsh`, `~/.local/share/opsh`, and `~/.cache/opsh`; `--dry-run` prints the plan, and `--purge` requires `--yes` when stdin is not a terminal.
+## Upgrade and uninstall
 
-To test the installer or updater against an unreleased build, publish a prerelease (drafts are not publicly downloadable) and set `OPSH_VERSION` to its tag.
+`opsh upgrade` downloads the asset for the running platform from the latest
+release, verifies it against `SHA256SUMS`, replaces the binary atomically, and
+runs `opsh --version` as a smoke test before deleting the previous copy.
+Installations managed by npm upgrade through
+`npm install -g @opsh-dev/opsh@latest`; Homebrew and Scoop installs are
+refused. The TUI `/upgrade` command reuses the same `checkForUpdate()` and
+`upgrade()` functions; it runs one launch-time check for the header badge
+(`ui.checkForUpdates`) and otherwise only checks when the operator invokes the
+command. `upgrade()` reports stages and download bytes through `onProgress`;
+the CLI renders them in place when stdout is a terminal, and the TUI dialog
+throttles them into a small bar.
+
+`opsh uninstall` removes the installed binary and the installer's PATH block.
+With `--purge` it also deletes `~/.config/opsh`, `~/.local/share/opsh`, and
+`~/.cache/opsh`; `--dry-run` prints the plan, and `--purge` requires `--yes`
+when stdin is not a terminal.
+
+To test the installer or updater against an unreleased build, publish a
+prerelease (drafts are not publicly downloadable) and set `OPSH_VERSION` to its
+tag.

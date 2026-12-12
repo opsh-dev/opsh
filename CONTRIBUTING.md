@@ -22,13 +22,14 @@ required.
 ```bash
 npm install
 npm run dev        # tsx src/cli.ts
+npm run typecheck
 npm test
 npm run build
 ```
 
-The TUI needs a real interactive terminal. Non-interactive commands are
-available through the CLI subcommands listed in
-[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+The TUI needs a real interactive terminal. Non-interactive commands and setup
+notes, including npm lifecycle-script handling, are in
+[Development](docs/DEVELOPMENT.md#setup).
 
 ## Workflow
 
@@ -56,19 +57,31 @@ requests; releases are cut separately.
 
 ## Local verification
 
-Run the same checks as CI before opening or updating a pull request:
+Run the checks relevant to your change before opening or updating a pull
+request. CI runs the full set.
+
+Every change:
 
 ```bash
 npm run typecheck
-npx tsc -p tsconfig.json --noEmit --noUnusedLocals --noUnusedParameters
 npm test
+```
+
+When imports, files, or cleanup changed, also run the strict TypeScript check:
+
+```bash
+npx tsc -p tsconfig.json --noEmit --noUnusedLocals --noUnusedParameters
+```
+
+When packaging or release configuration changed, also run:
+
+```bash
 npm run build
 npm pack --dry-run
 ```
 
-When TypeScript, imports, or packaging changed, run the strict `tsc` command and
-`npm run build`. When only tests or documentation changed, the relevant test
-command is sufficient, but CI still runs the full set.
+Documentation-only changes do not need the build or packaging checks; CI still
+runs the full set.
 
 For TUI changes, also verify in a real terminal:
 
@@ -110,16 +123,7 @@ the full CI workflow before it is merged.
 
 ## Releases
 
-Maintainers create a release pull request; see the release section in
-[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
-
-1. From an up-to-date `main`, `npm run release -- minor` creates a
-   `release/vX.Y.Z` branch, updates the version, pushes it, and opens a pull
-   request.
-2. After that pull request is merged, CI runs on `main`. When it succeeds, the
-   auto-tag workflow creates and pushes `vX.Y.Z` and starts the release
-   workflow.
-3. If the tag is not created automatically, run
-   `npm run release -- tag` from an up-to-date `main` as a manual fallback.
+Maintainers cut releases with a release pull request; full instructions are in
+[Releases](docs/DEVELOPMENT.md#releases).
 
 Release tags are created only from reviewed `main` commits with successful CI.
