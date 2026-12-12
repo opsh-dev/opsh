@@ -148,6 +148,32 @@ describe('models.dev catalog normalization', () => {
     expect(deepseek.models[0]?.baseURL).toBe('https://api.deepseek.com');
   });
 
+  it('drops the version segment from Anthropic-compatible provider APIs', () => {
+    const providers = normalizeModelsDevCatalog({
+      'minimax-coding-plan': {
+        id: 'minimax-coding-plan',
+        name: 'MiniMax Token Plan (minimax.io)',
+        env: ['MINIMAX_API_KEY'],
+        npm: '@ai-sdk/anthropic',
+        api: 'https://api.minimax.io/anthropic/v1',
+        models: {
+          'MiniMax-M2': {
+            id: 'MiniMax-M2',
+            name: 'MiniMax M2',
+            type: 'chat',
+            tool_call: true,
+          },
+        },
+      },
+    });
+    const minimax = providers.find((provider) => provider.id === 'minimax-coding-plan')!;
+    expect(minimax.models[0]).toMatchObject({
+      provider: 'anthropic',
+      baseURL: 'https://api.minimax.io/anthropic',
+      apiKeyEnv: 'MINIMAX_API_KEY',
+    });
+  });
+
   it('reuses bundled ids for models that already existed', () => {
     const providers = normalizeModelsDevCatalog(fixture);
     const openai = providers.find((provider) => provider.id === 'openai')!;
