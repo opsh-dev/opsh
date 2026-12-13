@@ -175,13 +175,19 @@ export class AgentEngine implements AgentRuntime {
     signal: AbortSignal,
     originalSignal: AbortSignal | undefined,
     onAbort: () => void,
+    messages?: readonly LLMMessage[],
   ): Promise<TaskRecord> {
     void signal;
     originalSignal?.removeEventListener('abort', onAbort);
     task.endedAt = task.endedAt ?? new Date().toISOString();
     if (task.status === 'running') task.status = 'completed';
     this.options.approvals.resetTask(task.id);
-    this.context.record(task, this.options.redactor, this.options.approvals.getMode());
+    this.context.record(
+      task,
+      this.options.redactor,
+      this.options.approvals.getMode(),
+      messages,
+    );
     try {
       await fs.mkdir(this.options.tasksDir, { recursive: true });
       await fs.writeFile(

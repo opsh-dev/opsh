@@ -219,6 +219,13 @@ export class AppController implements Approver, SshSecretPrompts {
     providers: () => this.models.providers(),
     sessions: () => [...this.sessions.choices()],
     currentSessionId: () => this.sessions.currentId(),
+    treeTurns: () => this.sessions.treeTurns(),
+    leafId: () => this.sessions.leafId(),
+    switchLeaf: (turnId) => this.sessions.switchLeaf(turnId),
+    forkFrom: (turnId) => this.sessions.forkFrom(turnId),
+    copyTurnPrompt: (turnId) => this.copyTurnPrompt(turnId),
+    currentLabel: () => this.sessions.currentLabel(),
+    labelLeaf: (label) => this.sessions.labelLeaf(label),
     resumeSession: (id) => this.sessions.resume(id),
     applyTarget: (expression) => this.applyTarget(expression),
     selectModel: (id) => this.selectModel(id),
@@ -642,6 +649,15 @@ export class AppController implements Approver, SshSecretPrompts {
 
   newSession(): Promise<void> {
     return this.sessions.newSession();
+  }
+
+  forkSession(): Promise<boolean> {
+    return this.sessions.fork();
+  }
+
+  private copyTurnPrompt(turnId: string): void {
+    const prompt = this.sessions.promptForTurn(turnId);
+    if (prompt) this.copySelection(prompt);
   }
 
   hideSessionTab(id: string): void {

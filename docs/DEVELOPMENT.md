@@ -106,6 +106,7 @@ Unit tests cover:
 - known-hosts and SSH config parsing;
 - model registry, provider presets, OpenAI-compatible/Responses/Gemini providers, retry and usage accounting, native Markdown rendering, prompt and modal editor state, and transcript grouping;
 - the agent loop with a scripted provider, including target escapes, plan gating, denials, skipped hosts, and secret leakage;
+- durable sessions: append-only turn logs, v1 migration, turn identity/parent chains, native turn messages, crash checkpoints, branch selection, labels, fork, the session-tree picker, and the prompt turn context menu;
 - runbook parsing, variables, target containment, previews, and stop-on-failure behavior.
 
 Integration tests start real `sshd` processes with generated keys. They verify key auth, concurrent channels, multiple hosts, jump hosts, host-key refusal, auth failure, SFTP read/write, and remote timeout kills.

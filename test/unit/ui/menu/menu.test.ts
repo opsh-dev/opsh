@@ -16,6 +16,8 @@ import {
   buildSessionsMenu,
   buildRenameSessionMenu,
   buildTabActionsMenu,
+  buildTreeMenu,
+  buildTurnActionsMenu,
   buildTargetMenu,
   DISCONNECT_PROVIDER_MENU_ITEM,
   dismissesAnchoredMenu,
@@ -37,6 +39,7 @@ import { PALETTE_COMMANDS } from '../../../../src/ui/menu/palette.js';
 import { themes } from '../../../../src/ui/theme.js';
 import { UIStore } from '../../../../src/ui/store.js';
 import { hosts } from '../../../support/fixtures.js';
+import type { ContextTurn } from '../../../../src/agent/context.js';
 
 const views: HostView[] = hosts.map((host) => ({
   host,
@@ -62,6 +65,55 @@ describe('minimal menu chrome', () => {
   it('only shows a warning when the policy is locked', () => {
     expect(buildPolicyMenu('build', false).warning).toBeUndefined();
     expect(buildPolicyMenu('plan', true).warning).toContain('Locked');
+  });
+
+  it('offers switch and fork actions for a non-current turn', () => {
+    expect(buildTurnActionsMenu(false).items.map((item) => item.label)).toEqual([
+      'Copy prompt',
+      'Switch to this turn',
+      'Fork from this turn',
+    ]);
+    expect(buildTurnActionsMenu(true).items.map((item) => item.label)).toEqual([
+      'Copy prompt',
+      'Fork from this turn',
+    ]);
+  });
+
+  it('keeps an interleaved current path together in the session tree', () => {
+    const turns: ContextTurn[] = [
+      { id: 't1', parentId: null, prompt: 'root', summary: '', status: 'completed', actions: [], at: '2026-11-26T10:00:00.000Z' },
+      { id: 't2', parentId: 't1', prompt: 'other', summary: '', status: 'completed', actions: [], at: '2026-11-26T10:01:00.000Z' },
+      { id: 't3', parentId: 't1', prompt: 'current', summary: '', status: 'completed', actions: [], at: '2026-11-26T10:02:00.000Z' },
+    ];
+    const menu = buildTreeMenu(turns, 't3');
+    expect(menu.items.map((item) => item.label)).toEqual([
+      '1. root',
+      '3. current',
+      '2. other',
+    ]);
+    expect(menu.items.map((item) => item.section)).toEqual([
+      'Current branch',
+      'Current branch',
+      'Other turns',
+    ]);
+    expect(menu.items[1]?.selected).toBe(true);
+  });
+
+  it('shows the current branch and sibling turns in the session tree', () => {
+    const turns: ContextTurn[] = [
+      { id: 't1', parentId: null, prompt: 'root', summary: '', status: 'completed', actions: [], at: '2026-11-26T10:00:00.000Z' },
+      { id: 't2', parentId: 't1', label: 'fix nginx', prompt: 'left', summary: '', status: 'completed', actions: [], at: '2026-11-26T10:01:00.000Z' },
+      { id: 't3', parentId: 't1', prompt: 'right', summary: '', status: 'completed', actions: [], at: '2026-11-26T10:02:00.000Z' },
+    ];
+    const menu = buildTreeMenu(turns, 't2');
+    expect(menu.items.map((item) => item.section)).toEqual([
+      'Current branch',
+      'Current branch',
+      'Other turns',
+    ]);
+    expect(menu.items[1]?.selected).toBe(true);
+    expect(menu.items[1]?.label).toBe('2. fix nginx');
+    expect(menu.warning).toContain('branch');
   });
 
   it('lists sessions with the new-session row first and the current one marked', () => {

@@ -1,6 +1,7 @@
 import { groupOrder, hostGroup, UNGROUPED } from '../../core/group.js';
 import type { HostView } from '../../core/types.js';
-import type { SessionSummary } from '../../agent/session.js';
+import { titleFromPrompt, type SessionSummary } from '../../agent/session.js';
+import { branchTurns, type ContextTurn } from '../../agent/context.js';
 import { EFFORT_SETTINGS, type EffortSetting } from '../../llm/effort.js';
 import { APPROVAL_MODE_ORDER, type ApprovalMode } from '../../safety/modes.js';
 import {
@@ -409,6 +410,60 @@ export function buildSessionsMenu(
       selected: session.id === currentId,
     })),
   );
+}
+
+export function buildTreeMenu(
+  turns: readonly ContextTurn[],
+  leafId?: string,
+): MenuState {
+  const position = new Map<string, number>();
+  turns.forEach((turn, index) => {
+    if (turn.id) position.set(turn.id, index + 1);
+  });
+  const branch = branchTurns(turns, leafId).filter(
+    (turn): turn is ContextTurn & { id: string } => turn.id !== undefined,
+  );
+  const onBranch = new Set(branch.map((turn) => turn.id));
+  const other = turns.filter(
+    (turn): turn is ContextTurn & { id: string } =>
+      turn.id !== undefined && !onBranch.has(turn.id),
+  );
+  const item = (turn: ContextTurn & { id: string }, section?: string): MenuItem => ({
+    id: `turn:${turn.id}`,
+    label: `${position.get(turn.id) ?? '?'}. ${
+      turn.label ?? titleFromPrompt(turn.prompt, 60)
+    }`,
+    ...(section ? { section } : {}),
+    selected: turn.id === leafId,
+  });
+  const hasOther = other.length > 0;
+  // Keep the active root-to-leaf path together and place every sibling branch
+  // after it. Chronological interleaving would repeat the section heading.
+  const items = [
+    ...branch.map((turn) => item(turn, hasOther ? 'Current branch' : undefined)),
+    ...other.map((turn) => item(turn, 'Other turns')),
+  ];
+  return buildMenu('tree', 'Session tree', items, {
+    ...(items.length > 1
+      ? { warning: 'Selecting another turn moves this tab to that branch.' }
+      : {}),
+  });
+}
+
+export function buildTurnActionsMenu(isCurrent: boolean): MenuState {
+  return buildMenu('turn-actions', 'Turn', [
+    { id: 'copy-prompt', label: 'Copy prompt' },
+    ...(isCurrent ? [] : [{ id: 'switch-turn', label: 'Switch to this turn' }]),
+    { id: 'fork-turn', label: 'Fork from this turn' },
+  ]);
+}
+
+export function buildLabelTurnMenu(label: string): MenuState {
+  return buildMenu('label-turn', 'Label branch', [], {
+    listHidden: true,
+    input: { label: 'Label', value: label, placeholder: 'branch label (empty clears)' },
+    inputFocused: true,
+  });
 }
 
 /** Right-click menu for one session tab. */

@@ -256,6 +256,27 @@ describe('prompt queue', () => {
     expect(stream).toHaveBeenCalledTimes(1);
   });
 
+  it('attaches the session turn id to the starting prompt', async () => {
+    const harness = setup();
+    const task = taskRecord();
+    const agent = (
+      harness.runtime as unknown as {
+        agent: { runTask: (run: unknown) => Promise<TaskRecord> };
+      }
+    ).agent;
+    agent.runTask = async (run: unknown): Promise<TaskRecord> => {
+      const onEvent = (run as { onEvent?: (event: unknown) => void }).onEvent;
+      onEvent?.({ type: 'task-start', task });
+      return task;
+    };
+
+    await harness.runtime.runPrompt('first');
+    const item = harness.store
+      .getSnapshot()
+      .transcript.find((entry) => entry.kind === 'user' && entry.text === 'first');
+    expect(item?.kind === 'user' ? item.sessionTurnId : undefined).toBe(task.id);
+  });
+
   it('runs a prompt locally when no target is selected', async () => {
     const harness = setup();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opsh-local-prompt-'));

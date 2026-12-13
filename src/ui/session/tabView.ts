@@ -20,6 +20,7 @@ export interface TabViewState {
   targetExpression: string;
   targetHosts: string[];
   targetLabel: string;
+  branchLabel?: string;
   approvalMode: ApprovalMode;
   showWelcome: boolean;
   scrollBack: number;
@@ -42,6 +43,7 @@ const TAB_KEYS = [
   'targetExpression',
   'targetHosts',
   'targetLabel',
+  'branchLabel',
   'approvalMode',
   'showWelcome',
   'scrollBack',

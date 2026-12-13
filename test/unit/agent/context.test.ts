@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TaskRecord } from '../../../src/core/types.js';
-import { ConversationContext } from '../../../src/agent/context.js';
+import { ConversationContext, type ContextTurn } from '../../../src/agent/context.js';
 import { Redactor } from '../../../src/safety/redaction.js';
 
 function task(patch: Partial<TaskRecord> = {}): TaskRecord {
@@ -18,6 +18,18 @@ function task(patch: Partial<TaskRecord> = {}): TaskRecord {
     usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
     status: 'completed',
     ...patch,
+  };
+}
+
+function taskTurn(prompt: string, id: string, parentId: string | null): ContextTurn {
+  return {
+    id,
+    parentId,
+    prompt,
+    summary: `${prompt} done`,
+    status: 'completed',
+    actions: [],
+    at: '2026-11-19T00:00:00.000Z',
   };
 }
 
@@ -77,6 +89,68 @@ describe('conversation context', () => {
     ]);
   });
 
+  it('uses native turn messages instead of the clipped action projection', () => {
+    const context = new ConversationContext();
+    context.record(task(), new Redactor(), undefined, [
+      { role: 'user', content: [{ type: 'text', text: 'check disk' }] },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'thinking', thinking: 'I should run df.', signature: 'sig' },
+          {
+            type: 'tool_use',
+            id: 'call-1',
+            name: 'run_command',
+            input: { command: 'df -h' },
+          },
+        ],
+      },
+      {
+        role: 'user',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 'call-1',
+            tool_name: 'run_command',
+            content: '/dev/sda1 80% /',
+          },
+        ],
+      },
+      { role: 'assistant', content: [{ type: 'text', text: 'Disk is 80% full.' }] },
+    ]);
+
+    const messages = context.messages();
+    expect(messages.map((message) => message.role)).toEqual([
+      'user',
+      'assistant',
+      'user',
+      'assistant',
+    ]);
+    expect(JSON.stringify(messages)).toContain('df -h');
+    expect(JSON.stringify(messages)).toContain('/dev/sda1 80% /');
+    expect(JSON.stringify(messages)).not.toContain('I should run df.');
+    const turn = context.snapshot().turns[0]!;
+    expect(turn.id).toBe('task-1');
+    expect(turn.messages?.[1]?.content.some((block) => block.type === 'thinking')).toBe(false);
+  });
+
+  it('drops an orphaned tool call before persisting a turn', () => {
+    const context = new ConversationContext();
+    context.record(task(), new Redactor(), undefined, [
+      { role: 'user', content: [{ type: 'text', text: 'check disk' }] },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'tool_use', id: 'call-1', name: 'run_command', input: { command: 'df -h' } },
+        ],
+      },
+    ]);
+
+    const messages = context.snapshot().turns[0]?.messages ?? [];
+    expect(JSON.stringify(messages)).not.toContain('call-1');
+    expect(messages.map((message) => message.role)).toEqual(['user']);
+  });
+
   it('uses commandResults when a direct task has no tool calls', () => {
     const context = new ConversationContext();
     context.record(
@@ -109,7 +183,7 @@ describe('conversation context', () => {
 
   it('rolls old turns into a summary and keeps only the recent raw turns', () => {
     const context = new ConversationContext();
-    for (let index = 0; index < 25; index++) {
+    for (let index = 0; index < 125; index++) {
       context.record(
         task({
           id: `task-${index}`,
@@ -120,7 +194,7 @@ describe('conversation context', () => {
       );
     }
     const view = context.view();
-    expect(view.turns).toHaveLength(20);
+    expect(view.turns).toHaveLength(100);
     expect(view.summary).toContain('prompt 0');
     expect(view.summary).toContain('prompt 4');
     expect(JSON.stringify(view.messages)).toContain('Context from earlier tasks');
@@ -142,6 +216,28 @@ describe('conversation context', () => {
     const view = context.view();
     expect(view.estimatedTokens).toBeLessThan(15000);
     expect(view.messages.length).toBeGreaterThan(1);
+  });
+
+  it('builds context from the selected branch only', () => {
+    const context = new ConversationContext();
+    context.restore({
+      summary: '',
+      turns: [
+        { ...taskTurn('root', 't1', null) },
+        { ...taskTurn('left', 't2', 't1') },
+        { ...taskTurn('right', 't3', 't1') },
+      ],
+      leafId: 't2',
+    });
+
+    const text = JSON.stringify(context.messages());
+    expect(text).toContain('root');
+    expect(text).toContain('left');
+    expect(text).not.toContain('right');
+
+    context.record(task({ id: 't4', prompt: 'next step' }), new Redactor());
+    expect(context.snapshot().turns.at(-1)?.parentId).toBe('t2');
+    expect(context.snapshot().leafId).toBe('t4');
   });
 
   it('clears turns and summary', () => {
@@ -175,11 +271,11 @@ describe('conversation context', () => {
     const restored = new ConversationContext();
     restored.restore({
       summary: 's'.repeat(20_000),
-      turns: Array.from({ length: 30 }, (_, index) => ({ ...turn, prompt: `prompt ${index}` })),
+      turns: Array.from({ length: 130 }, (_, index) => ({ ...turn, prompt: `prompt ${index}` })),
     });
 
-    expect(restored.snapshot().turns).toHaveLength(20);
-    expect(restored.snapshot().turns[0]?.prompt).toBe('prompt 10');
+    expect(restored.snapshot().turns).toHaveLength(100);
+    expect(restored.snapshot().turns[0]?.prompt).toBe('prompt 30');
     expect(restored.snapshot().summary.length).toBeLessThanOrEqual(8_000);
   });
 });

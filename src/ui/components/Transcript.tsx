@@ -1,5 +1,10 @@
 import React from 'react';
-import type { BoxRenderable, ScrollBoxRenderable, SyntaxStyle } from '@opentui/core';
+import type {
+  BoxRenderable,
+  MouseEvent as OpenTuiMouseEvent,
+  ScrollBoxRenderable,
+  SyntaxStyle,
+} from '@opentui/core';
 import { useRenderer } from '@opentui/react';
 import type { TranscriptRow } from '../transcript/transcriptRows.js';
 import { rowSpan, rowWindow, type RowWindow } from '../transcript/virtualRows.js';
@@ -12,9 +17,10 @@ const RowFrame = React.memo(function RowFrame(
     row: TranscriptRow;
     nodes: Map<string, BoxRenderable>;
     onHeight: (key: string, height: number) => void;
+    onTurnMenu?: (turnId: string, x: number, y: number) => void;
   },
 ): React.ReactNode {
-  const { row, nodes, onHeight, ...styles } = props;
+  const { row, nodes, onHeight, onTurnMenu, ...styles } = props;
   const { key } = row;
   const ref = React.useRef<BoxRenderable>(null);
   React.useLayoutEffect(() => {
@@ -31,6 +37,13 @@ const RowFrame = React.memo(function RowFrame(
       paddingTop={row.gap}
       onSizeChange={() => {
         if (ref.current) onHeight(key, ref.current.height);
+      }}
+      onMouseDown={(event: OpenTuiMouseEvent) => {
+        if (event.button !== 2 || row.kind !== 'prompt') return;
+        const turnId = row.item.sessionTurnId;
+        if (!turnId) return;
+        event.stopPropagation();
+        onTurnMenu?.(turnId, event.x, event.y);
       }}
     >
       <RowContent row={row} {...styles} />
@@ -51,6 +64,7 @@ export const Transcript = React.memo(function Transcript(props: {
   syntaxStyle: SyntaxStyle;
   finalSyntaxStyle: SyntaxStyle;
   onToggleTurn?: (id: string) => void;
+  onTurnMenu?: (turnId: string, x: number, y: number) => void;
 }): React.ReactNode {
   const { rows, scroll, viewportHeight, view } = props;
   const { heights } = view;
@@ -143,6 +157,7 @@ export const Transcript = React.memo(function Transcript(props: {
             syntaxStyle={props.syntaxStyle}
             finalSyntaxStyle={props.finalSyntaxStyle}
             onToggleTurn={props.onToggleTurn}
+            onTurnMenu={props.onTurnMenu}
           />
         ))}
         {after > 0 ? <box height={after} flexShrink={0} /> : null}

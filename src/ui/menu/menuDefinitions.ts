@@ -20,7 +20,10 @@ import {
   buildRunMenu,
   buildRunbookVariablesMenu,
   buildRunbooksMenu,
+  buildLabelTurnMenu,
+  buildTurnActionsMenu,
   buildSessionsMenu,
+  buildTreeMenu,
   buildRenameSessionMenu,
   buildSidebarActionsMenu,
   buildTabActionsMenu,
@@ -39,6 +42,7 @@ import {
 import type { MenuArgs, MenuItem, MenuKind, MenuState } from './types.js';
 import type { UIState } from '../state.js';
 import type { SessionSummary } from '../../agent/session.js';
+import type { ContextTurn } from '../../agent/context.js';
 
 export interface MenuDeps {
   getState: () => UIState;
@@ -50,6 +54,13 @@ export interface MenuDeps {
   runbooks: () => readonly RunbookChoice[];
   runRunbook: (id: string, variables: string) => Promise<boolean>;
   sessions: () => SessionSummary[];
+  treeTurns: () => readonly ContextTurn[];
+  leafId: () => string | undefined;
+  switchLeaf: (turnId: string) => Promise<boolean>;
+  forkFrom: (turnId: string) => Promise<boolean>;
+  copyTurnPrompt: (turnId: string) => void;
+  currentLabel: () => string | undefined;
+  labelLeaf: (label: string) => Promise<boolean>;
   currentSessionId: () => string | undefined;
   newSession: () => void;
   renameSession: (id: string, title: string) => void;
@@ -331,6 +342,48 @@ export function menuDefinitions(
         if (item.id.startsWith('session:')) {
           void deps.resumeSession(item.id.slice('session:'.length));
         }
+      },
+    },
+    tree: {
+      build: () => {
+        const turns = deps.treeTurns();
+        if (turns.length === 0) {
+          deps.error('This session has no turns to switch to.');
+          return undefined;
+        }
+        return buildTreeMenu(turns, deps.leafId());
+      },
+      choose: (item) => {
+        if (!item.id.startsWith('turn:')) return;
+        nav.close();
+        void deps.switchLeaf(item.id.slice('turn:'.length));
+      },
+    },
+    'label-turn': {
+      build: () => {
+        if (deps.treeTurns().length === 0) {
+          deps.error('This session has no turn to label.');
+          return undefined;
+        }
+        return buildLabelTurnMenu(deps.currentLabel() ?? '');
+      },
+      submit: (value) => {
+        nav.close();
+        void deps.labelLeaf(value);
+      },
+    },
+    'turn-actions': {
+      build: (args) =>
+        args.turnId
+          ? buildTurnActionsMenu(args.turnId === deps.leafId())
+          : undefined,
+      choose: (item, menu) => {
+        const turnId = menu.args?.turnId;
+        if (!turnId) return;
+        nav.close();
+        if (item.id === 'copy-prompt') deps.copyTurnPrompt(turnId);
+        else if (item.id === 'switch-turn') void deps.switchLeaf(turnId);
+        else if (item.id === 'fork-turn') void deps.forkFrom(turnId);
       },
     },
     'tab-actions': {

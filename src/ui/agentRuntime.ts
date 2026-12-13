@@ -105,6 +105,8 @@ export class AgentRuntime {
   private abortController?: AbortController;
   private btwAbort?: AbortController;
   private pendingContext?: ConversationContextSnapshot;
+  /** Transcript user item for the task currently running, if any. */
+  private activePromptItem?: string;
   private readonly queue: QueuedRun[] = [];
   private draining = false;
 
@@ -498,6 +500,7 @@ export class AgentRuntime {
     this.deps.stream().setDirectUserItem(undefined);
     const turnId = this.deps.stream().beginTurn();
     this.activateRunItem(run.id, turnId);
+    this.activePromptItem = run.id;
     this.deps.update({
       taskRunning: true,
       cancelArmed: false,
@@ -518,6 +521,7 @@ export class AgentRuntime {
       this.deps.error(this.deps.redactor().redact((error as Error).message));
     } finally {
       this.deps.stream().finishTurn();
+      this.activePromptItem = undefined;
       this.deps.update({ taskRunning: false, cancelArmed: false });
       this.abortController = undefined;
     }
@@ -538,6 +542,7 @@ export class AgentRuntime {
     this.deps.stream().setDirectUserItem(undefined);
     const turnId = this.deps.stream().beginTurn();
     this.activateRunItem(run.id, turnId);
+    this.activePromptItem = run.id;
     this.deps.update({
       taskRunning: true,
       cancelArmed: false,
@@ -557,6 +562,7 @@ export class AgentRuntime {
       this.deps.error(this.deps.redactor().redact((error as Error).message));
     } finally {
       this.deps.stream().finishTurn();
+      this.activePromptItem = undefined;
       this.deps.update({ taskRunning: false, cancelArmed: false });
       this.abortController = undefined;
     }
@@ -575,6 +581,7 @@ export class AgentRuntime {
     this.abortController = controller;
     this.deps.stream().resetStreaming();
     this.activateRunItem(run.id);
+    this.activePromptItem = run.id;
     this.deps.stream().setDirectUserItem(run.id);
     this.deps.update({
       taskRunning: true,
@@ -596,6 +603,7 @@ export class AgentRuntime {
       this.deps.error(this.deps.redactor().redact((error as Error).message));
     } finally {
       this.deps.stream().setDirectUserItem(undefined);
+      this.activePromptItem = undefined;
       this.deps.update({ taskRunning: false, cancelArmed: false });
       this.abortController = undefined;
     }
@@ -644,8 +652,25 @@ export class AgentRuntime {
   }
 
   private handleEvent(event: AgentEvent): void {
+    if (event.type === 'task-start') {
+      this.setSessionTurnId(this.activePromptItem, event.task.id);
+    }
     this.deps.stream().handleAgentEvent(event);
     this.deps.onTaskEvent?.(event);
+  }
+
+  /** Attach the durable session turn id to the prompt that started it. */
+  private setSessionTurnId(itemId: string | undefined, turnId: string): void {
+    if (!itemId) return;
+    const transcript = this.deps.getState().transcript;
+    let changed = false;
+    const next = transcript.map((item) => {
+      if (item.kind !== 'user' || item.id !== itemId) return item;
+      if (item.sessionTurnId === turnId) return item;
+      changed = true;
+      return { ...item, sessionTurnId: turnId };
+    });
+    if (changed) this.deps.update({ transcript: next });
   }
 
   private approvalPolicy(mode: ApprovalMode): { confirmMultiHost: boolean; planFirst: boolean } {

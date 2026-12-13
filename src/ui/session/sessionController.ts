@@ -1,6 +1,6 @@
 import type { HostConfig } from '../../config/types.js';
-import type { ConversationContextSnapshot } from '../../agent/context.js';
-import { contextTurnFromTask } from '../../agent/context.js';
+import type { ConversationContextSnapshot, ContextTurn } from '../../agent/context.js';
+import { branchTurns, contextTurnFromTask, newTurnId } from '../../agent/context.js';
 import { MAX_SESSION_TITLE_CHARS } from '../../agent/title.js';
 import type { LlmModelConfig } from '../../llm/config.js';
 import {
@@ -41,6 +41,25 @@ export interface SessionRuntime {
 export interface TabRuntimeBundle {
   runtime: SessionRuntime;
   stream: TranscriptStream;
+}
+
+/** One-line operator label for a turn/branch. */
+function normalizeLabel(value: string): string | undefined {
+  const clean = value
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return undefined;
+  return clean.length > 60 ? `${clean.slice(0, 59)}…` : clean;
+}
+
+/** The context visible in a tab: the active branch, not every sibling turn. */
+function activeContext(context: ConversationContextSnapshot): ConversationContextSnapshot {
+  return {
+    summary: context.summary,
+    turns: branchTurns(context.turns, context.leafId),
+    ...(context.leafId ? { leafId: context.leafId } : {}),
+  };
 }
 
 export interface SessionControllerDeps {
@@ -189,14 +208,26 @@ export class SessionController {
     const pending = file.pendingTurn;
     if (!pending) return;
     file.pendingTurn = undefined;
+    const id = pending.id ?? newTurnId();
+    // The task may have recorded its final turn just before the crash but not
+    // cleared the checkpoint yet; do not add the same turn twice.
+    if (file.context.turns.some((turn) => turn.id === id)) {
+      file.context.leafId = id;
+      return;
+    }
+    const parentId =
+      pending.parentId ?? file.context.leafId ?? file.context.turns.at(-1)?.id ?? null;
     const interrupted = {
       ...pending,
+      id,
+      parentId,
       status: 'cancelled' as const,
       summary: pending.summary.trim() || 'Task interrupted before completion.',
     };
     file.context = {
       summary: file.context.summary,
       turns: [...file.context.turns, interrupted].slice(-100),
+      leafId: id,
     };
   }
 
@@ -271,11 +302,33 @@ export class SessionController {
       // empty instead of falling back to every host after a restart.
       targetExpression = 'manual';
       targetHosts = [];
-    } else if (ui?.targetExpression === 'manual' && savedHosts) {
-      const names = targetHosts.filter((name) => savedHosts.has(name));
-      if (names.length > 0) {
+    } else if (savedHosts) {
+      // Never let a restored or forked session widen its target set. Resolve
+      // the expression for display, but keep only hosts that were saved.
+      const existing = hosts
+        .map((host) => host.name)
+        .filter((name) => savedHosts.has(name));
+      if (ui?.targetExpression && ui.targetExpression !== 'manual') {
+        try {
+          const resolved = resolveTarget(ui.targetExpression, hosts);
+          const narrowed = resolved.hosts
+            .map((host) => host.name)
+            .filter((name) => savedHosts.has(name));
+          if (narrowed.length > 0) {
+            targetExpression =
+              narrowed.length === resolved.hosts.length ? resolved.expression : 'manual';
+            targetHosts = narrowed;
+          } else {
+            targetExpression = 'manual';
+            targetHosts = existing;
+          }
+        } catch {
+          targetExpression = 'manual';
+          targetHosts = existing;
+        }
+      } else {
         targetExpression = 'manual';
-        targetHosts = names;
+        targetHosts = existing;
       }
     } else if (ui?.targetExpression) {
       try {
@@ -285,10 +338,12 @@ export class SessionController {
           targetHosts = resolved.hosts.map((host) => host.name);
         }
       } catch {
-        // Removed or malformed target expression; fall back to all hosts.
+        // Older sessions without a saved host list keep the previous behavior.
       }
     }
-    const history = buildSessionHistory(file.context, () => this.deps.nextTranscriptId());
+    const branch = branchTurns(file.context.turns, file.context.leafId);
+    const branchLabel = branch.at(-1)?.label;
+    const history = buildSessionHistory(activeContext(file.context), () => this.deps.nextTranscriptId());
     const currentModelId =
       this.activeTab?.runtime.model?.id ?? this.deps.runtime()?.model?.id ?? state.modelId;
     const mode =
@@ -309,6 +364,7 @@ export class SessionController {
       targetExpression,
       targetHosts,
       targetLabel: targetCountLabel(targetExpression, targetHosts.length, hosts.length),
+      branchLabel,
       approvalMode: mode,
       showWelcome: history.items.length === 0 && file.meta.title === DEFAULT_SESSION_TITLE,
       scrollBack: 0,
@@ -390,12 +446,228 @@ export class SessionController {
 
   private resumeNotice(tab: OpenTab): void {
     if (tab.view.snapshot().transcript.length === 0) return;
-    const turns = tab.file.context.turns.length;
+    const turns = branchTurns(tab.file.context.turns, tab.file.context.leafId).length;
     const older = tab.file.context.summary.trim() ? ' plus earlier context' : '';
     this.deps.notice(
       `Resumed "${tab.file.meta.title}"${turns > 0 ? ` (${turns} earlier turn${turns === 1 ? '' : 's'}${older})` : older ? ' (earlier context)' : ''}.`,
       'info',
     );
+  }
+
+  /**
+   * The runtime keeps only the recent turns it sends to the model, but the
+   * session file is the durable history. Merge the runtime snapshot into the
+   * stored turns by id so older turns are not discarded after compaction.
+   */
+  private mergeContext(tab: OpenTab): void {
+    const next = tab.runtime.contextSnapshot();
+    const turns = [...tab.file.context.turns];
+    const index = new Map<string, number>();
+    const signature = (turn: (typeof turns)[number]): string =>
+      `${turn.prompt}\u0000${turn.at}\u0000${turn.status}`;
+    const bySignature = new Map<string, number>();
+    turns.forEach((turn, position) => {
+      if (turn.id) index.set(turn.id, position);
+      else bySignature.set(signature(turn), position);
+    });
+    for (const turn of next.turns) {
+      if (turn.id) {
+        const position = index.get(turn.id);
+        if (position === undefined) {
+          index.set(turn.id, turns.length);
+          turns.push(turn);
+        } else {
+          turns[position] = turn;
+        }
+        continue;
+      }
+      // Legacy/test snapshots may not have ids yet. Match by content and keep
+      // the id already assigned to the stored turn so a second save cannot
+      // append the same turn again.
+      const position = bySignature.get(signature(turn));
+      if (position === undefined) {
+        bySignature.set(signature(turn), turns.length);
+        turns.push(turn);
+      } else {
+        const stored = turns[position]!;
+        turns[position] = { ...turn, id: stored.id, parentId: stored.parentId };
+      }
+    }
+    const storedLeaf = tab.file.context.leafId;
+    const leafId =
+      next.leafId && turns.some((turn) => turn.id === next.leafId)
+        ? next.leafId
+        : storedLeaf && turns.some((turn) => turn.id === storedLeaf)
+          ? storedLeaf
+          : turns.at(-1)?.id;
+    tab.file.context = {
+      summary: next.summary,
+      turns: turns.slice(-100),
+      ...(leafId ? { leafId } : {}),
+    };
+  }
+
+  private activeTurn(tab: OpenTab): ContextTurn | undefined {
+    return branchTurns(tab.file.context.turns, tab.file.context.leafId).at(-1);
+  }
+
+  private updateBranchLabel(tab: OpenTab): void {
+    tab.view.update({ branchLabel: this.activeTurn(tab)?.label });
+  }
+
+  /** Label of the active turn, for the /label field and tree picker. */
+  currentLabel(): string | undefined {
+    return this.activeTab ? this.activeTurn(this.activeTab)?.label : undefined;
+  }
+
+  /** Set or clear the label on the active turn. */
+  async labelLeaf(value: string): Promise<boolean> {
+    const tab = this.activeTab;
+    if (!tab) return false;
+    if (tab.runtime.isBusy()) {
+      this.deps.error('Cannot label a branch while a task is running. Stop it first.');
+      return false;
+    }
+    const turn = this.activeTurn(tab);
+    if (!turn) {
+      this.deps.error('This session has no turn to label.');
+      return false;
+    }
+    const label = normalizeLabel(value);
+    if (label === turn.label) return true;
+    if (label) turn.label = label;
+    else delete turn.label;
+    // Keep the runtime copy in step so the next save cannot drop the label.
+    tab.runtime.restoreContext({ ...tab.file.context, leafId: turn.id });
+    tab.view.update({ branchLabel: label });
+    await this.saveTab(tab, true);
+    this.deps.notice(label ? `Labeled branch "${label}".` : 'Cleared the branch label.', 'info');
+    return true;
+  }
+
+  /** Active leaf of the current session, or its newest turn. */
+  leafId(): string | undefined {
+    const context = this.activeTab?.file.context;
+    return context?.leafId ?? context?.turns.at(-1)?.id;
+  }
+
+  /** All turns, including siblings, for the /tree picker. */
+  treeTurns(): readonly ContextTurn[] {
+    return this.activeTab?.file.context.turns ?? [];
+  }
+
+  /** The redacted prompt text for a stored turn, used by the context menu. */
+  promptForTurn(turnId: string): string | undefined {
+    return this.activeTab?.file.context.turns.find((turn) => turn.id === turnId)?.prompt;
+  }
+
+  /** Move the current tab to another turn without executing anything. */
+  async switchLeaf(turnId: string): Promise<boolean> {
+    const tab = this.activeTab;
+    if (!tab) return false;
+    if (tab.runtime.isBusy()) {
+      this.deps.error('Cannot switch turns while a task is running. Stop it first.');
+      return false;
+    }
+    const turn = tab.file.context.turns.find((entry) => entry.id === turnId);
+    if (!turn) {
+      this.deps.error('That turn is no longer in this session.');
+      return false;
+    }
+    tab.runtime.restoreContext({ ...tab.file.context, leafId: turnId });
+    tab.file.context.leafId = turnId;
+    const history = buildSessionHistory(
+      activeContext(tab.file.context),
+      () => this.deps.nextTranscriptId(),
+    );
+    tab.view.update({
+      transcript: history.items,
+      turns: history.turns,
+      activeTurnId: undefined,
+      scrollBack: 0,
+      showWelcome: false,
+      branchLabel: turn.label,
+    });
+    await this.saveTab(tab, true);
+    this.deps.notice(`Switched to ${titleFromPrompt(turn.label ?? turn.prompt, 60)}.`, 'info');
+    return true;
+  }
+
+  /** Copy the active branch into a new session and open its tab. */
+  async fork(): Promise<boolean> {
+    const leafId = this.leafId();
+    if (!leafId) {
+      this.deps.error('There is nothing to fork yet.');
+      return false;
+    }
+    return this.forkFrom(leafId);
+  }
+
+  /** Copy the branch ending at any turn, without moving the current leaf. */
+  async forkFrom(turnId: string): Promise<boolean> {
+    const source = this.activeTab;
+    if (!source) return false;
+    if (source.runtime.isBusy()) {
+      this.deps.error('Cannot fork while a task is running. Stop it first.');
+      return false;
+    }
+    if (!source.file.context.turns.some((turn) => turn.id === turnId)) {
+      this.deps.error('That turn is no longer in this session.');
+      return false;
+    }
+    await this.saveTab(source, true);
+    const branch = branchTurns(source.file.context.turns, turnId);
+    if (branch.length === 0) {
+      this.deps.error('There is nothing to fork yet.');
+      return false;
+    }
+    const turns = branch.map((turn, index) => ({
+      ...structuredClone(turn),
+      parentId: index === 0 ? null : branch[index - 1]!.id,
+      // A fork is a new approval scope; never carry an approved plan badge.
+      ...(turn.planStatus ? { planStatus: 'stale' } : {}),
+    }));
+    const leafId = turns.at(-1)?.id;
+    const label = turns.at(-1)?.label;
+    const opened = await this.openDerived(
+      label ? `${label} (fork)` : `${source.file.meta.title} (fork)`,
+      {
+        summary: source.file.context.summary,
+        turns,
+        ...(leafId ? { leafId } : {}),
+      },
+      source.file.ui,
+    );
+    if (opened) this.deps.notice('Forked the selected branch into a new session.', 'info');
+    return opened;
+  }
+
+  private async openDerived(
+    title: string,
+    context: ConversationContextSnapshot,
+    ui: SessionUi | undefined,
+  ): Promise<boolean> {
+    const active = this.activeTab;
+    if (!active || this.switching) return false;
+    this.switching = true;
+    try {
+      await this.saveTab(active, true);
+      const file = this.store.create(title);
+      file.meta.titleSource = 'manual';
+      file.context = structuredClone(context);
+      if (ui) file.ui = structuredClone(ui);
+      const tab = this.createTab(file);
+      tab.transient = false;
+      this.activate(tab, this.openTransition(this.sessionTab(tab)));
+      await this.store.save(file);
+      await this.syncTabs();
+      return true;
+    } catch (error) {
+      this.deps.error(`Could not create the session: ${(error as Error).message}`);
+      return false;
+    } finally {
+      this.switching = false;
+    }
   }
 
   async save(): Promise<boolean> {
@@ -404,7 +676,8 @@ export class SessionController {
 
   private async saveTab(tab: OpenTab, quiet = false): Promise<boolean> {
     if (tab.id === this.activeTab?.id) tab.view.captureFrom(this.deps.getState());
-    tab.file.context = tab.runtime.contextSnapshot();
+    this.mergeContext(tab);
+    this.updateBranchLabel(tab);
     tab.file.ui = this.sessionUiFor(tab.view.snapshot());
     if (tab.transient && !hasSessionContent(tab.file)) return true;
     if (this.discardEmpty && tab.id === this.activeTab?.id && !hasSessionContent(tab.file)) {
@@ -460,7 +733,7 @@ export class SessionController {
     const controller = new AbortController();
     tab.titleInFlight = true;
     tab.titleAbort = controller;
-    const firstTurn = tab.file.context.turns[0]?.prompt.trim();
+    const firstTurn = branchTurns(tab.file.context.turns, tab.file.context.leafId)[0]?.prompt.trim();
     const titlePrompt =
       tab.titlePrompt ?? this.deps.redactor().redact(firstTurn || prompt);
     tab.titlePrompt = titlePrompt;
@@ -658,6 +931,7 @@ export class SessionController {
       targetExpression: current?.targetExpression ?? state.targetExpression,
       targetHosts: current ? [...current.targetHosts] : [...state.targetHosts],
       targetLabel: current?.targetLabel ?? state.targetLabel,
+      branchLabel: undefined,
       approvalMode: current?.approvalMode ?? state.approvalMode,
       showWelcome,
       scrollBack: 0,
@@ -949,7 +1223,8 @@ export class SessionController {
   /** Mark a tab as the most recently used without changing its content. */
   private async touchTab(tab: OpenTab): Promise<void> {
     if (tab.id === this.activeTab?.id) tab.view.captureFrom(this.deps.getState());
-    if (!tab.runtime.isBusy()) tab.file.context = tab.runtime.contextSnapshot();
+    if (!tab.runtime.isBusy()) this.mergeContext(tab);
+    this.updateBranchLabel(tab);
     tab.file.ui = this.sessionUiFor(tab.view.snapshot());
     if (tab.transient && !hasSessionContent(tab.file)) return;
     try {
@@ -1040,7 +1315,7 @@ export class SessionController {
   private currentSummary(): SessionSummary | undefined {
     const tab = this.activeTab;
     if (!tab || !hasSessionContent(tab.file)) return undefined;
-    return { ...tab.file.meta, turns: tab.file.context.turns.length };
+    return { ...tab.file.meta, turns: branchTurns(tab.file.context.turns, tab.file.context.leafId).length };
   }
 
   private sessionUiFor(view: TabViewState): SessionUi {

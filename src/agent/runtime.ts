@@ -23,6 +23,7 @@ export interface AgentRuntime {
     signal: AbortSignal,
     originalSignal: AbortSignal | undefined,
     onAbort: () => void,
+    messages?: readonly LLMMessage[],
   ): Promise<TaskRecord>;
   executeTool(
     toolUse: LLMToolUseBlock,

@@ -1,14 +1,23 @@
-import type { LLMMessage } from '../llm/types.js';
+import { randomBytes } from 'node:crypto';
+import type { LLMContentBlock, LLMMessage } from '../llm/types.js';
 import type { Redactor } from '../safety/redaction.js';
 import type { CommandResult, PromptMention, TaskRecord } from '../core/types.js';
 import type { ApprovalMode } from '../config/types.js';
+import { compactMessages, estimateMessagesChars } from './compaction.js';
 
 /** Approximately 12k tokens, leaving room for the new prompt and the response. */
 const CONTEXT_CHAR_BUDGET = 48_000;
 const SUMMARY_CHAR_LIMIT = 8_000;
-const MAX_TURNS = 20;
+const MAX_TURNS = 100;
 const MAX_ACTIONS = 12;
 const ACTION_OUTPUT_CHARS = 600;
+/** Bound one task's model-facing history; older output is shortened first. */
+const TURN_MESSAGE_BUDGET = 60_000;
+
+/** Stable id for a restored or legacy turn that predates ids. */
+export function newTurnId(): string {
+  return `turn_${Date.now().toString(36)}_${randomBytes(4).toString('hex')}`;
+}
 
 interface ToolResultLike {
   tool?: string;
@@ -60,11 +69,20 @@ export type ContextStep =
   | { kind: 'tool'; action: number };
 
 export interface ContextTurn {
+  /** Stable turn id; also the parent key for a future session tree. */
+  id?: string;
+  /** Previous turn id, or null at the root. */
+  parentId?: string | null;
+  /** Operator-provided label for this turn/branch. */
+  label?: string;
   prompt: string;
   /** Workspace files and folders referenced by the prompt. */
   mentions?: PromptMention[];
   /** Approval mode active when the prompt was sent. */
   mode?: ApprovalMode;
+  /** Target set active when the prompt was sent. */
+  targetExpression?: string;
+  targetHosts?: string[];
   /** Chronological reasoning, narrative, and tool steps. */
   steps?: ContextStep[];
   /** Legacy single reasoning block from earlier session files. */
@@ -74,9 +92,38 @@ export interface ContextTurn {
   summary: string;
   status: TaskRecord['status'];
   actions: ContextAction[];
+  /**
+   * The redacted model-facing messages exchanged in this turn. When present,
+   * cross-task context is rebuilt from these instead of the clipped action
+   * summary. Thinking blocks are deliberately not persisted.
+   */
+  messages?: LLMMessage[];
   /** Task start time, used to restore the turn duration. */
   startedAt?: string;
   at: string;
+}
+
+/**
+ * Return the root-to-leaf path for a turn id. A missing or unknown leaf falls
+ * back to the flat history so v1 sessions and partially pruned logs still load.
+ */
+export function branchTurns(
+  turns: readonly ContextTurn[],
+  leafId?: string,
+): ContextTurn[] {
+  if (!leafId || turns.length === 0) return [...turns];
+  const byId = new Map<string, ContextTurn>();
+  for (const turn of turns) if (turn.id) byId.set(turn.id, turn);
+  if (!byId.has(leafId)) return [...turns];
+  const path: ContextTurn[] = [];
+  const seen = new Set<string>();
+  let current = byId.get(leafId);
+  while (current && current.id && !seen.has(current.id)) {
+    seen.add(current.id);
+    path.push(current);
+    current = current.parentId ? byId.get(current.parentId) : undefined;
+  }
+  return path.reverse();
 }
 
 export interface ContextView {
@@ -84,11 +131,14 @@ export interface ContextView {
   turns: ContextTurn[];
   messages: LLMMessage[];
   estimatedTokens: number;
+  leafId?: string;
 }
 
 export interface ConversationContextSnapshot {
   summary: string;
   turns: ContextTurn[];
+  /** Active turn in the session tree; missing on legacy linear sessions. */
+  leafId?: string;
 }
 
 function clip(text: string, limit: number): string {
@@ -230,16 +280,65 @@ function condenseTurn(turn: ContextTurn): string {
 }
 
 function estimateChars(messages: LLMMessage[]): number {
-  return messages.reduce(
-    (total, message) =>
-      total +
-      message.content.reduce((sum, block) => {
-        if (block.type === 'text') return sum + block.text.length;
-        if (block.type === 'thinking') return sum + block.thinking.length;
-        return sum;
-      }, 0),
-    0,
-  );
+  return estimateMessagesChars(messages);
+}
+
+/** Use the faithful turn history when present, otherwise the legacy projection. */
+function messagesForTurn(turn: ContextTurn): LLMMessage[] {
+  return turn.messages && turn.messages.length > 0 ? turn.messages : turnMessages(turn);
+}
+
+/**
+ * Strip provider-signed thinking, redact everything, and bound one turn's
+ * history before it is written to a session. Thinking is only needed while the
+ * assistant turn that produced it is still live; persisting it would store
+ * secrets and invalidate its signature.
+ */
+export function prepareTurnMessages(
+  messages: readonly LLMMessage[],
+  redactor: Redactor,
+): LLMMessage[] {
+  const out: LLMMessage[] = [];
+  for (const message of messages) {
+    const content: LLMContentBlock[] = [];
+    for (const block of message.content) {
+      if (block.type === 'text') {
+        const text = redactor.redact(block.text).trim();
+        if (text) content.push({ type: 'text', text });
+      } else if (block.type === 'tool_use') {
+        content.push({ ...block, input: redactor.redactObject(block.input) });
+      } else if (block.type === 'tool_result') {
+        content.push({ ...block, content: redactor.redact(block.content) });
+      }
+    }
+    if (content.length > 0) out.push({ role: message.role, content });
+  }
+  // A crash or a task-ending summarize can leave a tool call without its
+  // result. A future provider request must never see an orphaned pair.
+  const toolUses = new Set<string>();
+  const toolResults = new Set<string>();
+  for (const message of out) {
+    for (const block of message.content) {
+      if (block.type === 'tool_use') toolUses.add(block.id);
+      else if (block.type === 'tool_result') toolResults.add(block.tool_use_id);
+    }
+  }
+  const paired = out
+    .map((message) => ({
+      ...message,
+      content: message.content.filter((block) => {
+        if (block.type === 'tool_use') return toolResults.has(block.id);
+        if (block.type === 'tool_result') return toolUses.has(block.tool_use_id);
+        return true;
+      }),
+    }))
+    .filter((message) => message.content.length > 0);
+  if (paired.length === 0) return [];
+  if (estimateMessagesChars(paired) <= TURN_MESSAGE_BUDGET) return paired;
+  return compactMessages(paired, {
+    maxChars: TURN_MESSAGE_BUDGET,
+    keepRecentToolResults: 2,
+  });
 }
 
 /** Convert a task (complete or in progress) into a durable context turn. */
@@ -247,6 +346,7 @@ export function contextTurnFromTask(
   task: TaskRecord,
   redactor: Redactor,
   mode?: ApprovalMode,
+  messages?: readonly LLMMessage[],
 ): ContextTurn {
   const labels = new Map<string, string>();
   for (const step of task.activity ?? []) {
@@ -285,10 +385,14 @@ export function contextTurnFromTask(
     if (!used.has(index)) steps.push({ kind: 'tool', action: index });
   }
   const turnMode = task.mode ?? mode;
+  const storedMessages = messages ? prepareTurnMessages(messages, redactor) : [];
   return {
+    id: task.id,
     prompt: redactor.redact(task.prompt),
     ...(task.mentions && task.mentions.length > 0 ? { mentions: task.mentions } : {}),
     ...(turnMode ? { mode: turnMode } : {}),
+    targetExpression: task.targetExpression,
+    targetHosts: [...task.targetHosts],
     ...(steps.length > 0 ? { steps } : {}),
     ...(task.plan
       ? {
@@ -299,6 +403,7 @@ export function contextTurnFromTask(
     summary: redactor.redact(task.summary ?? ''),
     status: task.status,
     actions,
+    ...(storedMessages.length > 0 ? { messages: storedMessages } : {}),
     startedAt: task.startedAt,
     at: task.endedAt ?? new Date().toISOString(),
   };
@@ -312,13 +417,22 @@ export function contextTurnFromTask(
 export class ConversationContext {
   private turns: ContextTurn[] = [];
   private summary = '';
+  private leafId?: string;
 
-  record(task: TaskRecord, redactor: Redactor, mode?: ApprovalMode): void {
-    const turn = contextTurnFromTask(task, redactor, mode);
+  record(
+    task: TaskRecord,
+    redactor: Redactor,
+    mode?: ApprovalMode,
+    messages?: readonly LLMMessage[],
+  ): void {
+    const turn = contextTurnFromTask(task, redactor, mode, messages);
     if (!turn.summary.trim()) {
       turn.summary = redactor.redact(`Task ended with status ${task.status}.`);
     }
+    const previous = this.leafId ?? this.turns.at(-1)?.id;
+    if (turn.parentId === undefined) turn.parentId = previous ?? null;
     this.turns.push(turn);
+    this.leafId = turn.id;
     while (this.turns.length > MAX_TURNS) {
       const removed = this.turns.shift();
       if (removed) this.appendSummary(condenseTurn(removed));
@@ -326,18 +440,19 @@ export class ConversationContext {
   }
 
   messages(): LLMMessage[] {
+    const branch = this.branch();
     const selected: ContextTurn[] = [];
     let used = 0;
-    for (let index = this.turns.length - 1; index >= 0; index--) {
-      const turn = this.turns[index]!;
-      const size = estimateChars(turnMessages(turn));
+    for (let index = branch.length - 1; index >= 0; index--) {
+      const turn = branch[index]!;
+      const size = estimateChars(messagesForTurn(turn));
       if (selected.length > 0 && used + size > CONTEXT_CHAR_BUDGET) break;
       selected.unshift(turn);
       used += size;
       if (used >= CONTEXT_CHAR_BUDGET) break;
     }
 
-    const older = this.turns.slice(0, this.turns.length - selected.length);
+    const older = branch.slice(0, branch.length - selected.length);
     const summary = [
       this.summary,
       ...older.map(condenseTurn),
@@ -365,7 +480,7 @@ export class ConversationContext {
         content: [{ type: 'text', text: 'Earlier context noted. Continue with the next request.' }],
       });
     }
-    for (const turn of selected) messages.push(...turnMessages(turn));
+    for (const turn of selected) messages.push(...messagesForTurn(turn));
     return messages;
   }
 
@@ -373,9 +488,10 @@ export class ConversationContext {
     const messages = this.messages();
     return {
       summary: this.summary,
-      turns: structuredClone(this.turns),
+      turns: structuredClone(this.branch()),
       messages,
       estimatedTokens: Math.ceil(estimateChars(messages) / 4),
+      ...(this.leafId ? { leafId: this.leafId } : {}),
     };
   }
 
@@ -384,6 +500,7 @@ export class ConversationContext {
     return {
       summary: this.summary,
       turns: structuredClone(this.turns),
+      ...(this.leafId ? { leafId: this.leafId } : {}),
     };
   }
 
@@ -392,20 +509,36 @@ export class ConversationContext {
    * hand-edited or older session cannot bypass the context budget.
    */
   restore(snapshot: ConversationContextSnapshot): void {
-    this.turns = snapshot.turns.slice(-MAX_TURNS).map((turn) => ({
-      ...structuredClone(turn),
+    let parentId: string | null = null;
+    this.turns = snapshot.turns.slice(-MAX_TURNS).map((turn) => {
+      const restored = structuredClone(turn);
+      restored.id ??= newTurnId();
+      if (restored.parentId === undefined) restored.parentId = parentId;
+      parentId = restored.id;
       // A persisted in-progress turn was interrupted by the restart.
-      status: turn.status === 'running' ? 'cancelled' : turn.status,
-    }));
+      if (restored.status === 'running') restored.status = 'cancelled';
+      return restored;
+    });
     this.summary =
       snapshot.summary.length > SUMMARY_CHAR_LIMIT
         ? snapshot.summary.slice(-SUMMARY_CHAR_LIMIT)
         : snapshot.summary;
+    const requested = snapshot.leafId;
+    this.leafId =
+      requested && this.turns.some((turn) => turn.id === requested)
+        ? requested
+        : this.turns.at(-1)?.id;
+  }
+
+  /** Active branch from the root to the selected leaf. */
+  private branch(): ContextTurn[] {
+    return branchTurns(this.turns, this.leafId);
   }
 
   clear(): void {
     this.turns = [];
     this.summary = '';
+    this.leafId = undefined;
   }
 
   private appendSummary(line: string): void {

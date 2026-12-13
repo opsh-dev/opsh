@@ -10,6 +10,7 @@ import { Rail } from './primitives.js';
 /** Left accent bar and subtle fill framing the operator's prompt. */
 export function UserPrompt(props: { item: Extract<TranscriptItem, { kind: 'user' }> }): React.ReactNode {
   const theme = useTheme();
+  const [hovered, setHovered] = React.useState(false);
   const queued = props.item.queued === true;
   const color = queued
     ? theme.text.muted
@@ -17,7 +18,12 @@ export function UserPrompt(props: { item: Extract<TranscriptItem, { kind: 'user'
       ? policyColor(theme, props.item.mode)
       : theme.hue.accent[200];
   return (
-    <Rail color={color} background={theme.background.raised.base}>
+    <Rail
+      color={color}
+      background={hovered ? theme.background.raised.high : theme.background.raised.base}
+      onMouseOver={() => setHovered(true)}
+      onMouseOut={() => setHovered(false)}
+    >
       <text attributes={textAttributes({ bold: true })}>
         <span fg={color}>{queued ? 'Queued' : promptLabel(props.item.mode)}</span>
       </text>

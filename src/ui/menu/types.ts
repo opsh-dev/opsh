@@ -13,6 +13,9 @@ export type MenuKind =
   | 'policy'
   | 'target'
   | 'sessions'
+  | 'tree'
+  | 'label-turn'
+  | 'turn-actions'
   | 'run'
   | 'runbook'
   | 'runbook-vars'
@@ -58,6 +61,8 @@ export interface MenuArgs {
   provider?: string;
   /** Selected tab in a tabbed menu. */
   tab?: string;
+  /** Session turn targeted by a transcript context menu. */
+  turnId?: string;
   /** Session tab targeted by a tab context menu. */
   sessionId?: string;
   sessionTitle?: string;

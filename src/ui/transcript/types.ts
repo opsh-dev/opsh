@@ -36,6 +36,8 @@ export type TranscriptItem =
       mode?: 'plan' | 'build';
       /** Waiting behind the running task; rendered neutrally until it starts. */
       queued?: boolean;
+      /** Session-tree turn id, available once the task starts. */
+      sessionTurnId?: string;
     }
   | {
       id: string;

@@ -97,6 +97,18 @@ describe('session controller', () => {
     await fs.rm(dir, { recursive: true, force: true });
   });
 
+  async function branchedSession() {
+    const file = store.create('Branched session');
+    file.context.turns.push(
+      { ...turn('root'), id: 't1', parentId: null },
+      { ...turn('left'), id: 't2', parentId: 't1', plan: 'restart nginx', planStatus: 'approved' },
+      { ...turn('right'), id: 't3', parentId: 't1' },
+    );
+    file.context.leafId = 't2';
+    await store.save(file);
+    return file;
+  }
+
   async function savedSession() {
     const file = store.create('Saved session');
     file.context.turns.push(turn());
@@ -110,6 +122,21 @@ describe('session controller', () => {
     await store.save(file);
     return file;
   }
+
+  it('does not duplicate a completed turn left with a pending checkpoint', async () => {
+    const file = store.create('Crash after turn');
+    file.context.turns.push({ ...turn(), id: 'task-1', parentId: null });
+    file.pendingTurn = { ...turn(), id: 'task-1', status: 'running' };
+    await store.save(file);
+
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+    const loaded = await store.load(file.meta.id);
+
+    expect(loaded?.pendingTurn).toBeUndefined();
+    expect(loaded?.context.turns).toHaveLength(1);
+    expect(loaded?.context.turns[0]?.status).toBe('completed');
+  });
 
   it('keeps targets per session', async () => {
     const session = new SessionController(deps);
@@ -143,6 +170,22 @@ describe('session controller', () => {
     await session.resume(second);
     expect(state.targetExpression).toBe('manual');
     expect(state.targetHosts).toEqual(['db-01']);
+  });
+
+  it('restores a saved target without widening it', async () => {
+    const file = store.create('Narrow target');
+    file.ui = {
+      targetExpression: 'all',
+      targetHosts: ['web-01'],
+      approvalMode: 'build',
+      modelId: 'mock',
+    };
+    await store.save(file);
+
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+    expect(state.targetExpression).toBe('manual');
+    expect(state.targetHosts).toEqual(['web-01']);
   });
 
   it('restores an intentionally empty target set instead of all hosts', async () => {
@@ -567,7 +610,7 @@ describe('session controller', () => {
     expect(await session.save()).toBe(true);
     const loaded = await store.load(session.currentId()!);
 
-    expect(loaded?.context).toEqual(snapshot);
+    expect(loaded?.context).toMatchObject(snapshot);
     expect(loaded?.ui).toEqual({
       targetExpression: 'manual',
       targetHosts: ['db-01'],
@@ -577,6 +620,117 @@ describe('session controller', () => {
       contextTokens: 1234,
       contextWindow: 8000,
     });
+  });
+
+  it('keeps older turns when the runtime context has compacted them', async () => {
+    const file = store.create('History');
+    for (let index = 0; index < 25; index++) file.context.turns.push(turn(`prompt ${index}`));
+    await store.save(file);
+
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+    snapshot = { summary: 'earlier turns', turns: snapshot.turns.slice(-20) };
+
+    expect(await session.save()).toBe(true);
+    const loaded = await store.load(file.meta.id);
+    expect(loaded?.context.turns).toHaveLength(25);
+    expect(loaded?.context.turns[0]?.prompt).toBe('prompt 0');
+    expect(loaded?.context.summary).toBe('earlier turns');
+  });
+
+  it('switches the active leaf and rebuilds the transcript', async () => {
+    const file = await branchedSession();
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+
+    const prompts = () =>
+      state.transcript
+        .filter((item) => item.kind === 'user')
+        .map((item) => (item.kind === 'user' ? item.text : ''));
+    expect(prompts()).toEqual(['root', 'left']);
+
+    expect(await session.switchLeaf('t3')).toBe(true);
+    expect(snapshot.leafId).toBe('t3');
+    expect(prompts()).toEqual(['root', 'right']);
+    expect((await store.load(file.meta.id))?.context.leafId).toBe('t3');
+  });
+
+  it('labels the active branch, restores it, and clears it', async () => {
+    const file = await branchedSession();
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+
+    expect(state.branchLabel).toBeUndefined();
+    expect(session.promptForTurn('t2')).toBe('left');
+    expect(await session.labelLeaf('  restart   nginx  ')).toBe(true);
+    expect(state.branchLabel).toBe('restart nginx');
+    expect((await store.load(file.meta.id))?.context.turns.find((turn) => turn.id === 't2')?.label).toBe(
+      'restart nginx',
+    );
+
+    expect(await session.labelLeaf('')).toBe(true);
+    expect(state.branchLabel).toBeUndefined();
+    expect(
+      (await store.load(file.meta.id))?.context.turns.find((turn) => turn.id === 't2')?.label,
+    ).toBeUndefined();
+  });
+
+  it('forks from an earlier turn without moving the current leaf', async () => {
+    const file = await branchedSession();
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+
+    expect(await session.forkFrom('t1')).toBe(true);
+    const fork = await store.load(session.currentId()!);
+    expect(fork?.context.turns.map((entry) => entry.prompt)).toEqual(['root']);
+    expect(fork?.context.leafId).toBe('t1');
+  });
+
+  it('uses the active label for a fork title', async () => {
+    const file = await branchedSession();
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+
+    expect(await session.labelLeaf('pre-restart')).toBe(true);
+    expect(await session.fork()).toBe(true);
+    expect((await store.load(session.currentId()!))?.meta.title).toBe('pre-restart (fork)');
+  });
+
+  it('refuses to label a branch while a task is running', async () => {
+    const file = await branchedSession();
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+    busy = true;
+    expect(await session.labelLeaf('nope')).toBe(false);
+  });
+
+  it('forks the active branch into a new session', async () => {
+    const file = await branchedSession();
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+
+    expect(await session.fork()).toBe(true);
+    const forkId = session.currentId()!;
+    expect(forkId).not.toBe(file.meta.id);
+    const fork = await store.load(forkId);
+    expect(fork?.meta.title).toBe('Branched session (fork)');
+    expect(fork?.context.turns.map((entry) => entry.prompt)).toEqual(['root', 'left']);
+    expect(fork?.context.leafId).toBe('t2');
+    expect(fork?.context.turns[1]?.planStatus).toBe('stale');
+    expect(await store.load(file.meta.id)).toBeDefined();
+    expect(state.sessionTabs.map((tab) => tab.id)).toContain(file.meta.id);
+    expect(state.sessionTabs.map((tab) => tab.id)).toContain(forkId);
+  });
+
+  it('refuses to fork or switch turns while a task is running', async () => {
+    const file = await branchedSession();
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+    busy = true;
+
+    expect(await session.fork()).toBe(false);
+    expect(await session.switchLeaf('t3')).toBe(false);
+    expect(session.currentId()).toBe(file.meta.id);
   });
 
   it('restores context usage with the session', async () => {
@@ -653,7 +807,8 @@ describe('session controller', () => {
     expect(session.currentId()).toBe(file.meta.id);
     expect(await store.load(fresh)).toBeUndefined();
     expect(state.sessionTabs.map((tab) => tab.id)).toEqual([file.meta.id]);
-    expect(snapshot).toEqual({ summary: '', turns: [turn('first task')] });
+    expect(snapshot.summary).toBe('');
+    expect(snapshot.turns.map((entry) => entry.prompt)).toContain('first task');
     expect(state.transcript.map((item) => item.kind)).toContain('user');
 
     const reopened = new SessionController(deps);
