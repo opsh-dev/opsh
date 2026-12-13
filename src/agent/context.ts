@@ -8,7 +8,7 @@ import { compactMessages, estimateMessagesChars } from './compaction.js';
 /** Approximately 12k tokens, leaving room for the new prompt and the response. */
 const CONTEXT_CHAR_BUDGET = 48_000;
 const SUMMARY_CHAR_LIMIT = 8_000;
-const MAX_TURNS = 20;
+const MAX_TURNS = 100;
 const MAX_ACTIONS = 12;
 const ACTION_OUTPUT_CHARS = 600;
 /** Bound one task's model-facing history; older output is shortened first. */
@@ -101,16 +101,42 @@ export interface ContextTurn {
   at: string;
 }
 
+/**
+ * Return the root-to-leaf path for a turn id. A missing or unknown leaf falls
+ * back to the flat history so v1 sessions and partially pruned logs still load.
+ */
+export function branchTurns(
+  turns: readonly ContextTurn[],
+  leafId?: string,
+): ContextTurn[] {
+  if (!leafId || turns.length === 0) return [...turns];
+  const byId = new Map<string, ContextTurn>();
+  for (const turn of turns) if (turn.id) byId.set(turn.id, turn);
+  if (!byId.has(leafId)) return [...turns];
+  const path: ContextTurn[] = [];
+  const seen = new Set<string>();
+  let current = byId.get(leafId);
+  while (current && current.id && !seen.has(current.id)) {
+    seen.add(current.id);
+    path.push(current);
+    current = current.parentId ? byId.get(current.parentId) : undefined;
+  }
+  return path.reverse();
+}
+
 export interface ContextView {
   summary: string;
   turns: ContextTurn[];
   messages: LLMMessage[];
   estimatedTokens: number;
+  leafId?: string;
 }
 
 export interface ConversationContextSnapshot {
   summary: string;
   turns: ContextTurn[];
+  /** Active turn in the session tree; missing on legacy linear sessions. */
+  leafId?: string;
 }
 
 function clip(text: string, limit: number): string {
@@ -389,6 +415,7 @@ export function contextTurnFromTask(
 export class ConversationContext {
   private turns: ContextTurn[] = [];
   private summary = '';
+  private leafId?: string;
 
   record(
     task: TaskRecord,
@@ -400,9 +427,10 @@ export class ConversationContext {
     if (!turn.summary.trim()) {
       turn.summary = redactor.redact(`Task ended with status ${task.status}.`);
     }
-    const previous = this.turns.at(-1)?.id;
+    const previous = this.leafId ?? this.turns.at(-1)?.id;
     if (turn.parentId === undefined) turn.parentId = previous ?? null;
     this.turns.push(turn);
+    this.leafId = turn.id;
     while (this.turns.length > MAX_TURNS) {
       const removed = this.turns.shift();
       if (removed) this.appendSummary(condenseTurn(removed));
@@ -410,10 +438,11 @@ export class ConversationContext {
   }
 
   messages(): LLMMessage[] {
+    const branch = this.branch();
     const selected: ContextTurn[] = [];
     let used = 0;
-    for (let index = this.turns.length - 1; index >= 0; index--) {
-      const turn = this.turns[index]!;
+    for (let index = branch.length - 1; index >= 0; index--) {
+      const turn = branch[index]!;
       const size = estimateChars(messagesForTurn(turn));
       if (selected.length > 0 && used + size > CONTEXT_CHAR_BUDGET) break;
       selected.unshift(turn);
@@ -421,7 +450,7 @@ export class ConversationContext {
       if (used >= CONTEXT_CHAR_BUDGET) break;
     }
 
-    const older = this.turns.slice(0, this.turns.length - selected.length);
+    const older = branch.slice(0, branch.length - selected.length);
     const summary = [
       this.summary,
       ...older.map(condenseTurn),
@@ -457,9 +486,10 @@ export class ConversationContext {
     const messages = this.messages();
     return {
       summary: this.summary,
-      turns: structuredClone(this.turns),
+      turns: structuredClone(this.branch()),
       messages,
       estimatedTokens: Math.ceil(estimateChars(messages) / 4),
+      ...(this.leafId ? { leafId: this.leafId } : {}),
     };
   }
 
@@ -468,6 +498,7 @@ export class ConversationContext {
     return {
       summary: this.summary,
       turns: structuredClone(this.turns),
+      ...(this.leafId ? { leafId: this.leafId } : {}),
     };
   }
 
@@ -490,11 +521,22 @@ export class ConversationContext {
       snapshot.summary.length > SUMMARY_CHAR_LIMIT
         ? snapshot.summary.slice(-SUMMARY_CHAR_LIMIT)
         : snapshot.summary;
+    const requested = snapshot.leafId;
+    this.leafId =
+      requested && this.turns.some((turn) => turn.id === requested)
+        ? requested
+        : this.turns.at(-1)?.id;
+  }
+
+  /** Active branch from the root to the selected leaf. */
+  private branch(): ContextTurn[] {
+    return branchTurns(this.turns, this.leafId);
   }
 
   clear(): void {
     this.turns = [];
     this.summary = '';
+    this.leafId = undefined;
   }
 
   private appendSummary(line: string): void {

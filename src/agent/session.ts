@@ -165,6 +165,7 @@ const metaSchema = z.object({
 const contextSchema = z.object({
   summary: z.string().max(64_000),
   turns: z.array(turnSchema).max(MAX_TURNS),
+  leafId: z.string().max(200).optional(),
 });
 
 const sessionShape = {
@@ -198,6 +199,7 @@ type SessionEntry =
   | { kind: 'turn'; turn: ContextTurn }
   | { kind: 'summary'; summary: string }
   | { kind: 'pending'; turn: ContextTurn | null }
+  | { kind: 'leaf'; leafId: string }
   | { kind: 'ui'; ui: SessionUi | null }
   | { kind: 'meta'; title: string; titleSource?: 'auto' | 'manual'; updatedAt: string };
 
@@ -217,6 +219,7 @@ const entrySchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('turn'), turn: turnSchema }).strict(),
   z.object({ kind: z.literal('summary'), summary: z.string().max(64_000) }).strict(),
   z.object({ kind: z.literal('pending'), turn: turnSchema.nullable() }).strict(),
+  z.object({ kind: z.literal('leaf'), leafId: z.string().max(200) }).strict(),
   z.object({ kind: z.literal('ui'), ui: sessionUiSchema.nullable() }).strict(),
   z
     .object({
@@ -233,6 +236,7 @@ interface LogCache {
   turnHashes: Map<string, string>;
   turnOrder: string[];
   summary: string;
+  leafId?: string;
   pendingHash?: string;
   uiHash?: string;
 }
@@ -292,6 +296,7 @@ function cacheFor(file: SessionFile): LogCache {
     turnHashes,
     turnOrder,
     summary: file.context.summary,
+    ...(file.context.leafId ? { leafId: file.context.leafId } : {}),
     ...(file.pendingTurn ? { pendingHash: hashValue(file.pendingTurn) } : {}),
     ...(file.ui ? { uiHash: hashValue(file.ui) } : {}),
   };
@@ -311,6 +316,7 @@ function entriesFor(file: SessionFile): SessionEntry[] {
   ];
   for (const turn of file.context.turns) entries.push({ kind: 'turn', turn });
   if (file.context.summary) entries.push({ kind: 'summary', summary: file.context.summary });
+  if (file.context.leafId) entries.push({ kind: 'leaf', leafId: file.context.leafId });
   if (file.pendingTurn) entries.push({ kind: 'pending', turn: file.pendingTurn });
   if (file.ui) entries.push({ kind: 'ui', ui: file.ui });
   entries.push({
@@ -333,10 +339,18 @@ interface ParsedLog {
 
 function fileFromLegacy(record: z.infer<typeof storedSessionSchema>): SessionFile {
   normalizeTurns(record.context.turns);
+  const leafId =
+    record.context.leafId && record.context.turns.some((turn) => turn.id === record.context.leafId)
+      ? record.context.leafId
+      : record.context.turns.at(-1)?.id;
   const file: SessionFile = {
     version: SESSION_VERSION,
     meta: record.meta,
-    context: record.context,
+    context: {
+      summary: record.context.summary,
+      turns: record.context.turns,
+      ...(leafId ? { leafId } : {}),
+    },
     ...(record.pendingTurn ? { pendingTurn: record.pendingTurn } : {}),
     ...(record.ui ? { ui: record.ui } : {}),
   };
@@ -364,6 +378,7 @@ function parseLog(text: string, withCache = true): ParsedLog | undefined {
   let header: SessionHeaderEntry | undefined;
   let summary = '';
   let pending: ContextTurn | null | undefined;
+  let leafId: string | undefined;
   let ui: SessionUi | undefined;
   let meta: { title: string; titleSource?: 'auto' | 'manual'; updatedAt: string } | undefined;
   const turns: ContextTurn[] = [];
@@ -394,6 +409,8 @@ function parseLog(text: string, withCache = true): ParsedLog | undefined {
       summary = entry.summary;
     } else if (entry.kind === 'pending') {
       pending = entry.turn;
+    } else if (entry.kind === 'leaf') {
+      leafId = entry.leafId;
     } else if (entry.kind === 'ui') {
       ui = entry.ui ?? undefined;
     } else {
@@ -403,6 +420,9 @@ function parseLog(text: string, withCache = true): ParsedLog | undefined {
 
   if (!header) return undefined;
   normalizeTurns(turns);
+  if (!leafId || !turns.some((turn) => turn.id === leafId)) {
+    leafId = turns.at(-1)?.id;
+  }
   const file: SessionFile = {
     version: SESSION_VERSION,
     meta: {
@@ -414,7 +434,7 @@ function parseLog(text: string, withCache = true): ParsedLog | undefined {
       createdAt: header.createdAt,
       updatedAt: meta?.updatedAt ?? header.createdAt,
     },
-    context: { summary, turns },
+    context: { summary, turns, ...(leafId ? { leafId } : {}) },
     ...(pending ? { pendingTurn: pending } : {}),
     ...(ui ? { ui } : {}),
   };
@@ -455,6 +475,14 @@ export class SessionStore {
   async save(session: SessionFile): Promise<void> {
     if (!isSessionId(session.meta.id)) throw new Error(`invalid session id "${session.meta.id}"`);
     normalizeTurns(session.context.turns);
+    if (session.context.turns.length === 0) {
+      delete session.context.leafId;
+    } else if (
+      !session.context.leafId ||
+      !session.context.turns.some((turn) => turn.id === session.context.leafId)
+    ) {
+      session.context.leafId = session.context.turns.at(-1)?.id;
+    }
     session.meta.title = titleFromPrompt(session.meta.title, MAX_TITLE_CHARS);
     session.meta.updatedAt = new Date().toISOString();
     const record = sessionSchema.parse(session);
@@ -606,6 +634,9 @@ export class SessionStore {
     }
     if (record.context.summary !== cache.summary) {
       entries.push({ kind: 'summary', summary: record.context.summary });
+    }
+    if (record.context.leafId && record.context.leafId !== cache.leafId) {
+      entries.push({ kind: 'leaf', leafId: record.context.leafId });
     }
     const pendingHash = record.pendingTurn ? hashValue(record.pendingTurn) : undefined;
     if (pendingHash !== cache.pendingHash) {

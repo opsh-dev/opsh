@@ -21,6 +21,7 @@ import {
   buildRunbookVariablesMenu,
   buildRunbooksMenu,
   buildSessionsMenu,
+  buildTreeMenu,
   buildRenameSessionMenu,
   buildSidebarActionsMenu,
   buildTabActionsMenu,
@@ -39,6 +40,7 @@ import {
 import type { MenuArgs, MenuItem, MenuKind, MenuState } from './types.js';
 import type { UIState } from '../state.js';
 import type { SessionSummary } from '../../agent/session.js';
+import type { ContextTurn } from '../../agent/context.js';
 
 export interface MenuDeps {
   getState: () => UIState;
@@ -50,6 +52,9 @@ export interface MenuDeps {
   runbooks: () => readonly RunbookChoice[];
   runRunbook: (id: string, variables: string) => Promise<boolean>;
   sessions: () => SessionSummary[];
+  treeTurns: () => readonly ContextTurn[];
+  leafId: () => string | undefined;
+  switchLeaf: (turnId: string) => Promise<boolean>;
   currentSessionId: () => string | undefined;
   newSession: () => void;
   renameSession: (id: string, title: string) => void;
@@ -331,6 +336,21 @@ export function menuDefinitions(
         if (item.id.startsWith('session:')) {
           void deps.resumeSession(item.id.slice('session:'.length));
         }
+      },
+    },
+    tree: {
+      build: () => {
+        const turns = deps.treeTurns();
+        if (turns.length === 0) {
+          deps.error('This session has no turns to switch to.');
+          return undefined;
+        }
+        return buildTreeMenu(turns, deps.leafId());
+      },
+      choose: (item) => {
+        if (!item.id.startsWith('turn:')) return;
+        nav.close();
+        void deps.switchLeaf(item.id.slice('turn:'.length));
       },
     },
     'tab-actions': {

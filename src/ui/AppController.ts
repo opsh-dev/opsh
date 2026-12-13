@@ -219,6 +219,9 @@ export class AppController implements Approver, SshSecretPrompts {
     providers: () => this.models.providers(),
     sessions: () => [...this.sessions.choices()],
     currentSessionId: () => this.sessions.currentId(),
+    treeTurns: () => this.sessions.treeTurns(),
+    leafId: () => this.sessions.leafId(),
+    switchLeaf: (turnId) => this.sessions.switchLeaf(turnId),
     resumeSession: (id) => this.sessions.resume(id),
     applyTarget: (expression) => this.applyTarget(expression),
     selectModel: (id) => this.selectModel(id),
@@ -642,6 +645,14 @@ export class AppController implements Approver, SshSecretPrompts {
 
   newSession(): Promise<void> {
     return this.sessions.newSession();
+  }
+
+  forkSession(): Promise<boolean> {
+    return this.sessions.fork();
+  }
+
+  cloneSession(): Promise<boolean> {
+    return this.sessions.clone();
   }
 
   hideSessionTab(id: string): void {

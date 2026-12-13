@@ -16,6 +16,8 @@ export interface CommandsHost {
   cancelTask: () => void;
   clearSession: () => boolean;
   newSession: () => void | Promise<void>;
+  forkSession: () => Promise<boolean>;
+  cloneSession: () => Promise<boolean>;
   requestExit: () => void;
   openMenu: (kind: MenuKind) => void;
 }
@@ -76,6 +78,12 @@ export async function dispatchSlash(raw: string, host: CommandsHost): Promise<vo
         return;
       case '/new':
         await host.newSession();
+        return;
+      case '/fork':
+        await host.forkSession();
+        return;
+      case '/clone':
+        await host.cloneSession();
         return;
       case '/quit':
       case '/exit':

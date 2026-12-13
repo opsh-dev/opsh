@@ -13,6 +13,7 @@ export type MenuKind =
   | 'policy'
   | 'target'
   | 'sessions'
+  | 'tree'
   | 'run'
   | 'runbook'
   | 'runbook-vars'

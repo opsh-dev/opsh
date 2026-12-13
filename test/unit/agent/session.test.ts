@@ -200,6 +200,21 @@ describe('session store', () => {
     expect(loaded?.context.turns.map((entry) => entry.prompt)).toEqual(['kept']);
   });
 
+  it('round-trips the active leaf and branch parent links', async () => {
+    const created = store.create();
+    created.context.turns.push(
+      { ...turn('root'), id: 't1', parentId: null },
+      { ...turn('left'), id: 't2', parentId: 't1' },
+      { ...turn('right'), id: 't3', parentId: 't1' },
+    );
+    created.context.leafId = 't2';
+    await store.save(created);
+
+    const loaded = await store.load(created.meta.id);
+    expect(loaded?.context.leafId).toBe('t2');
+    expect(loaded?.context.turns.map((entry) => entry.parentId)).toEqual([null, 't1', 't1']);
+  });
+
   it('round-trips native turn messages', async () => {
     const created = store.create();
     created.context.turns.push({

@@ -1,6 +1,7 @@
 import { groupOrder, hostGroup, UNGROUPED } from '../../core/group.js';
 import type { HostView } from '../../core/types.js';
-import type { SessionSummary } from '../../agent/session.js';
+import { titleFromPrompt, type SessionSummary } from '../../agent/session.js';
+import { branchTurns, type ContextTurn } from '../../agent/context.js';
 import { EFFORT_SETTINGS, type EffortSetting } from '../../llm/effort.js';
 import { APPROVAL_MODE_ORDER, type ApprovalMode } from '../../safety/modes.js';
 import {
@@ -409,6 +410,31 @@ export function buildSessionsMenu(
       selected: session.id === currentId,
     })),
   );
+}
+
+export function buildTreeMenu(
+  turns: readonly ContextTurn[],
+  leafId?: string,
+): MenuState {
+  const path = new Set(
+    branchTurns(turns, leafId)
+      .map((turn) => turn.id)
+      .filter((id): id is string => id !== undefined),
+  );
+  const hasOther = turns.some((turn) => turn.id !== undefined && !path.has(turn.id));
+  const items: MenuItem[] = [];
+  turns.forEach((turn, index) => {
+    if (!turn.id) return;
+    items.push({
+      id: `turn:${turn.id}`,
+      label: `${index + 1}. ${titleFromPrompt(turn.prompt, 60)}`,
+      ...(hasOther ? { section: path.has(turn.id) ? 'Current branch' : 'Other turns' } : {}),
+      selected: turn.id === leafId,
+    });
+  });
+  return buildMenu('tree', 'Session tree', items, {
+    ...(hasOther ? { warning: 'Selecting another turn moves this tab to that branch.' } : {}),
+  });
 }
 
 /** Right-click menu for one session tab. */

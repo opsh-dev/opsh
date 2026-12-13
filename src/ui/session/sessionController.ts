@@ -1,6 +1,6 @@
 import type { HostConfig } from '../../config/types.js';
-import type { ConversationContextSnapshot } from '../../agent/context.js';
-import { contextTurnFromTask } from '../../agent/context.js';
+import type { ConversationContextSnapshot, ContextTurn } from '../../agent/context.js';
+import { branchTurns, contextTurnFromTask, newTurnId } from '../../agent/context.js';
 import { MAX_SESSION_TITLE_CHARS } from '../../agent/title.js';
 import type { LlmModelConfig } from '../../llm/config.js';
 import {
@@ -41,6 +41,15 @@ export interface SessionRuntime {
 export interface TabRuntimeBundle {
   runtime: SessionRuntime;
   stream: TranscriptStream;
+}
+
+/** The context visible in a tab: the active branch, not every sibling turn. */
+function activeContext(context: ConversationContextSnapshot): ConversationContextSnapshot {
+  return {
+    summary: context.summary,
+    turns: branchTurns(context.turns, context.leafId),
+    ...(context.leafId ? { leafId: context.leafId } : {}),
+  };
 }
 
 export interface SessionControllerDeps {
@@ -189,17 +198,26 @@ export class SessionController {
     const pending = file.pendingTurn;
     if (!pending) return;
     file.pendingTurn = undefined;
+    const id = pending.id ?? newTurnId();
     // The task may have recorded its final turn just before the crash but not
     // cleared the checkpoint yet; do not add the same turn twice.
-    if (pending.id && file.context.turns.some((turn) => turn.id === pending.id)) return;
+    if (file.context.turns.some((turn) => turn.id === id)) {
+      file.context.leafId = id;
+      return;
+    }
+    const parentId =
+      pending.parentId ?? file.context.leafId ?? file.context.turns.at(-1)?.id ?? null;
     const interrupted = {
       ...pending,
+      id,
+      parentId,
       status: 'cancelled' as const,
       summary: pending.summary.trim() || 'Task interrupted before completion.',
     };
     file.context = {
       summary: file.context.summary,
       turns: [...file.context.turns, interrupted].slice(-100),
+      leafId: id,
     };
   }
 
@@ -274,11 +292,33 @@ export class SessionController {
       // empty instead of falling back to every host after a restart.
       targetExpression = 'manual';
       targetHosts = [];
-    } else if (ui?.targetExpression === 'manual' && savedHosts) {
-      const names = targetHosts.filter((name) => savedHosts.has(name));
-      if (names.length > 0) {
+    } else if (savedHosts) {
+      // Never let a restored or forked session widen its target set. Resolve
+      // the expression for display, but keep only hosts that were saved.
+      const existing = hosts
+        .map((host) => host.name)
+        .filter((name) => savedHosts.has(name));
+      if (ui?.targetExpression && ui.targetExpression !== 'manual') {
+        try {
+          const resolved = resolveTarget(ui.targetExpression, hosts);
+          const narrowed = resolved.hosts
+            .map((host) => host.name)
+            .filter((name) => savedHosts.has(name));
+          if (narrowed.length > 0) {
+            targetExpression =
+              narrowed.length === resolved.hosts.length ? resolved.expression : 'manual';
+            targetHosts = narrowed;
+          } else {
+            targetExpression = 'manual';
+            targetHosts = existing;
+          }
+        } catch {
+          targetExpression = 'manual';
+          targetHosts = existing;
+        }
+      } else {
         targetExpression = 'manual';
-        targetHosts = names;
+        targetHosts = existing;
       }
     } else if (ui?.targetExpression) {
       try {
@@ -288,10 +328,10 @@ export class SessionController {
           targetHosts = resolved.hosts.map((host) => host.name);
         }
       } catch {
-        // Removed or malformed target expression; fall back to all hosts.
+        // Older sessions without a saved host list keep the previous behavior.
       }
     }
-    const history = buildSessionHistory(file.context, () => this.deps.nextTranscriptId());
+    const history = buildSessionHistory(activeContext(file.context), () => this.deps.nextTranscriptId());
     const currentModelId =
       this.activeTab?.runtime.model?.id ?? this.deps.runtime()?.model?.id ?? state.modelId;
     const mode =
@@ -393,7 +433,7 @@ export class SessionController {
 
   private resumeNotice(tab: OpenTab): void {
     if (tab.view.snapshot().transcript.length === 0) return;
-    const turns = tab.file.context.turns.length;
+    const turns = branchTurns(tab.file.context.turns, tab.file.context.leafId).length;
     const older = tab.file.context.summary.trim() ? ' plus earlier context' : '';
     this.deps.notice(
       `Resumed "${tab.file.meta.title}"${turns > 0 ? ` (${turns} earlier turn${turns === 1 ? '' : 's'}${older})` : older ? ' (earlier context)' : ''}.`,
@@ -440,10 +480,145 @@ export class SessionController {
         turns[position] = { ...turn, id: stored.id, parentId: stored.parentId };
       }
     }
+    const storedLeaf = tab.file.context.leafId;
+    const leafId =
+      next.leafId && turns.some((turn) => turn.id === next.leafId)
+        ? next.leafId
+        : storedLeaf && turns.some((turn) => turn.id === storedLeaf)
+          ? storedLeaf
+          : turns.at(-1)?.id;
     tab.file.context = {
       summary: next.summary,
       turns: turns.slice(-100),
+      ...(leafId ? { leafId } : {}),
     };
+  }
+
+  /** Active leaf of the current session, or its newest turn. */
+  leafId(): string | undefined {
+    const context = this.activeTab?.file.context;
+    return context?.leafId ?? context?.turns.at(-1)?.id;
+  }
+
+  /** All turns, including siblings, for the /tree picker. */
+  treeTurns(): readonly ContextTurn[] {
+    return this.activeTab?.file.context.turns ?? [];
+  }
+
+  /** Move the current tab to another turn without executing anything. */
+  async switchLeaf(turnId: string): Promise<boolean> {
+    const tab = this.activeTab;
+    if (!tab) return false;
+    if (tab.runtime.isBusy()) {
+      this.deps.error('Cannot switch turns while a task is running. Stop it first.');
+      return false;
+    }
+    const turn = tab.file.context.turns.find((entry) => entry.id === turnId);
+    if (!turn) {
+      this.deps.error('That turn is no longer in this session.');
+      return false;
+    }
+    tab.runtime.restoreContext({ ...tab.file.context, leafId: turnId });
+    tab.file.context.leafId = turnId;
+    const history = buildSessionHistory(
+      activeContext(tab.file.context),
+      () => this.deps.nextTranscriptId(),
+    );
+    tab.view.update({
+      transcript: history.items,
+      turns: history.turns,
+      activeTurnId: undefined,
+      scrollBack: 0,
+      showWelcome: false,
+    });
+    await this.saveTab(tab, true);
+    this.deps.notice(`Switched to ${titleFromPrompt(turn.prompt, 60)}.`, 'info');
+    return true;
+  }
+
+  /** Copy the active branch into a new session and open its tab. */
+  async fork(): Promise<boolean> {
+    const source = this.activeTab;
+    if (!source) return false;
+    if (source.runtime.isBusy()) {
+      this.deps.error('Cannot fork while a task is running. Stop it first.');
+      return false;
+    }
+    await this.saveTab(source, true);
+    const branch = branchTurns(source.file.context.turns, source.file.context.leafId);
+    if (branch.length === 0) {
+      this.deps.error('There is nothing to fork yet.');
+      return false;
+    }
+    const turns = branch.map((turn, index) => ({
+      ...structuredClone(turn),
+      parentId: index === 0 ? null : branch[index - 1]!.id,
+      // A fork is a new approval scope; never carry an approved plan badge.
+      ...(turn.planStatus ? { planStatus: 'stale' } : {}),
+    }));
+    const leafId = turns.at(-1)?.id;
+    const opened = await this.openDerived(
+      `${source.file.meta.title} (fork)`,
+      {
+        summary: source.file.context.summary,
+        turns,
+        ...(leafId ? { leafId } : {}),
+      },
+      source.file.ui,
+    );
+    if (opened) this.deps.notice('Forked the current branch into a new session.', 'info');
+    return opened;
+  }
+
+  /** Copy the whole session, including sibling branches, into a new tab. */
+  async clone(): Promise<boolean> {
+    const source = this.activeTab;
+    if (!source) return false;
+    if (source.runtime.isBusy()) {
+      this.deps.error('Cannot clone while a task is running. Stop it first.');
+      return false;
+    }
+    await this.saveTab(source, true);
+    const context = structuredClone(source.file.context);
+    context.turns = context.turns.map((turn) => ({
+      ...turn,
+      ...(turn.planStatus ? { planStatus: 'stale' } : {}),
+    }));
+    const opened = await this.openDerived(
+      `${source.file.meta.title} (clone)`,
+      context,
+      source.file.ui,
+    );
+    if (opened) this.deps.notice('Cloned the session into a new tab.', 'info');
+    return opened;
+  }
+
+  private async openDerived(
+    title: string,
+    context: ConversationContextSnapshot,
+    ui: SessionUi | undefined,
+  ): Promise<boolean> {
+    const active = this.activeTab;
+    if (!active || this.switching) return false;
+    this.switching = true;
+    try {
+      await this.saveTab(active, true);
+      const file = this.store.create(title);
+      file.meta.titleSource = 'manual';
+      file.context = structuredClone(context);
+      if (ui) file.ui = structuredClone(ui);
+      const tab = this.createTab(file);
+      tab.transient = false;
+      this.activate(tab, this.openTransition(this.sessionTab(tab)));
+      await this.store.save(file);
+      await this.syncTabs();
+      return true;
+    } catch (error) {
+      this.deps.error(`Could not create the session: ${(error as Error).message}`);
+      return false;
+    } finally {
+      this.switching = false;
+    }
   }
 
   async save(): Promise<boolean> {
@@ -508,7 +683,7 @@ export class SessionController {
     const controller = new AbortController();
     tab.titleInFlight = true;
     tab.titleAbort = controller;
-    const firstTurn = tab.file.context.turns[0]?.prompt.trim();
+    const firstTurn = branchTurns(tab.file.context.turns, tab.file.context.leafId)[0]?.prompt.trim();
     const titlePrompt =
       tab.titlePrompt ?? this.deps.redactor().redact(firstTurn || prompt);
     tab.titlePrompt = titlePrompt;
@@ -1088,7 +1263,7 @@ export class SessionController {
   private currentSummary(): SessionSummary | undefined {
     const tab = this.activeTab;
     if (!tab || !hasSessionContent(tab.file)) return undefined;
-    return { ...tab.file.meta, turns: tab.file.context.turns.length };
+    return { ...tab.file.meta, turns: branchTurns(tab.file.context.turns, tab.file.context.leafId).length };
   }
 
   private sessionUiFor(view: TabViewState): SessionUi {
