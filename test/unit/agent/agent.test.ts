@@ -651,6 +651,35 @@ describe('agent loop', () => {
     expect(audit).toContain('"risk":"destructive"');
   });
 
+  it('records the model-facing exchange with the completed turn', async () => {
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [
+        toolResponse('run_command', { hosts: ['web-01'], command: 'df -h' }, 'call-1'),
+        textResponse('Disk is fine.'),
+      ],
+    });
+    await setupResult.agent.runTask({
+      prompt: 'check disk',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+    });
+
+    const turn = setupResult.agent.contextSnapshot().turns[0]!;
+    expect(turn.id).toBeDefined();
+    expect(turn.parentId).toBeNull();
+    expect(turn.messages?.map((message) => message.role)).toEqual([
+      'user',
+      'assistant',
+      'user',
+      'assistant',
+    ]);
+    expect(JSON.stringify(turn.messages)).toContain('df -h');
+    expect(JSON.stringify(turn.messages)).toContain('ran df -h');
+  });
+
   it('does not run a command the user denied and remembers the denial', async () => {
     const approver = new RecordingApprover((request) =>
       request.kind === 'command' ? { approved: false, source: 'user' } : { approved: true, source: 'user' },

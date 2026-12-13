@@ -77,6 +77,68 @@ describe('conversation context', () => {
     ]);
   });
 
+  it('uses native turn messages instead of the clipped action projection', () => {
+    const context = new ConversationContext();
+    context.record(task(), new Redactor(), undefined, [
+      { role: 'user', content: [{ type: 'text', text: 'check disk' }] },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'thinking', thinking: 'I should run df.', signature: 'sig' },
+          {
+            type: 'tool_use',
+            id: 'call-1',
+            name: 'run_command',
+            input: { command: 'df -h' },
+          },
+        ],
+      },
+      {
+        role: 'user',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 'call-1',
+            tool_name: 'run_command',
+            content: '/dev/sda1 80% /',
+          },
+        ],
+      },
+      { role: 'assistant', content: [{ type: 'text', text: 'Disk is 80% full.' }] },
+    ]);
+
+    const messages = context.messages();
+    expect(messages.map((message) => message.role)).toEqual([
+      'user',
+      'assistant',
+      'user',
+      'assistant',
+    ]);
+    expect(JSON.stringify(messages)).toContain('df -h');
+    expect(JSON.stringify(messages)).toContain('/dev/sda1 80% /');
+    expect(JSON.stringify(messages)).not.toContain('I should run df.');
+    const turn = context.snapshot().turns[0]!;
+    expect(turn.id).toBe('task-1');
+    expect(turn.messages?.[1]?.content.some((block) => block.type === 'thinking')).toBe(false);
+  });
+
+  it('drops an orphaned tool call before persisting a turn', () => {
+    const context = new ConversationContext();
+    context.record(task(), new Redactor(), undefined, [
+      { role: 'user', content: [{ type: 'text', text: 'check disk' }] },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'tool_use', id: 'call-1', name: 'run_command', input: { command: 'df -h' } },
+        ],
+      },
+    ]);
+
+    const messages = context.snapshot().turns[0]?.messages ?? [];
+    expect(JSON.stringify(messages)).not.toContain('call-1');
+    expect(messages.map((message) => message.role)).toEqual(['user']);
+  });
+
   it('uses commandResults when a direct task has no tool calls', () => {
     const context = new ConversationContext();
     context.record(

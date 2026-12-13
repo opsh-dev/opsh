@@ -1,4 +1,4 @@
-import type { LLMContentBlock, LLMToolUseBlock } from '../llm/types.js';
+import type { LLMContentBlock, LLMMessage, LLMToolUseBlock } from '../llm/types.js';
 import { LLMError, describeFailure } from '../llm/errors.js';
 import { policyFromConfig, type RetryInfo } from '../llm/retry.js';
 import { toolsForMode } from '../tools/definitions.js';
@@ -67,6 +67,11 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
   };
   runtime.currentTask = task;
   runtime.currentOnEvent = onEvent;
+  // The model-facing exchange for this turn, persisted with the session. It is
+  // independent of TaskContext's compacted copy so the turn stays self-contained.
+  const turnMessages: LLMMessage[] = [
+    { role: 'user', content: [{ type: 'text', text: task.prompt }] },
+  ];
   const activity = new ActivityRecorder();
   task.activity = activity.steps;
   options.approvals.resetTask(task.id);
@@ -83,7 +88,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
   if (!hasTargets && !run.workspace) {
     task.status = 'failed';
     task.summary = 'The target set is empty. Select hosts with /target or Space in the sidebar.';
-    return runtime.finish(task, signal, run.signal, onAbort);
+    return runtime.finish(task, signal, run.signal, onAbort, turnMessages);
   }
 
   try {
@@ -100,13 +105,13 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
         task.status = 'cancelled';
         task.summary =
           'All hosts in the target set are disconnected. Nothing was executed. Connect hosts from /hosts, then retry.';
-        return runtime.finish(task, signal, run.signal, onAbort);
+        return runtime.finish(task, signal, run.signal, onAbort, turnMessages);
       }
       if (detection.unresolved.length > 0) {
         task.status = 'failed';
         task.summary = detectionFailureMessage(detection.unresolved);
         runtime.emit({ type: 'error', message: task.summary });
-        return runtime.finish(task, signal, run.signal, onAbort);
+        return runtime.finish(task, signal, run.signal, onAbort, turnMessages);
       }
     }
     if (hasTargets && options.confirmMultiHost && run.targetHosts.length > options.confirmThreshold) {
@@ -119,7 +124,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
       if (!confirmation.approved) {
         task.status = 'cancelled';
         task.summary = `Target set was not approved: ${confirmation.reason ?? 'denied'}`;
-        return runtime.finish(task, signal, run.signal, onAbort);
+        return runtime.finish(task, signal, run.signal, onAbort, turnMessages);
       }
     }
 
@@ -160,6 +165,13 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
         : {}),
     });
 
+    // Keep the live task history and the persisted turn history in step. The
+    // persisted copy is bounded only when the turn is recorded.
+    const appendMessage = (message: LLMMessage): void => {
+      context.append(message);
+      turnMessages.push(message);
+    };
+
     let finalSummary: string | undefined;
     let planApproved = false;
     let lastText = '';
@@ -176,7 +188,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
       const lastStep =
         options.maxToolIterations > 0 && task.iterations >= options.maxToolIterations;
       if (lastStep) {
-        context.append({
+        appendMessage({
           role: 'user',
           content: [{ type: 'text', text: FINAL_STEP_PROMPT }],
         });
@@ -244,7 +256,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
         // are not persisted in task history, only passed back to the model.
         return block;
       });
-      context.append({ role: 'assistant', content: safeAssistantContent });
+      appendMessage({ role: 'assistant', content: safeAssistantContent });
       const toolUses = turn.content.filter(
         (block): block is LLMToolUseBlock => block.type === 'tool_use',
       );
@@ -259,7 +271,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
           continuedText = joinContinuation(continuedText, assistantText);
           if (outputContinuations < MAX_OUTPUT_CONTINUATIONS) {
             outputContinuations++;
-            context.append({
+            appendMessage({
               role: 'user',
               content: [{ type: 'text', text: CONTINUE_AFTER_OUTPUT_LIMIT }],
             });
@@ -297,8 +309,12 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
       });
       planApproved = toolTurn.planApproved;
       if (toolTurn.finalSummary !== undefined) finalSummary = toolTurn.finalSummary;
+      // Always keep the tool_use/tool_result pairing, even for the summarize
+      // and rejected-plan paths that end the task here.
+      if (toolTurn.toolResults.length > 0) {
+        appendMessage({ role: 'user', content: toolTurn.toolResults });
+      }
       if (toolTurn.stop) break;
-      context.append({ role: 'user', content: toolTurn.toolResults });
     }
 
     if (task.status === 'running') {
@@ -329,5 +345,5 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
   // a command cannot outlive the task that asked for it.
   if (signal.aborted) runtime.options.executor.runs.stopTask(task.id, 'cancelled');
 
-  return runtime.finish(task, signal, run.signal, onAbort);
+  return runtime.finish(task, signal, run.signal, onAbort, turnMessages);
 }

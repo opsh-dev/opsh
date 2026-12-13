@@ -111,6 +111,21 @@ describe('session controller', () => {
     return file;
   }
 
+  it('does not duplicate a completed turn left with a pending checkpoint', async () => {
+    const file = store.create('Crash after turn');
+    file.context.turns.push({ ...turn(), id: 'task-1', parentId: null });
+    file.pendingTurn = { ...turn(), id: 'task-1', status: 'running' };
+    await store.save(file);
+
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+    const loaded = await store.load(file.meta.id);
+
+    expect(loaded?.pendingTurn).toBeUndefined();
+    expect(loaded?.context.turns).toHaveLength(1);
+    expect(loaded?.context.turns[0]?.status).toBe('completed');
+  });
+
   it('keeps targets per session', async () => {
     const session = new SessionController(deps);
     await session.initialize();
@@ -567,7 +582,7 @@ describe('session controller', () => {
     expect(await session.save()).toBe(true);
     const loaded = await store.load(session.currentId()!);
 
-    expect(loaded?.context).toEqual(snapshot);
+    expect(loaded?.context).toMatchObject(snapshot);
     expect(loaded?.ui).toEqual({
       targetExpression: 'manual',
       targetHosts: ['db-01'],
@@ -577,6 +592,22 @@ describe('session controller', () => {
       contextTokens: 1234,
       contextWindow: 8000,
     });
+  });
+
+  it('keeps older turns when the runtime context has compacted them', async () => {
+    const file = store.create('History');
+    for (let index = 0; index < 25; index++) file.context.turns.push(turn(`prompt ${index}`));
+    await store.save(file);
+
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+    snapshot = { summary: 'earlier turns', turns: snapshot.turns.slice(-20) };
+
+    expect(await session.save()).toBe(true);
+    const loaded = await store.load(file.meta.id);
+    expect(loaded?.context.turns).toHaveLength(25);
+    expect(loaded?.context.turns[0]?.prompt).toBe('prompt 0');
+    expect(loaded?.context.summary).toBe('earlier turns');
   });
 
   it('restores context usage with the session', async () => {
@@ -653,7 +684,8 @@ describe('session controller', () => {
     expect(session.currentId()).toBe(file.meta.id);
     expect(await store.load(fresh)).toBeUndefined();
     expect(state.sessionTabs.map((tab) => tab.id)).toEqual([file.meta.id]);
-    expect(snapshot).toEqual({ summary: '', turns: [turn('first task')] });
+    expect(snapshot.summary).toBe('');
+    expect(snapshot.turns.map((entry) => entry.prompt)).toContain('first task');
     expect(state.transcript.map((item) => item.kind)).toContain('user');
 
     const reopened = new SessionController(deps);

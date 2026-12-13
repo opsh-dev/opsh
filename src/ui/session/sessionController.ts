@@ -189,6 +189,9 @@ export class SessionController {
     const pending = file.pendingTurn;
     if (!pending) return;
     file.pendingTurn = undefined;
+    // The task may have recorded its final turn just before the crash but not
+    // cleared the checkpoint yet; do not add the same turn twice.
+    if (pending.id && file.context.turns.some((turn) => turn.id === pending.id)) return;
     const interrupted = {
       ...pending,
       status: 'cancelled' as const,
@@ -398,13 +401,58 @@ export class SessionController {
     );
   }
 
+  /**
+   * The runtime keeps only the recent turns it sends to the model, but the
+   * session file is the durable history. Merge the runtime snapshot into the
+   * stored turns by id so older turns are not discarded after compaction.
+   */
+  private mergeContext(tab: OpenTab): void {
+    const next = tab.runtime.contextSnapshot();
+    const turns = [...tab.file.context.turns];
+    const index = new Map<string, number>();
+    const signature = (turn: (typeof turns)[number]): string =>
+      `${turn.prompt}\u0000${turn.at}\u0000${turn.status}`;
+    const bySignature = new Map<string, number>();
+    turns.forEach((turn, position) => {
+      if (turn.id) index.set(turn.id, position);
+      else bySignature.set(signature(turn), position);
+    });
+    for (const turn of next.turns) {
+      if (turn.id) {
+        const position = index.get(turn.id);
+        if (position === undefined) {
+          index.set(turn.id, turns.length);
+          turns.push(turn);
+        } else {
+          turns[position] = turn;
+        }
+        continue;
+      }
+      // Legacy/test snapshots may not have ids yet. Match by content and keep
+      // the id already assigned to the stored turn so a second save cannot
+      // append the same turn again.
+      const position = bySignature.get(signature(turn));
+      if (position === undefined) {
+        bySignature.set(signature(turn), turns.length);
+        turns.push(turn);
+      } else {
+        const stored = turns[position]!;
+        turns[position] = { ...turn, id: stored.id, parentId: stored.parentId };
+      }
+    }
+    tab.file.context = {
+      summary: next.summary,
+      turns: turns.slice(-100),
+    };
+  }
+
   async save(): Promise<boolean> {
     return this.activeTab ? this.saveTab(this.activeTab) : true;
   }
 
   private async saveTab(tab: OpenTab, quiet = false): Promise<boolean> {
     if (tab.id === this.activeTab?.id) tab.view.captureFrom(this.deps.getState());
-    tab.file.context = tab.runtime.contextSnapshot();
+    this.mergeContext(tab);
     tab.file.ui = this.sessionUiFor(tab.view.snapshot());
     if (tab.transient && !hasSessionContent(tab.file)) return true;
     if (this.discardEmpty && tab.id === this.activeTab?.id && !hasSessionContent(tab.file)) {
@@ -949,7 +997,7 @@ export class SessionController {
   /** Mark a tab as the most recently used without changing its content. */
   private async touchTab(tab: OpenTab): Promise<void> {
     if (tab.id === this.activeTab?.id) tab.view.captureFrom(this.deps.getState());
-    if (!tab.runtime.isBusy()) tab.file.context = tab.runtime.contextSnapshot();
+    if (!tab.runtime.isBusy()) this.mergeContext(tab);
     tab.file.ui = this.sessionUiFor(tab.view.snapshot());
     if (tab.transient && !hasSessionContent(tab.file)) return;
     try {

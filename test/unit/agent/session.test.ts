@@ -153,4 +153,86 @@ describe('session store', () => {
     empty.context.summary = 'earlier';
     expect(hasSessionContent(empty)).toBe(true);
   });
+
+  it('appends new turns without rewriting the log', async () => {
+    const created = session('first');
+    await store.save(created);
+    const file = store.pathFor(created.meta.id);
+    const before = await fs.readFile(file, 'utf8');
+    const lines = before.trim().split('\n').length;
+
+    created.context.turns.push(turn('second'));
+    await store.save(created);
+    const after = await fs.readFile(file, 'utf8');
+
+    expect(after.startsWith(before)).toBe(true);
+    expect(after.trim().split('\n').length).toBe(lines + 2); // turn + meta
+    expect((await store.load(created.meta.id))?.context.turns.map((entry) => entry.prompt)).toEqual([
+      'first',
+      'second',
+    ]);
+  });
+
+  it('migrates a v1 JSON session on the next save', async () => {
+    const created = session('legacy');
+    const legacy = path.join(dir, `${created.meta.id}.json`);
+    await fs.writeFile(
+      legacy,
+      `${JSON.stringify({ ...created, version: 1, context: { summary: '', turns: [turn('legacy')] } })}\n`,
+    );
+
+    const loaded = await store.load(created.meta.id);
+    expect(loaded?.context.turns[0]?.prompt).toBe('legacy');
+    expect(loaded?.context.turns[0]?.id).toBeDefined();
+
+    await store.save(loaded!);
+    expect((await store.load(created.meta.id))?.context.turns[0]?.prompt).toBe('legacy');
+    await expect(fs.stat(legacy)).rejects.toThrow();
+    expect((await fs.stat(`${legacy}.v1.bak`)).isFile()).toBe(true);
+  });
+
+  it('tolerates a corrupt final log line', async () => {
+    const created = session('kept');
+    await store.save(created);
+    await fs.appendFile(store.pathFor(created.meta.id), '{"kind":"turn"');
+
+    const loaded = await store.load(created.meta.id);
+    expect(loaded?.context.turns.map((entry) => entry.prompt)).toEqual(['kept']);
+  });
+
+  it('round-trips native turn messages', async () => {
+    const created = store.create();
+    created.context.turns.push({
+      ...turn('inspect uptime'),
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'inspect uptime' }] },
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'tool_use',
+              id: 'call-1',
+              name: 'run_command',
+              input: { command: 'uptime' },
+            },
+          ],
+        },
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: 'call-1',
+              tool_name: 'run_command',
+              content: 'up 1 day',
+            },
+          ],
+        },
+      ],
+    });
+
+    await store.save(created);
+    const loaded = await store.load(created.meta.id);
+    expect(loaded?.context.turns[0]?.messages).toEqual(created.context.turns[0]?.messages);
+  });
 });
