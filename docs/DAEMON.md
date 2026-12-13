@@ -1,8 +1,15 @@
 # Daemon
 
-The opsh daemon is an optional background process that runs tasks for the TUI and `opsh exec`. While it runs, a task survives closing the terminal: reopen the session, or run `opsh daemon follow <run-id>`, to see its output and answer its approvals.
+opsh is client–server. The TUI, `opsh exec`, and `opsh runbook run` never execute anything themselves: they send each task to a **task server** over one protocol and render what comes back. The server runs the engine, the SSH connections, the approval gates, and the audit.
 
-Without a daemon, opsh works as before: every task runs in the process that started it.
+There are two kinds of task server, running the same code:
+
+| Server | Lifetime | Use it for |
+| --- | --- | --- |
+| **Shared daemon** (`opsh daemon start`) | A background process per user, shared by every client. | Tasks that must survive closing the terminal; following or approving a run from another terminal. |
+| **Private server** | Started inside one TUI or command and stopped with it. Nobody else can connect. | The default when no daemon runs, and `--no-daemon`: SSH connections and cached sudo passwords end with the process, and the shell's own environment is used. |
+
+While the shared daemon runs, a task survives closing the terminal: reopen the session, or run `opsh daemon follow <run-id>`, to see its output and answer its approvals.
 
 ## Quick start
 
@@ -19,30 +26,32 @@ The daemon is local and per user. It listens on a Unix socket in a private direc
 
 | Client | Behavior |
 | --- | --- |
-| TUI | With `daemon.use: auto` (the default), the TUI uses a running daemon for tasks and host connections. It never starts one. `opsh --no-daemon` keeps everything in the TUI process. |
-| `opsh exec` | Uses a running daemon when one is available. `--daemon` starts one first, `--no-daemon` always runs in-process, and `--detach` starts the run in the daemon, prints its id, and exits. |
+| TUI | With `daemon.use: auto` (the default), the TUI uses a running daemon for tasks and host connections, and a private server otherwise. It never starts the daemon. `opsh --no-daemon` always uses a private server. |
+| `opsh exec`, `opsh runbook run` | Use a running daemon when one is available, and a private server otherwise. `--daemon` starts the daemon first, `--no-daemon` always uses a private server, and `opsh exec --detach` starts the run in the daemon, prints its id, and exits. `--dry-run` executes nothing and stays in the command. |
 | `opsh daemon follow` | Replays a run from the start and streams it live. It can answer the run's approvals unless `--no-input` is given. `Ctrl+C` detaches; the run keeps going. |
 
-When the TUI is connected, the status line says so at startup. Quitting the TUI detaches: a running task keeps going in the daemon. Reopen its session, with `opsh --continue`, `opsh --session <id>`, or `/sessions`, to follow it again. Its earlier output is replayed. A replay buffer of 32 MiB is kept per run; when a run exceeds it, the oldest host output is dropped first, and the TUI says so.
+When the TUI is connected to the shared daemon, it says so at startup. Quitting the TUI detaches: a running task keeps going in the daemon. Reopen its session, with `opsh --continue`, `opsh --session <id>`, or `/sessions`, to follow it again. Its earlier output is replayed. A replay buffer of 32 MiB is kept per run; when a run exceeds it, the oldest host output is dropped first, and the TUI says so.
 
-If the connection to the daemon drops, the TUI falls back to in-process execution for new tasks and the running task continues in the daemon.
+If the connection to the daemon drops, the TUI starts a private server for new tasks; a task that was running continues in the daemon.
+
+With a private server, quitting the TUI or interrupting the command cancels its tasks and stops their remote commands, as opsh always did.
 
 ## Approvals and secrets
 
-The daemon applies the same engine, executor, approval gates, audit, and redaction as an in-process run. Only where the question is shown changes.
+Both kinds of server apply the same engine, executor, approval gates, audit, and redaction. Only where the question is shown changes.
 
 - An approval or secret prompt is shown to every client attached to the run: the client that started it, and any client that later attached. The first answer wins; other clients see it close.
 - A client that is not attached to a run cannot answer its prompts. Attaching is what grants the right to approve.
 - When no client is attached, the prompt waits for `daemon.approvalTimeoutMinutes` (15 by default) and is then **denied**. Nothing is approved by absence. The denial is audited with rule `daemon.unattended-timeout`.
 - Each answer given through the daemon is audited with `action: "approval"`, the decision, and the answering client (for example `tui pid 4242`).
-- `opsh exec` runs never prompt. Their `--allow-*` flags decide, exactly as in-process.
+- `opsh exec` and `opsh runbook run` never prompt. Their `--allow-*` flags decide.
 - SSH password, key passphrase, and sudo prompts go to the clients of the run that needs them. Without one, an `opsh exec` run fails them at once and a TUI run waits as for an approval.
 
 ## Sessions
 
 A TUI that has a session open owns its file: the daemon sends it the conversation, and the TUI saves it. When no TUI has the session open, for example after you quit while a task runs, the daemon saves the session itself when the task ends. Only one task runs per session at a time; the TUI queues new prompts behind a running task.
 
-`opsh exec --session <id>` reads the session's context and leaves the file unchanged, as it does in-process.
+`opsh exec --session <id>` reads the session's context and leaves the file unchanged.
 
 ## Workspaces and configuration
 
@@ -75,7 +84,8 @@ opsh daemon serve            run the daemon in the foreground
 | `~/.local/share/opsh/daemon/` | Private directory, mode `0700`, owned by you. |
 | `daemon/daemon.json` | Registration: pid, endpoint, protocol, and the per-start token. Mode `0600`. |
 | `daemon/daemon.sock` | The Unix socket. A long data path moves it to a private directory under the system temp directory. |
-| `daemon/daemon.log` | Redacted lifecycle log. Mode `0600`, rotated at 5 MiB. |
+| `daemon/daemon.log` | Redacted lifecycle log of the shared daemon. Mode `0600`, rotated at 5 MiB. |
+| `daemon/private-<pid>-<id>.sock` | A private server's socket, removed when it stops. One left by a process that died is removed by the next private server. |
 
 ## Lifecycle
 

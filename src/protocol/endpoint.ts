@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
@@ -44,6 +44,37 @@ export function defaultEndpoint(platform: NodeJS.Platform = process.platform): s
   if (Buffer.byteLength(socket) <= MAX_SOCKET_PATH) return socket;
   const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
   return path.join(os.tmpdir(), `opsh-${uid}-${shortHash(dir)}`, 'daemon.sock');
+}
+
+/**
+ * A fresh endpoint for a private server: one TUI or `opsh exec` process and
+ * nobody else. It has no registration file, so no other client finds it.
+ */
+export function privateEndpoint(platform: NodeJS.Platform = process.platform): string {
+  const id = `${process.pid}-${randomBytes(6).toString('hex')}`;
+  if (platform === 'win32') return `\\\\.\\pipe\\opsh-private-${id}`;
+  const dir = daemonDir();
+  const socket = path.join(dir, `private-${id}.sock`);
+  if (Buffer.byteLength(socket) <= MAX_SOCKET_PATH) return socket;
+  const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
+  return path.join(os.tmpdir(), `opsh-${uid}-${shortHash(dir)}`, `private-${id}.sock`);
+}
+
+/** Remove private sockets left by processes that died without cleaning up. */
+export async function removeOrphanPrivateSockets(dir: string): Promise<void> {
+  let names: string[];
+  try {
+    names = await fs.readdir(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const match = /^private-(\d+)-[0-9a-f]+\.sock$/.exec(name);
+    if (!match || isProcessAlive(Number(match[1]))) continue;
+    const file = path.join(dir, name);
+    const stat = await fs.lstat(file).catch(() => undefined);
+    if (stat?.isSocket()) await fs.rm(file, { force: true }).catch(() => {});
+  }
 }
 
 export function isNamedPipe(endpoint: string): boolean {

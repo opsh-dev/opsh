@@ -18,7 +18,8 @@ import type {
 } from '../../../src/protocol/types.js';
 import { startDaemon, type RunningDaemon } from '../../../src/server/daemon.js';
 import { auditPath, configPath, hostsPath } from '../../../src/util/paths.js';
-import { execViaDaemon } from '../../../src/cli/commands/execDaemon.js';
+import { runExec } from '../../../src/cli/commands/execRun.js';
+import { startPrivateServer } from '../../../src/cli/taskServer.js';
 import { exitCodeFor } from '../../../src/cli/daemonRun.js';
 import { DaemonController } from '../../../src/ui/remote/daemonController.js';
 import type { HostConnections } from '../../../src/ui/remote/types.js';
@@ -564,13 +565,14 @@ describe('opsh exec through the daemon', () => {
     });
     vi.spyOn(process, 'cwd').mockReturnValue(workspace);
     try {
-      await execViaDaemon(await connect('exec'), {
-        prompt: 'check',
+      const client = await connect('exec');
+      await runExec({
+        task: { kind: 'prompt', prompt: 'check' },
         target: 'web1',
         approvals: { kind: 'headless', allowModifying: false, allowDestructive: false, allowPlan: false, allowSensitiveRead: false },
         json: true,
         detach: false,
-      });
+      }, async () => ({ client, shared: true, close: async () => client.close() }));
     } finally {
       vi.restoreAllMocks();
     }
@@ -586,5 +588,63 @@ describe('opsh exec through the daemon', () => {
     expect(exitCodeFor('completed')).toBe(0);
     expect(exitCodeFor('failed')).not.toBe(0);
     expect(exitCodeFor('cancelled')).not.toBe(0);
+  });
+});
+
+describe('private task server', () => {
+  it('serves one owner without a registration and coexists with the shared daemon', async () => {
+    await start();
+    const shared = await readRegistration();
+    const server = await startPrivateServer('tui');
+    try {
+      expect(server.shared).toBe(false);
+      expect(server.client.registration.endpoint).not.toBe(shared?.endpoint);
+      expect(path.basename(server.client.registration.endpoint)).toMatch(/^private-\d+-[0-9a-f]+\.sock$/);
+      // The shared daemon's registration is untouched; nobody else can find the private one.
+      expect(await readRegistration()).toEqual(shared);
+      const info = await server.client.request('daemon.info', {});
+      expect(info.runs).toEqual([]);
+    } finally {
+      await server.close();
+    }
+    await expect(fs.stat(server.client.registration.endpoint)).rejects.toThrow();
+    expect(await readRegistration()).toEqual(shared);
+  });
+
+  it('cancels its runs when its owner closes it, and the owner sees them end', async () => {
+    const server = await startDaemon({
+      scope: 'private',
+      providerFactory: (): LLMProvider => new MockLLMProvider((request, index) => responder(request, index)),
+    });
+    const client = await DaemonClient.connect(server.registration, clientIdentity('tui'));
+    clients.push(client);
+    const run = await client.request('run.start', promptRequest());
+    const followed = follow(client, run.id);
+    await until(() => followed.interactions[0]);
+    await server.stop('owner exited');
+    expect((await followed.ended).status).toBe('cancelled');
+    await expect(fs.stat(path.join(workspace, 'out.txt'))).rejects.toThrow();
+    expect(await readRegistration()).toBeUndefined();
+  });
+
+  it.skipIf(process.platform === 'win32')('removes sockets left by owners that died', async () => {
+    const dir = path.dirname(registrationPath());
+    await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+    const { spawn } = await import('node:child_process');
+    // A process that listens and is then killed leaves its socket file behind.
+    const child = spawn(process.execPath, [
+      '-e',
+      `require('net').createServer().listen(require('path').join(${JSON.stringify(dir)}, 'private-' + process.pid + '-abcdef.sock'), () => console.log('ready'))`,
+    ]);
+    await new Promise<void>((resolve) => child.stdout.once('data', () => resolve()));
+    const orphan = path.join(dir, `private-${child.pid}-abcdef.sock`);
+    const exited = new Promise((resolve) => child.once('exit', resolve));
+    child.kill('SIGKILL');
+    await exited;
+    expect((await fs.lstat(orphan)).isSocket()).toBe(true);
+
+    const server = await startPrivateServer('exec');
+    await server.close();
+    await expect(fs.lstat(orphan)).rejects.toThrow();
   });
 });

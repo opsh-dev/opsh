@@ -57,6 +57,18 @@ export function selfCommand(): { command: string; args: string[] } {
   };
 }
 
+/**
+ * The server a TUI or `opsh exec` sends its tasks to: the user's shared
+ * background daemon, or a private server inside this process that stops
+ * with it. Every task runs in one of them, through the same protocol.
+ */
+export interface TaskServer {
+  client: DaemonClient;
+  shared: boolean;
+  /** Disconnect. A private server is stopped first, cancelling its runs. */
+  close(): Promise<void>;
+}
+
 /** Start `opsh daemon serve` in the background, detached from this terminal. */
 export function spawnDaemon(): ChildProcess {
   const { command, args } = selfCommand();

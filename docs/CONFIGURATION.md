@@ -244,11 +244,11 @@ Secrets are redacted before the line is written. The file is append-only; `opsh`
 
 ## `daemon`
 
-Settings for the optional background daemon; see [Daemon](DAEMON.md). The daemon reads them from the user configuration when it starts, so restart it after a change.
+Settings for the task servers; see [Daemon](DAEMON.md). The shared daemon reads them from the user configuration when it starts, so restart it after a change. `idleTimeoutMinutes` and `retainRunsMinutes` apply to the shared daemon only.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `use` | `auto` | `auto`: the TUI and `opsh exec` use a running daemon. `never`: they always run tasks in-process, even when one runs. Neither value starts a daemon; use `opsh daemon start` or `opsh exec --daemon`. |
+| `use` | `auto` | `auto`: the TUI, `opsh exec`, and `opsh runbook run` use a running daemon, and a private server in their own process otherwise. `never`: they always use a private server, even when the daemon runs. Neither value starts the daemon; use `opsh daemon start` or `--daemon`. |
 | `idleTimeoutMinutes` | `30` | Stop the daemon after this many minutes with no client and no active run. `0` keeps it running. Maximum one week. |
 | `approvalTimeoutMinutes` | `15` | How long an approval or secret prompt waits when no client is attached to its run. It is then denied. 1–1440. |
 | `retainRunsMinutes` | `1440` | How long finished runs stay listed and replayable. 1–43200. |

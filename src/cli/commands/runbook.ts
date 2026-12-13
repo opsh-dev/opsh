@@ -1,6 +1,5 @@
 import fs from 'node:fs/promises';
 import process from 'node:process';
-import { AgentEngine } from '../../agent/engine.js';
 import { HeadlessApprover } from '../../agent/headless.js';
 import {
   formatRunbookPreview,
@@ -17,10 +16,9 @@ import {
 import { classifyRunbookSteps, checkRunbookTargets } from '../../agent/runbookPlan.js';
 import { createServices } from '../../agent/services.js';
 import { detectionFailureMessage } from '../../core/targetRuntime.js';
-import { APPROVAL_MODES, isApprovalMode } from '../../safety/modes.js';
-import { projectRunbooksDir, runbooksDir, tasksDir } from '../../util/paths.js';
+import { isApprovalMode } from '../../safety/modes.js';
+import { projectRunbooksDir, runbooksDir } from '../../util/paths.js';
 import { fail } from '../../startup.js';
-import { headlessEventPrinter } from '../eventPrinter.js';
 
 interface ParsedRunbookArgs {
   flags: Map<string, string | true>;
@@ -237,14 +235,42 @@ export async function cmdRunbook(args: string[]): Promise<void> {
     assignments[name] = value;
   }
   const variables = resolveVariables(runbook, assignments);
+  const allow = {
+    allowModifying: flags.has('allow-modifying'),
+    allowDestructive: flags.has('allow-destructive'),
+    allowPlan: flags.has('allow-plan'),
+    allowSensitiveRead: flags.has('allow-sensitive-read'),
+  };
+
+  if (!flags.has('dry-run')) {
+    // A real run goes to a server, like `opsh exec`: the shared daemon when
+    // one runs, otherwise a private server in this process.
+    const [{ runExec }, { connectTaskServer }, { loadConfig }] = await Promise.all([
+      import('./execRun.js'),
+      import('../taskServer.js'),
+      import('../../config/loader.js'),
+    ]);
+    await runExec(
+      {
+        task: { kind: 'runbook', runbook, variables },
+        target: targetFlag,
+        ...(typeof modeFlag === 'string' ? { mode: modeFlag } : {}),
+        approvals: { kind: 'headless', ...allow },
+        json: flags.has('json'),
+        detach: false,
+      },
+      async () =>
+        connectTaskServer('exec', {
+          use: flags.has('no-daemon') ? 'never' : (await loadConfig()).config.daemon.use,
+          start: flags.has('daemon'),
+          warn: (message) => process.stderr.write(`${message}\n`),
+        }),
+    );
+    return;
+  }
 
   const services = await createServices({
-    approver: new HeadlessApprover({
-      allowModifying: flags.has('allow-modifying'),
-      allowDestructive: flags.has('allow-destructive'),
-      allowPlan: flags.has('allow-plan'),
-      allowSensitiveRead: flags.has('allow-sensitive-read'),
-    }),
+    approver: new HeadlessApprover(allow),
     prompts: {
       password: async (host: string): Promise<string> => {
         throw new Error(`opsh: ${host} needs an SSH password; run opsh interactively instead.`);
@@ -311,69 +337,23 @@ export async function cmdRunbook(args: string[]): Promise<void> {
       steps,
     );
 
-    if (flags.has('dry-run')) {
-      const safeSteps = steps.map((step) => ({
-        ...step,
-        command: services.redactor.redact(step.command),
-      }));
-      if (flags.has('json')) {
-        process.stdout.write(
-          `${JSON.stringify({
-            type: 'dry-run',
-            runbook: runbook.id,
-            target: resolvedTarget.expression,
-            hosts: resolvedTarget.hosts.map((host) => host.name),
-            steps: safeSteps,
-          })}\n`,
-        );
-      } else {
-        process.stdout.write(`${services.redactor.redact(preview)}\n`);
-      }
-      return;
-    }
-
-    const preset = APPROVAL_MODES[mode];
-    services.approvals.setMode(mode);
-    const engine = new AgentEngine({
-      executor: services.executor,
-      approvals: services.approvals,
-      redactor: services.redactor,
-      targets: services.targets,
-      maxToolIterations: 1,
-      maxTokens: 1,
-      temperature: 0,
-      maxCostUsd: 0,
-      inputCostPerMTok: 0,
-      outputCostPerMTok: 0,
-      cacheReadCostPerMTok: 0,
-      cacheWriteCostPerMTok: 0,
-      confirmThreshold: services.config.app.confirmThreshold,
-      confirmMultiHost: preset.multiHostConfirmation,
-      planFirst: preset.planFirst,
-      tasksDir: tasksDir(),
-      onEvent: headlessEventPrinter(flags.has('json')),
-    });
-    engine.setApprovalPolicy(preset.multiHostConfirmation, preset.planFirst);
-
-    if (!flags.has('json')) {
-      process.stderr.write(
-        `opsh: runbook ${runbook.id} · ${mode} · ${resolvedTarget.hosts.length} host(s)\n`,
-      );
-    }
-    const task = await engine.runRunbook({
-      runbook,
-      variables,
-      targetExpression: resolvedTarget.expression,
-      targetHosts: resolvedTarget.hosts.map((host) => host.name),
-      confirmRunbook: false,
-    });
+    const safeSteps = steps.map((step) => ({
+      ...step,
+      command: services.redactor.redact(step.command),
+    }));
     if (flags.has('json')) {
       process.stdout.write(
-        `${JSON.stringify({ type: 'result', status: task.status, summary: task.summary ?? '' })}\n`,
+        `${JSON.stringify({
+          type: 'dry-run',
+          runbook: runbook.id,
+          target: resolvedTarget.expression,
+          hosts: resolvedTarget.hosts.map((host) => host.name),
+          steps: safeSteps,
+        })}\n`,
       );
+    } else {
+      process.stdout.write(`${services.redactor.redact(preview)}\n`);
     }
-    process.exitCode =
-      task.status === 'completed' ? 0 : task.status === 'cancelled' ? 130 : 1;
   } finally {
     await services.runs.drain();
     await services.journal.flush();

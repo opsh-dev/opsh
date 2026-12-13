@@ -13,7 +13,9 @@ import {
   ensurePrivateDir,
   isNamedPipe,
   isProcessAlive,
+  privateEndpoint,
   probeEndpoint,
+  removeOrphanPrivateSockets,
   readRegistration,
   writeRegistration,
 } from '../protocol/endpoint.js';
@@ -42,6 +44,13 @@ const MAX_LOG_BYTES = 5 * 1024 * 1024;
 const STOP_GRACE_MS = 10_000;
 
 export interface DaemonOptions {
+  /**
+   * `shared` (default): the user's background daemon, found through its
+   * registration file. `private`: a server for one TUI or `opsh exec` process,
+   * started inside it on a fresh endpoint with no registration, no idle stop,
+   * and no log file. It stops with its owner, and its credentials with it.
+   */
+  scope?: 'shared' | 'private';
   /** Unix socket path or named pipe; defaults to the per-data-directory endpoint. */
   endpoint?: string;
   /** Mirror log lines to stderr, for `opsh daemon serve` in the foreground. */
@@ -70,24 +79,33 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
   const dir = daemonDir();
   await ensurePrivateDir(dir);
   const loaded = await loadConfig({ cwd: dir });
-  const settings: DaemonConfig = { ...loaded.config.daemon, ...options.settings };
+  const shared = (options.scope ?? 'shared') === 'shared';
+  const settings: DaemonConfig = {
+    ...loaded.config.daemon,
+    // A private server lives exactly as long as its owner.
+    ...(shared ? {} : { idleTimeoutMinutes: 0 }),
+    ...options.settings,
+  };
   const redactor = new Redactor(loaded.config.app.redactionPatterns);
 
-  await rotateLog();
+  if (shared) await rotateLog();
   const log = (line: string): void => {
     const text = `${new Date().toISOString()} ${redactor.redact(line)}\n`;
     if (options.logToStderr) process.stderr.write(text);
-    void fs.appendFile(daemonLogPath(), text, { mode: 0o600 }).catch(() => {});
+    if (shared) void fs.appendFile(daemonLogPath(), text, { mode: 0o600 }).catch(() => {});
   };
 
-  const existing = await readRegistration();
-  if (existing && isProcessAlive(existing.pid) && (await probeEndpoint(existing.endpoint))) {
-    throw new UserError(`opsh: a daemon is already running (pid ${existing.pid}, ${existing.endpoint})`);
+  if (shared) {
+    const existing = await readRegistration();
+    if (existing && isProcessAlive(existing.pid) && (await probeEndpoint(existing.endpoint))) {
+      throw new UserError(`opsh: a daemon is already running (pid ${existing.pid}, ${existing.endpoint})`);
+    }
   }
 
-  const endpoint = options.endpoint ?? defaultEndpoint();
+  const endpoint = options.endpoint ?? (shared ? defaultEndpoint() : privateEndpoint());
   if (!isNamedPipe(endpoint)) {
     await ensurePrivateDir(path.dirname(endpoint));
+    if (!shared) await removeOrphanPrivateSockets(path.dirname(endpoint));
     await removeStaleSocket(endpoint);
   }
 
@@ -325,7 +343,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
   });
   if (!isNamedPipe(endpoint)) await fs.chmod(endpoint, 0o600);
   server.on('error', (error) => log(`server error: ${error.message}`));
-  await writeRegistration(registration);
+  if (shared) await writeRegistration(registration);
   log(`daemon started: pid ${process.pid}, opsh ${OPSH_VERSION}, ${endpoint}`);
 
   let resolveClosed!: () => void;
@@ -353,7 +371,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
       await contexts.shutdownAll();
       for (const client of clients.values()) client.close();
       if (!isNamedPipe(endpoint)) await fs.rm(endpoint, { force: true }).catch(() => {});
-      await clearRegistration(process.pid);
+      if (shared) await clearRegistration(process.pid);
       if (options.installSignalHandlers) {
         process.off('SIGINT', onSignal);
         process.off('SIGTERM', onSignal);

@@ -4,13 +4,14 @@ import type { DaemonClient } from '../../client/client.js';
 import { RunStream } from '../../client/runStream.js';
 import type { HostStatus, Interaction, InteractionReply, RunInfo, RunRequest } from '../../protocol/types.js';
 import type { Tone } from '../format.js';
+import type { HostInventory } from './hostInventory.js';
 import type { HostConnections, RemoteRunHandlers, RemoteRuns } from './types.js';
 
 export interface DaemonControllerDeps {
   /** Operator directory this TUI was started in. */
   cwd: string;
   /** Local inventory: host metadata stays in this process and in hosts.yaml. */
-  local: HostConnections;
+  local: HostInventory;
   requestApproval: (request: ApprovalRequest, signal: AbortSignal, sessionId?: string) => Promise<ApprovalDecision>;
   requestSecret: (title: string, label: string, host: string, signal: AbortSignal) => Promise<string>;
   notice: (text: string, tone?: Tone) => void;

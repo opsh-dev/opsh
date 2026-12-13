@@ -46,16 +46,8 @@ export interface ServiceOptions {
   cwd?: string;
 }
 
-/** Everything a frontend needs after config and host discovery. */
-export interface Services {
-  config: OpshConfig;
-  configFile: string;
-  projectFile?: string;
-  warnings: string[];
-  hostConfigs: HostConfig[];
-  groups: string[];
-  privateKeys: string[];
-  projectHostNames: Set<string>;
+/** The workspace plus the SSH, tool, and safety stack a server runs tasks with. */
+export interface Services extends LoadedWorkspace {
   manager: ConnectionManager;
   /** Process registry shared by every session tab. */
   runs: RunSupervisor;
@@ -71,8 +63,6 @@ export interface Services {
   createExecutor: (approvals: ApprovalManager) => ToolExecutor;
   /** Session target inventory, connection status, and resolved profiles. */
   targets: TargetRuntime;
-  savedState: OpshState;
-  catalogStatus: CatalogLoadResult;
 }
 
 async function autoImportHosts(
@@ -102,8 +92,28 @@ async function autoImportHosts(
   await fs.writeFile(marker, new Date().toISOString(), { mode: 0o600 });
 }
 
-/** Load configuration, hosts, credentials, and construct the SSH/tool stack. */
-export async function createServices(options: ServiceOptions): Promise<Services> {
+/**
+ * Configuration and inventory without any way to execute: what a client that
+ * sends its tasks to a server needs to render hosts, models, and settings.
+ */
+export interface LoadedWorkspace {
+  config: OpshConfig;
+  configFile: string;
+  projectFile?: string;
+  warnings: string[];
+  hostConfigs: HostConfig[];
+  groups: string[];
+  privateKeys: string[];
+  projectHostNames: Set<string>;
+  redactor: Redactor;
+  savedState: OpshState;
+  catalogStatus: CatalogLoadResult;
+}
+
+/** Load configuration, credentials, the model catalog, and hosts (importing ~/.ssh/config once). */
+export async function loadWorkspace(
+  options: Pick<ServiceOptions, 'notice' | 'cwd'>,
+): Promise<LoadedWorkspace> {
   const cwd = options.cwd ?? process.cwd();
   await loadCredentials();
   const catalogStatus = await loadModelCatalog();
@@ -114,10 +124,27 @@ export async function createServices(options: ServiceOptions): Promise<Services>
   const projectHostNames = new Set(projectHosts.map((host) => host.name));
   await autoImportHosts([...userHostsFile.hosts, ...projectHosts], userHostsFile.groups ?? [], options.notice);
   const latest = await loadHostsFile();
-  const hostConfigs = mergeHosts(latest.hosts, projectHosts);
-  const privateKeys = await discoverPrivateKeys().catch(() => []);
+  return {
+    config,
+    configFile: loaded.configFile,
+    ...(loaded.projectFile ? { projectFile: loaded.projectFile } : {}),
+    warnings: loaded.warnings,
+    hostConfigs: mergeHosts(latest.hosts, projectHosts),
+    groups: latest.groups ?? [],
+    privateKeys: await discoverPrivateKeys().catch(() => []),
+    projectHostNames,
+    redactor: new Redactor(config.app.redactionPatterns),
+    savedState: await loadState(),
+    catalogStatus,
+  };
+}
+
+/** Load the workspace and construct the SSH/tool stack that executes tasks. */
+export async function createServices(options: ServiceOptions): Promise<Services> {
+  const cwd = options.cwd ?? process.cwd();
+  const workspace = await loadWorkspace(options);
+  const { config, hostConfigs, redactor } = workspace;
   const rules = await loadRiskRules();
-  const redactor = new Redactor(config.app.redactionPatterns);
   const classifier = new RiskClassifier(rules, {
     policy: config.safety.egress,
     allowlist: config.safety.egressAllowlist,
@@ -200,17 +227,9 @@ export async function createServices(options: ServiceOptions): Promise<Services>
       cwd,
     });
   const executor = createExecutor(approvals);
-  const savedState = await loadState();
 
   return {
-    config,
-    configFile: loaded.configFile,
-    ...(loaded.projectFile ? { projectFile: loaded.projectFile } : {}),
-    warnings: loaded.warnings,
-    hostConfigs,
-    groups: latest.groups ?? [],
-    privateKeys,
-    projectHostNames,
+    ...workspace,
     manager,
     runs,
     journal,
@@ -221,7 +240,5 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     executor,
     createExecutor,
     targets,
-    savedState,
-    catalogStatus,
   };
 }

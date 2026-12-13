@@ -27,10 +27,10 @@ CLI (src/cli.ts → src/cli/commands/)
   │               runbook list/show/validate/run, exec, attach, audit tail/verify,
   │               config validate, daemon start/stop/status/list/follow/cancel/serve
   ├─ protocol/  daemon wire types, NDJSON framing, schemas, endpoint and registration
-  ├─ server/    the daemon: connections, runs, interaction broker, per-directory services
+  ├─ server/    task server (shared daemon or private): connections, runs, interactions, services
   ├─ client/    daemon client, ordered run streams, discovery and spawn
   └─ TUI (src/ui/App.tsx → AppController.ts)
-        ├─ ui/remote/           daemon mode: remote runs, approvals, host status
+        ├─ ui/remote/           task server client: runs, approvals, host status, inventory
         │
         ├─ agent/services.ts    config/SSH/tool assembly shared by TUI and CLI
         ├─ agent/headless.ts    one non-interactive task, flag-based approvals
@@ -209,7 +209,9 @@ Runbooks are a coordinator, not a second executor. `AgentEngine.runRunbook` reso
 
 ## Daemon
 
-The daemon (`src/server/`) hosts the same engine for several local clients. `protocol` sits above `agent`; `server` and `client` sit above `protocol` and below `cli`. The UI may use `client` and `protocol` but never `server`; `test/unit/architecture.test.ts` enforces this.
+Every task runs in a task server (`src/server/`); frontends only send requests and render events. There is one execution path. The server comes in two scopes started by the same `startDaemon`: `shared`, the user's background daemon found through its registration file, and `private`, started inside one TUI or `opsh exec` process on a fresh endpoint with no registration, no idle stop, and no log file. `src/cli/taskServer.ts` picks one; the UI receives it through `TaskServerSource`, because `protocol` sits above `agent`, `server` and `client` sit above `protocol` and below `cli`, and the UI may use `client` and `protocol` but never `server`. `test/unit/architecture.test.ts` enforces this.
+
+The TUI keeps only what needs no execution: configuration and inventory (`loadWorkspace`, `LocalHostInventory`), each tab's conversation (`AgentRuntime` holds a `ConversationContext`, sends it with each run, and takes the updated one back with `task-end`), and model-only helpers (`/btw`, session titles, and context-window discovery). If the shared daemon goes away, the TUI starts a private server for new tasks.
 
 - **Transport.** Newline-delimited JSON over a Unix socket in a `0700` directory (a named pipe on Windows), frames capped at 16 MiB. A client opens with `hello`, carrying the protocol version and the per-start token from `daemon.json`; the token is compared in constant time. Requests are id-matched; the daemon pushes `event`, `run-end`, `run-status`, `interaction`, `interaction-resolved`, `hosts`, and `notice`. A client that stops reading for 64 MiB is disconnected.
 - **Workspace contexts.** `WorkspaceContexts` keeps one `Services` bundle per real operator directory, because project `opsh.yaml` and project hosts depend on it. A fingerprint of the config files decides when to rebuild; a context with active runs is retired and closed after them. Idle contexts are evicted LRU.

@@ -11,7 +11,7 @@ Usage:
   opsh                         start the TUI (opens the most recent session)
   opsh --continue              resume the most recent session
   opsh --session <id>          resume a specific session
-  opsh --no-daemon             start the TUI without the background daemon
+  opsh --no-daemon             run tasks in a private server that stops with the TUI
   opsh sessions list           list saved sessions
   opsh sessions export <id>    print a saved session as JSON
   opsh sessions remove <id>    delete a saved session
@@ -67,8 +67,8 @@ exec options:
   --allow-sensitive-read  approve reads of keys, credentials, and secrets
   --json                 print agent events as JSON lines
   --detach               start the run in the daemon, print its id, and exit
-  --daemon | --no-daemon run in the daemon (starting it) or always in-process;
-                         by default a running daemon is used
+  --daemon | --no-daemon run in the shared daemon (starting it), or in a private
+                         server for this command; by default a running daemon is used
 
 runbook run options:
   --target <expr>        hosts to act on (required)
@@ -80,6 +80,7 @@ runbook run options:
   --allow-plan           approve multi-host target sets
   --allow-sensitive-read  approve reads of keys, credentials, and secrets
   --json                 print events as JSON lines
+  --daemon | --no-daemon as for exec
 
 Config: ${configDir()}/config.yaml, hosts.yaml, rules/
 Audit:  ${auditPath()}
@@ -137,7 +138,8 @@ async function startTui(options: { resume?: string; daemon?: boolean } = {}): Pr
   restoreBindings();
   const controller = new AppController();
   try {
-    await controller.init(options);
+    const { tuiServers } = await import('./cli/taskServer.js');
+    await controller.init({ ...options, servers: tuiServers });
   } catch (error) {
     fail(`opsh: ${(error as Error).message}`);
   }

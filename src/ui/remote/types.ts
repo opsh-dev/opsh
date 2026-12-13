@@ -3,6 +3,17 @@ import type { AgentEvent } from '../../agent/types.js';
 import type { HostConfig } from '../../config/types.js';
 import type { ConnectionStatus, HostView } from '../../core/types.js';
 import type { RunInfo, RunRequest } from '../../protocol/types.js';
+import type { TaskServer } from '../../client/discovery.js';
+
+/**
+ * How the TUI gets a task server. The CLI provides it, because only the CLI
+ * may start the server code inside this process.
+ */
+export interface TaskServerSource {
+  /** The shared daemon when `useShared` and one runs, otherwise a private server. */
+  connect(useShared: boolean, warn: (text: string) => void): Promise<TaskServer>;
+  startPrivate(): Promise<TaskServer>;
+}
 
 /**
  * What the host UI needs from a connection pool. The in-process

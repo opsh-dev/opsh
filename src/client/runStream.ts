@@ -21,25 +21,46 @@ export class RunStream {
   private held: EventEnvelope[] = [];
   private heldEnd?: { run: RunInfo; context?: ConversationContextSnapshot };
   private ended = false;
-  private readonly unwatch: () => void;
+  private stopWatching?: () => void;
 
   constructor(
     private readonly client: DaemonClient,
     readonly runId: string,
     private readonly handlers: RunStreamHandlers,
   ) {
-    this.unwatch = client.watchRun(runId, {
-      event: (envelope) => {
-        if (this.attaching) this.held.push(envelope);
-        else this.deliver(envelope);
-      },
-      end: (run, context) => {
-        if (this.attaching) this.heldEnd = { run, ...(context ? { context } : {}) };
-        else this.finish(run, context);
-      },
-      interaction: (interaction) => handlers.interaction(interaction),
-      resolved: (id, by) => handlers.resolved(id, by),
+    // The client replays events parked before this stream existed
+    // synchronously, possibly including the end. Defer them, and anything that
+    // follows until then, so the caller finishes wiring up its handlers first.
+    let early: Array<() => void> | undefined = [];
+    const later = (apply: () => void): void => {
+      if (early) early.push(apply);
+      else apply();
+    };
+    const stop = client.watchRun(runId, {
+      event: (envelope) =>
+        later(() => {
+          if (this.attaching) this.held.push(envelope);
+          else this.deliver(envelope);
+        }),
+      end: (run, context) =>
+        later(() => {
+          if (this.attaching) this.heldEnd = { run, ...(context ? { context } : {}) };
+          else this.finish(run, context);
+        }),
+      interaction: (interaction) => later(() => handlers.interaction(interaction)),
+      resolved: (id, by) => later(() => handlers.resolved(id, by)),
     });
+    this.stopWatching = stop;
+    queueMicrotask(() => {
+      const pending = early ?? [];
+      early = undefined;
+      for (const apply of pending) apply();
+    });
+  }
+
+  private unwatch(): void {
+    this.stopWatching?.();
+    this.stopWatching = undefined;
   }
 
   get sequence(): number {

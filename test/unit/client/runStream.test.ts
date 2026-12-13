@@ -74,3 +74,35 @@ describe('run stream', () => {
     expect(ended.map((info) => info.status)).toEqual(['failed']);
   });
 });
+
+describe('run stream with parked events', () => {
+  it('delivers a run that ended before the stream was created, after the caller is wired up', async () => {
+    const seen: number[] = [];
+    const ended: RunInfo[] = [];
+    let unwatched = 0;
+    const client = {
+      closed: false,
+      // The client replays parked events synchronously, including the end.
+      watchRun: (_id: string, listener: Listener) => {
+        listener.event(envelope(1));
+        listener.end(run('completed'));
+        return () => {
+          unwatched++;
+        };
+      },
+      request: () => Promise.resolve(undefined),
+    } as unknown as DaemonClient;
+    new RunStream(client, 'r1', {
+      event: (item) => seen.push(item.seq),
+      end: (info) => ended.push(info),
+      interaction: () => {},
+      resolved: () => {},
+    });
+    // Nothing is delivered inside the constructor.
+    expect(ended).toEqual([]);
+    await Promise.resolve();
+    expect(seen).toEqual([1]);
+    expect(ended.map((info) => info.status)).toEqual(['completed']);
+    expect(unwatched).toBe(1);
+  });
+});
