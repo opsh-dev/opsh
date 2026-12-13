@@ -184,7 +184,7 @@ File and command tools share one catalog and take a `scope`. With scope `local`,
 | `/context` | Show the retained agent context in a floating dialog |
 | `/sessions` | Resume, rename, or delete a saved session with `Ctrl+R` or `Ctrl+D` (press `Ctrl+D` twice to delete) |
 | `/new` | Start a new session, keeping the current one saved; on a blank new session, replace it with a fresh one |
-| `/tree` | Switch this tab to another turn; sibling branches stay stored and selectable |
+| `/tree` | Switch this tab to another turn; the active path is listed first, sibling branches after |
 | `/label` | Set or clear a short label on the active turn; labels appear in `/tree` and fork titles |
 | `/fork` | Copy the active branch into a new session and tab |
 | `/clear` | Clear the current session and remove its saved file |

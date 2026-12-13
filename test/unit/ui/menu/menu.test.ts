@@ -79,6 +79,26 @@ describe('minimal menu chrome', () => {
     ]);
   });
 
+  it('keeps an interleaved current path together in the session tree', () => {
+    const turns: ContextTurn[] = [
+      { id: 't1', parentId: null, prompt: 'root', summary: '', status: 'completed', actions: [], at: '2026-11-26T10:00:00.000Z' },
+      { id: 't2', parentId: 't1', prompt: 'other', summary: '', status: 'completed', actions: [], at: '2026-11-26T10:01:00.000Z' },
+      { id: 't3', parentId: 't1', prompt: 'current', summary: '', status: 'completed', actions: [], at: '2026-11-26T10:02:00.000Z' },
+    ];
+    const menu = buildTreeMenu(turns, 't3');
+    expect(menu.items.map((item) => item.label)).toEqual([
+      '1. root',
+      '3. current',
+      '2. other',
+    ]);
+    expect(menu.items.map((item) => item.section)).toEqual([
+      'Current branch',
+      'Current branch',
+      'Other turns',
+    ]);
+    expect(menu.items[1]?.selected).toBe(true);
+  });
+
   it('shows the current branch and sibling turns in the session tree', () => {
     const turns: ContextTurn[] = [
       { id: 't1', parentId: null, prompt: 'root', summary: '', status: 'completed', actions: [], at: '2026-11-26T10:00:00.000Z' },

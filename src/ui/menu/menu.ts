@@ -416,24 +416,37 @@ export function buildTreeMenu(
   turns: readonly ContextTurn[],
   leafId?: string,
 ): MenuState {
-  const path = new Set(
-    branchTurns(turns, leafId)
-      .map((turn) => turn.id)
-      .filter((id): id is string => id !== undefined),
-  );
-  const hasOther = turns.some((turn) => turn.id !== undefined && !path.has(turn.id));
-  const items: MenuItem[] = [];
+  const position = new Map<string, number>();
   turns.forEach((turn, index) => {
-    if (!turn.id) return;
-    items.push({
-      id: `turn:${turn.id}`,
-      label: `${index + 1}. ${turn.label ?? titleFromPrompt(turn.prompt, 60)}`,
-      ...(hasOther ? { section: path.has(turn.id) ? 'Current branch' : 'Other turns' } : {}),
-      selected: turn.id === leafId,
-    });
+    if (turn.id) position.set(turn.id, index + 1);
   });
+  const branch = branchTurns(turns, leafId).filter(
+    (turn): turn is ContextTurn & { id: string } => turn.id !== undefined,
+  );
+  const onBranch = new Set(branch.map((turn) => turn.id));
+  const other = turns.filter(
+    (turn): turn is ContextTurn & { id: string } =>
+      turn.id !== undefined && !onBranch.has(turn.id),
+  );
+  const item = (turn: ContextTurn & { id: string }, section?: string): MenuItem => ({
+    id: `turn:${turn.id}`,
+    label: `${position.get(turn.id) ?? '?'}. ${
+      turn.label ?? titleFromPrompt(turn.prompt, 60)
+    }`,
+    ...(section ? { section } : {}),
+    selected: turn.id === leafId,
+  });
+  const hasOther = other.length > 0;
+  // Keep the active root-to-leaf path together and place every sibling branch
+  // after it. Chronological interleaving would repeat the section heading.
+  const items = [
+    ...branch.map((turn) => item(turn, hasOther ? 'Current branch' : undefined)),
+    ...other.map((turn) => item(turn, 'Other turns')),
+  ];
   return buildMenu('tree', 'Session tree', items, {
-    ...(hasOther ? { warning: 'Selecting another turn moves this tab to that branch.' } : {}),
+    ...(items.length > 1
+      ? { warning: 'Selecting another turn moves this tab to that branch.' }
+      : {}),
   });
 }
 
