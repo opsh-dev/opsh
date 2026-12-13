@@ -653,10 +653,6 @@ export class AppController implements Approver, SshSecretPrompts {
     return this.sessions.fork();
   }
 
-  cloneSession(): Promise<boolean> {
-    return this.sessions.clone();
-  }
-
   hideSessionTab(id: string): void {
     void this.sessions.hide(id);
   }

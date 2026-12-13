@@ -17,6 +17,7 @@ function host(): CommandsHost {
     cancelTask: vi.fn(),
     clearSession: vi.fn(() => true),
     newSession: vi.fn(),
+    forkSession: vi.fn(async () => true),
     requestExit: vi.fn(),
     openMenu: vi.fn(),
   };

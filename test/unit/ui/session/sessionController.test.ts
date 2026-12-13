@@ -710,19 +710,6 @@ describe('session controller', () => {
     expect(state.sessionTabs.map((tab) => tab.id)).toContain(forkId);
   });
 
-  it('clones the whole session including sibling branches', async () => {
-    const file = await branchedSession();
-    const session = new SessionController(deps);
-    await session.initialize(file.meta.id);
-
-    expect(await session.clone()).toBe(true);
-    const clone = await store.load(session.currentId()!);
-    expect(clone?.meta.title).toBe('Branched session (clone)');
-    expect(clone?.context.turns.map((entry) => entry.prompt)).toEqual(['root', 'left', 'right']);
-    expect(clone?.context.leafId).toBe('t2');
-    expect(clone?.context.turns[1]?.planStatus).toBe('stale');
-  });
-
   it('refuses to fork or switch turns while a task is running', async () => {
     const file = await branchedSession();
     const session = new SessionController(deps);

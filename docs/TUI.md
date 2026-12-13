@@ -134,7 +134,7 @@ Commands never take inline arguments. A command either performs an immediate act
 - **Pickers**: `/target`, `/run`, `/runbooks`, `/models`, `/themes`, `/effort`, `/policy`, `/hosts`, `/sessions`, and `/tree`.
 - **Input prompts**: `/label` labels the active turn; submitting an empty value clears it.
 - **Reports**: `/status`, `/audit`, and `/context`.
-- **Immediate actions**: `/sidebar`, `/stop`, `/new`, `/fork`, `/clone`, `/clear`, `/help`, `/quit`, and `/exit`.
+- **Immediate actions**: `/sidebar`, `/stop`, `/new`, `/fork`, `/clear`, `/help`, `/quit`, and `/exit`.
 
 Every menu — pickers, the command palette, themes, right-click menus, and `/hosts` steps — is the same component with the same keys:
 
@@ -187,7 +187,6 @@ File and command tools share one catalog and take a `scope`. With scope `local`,
 | `/tree` | Switch this tab to another turn; sibling branches stay stored and selectable |
 | `/label` | Set or clear a short label on the active turn; labels appear in `/tree` and fork titles |
 | `/fork` | Copy the active branch into a new session and tab |
-| `/clone` | Copy the whole session, including sibling branches, into a new tab |
 | `/clear` | Clear the current session and remove its saved file |
 | `/help` | Open the command palette and keys reference |
 | `/quit`, `/exit` | Exit opsh |
@@ -198,7 +197,7 @@ File and command tools share one catalog and take a `scope`. With scope `local`,
 
 ## Context
 
-Within a task, the agent sends the message/tool loop to the model on each iteration. Before a request, the history is kept inside the model's context window: when `contextWindow` is known opsh summarizes older turns into a checkpoint and keeps the newest turn verbatim; otherwise it uses `app.maxContextChars` and shortens or omits older output. A provider context-overflow rejection triggers up to two aggressive compactions and retries. Each tool result is also capped at `app.maxToolResultChars` across all hosts. Task history retains the redacted output up to `app.maxCaptureBytes` per stream; the transcript keeps a bounded preview with a truncation marker. Across tasks, opsh keeps structured turns: the prompt, plan, bounded per-host tool and command outcomes, and the final summary, plus the redacted model-facing exchange when available. Recent turns are kept raw; older turns are condensed into a rolling summary. Requests are assembled within an approximate 12k-token budget. A session stores up to 100 turns and the active leaf; the model sees only the selected branch. `/tree` switches leaves, `/label` names the active turn, `/fork` copies the active branch into a new session, and `/clone` copies the whole session, including sibling branches. A label is one line of at most 60 characters and is shown as `⑂ label` in the prompt status line while that turn is active. Forking and cloning never execute anything and never inherit a task's plan approval: the new session starts a fresh approval scope. The context and session metadata are saved under `~/.local/share/opsh/sessions/`; `/sessions` or `opsh --continue` resumes one.
+Within a task, the agent sends the message/tool loop to the model on each iteration. Before a request, the history is kept inside the model's context window: when `contextWindow` is known opsh summarizes older turns into a checkpoint and keeps the newest turn verbatim; otherwise it uses `app.maxContextChars` and shortens or omits older output. A provider context-overflow rejection triggers up to two aggressive compactions and retries. Each tool result is also capped at `app.maxToolResultChars` across all hosts. Task history retains the redacted output up to `app.maxCaptureBytes` per stream; the transcript keeps a bounded preview with a truncation marker. Across tasks, opsh keeps structured turns: the prompt, plan, bounded per-host tool and command outcomes, and the final summary, plus the redacted model-facing exchange when available. Recent turns are kept raw; older turns are condensed into a rolling summary. Requests are assembled within an approximate 12k-token budget. A session stores up to 100 turns and the active leaf; the model sees only the selected branch. `/tree` switches leaves, `/label` names the active turn, `/fork` copies the active branch into a new session. A label is one line of at most 60 characters and is shown as `⑂ label` in the prompt status line while that turn is active. Forking never executes anything and never inherits a task's plan approval: the new session starts a fresh approval scope. The context and session metadata are saved under `~/.local/share/opsh/sessions/`; `/sessions` or `opsh --continue` resumes one.
 
 - `/context` shows the summary and recent turns that will be sent with the next task, plus the approximate token size.
 - `/clear` clears the current transcript, context, and saved session. Use `/new` to keep the current session and start a fresh one; `/new` replaces a blank new session with a fresh one.

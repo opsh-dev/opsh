@@ -623,29 +623,6 @@ export class SessionController {
     return opened;
   }
 
-  /** Copy the whole session, including sibling branches, into a new tab. */
-  async clone(): Promise<boolean> {
-    const source = this.activeTab;
-    if (!source) return false;
-    if (source.runtime.isBusy()) {
-      this.deps.error('Cannot clone while a task is running. Stop it first.');
-      return false;
-    }
-    await this.saveTab(source, true);
-    const context = structuredClone(source.file.context);
-    context.turns = context.turns.map((turn) => ({
-      ...turn,
-      ...(turn.planStatus ? { planStatus: 'stale' } : {}),
-    }));
-    const opened = await this.openDerived(
-      `${source.file.meta.title} (clone)`,
-      context,
-      source.file.ui,
-    );
-    if (opened) this.deps.notice('Cloned the session into a new tab.', 'info');
-    return opened;
-  }
-
   private async openDerived(
     title: string,
     context: ConversationContextSnapshot,
