@@ -17,6 +17,7 @@ import {
   buildRenameSessionMenu,
   buildTabActionsMenu,
   buildTreeMenu,
+  buildTurnActionsMenu,
   buildTargetMenu,
   DISCONNECT_PROVIDER_MENU_ITEM,
   dismissesAnchoredMenu,
@@ -64,6 +65,18 @@ describe('minimal menu chrome', () => {
   it('only shows a warning when the policy is locked', () => {
     expect(buildPolicyMenu('build', false).warning).toBeUndefined();
     expect(buildPolicyMenu('plan', true).warning).toContain('Locked');
+  });
+
+  it('offers switch and fork actions for a non-current turn', () => {
+    expect(buildTurnActionsMenu(false).items.map((item) => item.label)).toEqual([
+      'Copy prompt',
+      'Switch to this turn',
+      'Fork from this turn',
+    ]);
+    expect(buildTurnActionsMenu(true).items.map((item) => item.label)).toEqual([
+      'Copy prompt',
+      'Fork from this turn',
+    ]);
   });
 
   it('shows the current branch and sibling turns in the session tree', () => {

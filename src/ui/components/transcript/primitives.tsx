@@ -25,6 +25,8 @@ export function Rail(props: {
   children: React.ReactNode;
   pad?: number;
   background?: string;
+  onMouseOver?: () => void;
+  onMouseOut?: () => void;
 }): React.ReactNode {
   return (
     <box
@@ -33,6 +35,8 @@ export function Rail(props: {
       backgroundColor={props.background}
       paddingLeft={props.pad ?? SPACING.xs}
       flexDirection="column"
+      onMouseOver={props.onMouseOver}
+      onMouseOut={props.onMouseOut}
     >
       {props.children}
     </box>

@@ -437,6 +437,14 @@ export function buildTreeMenu(
   });
 }
 
+export function buildTurnActionsMenu(isCurrent: boolean): MenuState {
+  return buildMenu('turn-actions', 'Turn', [
+    { id: 'copy-prompt', label: 'Copy prompt' },
+    ...(isCurrent ? [] : [{ id: 'switch-turn', label: 'Switch to this turn' }]),
+    { id: 'fork-turn', label: 'Fork from this turn' },
+  ]);
+}
+
 export function buildLabelTurnMenu(label: string): MenuState {
   return buildMenu('label-turn', 'Label branch', [], {
     listHidden: true,

@@ -13,6 +13,7 @@ describe('session history', () => {
       summary: 'Older work was condensed.',
       turns: [
         {
+          id: 'turn-one',
           prompt: 'check disk',
           mentions: [{ path: 'scripts/deploy.sh', type: 'file' }],
           mode: 'plan',
@@ -78,6 +79,7 @@ describe('session history', () => {
     expect(items[1]).toMatchObject({
       kind: 'user',
       text: 'check disk',
+      sessionTurnId: 'turn-one',
       mode: 'plan',
       mentions: [{ path: 'scripts/deploy.sh', type: 'file' }],
     });

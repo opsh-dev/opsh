@@ -639,6 +639,10 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     if (!tab) return;
     controller.openMenu('tab-actions', { sessionId: id, sessionTitle: tab.title }, { x, y });
   });
+  const handleTurnMenu = useStableCallback((turnId: string, x: number, y: number): void => {
+    if (overlayOpen) return;
+    controller.openMenu('turn-actions', { turnId }, { x, y });
+  });
   const handleMoveHost = useStableCallback((host: string, group: string | null): void => {
     if (overlayOpen) return;
     controller.moveHostToGroup(host, group);
@@ -844,6 +848,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                   syntaxStyle={syntaxStyle}
                   finalSyntaxStyle={finalSyntaxStyle}
                   onToggleTurn={toggleTurn}
+                  onTurnMenu={handleTurnMenu}
                 />
               </scrollbox>
             )}

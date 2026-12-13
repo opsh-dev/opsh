@@ -661,6 +661,7 @@ describe('session controller', () => {
     await session.initialize(file.meta.id);
 
     expect(state.branchLabel).toBeUndefined();
+    expect(session.promptForTurn('t2')).toBe('left');
     expect(await session.labelLeaf('  restart   nginx  ')).toBe(true);
     expect(state.branchLabel).toBe('restart nginx');
     expect((await store.load(file.meta.id))?.context.turns.find((turn) => turn.id === 't2')?.label).toBe(
@@ -672,6 +673,17 @@ describe('session controller', () => {
     expect(
       (await store.load(file.meta.id))?.context.turns.find((turn) => turn.id === 't2')?.label,
     ).toBeUndefined();
+  });
+
+  it('forks from an earlier turn without moving the current leaf', async () => {
+    const file = await branchedSession();
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+
+    expect(await session.forkFrom('t1')).toBe(true);
+    const fork = await store.load(session.currentId()!);
+    expect(fork?.context.turns.map((entry) => entry.prompt)).toEqual(['root']);
+    expect(fork?.context.leafId).toBe('t1');
   });
 
   it('uses the active label for a fork title', async () => {

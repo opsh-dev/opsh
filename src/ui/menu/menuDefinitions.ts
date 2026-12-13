@@ -21,6 +21,7 @@ import {
   buildRunbookVariablesMenu,
   buildRunbooksMenu,
   buildLabelTurnMenu,
+  buildTurnActionsMenu,
   buildSessionsMenu,
   buildTreeMenu,
   buildRenameSessionMenu,
@@ -56,6 +57,8 @@ export interface MenuDeps {
   treeTurns: () => readonly ContextTurn[];
   leafId: () => string | undefined;
   switchLeaf: (turnId: string) => Promise<boolean>;
+  forkFrom: (turnId: string) => Promise<boolean>;
+  copyTurnPrompt: (turnId: string) => void;
   currentLabel: () => string | undefined;
   labelLeaf: (label: string) => Promise<boolean>;
   currentSessionId: () => string | undefined;
@@ -367,6 +370,20 @@ export function menuDefinitions(
       submit: (value) => {
         nav.close();
         void deps.labelLeaf(value);
+      },
+    },
+    'turn-actions': {
+      build: (args) =>
+        args.turnId
+          ? buildTurnActionsMenu(args.turnId === deps.leafId())
+          : undefined,
+      choose: (item, menu) => {
+        const turnId = menu.args?.turnId;
+        if (!turnId) return;
+        nav.close();
+        if (item.id === 'copy-prompt') deps.copyTurnPrompt(turnId);
+        else if (item.id === 'switch-turn') void deps.switchLeaf(turnId);
+        else if (item.id === 'fork-turn') void deps.forkFrom(turnId);
       },
     },
     'tab-actions': {

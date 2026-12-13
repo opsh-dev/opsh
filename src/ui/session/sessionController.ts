@@ -556,6 +556,11 @@ export class SessionController {
     return this.activeTab?.file.context.turns ?? [];
   }
 
+  /** The redacted prompt text for a stored turn, used by the context menu. */
+  promptForTurn(turnId: string): string | undefined {
+    return this.activeTab?.file.context.turns.find((turn) => turn.id === turnId)?.prompt;
+  }
+
   /** Move the current tab to another turn without executing anything. */
   async switchLeaf(turnId: string): Promise<boolean> {
     const tab = this.activeTab;
@@ -590,14 +595,28 @@ export class SessionController {
 
   /** Copy the active branch into a new session and open its tab. */
   async fork(): Promise<boolean> {
+    const leafId = this.leafId();
+    if (!leafId) {
+      this.deps.error('There is nothing to fork yet.');
+      return false;
+    }
+    return this.forkFrom(leafId);
+  }
+
+  /** Copy the branch ending at any turn, without moving the current leaf. */
+  async forkFrom(turnId: string): Promise<boolean> {
     const source = this.activeTab;
     if (!source) return false;
     if (source.runtime.isBusy()) {
       this.deps.error('Cannot fork while a task is running. Stop it first.');
       return false;
     }
+    if (!source.file.context.turns.some((turn) => turn.id === turnId)) {
+      this.deps.error('That turn is no longer in this session.');
+      return false;
+    }
     await this.saveTab(source, true);
-    const branch = branchTurns(source.file.context.turns, source.file.context.leafId);
+    const branch = branchTurns(source.file.context.turns, turnId);
     if (branch.length === 0) {
       this.deps.error('There is nothing to fork yet.');
       return false;
@@ -619,7 +638,7 @@ export class SessionController {
       },
       source.file.ui,
     );
-    if (opened) this.deps.notice('Forked the current branch into a new session.', 'info');
+    if (opened) this.deps.notice('Forked the selected branch into a new session.', 'info');
     return opened;
   }
 
