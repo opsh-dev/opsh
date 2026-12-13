@@ -896,6 +896,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 }
                 focused={state.focus === 'input' && !overlayOpen}
                 targetLabel={targetStatus}
+                branchLabel={state.branchLabel}
                 modelLabel={state.modelId || state.modelLabel}
                 effort={state.effort}
                 approvalMode={state.approvalMode}

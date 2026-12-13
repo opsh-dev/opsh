@@ -655,6 +655,43 @@ describe('session controller', () => {
     expect((await store.load(file.meta.id))?.context.leafId).toBe('t3');
   });
 
+  it('labels the active branch, restores it, and clears it', async () => {
+    const file = await branchedSession();
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+
+    expect(state.branchLabel).toBeUndefined();
+    expect(await session.labelLeaf('  restart   nginx  ')).toBe(true);
+    expect(state.branchLabel).toBe('restart nginx');
+    expect((await store.load(file.meta.id))?.context.turns.find((turn) => turn.id === 't2')?.label).toBe(
+      'restart nginx',
+    );
+
+    expect(await session.labelLeaf('')).toBe(true);
+    expect(state.branchLabel).toBeUndefined();
+    expect(
+      (await store.load(file.meta.id))?.context.turns.find((turn) => turn.id === 't2')?.label,
+    ).toBeUndefined();
+  });
+
+  it('uses the active label for a fork title', async () => {
+    const file = await branchedSession();
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+
+    expect(await session.labelLeaf('pre-restart')).toBe(true);
+    expect(await session.fork()).toBe(true);
+    expect((await store.load(session.currentId()!))?.meta.title).toBe('pre-restart (fork)');
+  });
+
+  it('refuses to label a branch while a task is running', async () => {
+    const file = await branchedSession();
+    const session = new SessionController(deps);
+    await session.initialize(file.meta.id);
+    busy = true;
+    expect(await session.labelLeaf('nope')).toBe(false);
+  });
+
   it('forks the active branch into a new session', async () => {
     const file = await branchedSession();
     const session = new SessionController(deps);

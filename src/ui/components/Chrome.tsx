@@ -128,6 +128,7 @@ export function InputBar(props: {
   showPromptMarker: boolean;
   focused: boolean;
   targetLabel: string;
+  branchLabel?: string;
   modelLabel: string;
   effort: string;
   approvalMode: ApprovalMode;
@@ -315,6 +316,14 @@ export function InputBar(props: {
               </span>
               <span fg={theme.text.faint}>{GLYPHS.separator}</span>
               <span fg={theme.text.base}>{props.targetLabel}</span>
+              {props.branchLabel ? (
+                <>
+                  <span fg={theme.text.faint}>{GLYPHS.separator}</span>
+                  <span fg={theme.hue.accent[200]}>
+                    {GLYPHS.branch} {props.branchLabel}
+                  </span>
+                </>
+              ) : null}
               <span fg={theme.text.faint}>{GLYPHS.separator}</span>
               <span fg={theme.text.muted}>{props.modelLabel}</span>
               {props.btwRunning ? (

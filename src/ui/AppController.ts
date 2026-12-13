@@ -222,6 +222,8 @@ export class AppController implements Approver, SshSecretPrompts {
     treeTurns: () => this.sessions.treeTurns(),
     leafId: () => this.sessions.leafId(),
     switchLeaf: (turnId) => this.sessions.switchLeaf(turnId),
+    currentLabel: () => this.sessions.currentLabel(),
+    labelLeaf: (label) => this.sessions.labelLeaf(label),
     resumeSession: (id) => this.sessions.resume(id),
     applyTarget: (expression) => this.applyTarget(expression),
     selectModel: (id) => this.selectModel(id),

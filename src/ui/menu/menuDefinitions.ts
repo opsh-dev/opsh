@@ -20,6 +20,7 @@ import {
   buildRunMenu,
   buildRunbookVariablesMenu,
   buildRunbooksMenu,
+  buildLabelTurnMenu,
   buildSessionsMenu,
   buildTreeMenu,
   buildRenameSessionMenu,
@@ -55,6 +56,8 @@ export interface MenuDeps {
   treeTurns: () => readonly ContextTurn[];
   leafId: () => string | undefined;
   switchLeaf: (turnId: string) => Promise<boolean>;
+  currentLabel: () => string | undefined;
+  labelLeaf: (label: string) => Promise<boolean>;
   currentSessionId: () => string | undefined;
   newSession: () => void;
   renameSession: (id: string, title: string) => void;
@@ -351,6 +354,19 @@ export function menuDefinitions(
         if (!item.id.startsWith('turn:')) return;
         nav.close();
         void deps.switchLeaf(item.id.slice('turn:'.length));
+      },
+    },
+    'label-turn': {
+      build: () => {
+        if (deps.treeTurns().length === 0) {
+          deps.error('This session has no turn to label.');
+          return undefined;
+        }
+        return buildLabelTurnMenu(deps.currentLabel() ?? '');
+      },
+      submit: (value) => {
+        nav.close();
+        void deps.labelLeaf(value);
       },
     },
     'tab-actions': {

@@ -69,7 +69,7 @@ describe('minimal menu chrome', () => {
   it('shows the current branch and sibling turns in the session tree', () => {
     const turns: ContextTurn[] = [
       { id: 't1', parentId: null, prompt: 'root', summary: '', status: 'completed', actions: [], at: '2026-11-26T10:00:00.000Z' },
-      { id: 't2', parentId: 't1', prompt: 'left', summary: '', status: 'completed', actions: [], at: '2026-11-26T10:01:00.000Z' },
+      { id: 't2', parentId: 't1', label: 'fix nginx', prompt: 'left', summary: '', status: 'completed', actions: [], at: '2026-11-26T10:01:00.000Z' },
       { id: 't3', parentId: 't1', prompt: 'right', summary: '', status: 'completed', actions: [], at: '2026-11-26T10:02:00.000Z' },
     ];
     const menu = buildTreeMenu(turns, 't2');
@@ -79,6 +79,7 @@ describe('minimal menu chrome', () => {
       'Other turns',
     ]);
     expect(menu.items[1]?.selected).toBe(true);
+    expect(menu.items[1]?.label).toBe('2. fix nginx');
     expect(menu.warning).toContain('branch');
   });
 

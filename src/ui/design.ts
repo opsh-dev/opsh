@@ -104,6 +104,7 @@ export const GLYPHS = {
   read: '→',
   write: '←',
   plan: '◇',
+  branch: '⑂',
   assistant: '◆',
   command: '$',
   notice: '•',

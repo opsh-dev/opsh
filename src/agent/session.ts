@@ -91,6 +91,7 @@ const messageSchema = z
 const turnSchema = z.object({
   id: z.string().max(200).optional(),
   parentId: z.string().max(200).nullable().optional(),
+  label: z.string().max(60).optional(),
   prompt: z.string().max(200_000),
   mentions: z
     .array(

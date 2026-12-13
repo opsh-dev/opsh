@@ -29,6 +29,7 @@ export const PALETTE_COMMANDS: readonly CommandSpec[] = [
   { command: '/context', description: 'Show the retained agent context' },
   { command: '/sessions', description: 'Resume a session', menu: 'sessions' },
   { command: '/tree', description: 'Switch to another turn in this session', menu: 'tree' },
+  { command: '/label', description: 'Label the current branch or turn', menu: 'label-turn' },
   { command: '/fork', description: 'Fork the current branch into a new session' },
   { command: '/clone', description: 'Copy this session into a new tab' },
   { command: '/new', description: 'Start a new session' },

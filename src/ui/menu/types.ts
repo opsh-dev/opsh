@@ -14,6 +14,7 @@ export type MenuKind =
   | 'target'
   | 'sessions'
   | 'tree'
+  | 'label-turn'
   | 'run'
   | 'runbook'
   | 'runbook-vars'

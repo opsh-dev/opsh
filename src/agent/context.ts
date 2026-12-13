@@ -73,6 +73,8 @@ export interface ContextTurn {
   id?: string;
   /** Previous turn id, or null at the root. */
   parentId?: string | null;
+  /** Operator-provided label for this turn/branch. */
+  label?: string;
   prompt: string;
   /** Workspace files and folders referenced by the prompt. */
   mentions?: PromptMention[];

@@ -119,6 +119,8 @@ export interface UIState {
   targetExpression: string;
   targetHosts: string[];
   targetLabel: string;
+  /** Label of the active session-tree leaf, when it has one. */
+  branchLabel?: string;
   focus: 'input' | 'sidebar';
   sidebarHidden: boolean;
   /** Session override for the sidebar width; clamped by the layout. */

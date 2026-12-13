@@ -427,13 +427,21 @@ export function buildTreeMenu(
     if (!turn.id) return;
     items.push({
       id: `turn:${turn.id}`,
-      label: `${index + 1}. ${titleFromPrompt(turn.prompt, 60)}`,
+      label: `${index + 1}. ${turn.label ?? titleFromPrompt(turn.prompt, 60)}`,
       ...(hasOther ? { section: path.has(turn.id) ? 'Current branch' : 'Other turns' } : {}),
       selected: turn.id === leafId,
     });
   });
   return buildMenu('tree', 'Session tree', items, {
     ...(hasOther ? { warning: 'Selecting another turn moves this tab to that branch.' } : {}),
+  });
+}
+
+export function buildLabelTurnMenu(label: string): MenuState {
+  return buildMenu('label-turn', 'Label branch', [], {
+    listHidden: true,
+    input: { label: 'Label', value: label, placeholder: 'branch label (empty clears)' },
+    inputFocused: true,
   });
 }
 

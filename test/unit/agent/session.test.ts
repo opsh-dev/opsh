@@ -204,7 +204,7 @@ describe('session store', () => {
     const created = store.create();
     created.context.turns.push(
       { ...turn('root'), id: 't1', parentId: null },
-      { ...turn('left'), id: 't2', parentId: 't1' },
+      { ...turn('left'), id: 't2', parentId: 't1', label: 'fix nginx' },
       { ...turn('right'), id: 't3', parentId: 't1' },
     );
     created.context.leafId = 't2';
@@ -213,6 +213,7 @@ describe('session store', () => {
     const loaded = await store.load(created.meta.id);
     expect(loaded?.context.leafId).toBe('t2');
     expect(loaded?.context.turns.map((entry) => entry.parentId)).toEqual([null, 't1', 't1']);
+    expect(loaded?.context.turns[1]?.label).toBe('fix nginx');
   });
 
   it('round-trips native turn messages', async () => {
