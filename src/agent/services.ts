@@ -39,6 +39,11 @@ export interface ServiceOptions {
   prompts: SshSecretPrompts;
   promptSecret: (title: string, label: string, host: string, signal?: AbortSignal) => Promise<string>;
   notice: (text: string, tone?: HostNoticeTone) => void;
+  /**
+   * Operator directory for project config (`opsh.yaml`) and audit entries.
+   * Defaults to the process working directory.
+   */
+  cwd?: string;
 }
 
 /** Everything a frontend needs after config and host discovery. */
@@ -57,6 +62,8 @@ export interface Services {
   /** Durable run history, reconciled at startup. */
   journal: RunJournal;
   redactor: Redactor;
+  /** Hash-chained audit log shared by every executor. */
+  audit: AuditLog;
   approvals: ApprovalManager;
   sudo: InMemorySudo;
   executor: ToolExecutor;
@@ -97,12 +104,13 @@ async function autoImportHosts(
 
 /** Load configuration, hosts, credentials, and construct the SSH/tool stack. */
 export async function createServices(options: ServiceOptions): Promise<Services> {
+  const cwd = options.cwd ?? process.cwd();
   await loadCredentials();
   const catalogStatus = await loadModelCatalog();
-  const loaded = await loadConfig();
+  const loaded = await loadConfig({ cwd });
   const config = loaded.config;
   const userHostsFile = await loadHostsFile();
-  const projectHosts = await loadProjectHosts();
+  const projectHosts = await loadProjectHosts(cwd);
   const projectHostNames = new Set(projectHosts.map((host) => host.name));
   await autoImportHosts([...userHostsFile.hosts, ...projectHosts], userHostsFile.groups ?? [], options.notice);
   const latest = await loadHostsFile();
@@ -147,7 +155,7 @@ export async function createServices(options: ServiceOptions): Promise<Services>
         durationMs: result.durationMs,
         timedOut: false,
         userPrompt: context.prompt,
-        cwd: process.cwd(),
+        cwd,
         action: 'target',
         scope: 'remote',
         decision: 'allow',
@@ -189,6 +197,7 @@ export async function createServices(options: ServiceOptions): Promise<Services>
         failFast: config.app.failFast,
       },
       targets,
+      cwd,
     });
   const executor = createExecutor(approvals);
   const savedState = await loadState();
@@ -206,6 +215,7 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     runs,
     journal,
     redactor,
+    audit,
     approvals,
     sudo,
     executor,

@@ -1,0 +1,254 @@
+import type { ConversationContextSnapshot } from '../agent/context.js';
+import type { RunbookDocument } from '../agent/runbooks.js';
+import type { AgentEvent } from '../agent/types.js';
+import type { ApprovalMode } from '../config/types.js';
+import type {
+  ApprovalDecision,
+  ApprovalRequest,
+  ConnectionStatus,
+  PromptMention,
+} from '../core/types.js';
+import type { EffortSetting } from '../llm/effort.js';
+
+/**
+ * Wire version. A client and daemon with different versions refuse each other
+ * at the handshake; bump it whenever a message shape changes incompatibly.
+ */
+export const PROTOCOL_VERSION = 1;
+
+/** Largest single frame either side accepts. A larger frame closes the connection. */
+export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+
+/** Who is connected. Only clients that own a session file persist it. */
+export type ClientKind = 'tui' | 'exec' | 'cli';
+
+export interface ClientIdentity {
+  kind: ClientKind;
+  pid: number;
+  version: string;
+}
+
+/** Contents of the 0600 registration file written by a running daemon. */
+export interface DaemonRegistration {
+  protocol: number;
+  version: string;
+  pid: number;
+  /** Unix socket path or Windows named pipe. */
+  endpoint: string;
+  /** Per-start random secret every client must present in its hello. */
+  token: string;
+  startedAt: string;
+}
+
+export interface DaemonInfo {
+  version: string;
+  protocol: number;
+  pid: number;
+  startedAt: string;
+  endpoint: string;
+  clients: number;
+  runs: RunInfo[];
+}
+
+/** Flag-based consent for runs that must never prompt, as in `opsh exec`. */
+export interface HeadlessApprovals {
+  kind: 'headless';
+  allowModifying: boolean;
+  allowDestructive: boolean;
+  allowPlan: boolean;
+  allowSensitiveRead: boolean;
+}
+
+/** Approvals and secrets go to attached clients; unanswered ones are denied after a timeout. */
+export interface InteractiveApprovals {
+  kind: 'interactive';
+}
+
+export type RunApprovals = HeadlessApprovals | InteractiveApprovals;
+
+export interface RunRequestBase {
+  /** Durable session the run belongs to. */
+  sessionId?: string;
+  /**
+   * Persist the outcome in the session file while no session-owning client is
+   * attached. The TUI sets it; `exec` keeps today's read-only session use.
+   */
+  persistSession?: boolean;
+  /** Operator directory: project config (`opsh.yaml`) and audit `cwd`. */
+  cwd: string;
+  targetExpression: string;
+  targetHosts: string[];
+  mode: ApprovalMode;
+  /** Configured or catalog model id; omitted uses the saved active model. */
+  modelId?: string;
+  effort?: EffortSetting;
+  /** Window the client learned for a model without a configured one. */
+  contextWindow?: number;
+  /** Conversation before this run; the daemon restores it first. */
+  context?: ConversationContextSnapshot;
+  approvals: RunApprovals;
+}
+
+export interface PromptRunRequest extends RunRequestBase {
+  kind: 'prompt';
+  prompt: string;
+  /** Root for local-scope tools; absent keeps the task remote-only. */
+  workspaceRoot?: string;
+  mentions?: PromptMention[];
+}
+
+export interface DirectRunRequest extends RunRequestBase {
+  kind: 'direct';
+  command: string;
+  sudo?: boolean;
+  /** Seconds. */
+  timeout?: number;
+}
+
+export interface RunbookRunRequest extends RunRequestBase {
+  kind: 'runbook';
+  runbook: RunbookDocument;
+  variables: Record<string, string>;
+  /** Ask for a whole-runbook preview before executing any step. */
+  confirmRunbook?: boolean;
+}
+
+export type RunRequest = PromptRunRequest | DirectRunRequest | RunbookRunRequest;
+
+export type RunKind = RunRequest['kind'];
+export type RunStatus = 'running' | 'completed' | 'failed' | 'cancelled';
+
+export interface RunInfo {
+  id: string;
+  kind: RunKind;
+  /** Redacted prompt, `/run <command>`, or `/runbook <name>`. */
+  label: string;
+  sessionId?: string;
+  cwd: string;
+  targetHosts: string[];
+  mode: ApprovalMode;
+  status: RunStatus;
+  startedAt: string;
+  endedAt?: string;
+  /** Task record id, once the task has started. */
+  taskId?: string;
+  /** Clients currently attached. */
+  attached: number;
+  /** Approvals or secrets waiting for an answer. */
+  pending: number;
+  /** Who started it, for example `tui pid 4242`. */
+  startedBy: string;
+  error?: string;
+}
+
+export interface EventEnvelope {
+  runId: string;
+  /** Monotonic per run, starting at 1. Attach with `fromSeq` to resume. */
+  seq: number;
+  event: AgentEvent;
+  /** Final conversation snapshot, carried on `task-end`. */
+  context?: ConversationContextSnapshot;
+}
+
+export interface ApprovalInteraction {
+  id: string;
+  kind: 'approval';
+  runId?: string;
+  sessionId?: string;
+  request: ApprovalRequest;
+}
+
+export interface SecretInteraction {
+  id: string;
+  kind: 'secret';
+  runId?: string;
+  sessionId?: string;
+  title: string;
+  label: string;
+  host: string;
+}
+
+export type Interaction = ApprovalInteraction | SecretInteraction;
+
+export type InteractionReply =
+  | { kind: 'approval'; decision: Pick<ApprovalDecision, 'approved' | 'editedText' | 'answer'> }
+  | { kind: 'secret'; secret: string }
+  | { kind: 'cancel' };
+
+export interface HostStatus {
+  name: string;
+  status: ConnectionStatus;
+  attempt: number;
+  error?: string;
+  lastConnectedAt?: number;
+}
+
+export interface AttachResult {
+  run: RunInfo;
+  /** Buffered events after `fromSeq`, oldest first. */
+  events: EventEnvelope[];
+  /** True when older host output was dropped from the replay buffer. */
+  truncated: boolean;
+  /** Interactions still waiting; the client should show them. */
+  interactions: Interaction[];
+  /** Final conversation snapshot, when the run has finished. */
+  context?: ConversationContextSnapshot;
+}
+
+/** Request methods, their parameters, and their results. */
+export interface Methods {
+  'daemon.info': { params: Record<string, never>; result: DaemonInfo };
+  'daemon.stop': { params: { force?: boolean }; result: { stopping: true } };
+  'run.start': { params: RunRequest; result: RunInfo };
+  'run.cancel': { params: { runId: string }; result: RunInfo };
+  'run.list': { params: { sessionId?: string; active?: boolean }; result: RunInfo[] };
+  'run.attach': { params: { runId: string; fromSeq?: number }; result: AttachResult };
+  'run.detach': { params: { runId: string }; result: Record<string, never> };
+  'interaction.reply': {
+    params: { interactionId: string; reply: InteractionReply };
+    result: { accepted: boolean };
+  };
+  'hosts.watch': { params: { cwd: string }; result: HostStatus[] };
+  'hosts.unwatch': { params: { cwd: string }; result: Record<string, never> };
+  'hosts.connect': { params: { cwd: string; host: string }; result: HostStatus };
+  'hosts.disconnect': { params: { cwd: string; host: string }; result: HostStatus };
+  'hosts.reconnect': { params: { cwd: string; host: string }; result: HostStatus };
+  'context.refresh': { params: { cwd: string }; result: Record<string, never> };
+}
+
+export type Method = keyof Methods;
+export type Params<M extends Method> = Methods[M]['params'];
+export type Result<M extends Method> = Methods[M]['result'];
+
+/** Stable error codes; `message` is human-readable and already redacted. */
+export type ErrorCode =
+  | 'bad-request'
+  | 'unauthorized'
+  | 'protocol-mismatch'
+  | 'not-found'
+  | 'busy'
+  | 'denied'
+  | 'internal';
+
+export interface WireError {
+  code: ErrorCode;
+  message: string;
+}
+
+export type ClientMessage =
+  | { type: 'hello'; protocol: number; token: string; client: ClientIdentity }
+  | { type: 'request'; id: number; method: Method; params: unknown };
+
+export type ServerMessage =
+  | { type: 'welcome'; protocol: number; version: string; pid: number; clientId: string }
+  | { type: 'fatal'; error: WireError }
+  | { type: 'response'; id: number; ok: true; result: unknown }
+  | { type: 'response'; id: number; ok: false; error: WireError }
+  | ({ type: 'event' } & EventEnvelope)
+  | { type: 'run-end'; run: RunInfo; context?: ConversationContextSnapshot }
+  /** Broadcast to every client when any run starts or ends. */
+  | { type: 'run-status'; run: RunInfo }
+  | { type: 'interaction'; interaction: Interaction }
+  | { type: 'interaction-resolved'; interactionId: string; by?: string }
+  | { type: 'hosts'; cwd: string; hosts: HostStatus[] }
+  | { type: 'notice'; text: string; tone: 'info' | 'warn' | 'error' };

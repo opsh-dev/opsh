@@ -176,7 +176,9 @@ export type AuditAction =
   | 'upload'
   | 'download'
   | 'plan'
-  | 'target';
+  | 'target'
+  /** An approval answered through the daemon; `client` names who answered. */
+  | 'approval';
 
 /** The gate's outcome for one action. */
 export type AuditDecision = 'allow' | 'deny' | 'ask';
@@ -323,6 +325,8 @@ export interface AuditEntry {
   planHash?: string;
   /** File path for read/write actions. */
   path?: string;
+  /** Daemon client that answered an approval, for example `tui pid 4242`. */
+  client?: string;
   /** Hash of the previous record, or an empty string for the first signed record. */
   prevHash?: string;
   /** SHA-256 over the unsigned record, chaining it to `prevHash`. */

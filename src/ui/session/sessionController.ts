@@ -11,6 +11,7 @@ import {
   type SessionFile,
   type SessionSummary,
   type SessionUi,
+  mergeContextSnapshot,
 } from '../../agent/session.js';
 import { resolveTarget, targetCountLabel } from '../../core/target.js';
 import type { TaskRecord } from '../../core/types.js';
@@ -78,6 +79,12 @@ export interface SessionControllerDeps {
   onActivate?: (id: string) => void;
   /** Build an isolated runtime and transcript stream for one tab. */
   createTab?: (id: string, view: TabViewStore, file: SessionFile) => TabRuntimeBundle;
+  /**
+   * True when the session's task is still running in the daemon. Its
+   * checkpointed turn is then followed live instead of being recovered as
+   * interrupted.
+   */
+  taskRunningElsewhere?: (id: string) => boolean;
   /** Point the application at the active tab's runtime and stream. */
   setActiveRuntime?: (runtime: SessionRuntime, stream: TranscriptStream) => void;
   hostConfigs: () => HostConfig[];
@@ -234,7 +241,7 @@ export class SessionController {
   private createTab(file: SessionFile, view?: TabViewState, transient = false): OpenTab {
     const existing = this.tabs.get(file.meta.id);
     if (existing) return existing;
-    this.adoptPending(file);
+    if (!this.deps.taskRunningElsewhere?.(file.meta.id)) this.adoptPending(file);
     const id = file.meta.id;
     const viewStore = new TabViewStore(id, view ?? this.viewForFile(file), this.bridge(id));
     const bundle = this.deps.createTab?.(id, viewStore, file) ?? {
@@ -460,51 +467,7 @@ export class SessionController {
    * stored turns by id so older turns are not discarded after compaction.
    */
   private mergeContext(tab: OpenTab): void {
-    const next = tab.runtime.contextSnapshot();
-    const turns = [...tab.file.context.turns];
-    const index = new Map<string, number>();
-    const signature = (turn: (typeof turns)[number]): string =>
-      `${turn.prompt}\u0000${turn.at}\u0000${turn.status}`;
-    const bySignature = new Map<string, number>();
-    turns.forEach((turn, position) => {
-      if (turn.id) index.set(turn.id, position);
-      else bySignature.set(signature(turn), position);
-    });
-    for (const turn of next.turns) {
-      if (turn.id) {
-        const position = index.get(turn.id);
-        if (position === undefined) {
-          index.set(turn.id, turns.length);
-          turns.push(turn);
-        } else {
-          turns[position] = turn;
-        }
-        continue;
-      }
-      // Legacy/test snapshots may not have ids yet. Match by content and keep
-      // the id already assigned to the stored turn so a second save cannot
-      // append the same turn again.
-      const position = bySignature.get(signature(turn));
-      if (position === undefined) {
-        bySignature.set(signature(turn), turns.length);
-        turns.push(turn);
-      } else {
-        const stored = turns[position]!;
-        turns[position] = { ...turn, id: stored.id, parentId: stored.parentId };
-      }
-    }
-    const storedLeaf = tab.file.context.leafId;
-    const leafId =
-      next.leafId && turns.some((turn) => turn.id === next.leafId)
-        ? next.leafId
-        : storedLeaf && turns.some((turn) => turn.id === storedLeaf)
-          ? storedLeaf
-          : turns.at(-1)?.id;
-    tab.file.context = {
-      summary: next.summary,
-      turns: turns.slice(-100),
-      ...(leafId ? { leafId } : {}),
-    };
+    tab.file.context = mergeContextSnapshot(tab.file.context, tab.runtime.contextSnapshot());
   }
 
   private activeTurn(tab: OpenTab): ContextTurn | undefined {

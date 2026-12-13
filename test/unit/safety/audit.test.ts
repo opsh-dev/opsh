@@ -99,6 +99,22 @@ describe('audit hash chain', () => {
     expect((await verifyAuditFile(file)).ok).toBe(true);
   });
 
+  it('keeps one chain when several writers share the log', async () => {
+    const { file, log } = await tempAudit();
+    // The daemon and a TUI or exec process each hold their own AuditLog.
+    const other = new AuditLog({ enabled: true, path: file }, new Redactor());
+    await Promise.all(
+      Array.from({ length: 20 }, (_, index) =>
+        (index % 2 === 0 ? log : other).append(entry({ command: `cmd ${index}` })),
+      ),
+    );
+    await log.append(entry({ command: 'after' }));
+    await other.append(entry({ command: 'last' }));
+    const result = await verifyAuditFile(file);
+    expect(result.errors).toEqual([]);
+    expect(result).toMatchObject({ ok: true, entries: 22 });
+  });
+
   it('reports a missing log as an empty, valid chain', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-audit-'));
     dirs.push(dir);

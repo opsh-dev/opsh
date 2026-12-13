@@ -35,6 +35,8 @@ import type { UIState } from './state.js';
 import type { TranscriptStream } from './transcript/transcriptStream.js';
 import type { Interaction } from './interaction/types.js';
 import type { TranscriptItem } from './transcript/types.js';
+import type { RunInfo, RunRequest, RunRequestBase } from '../protocol/types.js';
+import type { RemoteRunHandlers, RemoteRuns } from './remote/types.js';
 
 export interface AgentRuntimeDeps {
   getState: () => UIState;
@@ -52,6 +54,10 @@ export interface AgentRuntimeDeps {
   enqueueInteraction: (interaction: Interaction) => void;
   preferences: () => UiPreferences;
   onTaskEvent?: (event: AgentEvent) => void;
+  /** The daemon, when this TUI runs tasks there; `undefined` runs them in-process. */
+  remote?: () => RemoteRuns | undefined;
+  /** Durable session this runtime belongs to, sent with daemon runs. */
+  sessionId?: () => string | undefined;
 }
 
 interface QueuedPromptRun {
@@ -478,7 +484,9 @@ export class AgentRuntime {
 
   private async startRun(run: QueuedRun): Promise<void> {
     this.setActiveApprovalMode(run.mode);
-    if (run.kind === 'prompt') await this.startPrompt(run);
+    const remote = this.deps.remote?.();
+    if (remote) await this.startRemote(run, remote);
+    else if (run.kind === 'prompt') await this.startPrompt(run);
     else if (run.kind === 'runbook') await this.startRunbook(run);
     else await this.startDirect(run);
   }
@@ -603,6 +611,130 @@ export class AgentRuntime {
       this.deps.error(this.deps.redactor().redact((error as Error).message));
     } finally {
       this.deps.stream().setDirectUserItem(undefined);
+      this.activePromptItem = undefined;
+      this.deps.update({ taskRunning: false, cancelArmed: false });
+      this.abortController = undefined;
+    }
+  }
+
+  /** Run a queued task in the daemon. The transcript and tab state match an in-process run. */
+  private async startRemote(run: QueuedRun, remote: RemoteRuns): Promise<void> {
+    if (run.kind === 'prompt' && !this.activeModel) {
+      this.removeRunItem(run.id);
+      this.deps.error('opsh: no AI model is selected. Add llm.models entries in config.yaml, then choose one with /models.');
+      return;
+    }
+    const base = this.remoteRequestBase(run);
+    const request: RunRequest =
+      run.kind === 'prompt'
+        ? {
+            ...base,
+            kind: 'prompt',
+            prompt: run.prompt,
+            ...(run.workspace ? { workspaceRoot: run.workspace.root } : {}),
+            ...(run.mentions && run.mentions.length > 0 ? { mentions: run.mentions } : {}),
+          }
+        : run.kind === 'direct'
+          ? {
+              ...base,
+              kind: 'direct',
+              command: run.command,
+              ...(run.sudo ? { sudo: true } : {}),
+              ...(run.timeout ? { timeout: run.timeout } : {}),
+            }
+          : { ...base, kind: 'runbook', runbook: run.runbook, variables: run.variables, confirmRunbook: true };
+    await this.followRemote(run.id, run.kind, (handlers, signal) => remote.start(request, handlers, signal));
+  }
+
+  /**
+   * Follow a daemon run that is already in flight for this session, for
+   * example one started before the TUI was last closed. New prompts queue
+   * behind it, as they would behind a local task.
+   */
+  async reattach(run: RunInfo): Promise<void> {
+    const remote = this.deps.remote?.();
+    if (!remote || this.isBusy()) return;
+    const id = this.addRunItem(run.label, run.mode, false);
+    this.draining = true;
+    try {
+      await this.followRemote(id, run.kind, (handlers, signal) => remote.attach(run, handlers, signal));
+    } finally {
+      this.draining = false;
+    }
+    await this.drain();
+  }
+
+  private remoteRequestBase(run: QueuedRun): RunRequestBase {
+    const state = this.deps.getState();
+    const sessionId = this.deps.sessionId?.();
+    const window = this.effectiveContextWindow();
+    return {
+      ...(sessionId ? { sessionId, persistSession: true } : {}),
+      cwd: state.workspaceRoot || process.cwd(),
+      targetExpression: run.targetExpression,
+      targetHosts: run.targetHosts,
+      mode: run.mode,
+      ...(this.activeModel ? { modelId: this.activeModel.id } : {}),
+      effort: state.effort,
+      ...(window ? { contextWindow: window } : {}),
+      context: this.contextSnapshot(),
+      approvals: { kind: 'interactive' },
+    };
+  }
+
+  private async followRemote(
+    itemId: string,
+    kind: QueuedRun['kind'],
+    launch: (handlers: RemoteRunHandlers, signal: AbortSignal) => Promise<RunInfo | undefined>,
+  ): Promise<void> {
+    const direct = kind === 'direct';
+    const controller = new AbortController();
+    this.abortController = controller;
+    this.deps.stream().resetStreaming();
+    if (direct) {
+      this.activateRunItem(itemId);
+      this.deps.stream().setDirectUserItem(itemId);
+    } else {
+      this.deps.stream().setDirectUserItem(undefined);
+      this.activateRunItem(itemId, this.deps.stream().beginTurn());
+    }
+    this.activePromptItem = itemId;
+    this.deps.update({
+      taskRunning: true,
+      cancelArmed: false,
+      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+    });
+    let started = false;
+    try {
+      const result = await launch(
+        {
+          event: (event, context) => {
+            started = true;
+            // The final conversation must be in place before task-end saves the session.
+            if (context) this.restoreContext(context);
+            if (event.type === 'task-end' && kind === 'prompt') this.deps.stream().setCurrentTask(event.task);
+            this.handleEvent(event);
+          },
+          end: (_run, context) => {
+            if (context) this.restoreContext(context);
+          },
+        },
+        controller.signal,
+      );
+      if (!result) {
+        this.deps.notice(
+          'Lost the connection to the opsh daemon; the task keeps running there. Reopen this session to follow it.',
+          'warn',
+        );
+      } else if (result.error && result.status === 'failed') {
+        this.deps.error(this.deps.redactor().redact(result.error));
+      }
+    } catch (error) {
+      if (!started) this.removeRunItem(itemId);
+      this.deps.error(this.deps.redactor().redact((error as Error).message));
+    } finally {
+      if (direct) this.deps.stream().setDirectUserItem(undefined);
+      else this.deps.stream().finishTurn();
       this.activePromptItem = undefined;
       this.deps.update({ taskRunning: false, cancelArmed: false });
       this.abortController = undefined;

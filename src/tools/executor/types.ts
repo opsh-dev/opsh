@@ -144,6 +144,11 @@ export interface ToolExecutorOptions {
   config: ToolExecutorConfig;
   /** Session target inventory and resolved profiles. */
   targets: TargetRuntime;
+  /**
+   * Operator directory recorded in audit entries. Defaults to the process
+   * working directory; the daemon passes the client's directory instead.
+   */
+  cwd?: string;
   onEvent?: (event: ToolStreamEvent) => void;
   onCommandResult?: (result: CommandResult) => void;
 }

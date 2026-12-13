@@ -5,6 +5,7 @@ import { isApprovalMode } from '../../safety/modes.js';
 import { fail } from '../../startup.js';
 import { splitArgs } from '../args.js';
 import { headlessEventPrinter } from '../eventPrinter.js';
+import type { DaemonClient } from '../../client/client.js';
 
 /**
  * Run one agent task without a TUI. Read-only commands run under the normal
@@ -26,6 +27,29 @@ export async function cmdExec(args: string[]): Promise<void> {
   const sessionFlag = flags.get('session');
   if (sessionFlag !== undefined && typeof sessionFlag !== 'string') {
     fail('opsh: --session requires a session id. Run "opsh sessions list".');
+  }
+
+  if (flags.has('detach') && flags.has('no-daemon')) fail('opsh: --detach needs the daemon; drop --no-daemon.');
+  const daemonClient = await pickDaemon(flags);
+  if (daemonClient) {
+    const { execViaDaemon } = await import('./execDaemon.js');
+    await execViaDaemon(daemonClient, {
+      prompt,
+      target: targetFlag,
+      ...(typeof modeFlag === 'string' ? { mode: modeFlag } : {}),
+      ...(typeof flags.get('model') === 'string' ? { modelId: flags.get('model') as string } : {}),
+      ...(typeof sessionFlag === 'string' ? { sessionId: sessionFlag } : {}),
+      approvals: {
+        kind: 'headless',
+        allowModifying: flags.has('allow-modifying'),
+        allowDestructive: flags.has('allow-destructive'),
+        allowPlan: flags.has('allow-plan'),
+        allowSensitiveRead: flags.has('allow-sensitive-read'),
+      },
+      json: flags.has('json'),
+      detach: flags.has('detach'),
+    });
+    return;
   }
 
   const [{ createServices }, { HeadlessApprover, runHeadless }] = await Promise.all([
@@ -114,4 +138,36 @@ export async function cmdExec(args: string[]): Promise<void> {
     await services.journal.flush();
     await services.manager.shutdown();
   }
+}
+
+/**
+ * The daemon client for this run, or `undefined` to run in-process. With no
+ * flag a running daemon is used unless `daemon.use` is `never`; `--daemon`
+ * and `--detach` start one when none is running.
+ */
+async function pickDaemon(flags: Map<string, string | true>): Promise<DaemonClient | undefined> {
+  if (flags.has('no-daemon')) return undefined;
+  const { DaemonUnavailableError, ensureDaemon, findDaemon } = await import('../../client/discovery.js');
+  if (flags.has('daemon') || flags.has('detach')) {
+    try {
+      return await ensureDaemon('exec');
+    } catch (error) {
+      fail((error as Error).message);
+    }
+  }
+  let client: DaemonClient | undefined;
+  try {
+    client = await findDaemon('exec');
+  } catch (error) {
+    if (!(error instanceof DaemonUnavailableError)) throw error;
+    process.stderr.write(`${error.message}\nRunning in-process instead.\n`);
+    return undefined;
+  }
+  if (!client) return undefined;
+  const { loadConfig } = await import('../../config/loader.js');
+  if ((await loadConfig()).config.daemon.use === 'never') {
+    client.close();
+    return undefined;
+  }
+  return client;
 }

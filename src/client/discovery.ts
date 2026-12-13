@@ -1,0 +1,117 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import { daemonLogPath, isProcessAlive, readRegistration } from '../protocol/endpoint.js';
+import { PROTOCOL_VERSION, type ClientKind, type DaemonRegistration } from '../protocol/types.js';
+import { DaemonClient, clientIdentity } from './client.js';
+
+/** How long `ensureDaemon` waits for a freshly spawned daemon to accept clients. */
+const START_TIMEOUT_MS = 15_000;
+
+export class DaemonUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DaemonUnavailableError';
+  }
+}
+
+/** A registration whose process is alive, or `undefined`. */
+export async function liveRegistration(): Promise<DaemonRegistration | undefined> {
+  const registration = await readRegistration();
+  if (!registration || !isProcessAlive(registration.pid)) return undefined;
+  return registration;
+}
+
+/**
+ * Connect to the running daemon, or return `undefined` when none is running.
+ * A daemon from a different opsh release (different protocol) is reported as
+ * an error so the caller can tell the operator to restart it.
+ */
+export async function findDaemon(kind: ClientKind, timeoutMs = 2_000): Promise<DaemonClient | undefined> {
+  const registration = await liveRegistration();
+  if (!registration) return undefined;
+  if (registration.protocol !== PROTOCOL_VERSION) {
+    throw new DaemonUnavailableError(
+      `opsh: the running daemon (pid ${registration.pid}, opsh ${registration.version}) speaks protocol ${registration.protocol}; this opsh speaks ${PROTOCOL_VERSION}. Restart it with "opsh daemon stop" and "opsh daemon start".`,
+    );
+  }
+  try {
+    return await DaemonClient.connect(registration, clientIdentity(kind), timeoutMs);
+  } catch (error) {
+    // A registration left by a crashed daemon whose pid was reused.
+    if (/ECONNREFUSED|ENOENT|timed out/.test((error as Error).message)) return undefined;
+    throw error;
+  }
+}
+
+/**
+ * Arguments that re-run this opsh: the compiled binary needs none, while a
+ * Node or tsx build needs its loader flags and entry script.
+ */
+export function selfCommand(): { command: string; args: string[] } {
+  const script = process.argv[1] ?? '';
+  const compiled = script.startsWith('/$bunfs/') || /^[A-Za-z]:[\\/]~BUN[\\/]/.test(script) || script === '';
+  return {
+    command: process.execPath,
+    args: compiled ? [] : [...process.execArgv, script],
+  };
+}
+
+/** Start `opsh daemon serve` in the background, detached from this terminal. */
+export function spawnDaemon(): ChildProcess {
+  const { command, args } = selfCommand();
+  const child = spawn(command, [...args, 'daemon', 'serve'], {
+    cwd: os.homedir(),
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+    env: process.env,
+  });
+  child.unref();
+  return child;
+}
+
+/** The last line of the daemon log, where `serve` records why it could not start. */
+async function lastLogLine(): Promise<string | undefined> {
+  try {
+    const lines = (await fs.readFile(daemonLogPath(), 'utf8')).trimEnd().split('\n');
+    return lines.at(-1)?.replace(/^\S+ /, '');
+  } catch {
+    return undefined;
+  }
+}
+
+/** Connect to the daemon, starting one if none is running. */
+export async function ensureDaemon(kind: ClientKind): Promise<DaemonClient> {
+  const existing = await findDaemon(kind);
+  if (existing) return existing;
+  const child = spawnDaemon();
+  let exited: number | null | undefined;
+  child.once('exit', (code) => {
+    exited = code;
+  });
+  child.once('error', () => {
+    exited = -1;
+  });
+  const deadline = Date.now() + START_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    if (exited !== undefined) {
+      // Another start may have won the race; use that daemon if it is up.
+      const winner = await findDaemon(kind).catch(() => undefined);
+      if (winner) return winner;
+      const reason = await lastLogLine();
+      throw new DaemonUnavailableError(
+        `opsh: the daemon could not start${reason ? `: ${reason.replace(/^(start failed: )?(opsh: )?/, '')}` : ''}. See ${daemonLogPath()}.`,
+      );
+    }
+    const client = await findDaemon(kind).catch((error: unknown) => {
+      if (error instanceof DaemonUnavailableError) throw error;
+      return undefined;
+    });
+    if (client) return client;
+  }
+  throw new DaemonUnavailableError(
+    `opsh: the daemon did not start within ${START_TIMEOUT_MS / 1000}s; see "opsh daemon status" and the daemon log.`,
+  );
+}

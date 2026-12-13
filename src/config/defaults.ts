@@ -80,6 +80,12 @@ export const DEFAULT_CONFIG: OpshConfig = {
     terminalTitle: true,
     checkForUpdates: true,
   },
+  daemon: {
+    use: 'auto',
+    idleTimeoutMinutes: 30,
+    approvalTimeoutMinutes: 15,
+    retainRunsMinutes: 1440,
+  },
 };
 
 export const DEFAULT_RISK_RULES: RiskRule[] = [
@@ -397,4 +403,10 @@ ui:
   color: true
   terminalTitle: true        # set the tab title to opsh · target while the TUI runs
   checkForUpdates: true      # check GitHub Releases once at launch; /upgrade always checks
+
+daemon:
+  use: auto                  # auto: the TUI and exec use a running daemon; never: run in-process
+  idleTimeoutMinutes: 30     # exit with no clients and no runs; 0 keeps it running
+  approvalTimeoutMinutes: 15 # deny an unanswered approval after this long with no client attached
+  retainRunsMinutes: 1440    # keep finished runs attachable
 `;

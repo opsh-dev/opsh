@@ -169,6 +169,15 @@ const contextSchema = z.object({
   leafId: z.string().max(200).optional(),
 });
 
+/**
+ * Validate a conversation snapshot received from outside the process, such as
+ * a daemon client. Throws a `ZodError` when it does not match the session file
+ * schema.
+ */
+export function parseConversationContext(raw: unknown): ConversationContextSnapshot {
+  return contextSchema.parse(raw) as ConversationContextSnapshot;
+}
+
 const sessionShape = {
   meta: metaSchema,
   context: contextSchema,
@@ -259,6 +268,63 @@ export function titleFromPrompt(prompt: string, maxChars = 72): string {
   if (!clean) return DEFAULT_SESSION_TITLE;
   const limit = Math.min(MAX_TITLE_CHARS, Math.max(1, maxChars));
   return clean.length > limit ? `${clean.slice(0, Math.max(0, limit - 1))}…` : clean;
+}
+
+/**
+ * Fold a runtime context snapshot into a stored session context. Turns with an
+ * id replace the stored copy; id-less turns from older snapshots are matched by
+ * content so a second save cannot append them twice. The stored branch leaf
+ * survives when the snapshot's leaf is unknown. Shared by the TUI and the
+ * daemon, which persists runs that finish while no client is attached.
+ */
+export function mergeContextSnapshot(
+  stored: ConversationContextSnapshot,
+  next: ConversationContextSnapshot,
+): ConversationContextSnapshot {
+  const turns = [...stored.turns];
+  const index = new Map<string, number>();
+  const signature = (turn: ContextTurn): string =>
+    `${turn.prompt}\u0000${turn.at}\u0000${turn.status}`;
+  const bySignature = new Map<string, number>();
+  turns.forEach((turn, position) => {
+    if (turn.id) index.set(turn.id, position);
+    else bySignature.set(signature(turn), position);
+  });
+  for (const turn of next.turns) {
+    if (turn.id) {
+      const position = index.get(turn.id);
+      if (position === undefined) {
+        index.set(turn.id, turns.length);
+        turns.push(turn);
+      } else {
+        turns[position] = turn;
+      }
+      continue;
+    }
+    // Legacy/test snapshots may not have ids yet. Match by content and keep
+    // the id already assigned to the stored turn so a second save cannot
+    // append the same turn again.
+    const position = bySignature.get(signature(turn));
+    if (position === undefined) {
+      bySignature.set(signature(turn), turns.length);
+      turns.push(turn);
+    } else {
+      const kept = turns[position]!;
+      turns[position] = { ...turn, id: kept.id, parentId: kept.parentId };
+    }
+  }
+  const storedLeaf = stored.leafId;
+  const leafId =
+    next.leafId && turns.some((turn) => turn.id === next.leafId)
+      ? next.leafId
+      : storedLeaf && turns.some((turn) => turn.id === storedLeaf)
+        ? storedLeaf
+        : turns.at(-1)?.id;
+  return {
+    summary: next.summary,
+    turns: turns.slice(-MAX_TURNS),
+    ...(leafId ? { leafId } : {}),
+  };
 }
 
 export function hasSessionContent(session: SessionFile): boolean {

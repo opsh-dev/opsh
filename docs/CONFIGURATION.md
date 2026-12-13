@@ -101,6 +101,12 @@ audit:
   enabled: true
   path: ~/.local/share/opsh/audit.jsonl
 
+daemon:
+  use: auto
+  idleTimeoutMinutes: 30
+  approvalTimeoutMinutes: 15
+  retainRunsMinutes: 1440
+
 ui:
   color: true
   terminalTitle: true
@@ -234,7 +240,18 @@ opsh audit verify
 opsh audit verify --json
 ```
 
-Secrets are redacted before the line is written. The file is append-only; `opsh` does not rotate or truncate it. `verify` reports a missing file as an empty valid chain, accepts older unsigned records before the first signed record, and exits `1` on a broken chain.
+Secrets are redacted before the line is written. The file is append-only; `opsh` does not rotate or truncate it. The daemon, the TUI, and `opsh exec` may append to the same file; each writer re-reads the chain head when another process has appended, so the chain stays continuous across processes. `verify` reports a missing file as an empty valid chain, accepts older unsigned records before the first signed record, and exits `1` on a broken chain.
+
+## `daemon`
+
+Settings for the optional background daemon; see [Daemon](DAEMON.md). The daemon reads them from the user configuration when it starts, so restart it after a change.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `use` | `auto` | `auto`: the TUI and `opsh exec` use a running daemon. `never`: they always run tasks in-process, even when one runs. Neither value starts a daemon; use `opsh daemon start` or `opsh exec --daemon`. |
+| `idleTimeoutMinutes` | `30` | Stop the daemon after this many minutes with no client and no active run. `0` keeps it running. Maximum one week. |
+| `approvalTimeoutMinutes` | `15` | How long an approval or secret prompt waits when no client is attached to its run. It is then denied. 1–1440. |
+| `retainRunsMinutes` | `1440` | How long finished runs stay listed and replayable. 1–43200. |
 
 ## `ui`
 

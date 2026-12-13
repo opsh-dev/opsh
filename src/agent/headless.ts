@@ -1,13 +1,11 @@
 import type { LlmModelConfig } from '../llm/config.js';
-import { createProvider, modelPricing, pickInitialModel } from '../llm/registry.js';
-import { retryConfigFor } from '../llm/retry.js';
-import { toReasoningEffort, type EffortSetting } from '../llm/effort.js';
+import { createProvider, pickInitialModel } from '../llm/registry.js';
+import type { EffortSetting } from '../llm/effort.js';
 import type { ApprovalDecision, ApprovalRequest, Approver, TaskRecord } from '../core/types.js';
-import { APPROVAL_MODES, type ApprovalMode } from '../safety/modes.js';
-import { tasksDir } from '../util/paths.js';
+import type { ApprovalMode } from '../safety/modes.js';
 import { UserError } from '../util/errors.js';
 import { SessionStore, type SessionFile } from './session.js';
-import { AgentEngine } from './engine.js';
+import { createEngine } from './engineFactory.js';
 import type { AgentEvent } from './types.js';
 import type { Services } from './services.js';
 
@@ -111,10 +109,6 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
     );
   }
   const provider = createProvider(model, config.llm);
-  const pricing = modelPricing(model, config.llm);
-  const maxTokens = Math.min(config.llm.maxTokens, model.maxOutputTokens ?? config.llm.maxTokens);
-  const preset = APPROVAL_MODES[options.mode];
-  services.approvals.setMode(options.mode);
 
   let session: SessionFile | undefined;
   if (options.sessionId) {
@@ -122,35 +116,18 @@ export async function runHeadless(options: HeadlessRunOptions): Promise<Headless
     if (!session) throw new UserError(`opsh: session "${options.sessionId}" was not found.`);
   }
 
-  const engine = new AgentEngine({
-    provider,
+  const engine = createEngine({
+    config,
     executor: services.executor,
     approvals: services.approvals,
     redactor: services.redactor,
     targets: services.targets,
-    maxToolIterations: config.app.maxToolIterations,
-    maxToolResultChars: config.app.maxToolResultChars,
-    maxContextChars: config.app.maxContextChars,
-    compactionKeepTokens: config.app.compactionKeepTokens,
-    ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
-    maxTokens,
-    temperature: config.llm.temperature,
-    ...(toReasoningEffort(options.effort ?? 'default')
-      ? { reasoningEffort: toReasoningEffort(options.effort ?? 'default')! }
-      : {}),
-    maxCostUsd: config.llm.maxCostUsd,
-    llmRetry: retryConfigFor(model, config.llm),
-    inputCostPerMTok: pricing.inputPerMTok,
-    outputCostPerMTok: pricing.outputPerMTok,
-    cacheReadCostPerMTok: pricing.cacheReadPerMTok,
-    cacheWriteCostPerMTok: pricing.cacheWritePerMTok,
-    confirmThreshold: config.app.confirmThreshold,
-    confirmMultiHost: preset.multiHostConfirmation,
-    planFirst: preset.planFirst,
-    tasksDir: tasksDir(),
+    mode: options.mode,
+    model,
+    provider,
+    ...(options.effort ? { effort: options.effort } : {}),
     ...(options.onEvent ? { onEvent: options.onEvent } : {}),
   });
-  engine.setApprovalPolicy(preset.multiHostConfirmation, preset.planFirst);
   if (session) engine.restoreContext(session.context);
 
   const task = await engine.runTask({

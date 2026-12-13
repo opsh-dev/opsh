@@ -25,8 +25,12 @@ CLI (src/cli.ts → src/cli/commands/)
   ├─ subcommands: hosts import/list/add/remove, models list/use/remove,
   │               sessions list/export/remove, runs list/show/kill,
   │               runbook list/show/validate/run, exec, attach, audit tail/verify,
-  │               config validate
+  │               config validate, daemon start/stop/status/list/follow/cancel/serve
+  ├─ protocol/  daemon wire types, NDJSON framing, schemas, endpoint and registration
+  ├─ server/    the daemon: connections, runs, interaction broker, per-directory services
+  ├─ client/    daemon client, ordered run streams, discovery and spawn
   └─ TUI (src/ui/App.tsx → AppController.ts)
+        ├─ ui/remote/           daemon mode: remote runs, approvals, host status
         │
         ├─ agent/services.ts    config/SSH/tool assembly shared by TUI and CLI
         ├─ agent/headless.ts    one non-interactive task, flag-based approvals
@@ -202,6 +206,17 @@ There is no alternate execution path in the TUI or CLI. `opsh exec` runs the sam
 `/run` skips the LLM and plan gate, but calls the same command path with the same target set, classifier, approval manager, concurrency, timeout, redaction, audit, and task history. It is implemented by `AgentEngine.runDirectCommand` and is not a safety bypass.
 
 Runbooks are a coordinator, not a second executor. `AgentEngine.runRunbook` resolves variables and step targets, classifies every step, optionally takes a whole-runbook preview approval, then calls `ToolExecutor.runCommand` once per step. Runbooks do not store a target: they execute on the current target, and a step can narrow it but never expand it. The CLI requires `--target` explicitly. Plan mode refuses a runbook containing any modifying or destructive step before the first step executes. The TUI and `opsh runbook run` share the same runner and safety path.
+
+## Daemon
+
+The daemon (`src/server/`) hosts the same engine for several local clients. `protocol` sits above `agent`; `server` and `client` sit above `protocol` and below `cli`. The UI may use `client` and `protocol` but never `server`; `test/unit/architecture.test.ts` enforces this.
+
+- **Transport.** Newline-delimited JSON over a Unix socket in a `0700` directory (a named pipe on Windows), frames capped at 16 MiB. A client opens with `hello`, carrying the protocol version and the per-start token from `daemon.json`; the token is compared in constant time. Requests are id-matched; the daemon pushes `event`, `run-end`, `run-status`, `interaction`, `interaction-resolved`, `hosts`, and `notice`. A client that stops reading for 64 MiB is disconnected.
+- **Workspace contexts.** `WorkspaceContexts` keeps one `Services` bundle per real operator directory, because project `opsh.yaml` and project hosts depend on it. A fingerprint of the config files decides when to rebuild; a context with active runs is retired and closed after them. Idle contexts are evicted LRU.
+- **Runs.** `RunManager` validates a `RunRequest` (session, plan lock, hosts, workspace, runbook, model) before anything runs, then starts the task after the `run.start` response so no event precedes the run id. Each run keeps a 32 MiB replay buffer of sequence-numbered events: host data is dropped first and only the latest checkpoint is kept. `RunStream` on the client holds live events during an attach and drops duplicates by sequence number.
+- **Interactions.** `InteractionBroker` delivers approvals and secret prompts to the clients attached to the run, accepts the first valid reply from a current recipient, and denies on timeout when nobody is attached. SSH and sudo prompts reach the owning run through `AsyncLocalStorage` (`promptScope`). Approval managers are per session in the daemon so remembered denials last across that session's runs.
+- **Sessions.** An attached TUI saves its sessions as before. The daemon writes a session file only when no TUI is attached, reloading it before each write and merging with `mergeContextSnapshot`, the same logic the TUI uses.
+- **Audit.** Every process with an `AuditLog` serializes its own writes per path and re-reads the chain head when the file size differs from its last write, so the daemon, the TUI, and `opsh exec` can share one log.
 
 ## Process ownership
 

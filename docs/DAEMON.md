@@ -1,0 +1,88 @@
+# Daemon
+
+The opsh daemon is an optional background process that runs tasks for the TUI and `opsh exec`. While it runs, a task survives closing the terminal: reopen the session, or run `opsh daemon follow <run-id>`, to see its output and answer its approvals.
+
+Without a daemon, opsh works as before: every task runs in the process that started it.
+
+## Quick start
+
+```bash
+opsh daemon start      # start it in the background
+opsh                   # the TUI connects to it automatically
+opsh daemon status     # pid, clients, and active runs
+opsh daemon stop       # stop it once no run is active
+```
+
+The daemon is local and per user. It listens on a Unix socket in a private directory (a named pipe on Windows) and accepts only clients that present the token from its registration file. It never listens on a network port.
+
+## How clients use it
+
+| Client | Behavior |
+| --- | --- |
+| TUI | With `daemon.use: auto` (the default), the TUI uses a running daemon for tasks and host connections. It never starts one. `opsh --no-daemon` keeps everything in the TUI process. |
+| `opsh exec` | Uses a running daemon when one is available. `--daemon` starts one first, `--no-daemon` always runs in-process, and `--detach` starts the run in the daemon, prints its id, and exits. |
+| `opsh daemon follow` | Replays a run from the start and streams it live. It can answer the run's approvals unless `--no-input` is given. `Ctrl+C` detaches; the run keeps going. |
+
+When the TUI is connected, the status line says so at startup. Quitting the TUI detaches: a running task keeps going in the daemon. Reopen its session, with `opsh --continue`, `opsh --session <id>`, or `/sessions`, to follow it again. Its earlier output is replayed. A replay buffer of 32 MiB is kept per run; when a run exceeds it, the oldest host output is dropped first, and the TUI says so.
+
+If the connection to the daemon drops, the TUI falls back to in-process execution for new tasks and the running task continues in the daemon.
+
+## Approvals and secrets
+
+The daemon applies the same engine, executor, approval gates, audit, and redaction as an in-process run. Only where the question is shown changes.
+
+- An approval or secret prompt is shown to every client attached to the run: the client that started it, and any client that later attached. The first answer wins; other clients see it close.
+- A client that is not attached to a run cannot answer its prompts. Attaching is what grants the right to approve.
+- When no client is attached, the prompt waits for `daemon.approvalTimeoutMinutes` (15 by default) and is then **denied**. Nothing is approved by absence. The denial is audited with rule `daemon.unattended-timeout`.
+- Each answer given through the daemon is audited with `action: "approval"`, the decision, and the answering client (for example `tui pid 4242`).
+- `opsh exec` runs never prompt. Their `--allow-*` flags decide, exactly as in-process.
+- SSH password, key passphrase, and sudo prompts go to the clients of the run that needs them. Without one, an `opsh exec` run fails them at once and a TUI run waits as for an approval.
+
+## Sessions
+
+A TUI that has a session open owns its file: the daemon sends it the conversation, and the TUI saves it. When no TUI has the session open, for example after you quit while a task runs, the daemon saves the session itself when the task ends. Only one task runs per session at a time; the TUI queues new prompts behind a running task.
+
+`opsh exec --session <id>` reads the session's context and leaves the file unchanged, as it does in-process.
+
+## Workspaces and configuration
+
+The daemon keeps one set of services (configuration, project hosts, SSH connections, and audit) per operator directory, keyed by its real path. A project's `opsh.yaml` and project hosts therefore apply to runs started from that project, as they do in-process.
+
+The daemon notices changes to `config.yaml`, `hosts.yaml`, `auth.json`, `opsh.yaml`, and the rules directory before each run and rebuilds that directory's services. A directory with an active run finishes the run on its old services first.
+
+The daemon reads model API keys and `SSH_AUTH_SOCK` from **its own** environment and from `~/.local/share/opsh/auth.json`. A key exported only in the shell where you start the TUI does not reach a daemon started elsewhere. Store keys with `/models` or start the daemon from a shell that has them.
+
+## Commands
+
+```text
+opsh daemon start            start the background daemon
+opsh daemon stop [--force]   stop it; --force cancels active runs
+opsh daemon status [--json]  show whether it runs, its pid, clients, and active runs
+opsh daemon list [--all] [--json]
+                             list active runs (--all includes finished ones)
+opsh daemon follow <run-id> [--json] [--no-input]
+                             replay and stream a run; answer its approvals here
+opsh daemon cancel <run-id>  cancel a run
+opsh daemon serve            run the daemon in the foreground
+```
+
+`opsh daemon status` exits `1` when no daemon is running. `follow` exits like `opsh exec`: `0` completed, `1` failed, `130` cancelled or detached.
+
+## Files
+
+| Path | Contents |
+| --- | --- |
+| `~/.local/share/opsh/daemon/` | Private directory, mode `0700`, owned by you. |
+| `daemon/daemon.json` | Registration: pid, endpoint, protocol, and the per-start token. Mode `0600`. |
+| `daemon/daemon.sock` | The Unix socket. A long data path moves it to a private directory under the system temp directory. |
+| `daemon/daemon.log` | Redacted lifecycle log. Mode `0600`, rotated at 5 MiB. |
+
+## Lifecycle
+
+- One daemon runs per data directory. A second `opsh daemon start` reports the running one.
+- With no client connected and no active run, the daemon stops after `daemon.idleTimeoutMinutes` (30 by default; `0` disables).
+- Finished runs stay listed for `daemon.retainRunsMinutes` (one day by default).
+- `opsh daemon stop` refuses while runs are active; `--force` cancels them, waits for their remote commands to be stopped, and then exits. `SIGTERM` behaves like `--force`.
+- A client of a different protocol version is refused with a message asking to restart the daemon. After upgrading opsh, run `opsh daemon stop` and start it again.
+
+See [Configuration](CONFIGURATION.md#daemon) for the settings and the [Security model](../SECURITY.md#daemon) for the local trust boundary.

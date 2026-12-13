@@ -181,6 +181,14 @@ const configSchema = z
         thinking: z.boolean().optional(),
       })
       .strict(),
+    daemon: z
+      .object({
+        use: z.enum(['auto', 'never']),
+        idleTimeoutMinutes: z.number().int().min(0).max(10_080),
+        approvalTimeoutMinutes: z.number().int().min(1).max(1_440),
+        retainRunsMinutes: z.number().int().min(1).max(43_200),
+      })
+      .strict(),
   })
   .strict();
 
@@ -418,8 +426,8 @@ export function mergeHosts(
   return [...byName.values()];
 }
 
-export async function loadProjectHosts(): Promise<HostConfig[]> {
-  const file = projectConfigPath();
+export async function loadProjectHosts(cwd = process.cwd()): Promise<HostConfig[]> {
+  const file = projectConfigPath(cwd);
   let raw: unknown;
   try {
     raw = YAML.parse(await fs.readFile(file, 'utf8')) ?? {};

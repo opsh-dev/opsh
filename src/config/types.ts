@@ -126,6 +126,18 @@ interface UiConfig {
   checkForUpdates: boolean;
 }
 
+/** Background daemon. See docs/DAEMON.md. */
+export interface DaemonConfig {
+  /** `auto`: the TUI and `opsh exec` use a running daemon; `never`: always run in-process. */
+  use: 'auto' | 'never';
+  /** Exit after this many minutes with no clients and no runs; 0 keeps it running. */
+  idleTimeoutMinutes: number;
+  /** Deny an approval or secret prompt after this many minutes with no client attached. */
+  approvalTimeoutMinutes: number;
+  /** Keep finished runs attachable for this many minutes. */
+  retainRunsMinutes: number;
+}
+
 export interface OpshConfig {
   app: AppConfig;
   llm: LlmConfig;
@@ -134,6 +146,7 @@ export interface OpshConfig {
   safety: SafetyConfig;
   audit: AuditConfig;
   ui: UiConfig;
+  daemon: DaemonConfig;
 }
 
 export interface RiskRule {

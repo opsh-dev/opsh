@@ -32,6 +32,9 @@ import { UpdateController } from './updateController.js';
 import { UiPreferences } from './preferences.js';
 import { loadCustomThemes } from './theme.js';
 import { createServices } from '../agent/services.js';
+import { DaemonUnavailableError, findDaemon } from '../client/discovery.js';
+import { DaemonController } from './remote/daemonController.js';
+import type { HostConnections } from './remote/types.js';
 import type { TargetRuntime } from '../core/targetRuntime.js';
 import {
   loadRunbook,
@@ -103,7 +106,7 @@ export class AppController implements Approver, SshSecretPrompts {
     hosts: () => this.hostConfigs,
     groups: () => this.groups,
     setGroups: (groups) => this.setGroups(groups),
-    manager: () => this.manager,
+    manager: () => this.hostConnections,
     projectHostNames: () => this.projectHostNames,
     configFile: () => this.configFile,
     selectedHostName: () => this.selectedHostName(),
@@ -188,6 +191,7 @@ export class AppController implements Approver, SshSecretPrompts {
     autoTitle: () => this.config.app.autoTitle,
     onActivate: () => this.dialogs.syncActiveSession(),
     createTab: (id, view, file) => this.createTabRuntime(id, view, file),
+    taskRunningElsewhere: (id) => this.daemonUi?.activeRunFor(id) !== undefined,
     setActiveRuntime: (runtime, stream) => {
       this.runtime = runtime as AgentRuntime;
       this.stream = stream;
@@ -268,6 +272,10 @@ export class AppController implements Approver, SshSecretPrompts {
   private projectFile?: string;
   private warnings: string[] = [];
   private manager!: ConnectionManager;
+  /** The pool the sidebar shows: the local manager, or the daemon's in daemon mode. */
+  private hostConnections!: HostConnections;
+  /** Set while this TUI runs tasks in the daemon. */
+  private daemonUi?: DaemonController;
   private redactor!: Redactor;
   private approvals!: ApprovalManager;
   private sudo!: InMemorySudo;
@@ -357,6 +365,8 @@ export class AppController implements Approver, SshSecretPrompts {
           void this.sessions.handleTaskEnd(id);
         }
       },
+      remote: () => (this.daemonUi?.connected ? this.daemonUi : undefined),
+      sessionId: () => id,
     });
     runtime.restore();
     if (
@@ -368,6 +378,9 @@ export class AppController implements Approver, SshSecretPrompts {
     if (file.context.turns.length > 0 || file.context.summary.trim()) {
       runtime.restoreContext(file.context);
     }
+    const running = this.daemonUi?.activeRunFor(id);
+    // After the tab is registered, follow the task this session left running.
+    if (running) queueMicrotask(() => void runtime.reattach(running));
     return { runtime, stream };
   }
 
@@ -397,7 +410,7 @@ export class AppController implements Approver, SshSecretPrompts {
     this.store.error(text);
   }
 
-  async init(options: { resume?: string } = {}): Promise<void> {
+  async init(options: { resume?: string; daemon?: boolean } = {}): Promise<void> {
     try {
       // Session initialization replaces the transcript with the launch tab's
       // history, so startup notices must be replayed after it finishes.
@@ -430,25 +443,14 @@ export class AppController implements Approver, SshSecretPrompts {
       this.preferences = new UiPreferences(services.savedState, (message) =>
         this.notice(message, 'warn'),
       );
+      this.hostConnections = this.manager;
       this.manager.on('status', (view?: HostView) => {
-        this.syncHosts();
-        if (!view) return;
-        if (view.status === 'connecting') {
-          // A fresh attempt may fail with the same message as the last one, so
-          // let the status handler surface it again instead of suppressing it.
-          for (const key of this.seenHostErrors) {
-            if (key.startsWith(`${view.host.name}:`)) this.seenHostErrors.delete(key);
-          }
-        }
-        if ((view.status === 'error' || view.status === 'auth-failed') && view.error) {
-          const key = `${view.host.name}:${view.error}`;
-          if (!this.seenHostErrors.has(key)) {
-            this.seenHostErrors.add(key);
-            this.error(`${view.host.name}: ${view.error}`);
-          }
-        }
+        if (!this.daemonUi) this.hostStatusChanged(view);
       });
       this.manager.on('hosts', () => this.syncHosts());
+      if (options.daemon !== false && this.config.daemon.use === 'auto') {
+        await this.connectDaemon(startupNotices);
+      }
 
       const target = resolveTarget('all', this.hostConfigs);
       this.update({
@@ -501,9 +503,12 @@ export class AppController implements Approver, SshSecretPrompts {
       }
       if (this.projectFile) this.notice(`Project config merged: ${this.projectFile}`, 'info');
       this.updates.start(this.config.ui.checkForUpdates);
-      this.manager
-        .connectAllEager()
-        .catch((error) => this.error(`Eager connect: ${(error as Error).message}`));
+      // In daemon mode the daemon connects eager hosts when this TUI watches them.
+      if (!this.daemonUi) {
+        this.manager
+          .connectAllEager()
+          .catch((error) => this.error(`Eager connect: ${(error as Error).message}`));
+      }
     } catch (error) {
       this.update({ ready: false, startupError: (error as Error).message });
       throw error;
@@ -515,7 +520,7 @@ export class AppController implements Approver, SshSecretPrompts {
    * but the sidebar index and every host action must agree on one order.
    */
   private orderedHosts(): HostView[] {
-    const views = new Map(this.manager.list().map((view) => [view.host.name, view]));
+    const views = new Map(this.hostConnections.list().map((view) => [view.host.name, view]));
     const ordered: HostView[] = [];
     for (const host of this.hostConfigs) {
       const view = views.get(host.name);
@@ -531,6 +536,72 @@ export class AppController implements Approver, SshSecretPrompts {
 
   private syncHosts(): void {
     this.update({ hosts: this.orderedHosts() });
+  }
+
+  /** Refresh the sidebar and report a host's new connection error once. */
+  private hostStatusChanged(view?: HostView): void {
+    this.syncHosts();
+    if (!view) return;
+    if (view.status === 'connecting') {
+      // A fresh attempt may fail with the same message as the last one, so
+      // let the status handler surface it again instead of suppressing it.
+      for (const key of this.seenHostErrors) {
+        if (key.startsWith(`${view.host.name}:`)) this.seenHostErrors.delete(key);
+      }
+    }
+    if ((view.status === 'error' || view.status === 'auth-failed') && view.error) {
+      const key = `${view.host.name}:${view.error}`;
+      if (!this.seenHostErrors.has(key)) {
+        this.seenHostErrors.add(key);
+        this.error(`${view.host.name}: ${view.error}`);
+      }
+    }
+  }
+
+  /**
+   * Use a running daemon for tasks and host connections. A daemon that cannot
+   * be reached, or speaks another protocol, leaves this TUI in-process.
+   */
+  private async connectDaemon(notices: Array<{ text: string; tone?: Tone }>): Promise<void> {
+    let client;
+    try {
+      client = await findDaemon('tui');
+    } catch (error) {
+      const message = error instanceof DaemonUnavailableError ? error.message : `opsh: daemon: ${(error as Error).message}`;
+      notices.push({ text: `${message} Tasks run in this process.`, tone: 'warn' });
+      return;
+    }
+    if (!client) return;
+    const daemon = new DaemonController(client, {
+      cwd: this.state.workspaceRoot || process.cwd(),
+      local: this.manager,
+      requestApproval: (request, signal, sessionId) => this.dialogs.requestApproval(request, signal, sessionId),
+      requestSecret: (title, label, host, signal) => this.dialogs.requestSecret(title, label, host, signal),
+      notice: (text, tone) => this.notice(text, tone),
+      onHostView: (view) => this.hostStatusChanged(view),
+      onDisconnect: () => this.daemonDisconnected(),
+    });
+    try {
+      await daemon.initialize();
+    } catch (error) {
+      daemon.close();
+      notices.push({ text: `opsh: daemon: ${(error as Error).message} Tasks run in this process.`, tone: 'warn' });
+      return;
+    }
+    this.daemonUi = daemon;
+    this.hostConnections = daemon;
+    notices.push({
+      text: `Connected to the opsh daemon (pid ${daemon.pid}). Tasks keep running after you quit; reopen a session to follow its task.`,
+      tone: 'info',
+    });
+  }
+
+  private daemonDisconnected(): void {
+    if (!this.daemonUi) return;
+    this.daemonUi = undefined;
+    this.hostConnections = this.manager;
+    this.syncHosts();
+    this.notice('Lost the connection to the opsh daemon. New tasks run in this process.', 'warn');
   }
 
   password(host: string, label: string, signal?: AbortSignal): Promise<string> {
@@ -1272,6 +1343,7 @@ export class AppController implements Approver, SshSecretPrompts {
   private async persistHosts(): Promise<void> {
     try {
       await saveHostsFile(this.hostConfigs, this.groups);
+      await this.daemonUi?.refreshContext();
     } catch (error) {
       this.error(`Could not save hosts.yaml: ${(error as Error).message}`);
     }
@@ -1323,6 +1395,9 @@ export class AppController implements Approver, SshSecretPrompts {
 
   async shutdown(): Promise<void> {
     this.updates.stop();
+    // Detach before cancelling: tasks in the daemon keep running, and closed
+    // dialogs must not reach it as denials.
+    this.daemonUi?.close();
     this.runtime.cancel();
     this.dialogs.cancelAll();
     // Stop commands and let their exit records land before the connections close.

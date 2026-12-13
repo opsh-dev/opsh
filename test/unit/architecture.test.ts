@@ -88,6 +88,8 @@ const ENGINE_LAYERS: readonly (readonly string[])[] = [
   ['safety', 'ssh'],
   ['tools'],
   ['agent'],
+  ['protocol'],
+  ['server', 'client'],
   ['cli'],
 ];
 
@@ -175,6 +177,15 @@ describe('architecture boundaries', () => {
       return targetLevel < 0 || targetLevel >= level;
     });
     expect(found, 'engine folders may only import lower layers').toEqual([]);
+  });
+
+  it('keeps the daemon server out of the UI', async () => {
+    const sources = await scanSources();
+    const found = violations(
+      sources,
+      (source, target) => isUi(source.id) && folderOf(target) === 'server',
+    );
+    expect(found, 'the TUI talks to the daemon through src/client only').toEqual([]);
   });
 
   it('keeps the controller facade at the top of the UI', async () => {

@@ -11,6 +11,7 @@ Usage:
   opsh                         start the TUI (opens the most recent session)
   opsh --continue              resume the most recent session
   opsh --session <id>          resume a specific session
+  opsh --no-daemon             start the TUI without the background daemon
   opsh sessions list           list saved sessions
   opsh sessions export <id>    print a saved session as JSON
   opsh sessions remove <id>    delete a saved session
@@ -19,6 +20,11 @@ Usage:
   opsh runs kill <id> --yes    kill an orphaned run on its host
   opsh exec --target <expr> [options] "<prompt>"
                                run one agent task without the TUI
+  opsh daemon start|stop|status
+                               manage the background daemon that keeps runs going
+  opsh daemon list [--all]     list daemon runs
+  opsh daemon follow <run-id>  replay and stream a run; answer its approvals
+  opsh daemon cancel <run-id>  cancel a daemon run
   opsh runbook list            list saved runbooks
   opsh runbook show <id>       print one runbook
   opsh runbook validate [id] [--json]
@@ -60,6 +66,9 @@ exec options:
   --allow-plan           approve plans and multi-host target sets
   --allow-sensitive-read  approve reads of keys, credentials, and secrets
   --json                 print agent events as JSON lines
+  --detach               start the run in the daemon, print its id, and exit
+  --daemon | --no-daemon run in the daemon (starting it) or always in-process;
+                         by default a running daemon is used
 
 runbook run options:
   --target <expr>        hosts to act on (required)
@@ -96,7 +105,7 @@ function suppressFfiExperimentalWarning(): void {
   }) as typeof process.emitWarning;
 }
 
-async function startTui(options: { resume?: string } = {}): Promise<void> {
+async function startTui(options: { resume?: string; daemon?: boolean } = {}): Promise<void> {
   // Bun builds embed their own runtime and use OpenTUI's Bun FFI backend, so the
   // Node version gate only applies to the Node build.
   const isBun = typeof (process.versions as Record<string, string | undefined>).bun === 'string';
@@ -193,20 +202,26 @@ async function startTui(options: { resume?: string } = {}): Promise<void> {
 
 async function main(): Promise<void> {
   enableCodeCache();
-  const args = process.argv.slice(2);
+  const raw = process.argv.slice(2);
+  // `--no-daemon` belongs to the TUI launch forms: none, --continue, --session <id>.
+  const stripped = raw.filter((arg) => arg !== '--no-daemon');
+  const tuiLaunch = stripped.length === 0 || stripped[0] === '--continue' || stripped[0] === '--session';
+  const noDaemon = stripped.length !== raw.length && tuiLaunch;
+  const args = noDaemon ? stripped : raw;
+  const tui = noDaemon ? { daemon: false } : {};
   if (args.length === 0) {
-    await startTui();
+    await startTui(tui);
     return;
   }
   const [command, ...rest] = args;
   if (command === '--continue') {
-    await startTui({ resume: 'latest' });
+    await startTui({ ...tui, resume: 'latest' });
     return;
   }
   if (command === '--session') {
     const id = rest[0];
     if (!id) fail('opsh: --session requires a session id. Run "opsh sessions list".');
-    await startTui({ resume: id });
+    await startTui({ ...tui, resume: id });
     return;
   }
   switch (command) {
@@ -272,6 +287,9 @@ async function main(): Promise<void> {
       return;
     case 'attach':
       await (await import('./cli/commands/attach.js')).cmdAttach(rest);
+      return;
+    case 'daemon':
+      await (await import('./cli/commands/daemon.js')).cmdDaemon(rest);
       return;
     default:
       fail(`opsh: unknown command "${command}". See "opsh --help".`);

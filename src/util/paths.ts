@@ -100,6 +100,11 @@ export function runsDir(): string {
   return path.join(dataDir(), 'runs');
 }
 
+/** Daemon registration, log, and (usually) socket. Mode 0700. */
+export function daemonDir(): string {
+  return path.join(dataDir(), 'daemon');
+}
+
 export function statePath(): string {
   return path.join(dataDir(), 'state.json');
 }

@@ -47,3 +47,36 @@ describe('agent limits config', () => {
     expect(config.app.maxToolIterations).toBe(0);
   });
 });
+
+describe('daemon config', () => {
+  async function write(text: string): Promise<void> {
+    const file = configPath();
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, text, { mode: 0o600 });
+  }
+
+  it('uses a running daemon by default', async () => {
+    const { config } = await loadConfig({ cwd, initialize: false });
+    expect(config.daemon).toEqual({
+      use: 'auto',
+      idleTimeoutMinutes: 30,
+      approvalTimeoutMinutes: 15,
+      retainRunsMinutes: 1440,
+    });
+  });
+
+  it('merges partial settings', async () => {
+    await write('daemon:\n  use: never\n  idleTimeoutMinutes: 0\n');
+    const { config } = await loadConfig({ cwd, initialize: false });
+    expect(config.daemon).toMatchObject({ use: 'never', idleTimeoutMinutes: 0, approvalTimeoutMinutes: 15 });
+  });
+
+  it('rejects unknown keys and out-of-range values', async () => {
+    await write('daemon:\n  use: always\n');
+    await expect(loadConfig({ cwd, initialize: false })).rejects.toThrow(/daemon/);
+    await write('daemon:\n  approvalTimeoutMinutes: 0\n');
+    await expect(loadConfig({ cwd, initialize: false })).rejects.toThrow(/daemon/);
+    await write('daemon:\n  autoApprove: true\n');
+    await expect(loadConfig({ cwd, initialize: false })).rejects.toThrow(/daemon/);
+  });
+});
