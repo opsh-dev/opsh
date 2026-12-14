@@ -130,41 +130,21 @@ describe('turn summary line', () => {
     running: 0,
   };
 
-  it('shows totals and thoughts without status detail when collapsed', () => {
-    const line = turnSummaryLine({
-      counts,
-      startedAt: 0,
-      finishedAt: 5_000,
-      expanded: false,
-    });
-    expect(line).toContain('11 tools, 2 thoughts');
-    expect(line).not.toContain('failed');
-    expect(line).not.toContain('commands');
+  it('always shows the full category breakdown', () => {
+    for (const expanded of [false, true]) {
+      const line = turnSummaryLine({
+        counts,
+        startedAt: 0,
+        finishedAt: 5_000,
+        expanded,
+      });
+      expect(line).toContain(
+        '2 commands, 1 edit, 3 reads, 4 searches, 1 tool, 2 thoughts, 1 failed',
+      );
+    }
   });
 
-  it('shows the category breakdown plus thoughts when expanded', () => {
-    const line = turnSummaryLine({
-      counts,
-      startedAt: 0,
-      finishedAt: 5_000,
-      expanded: true,
-    });
-    expect(line).toContain(
-      '2 commands, 1 edit, 3 reads, 4 searches, 1 tool, 2 thoughts, 1 failed',
-    );
-  });
-
-  it('folds to the collapsed total at narrow widths', () => {
-    const line = turnSummaryLine(
-      { counts, startedAt: 0, finishedAt: 5_000, expanded: false },
-      { maxWidth: 40 },
-    );
-    expect(line.length).toBeLessThanOrEqual(40);
-    expect(line).toContain('11 tools, 2 thoughts');
-    expect(line).not.toContain('commands');
-  });
-
-  it('counts active work without naming its status when collapsed', () => {
+  it('reports running work on the summary line', () => {
     const line = turnSummaryLine({
       counts: {
         ...counts,
@@ -180,8 +160,7 @@ describe('turn summary line', () => {
       startedAt: 0,
       expanded: false,
     });
-    expect(line).toContain('2 tools');
-    expect(line).not.toContain('running');
+    expect(line).toContain('2 running');
     expect(line).not.toContain('Thinking');
   });
 });

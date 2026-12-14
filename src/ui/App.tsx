@@ -844,7 +844,6 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                   rows={transcriptRows}
                   scroll={transcriptScroll}
                   viewportHeight={visibleBodyHeight}
-                  width={transcriptWidth}
                   view={transcriptView}
                   syntaxStyle={syntaxStyle}
                   finalSyntaxStyle={finalSyntaxStyle}

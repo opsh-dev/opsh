@@ -182,11 +182,11 @@ describe('agent turn layout', () => {
       failed: 0,
       running: 0,
     });
-    expect(turnSummaryLine(turn)).toContain('1 tool, 1 thought');
+    expect(turnSummaryLine(turn)).toContain('1 command, 1 thought');
     expect(turnSummaryLine(turn)).toContain('18.4s');
     expect(turnSummaryLine(turn)).toContain('ctrl+o to expand');
     expect(turnSummaryLine(turn, { showHint: false })).not.toContain('ctrl+o');
-    expect(turnSummaryLine(turn, { showHint: false })).toContain('1 tool, 1 thought');
+    expect(turnSummaryLine(turn, { showHint: false })).toContain('1 command, 1 thought');
   });
 
   it('breaks down tool categories plus thoughts when expanded', () => {

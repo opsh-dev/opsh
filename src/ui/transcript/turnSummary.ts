@@ -128,19 +128,7 @@ function thoughtLabel(counts: TurnCounts): string {
   return counts.thoughts > 0 ? countLabel(counts.thoughts, 'thought') : '';
 }
 
-function collapsedBreakdown(counts: TurnCounts, active: boolean): string {
-  // The collapsed row stays quiet: count started calls by total and keep the
-  // running/failed status detail for the expanded breakdown.
-  const total = turnToolCount(counts) + counts.running;
-  const parts = [
-    total > 0 ? countLabel(total, 'tool') : '',
-    thoughtLabel(counts),
-  ].filter((part) => part.length > 0);
-  if (parts.length > 0) return parts.join(', ');
-  return active ? 'Thinking…' : 'no tools';
-}
-
-function expandedBreakdown(counts: TurnCounts, active: boolean): string {
+function toolBreakdown(counts: TurnCounts, active: boolean): string {
   const parts = [
     counts.commands > 0 ? countLabel(counts.commands, 'command') : '',
     counts.edits > 0 ? countLabel(counts.edits, 'edit') : '',
@@ -157,7 +145,7 @@ function expandedBreakdown(counts: TurnCounts, active: boolean): string {
 /** Full summary line for the collapsed execution block. */
 export function turnSummaryLine(
   turn: Pick<AgentTurnBlock, 'counts' | 'startedAt' | 'finishedAt' | 'expanded'>,
-  options: { now?: number; spinner?: string; showHint?: boolean; maxWidth?: number } = {},
+  options: { now?: number; spinner?: string; showHint?: boolean } = {},
 ): string {
   const active = turn.finishedAt === undefined;
   const spinner =
@@ -168,28 +156,12 @@ export function turnSummaryLine(
         ]!
       : GLYPHS.ready);
   const duration = formatTurnDuration(turnDurationMs(turn, options.now));
-  const label = turn.expanded
-    ? expandedBreakdown(turn.counts, active)
-    : collapsedBreakdown(turn.counts, active);
+  const label = toolBreakdown(turn.counts, active);
   // Only the turn Ctrl+O actually targets advertises the shortcut; older
   // summaries remain clickable but would otherwise show a dead hint.
   const hint =
     options.showHint === false
       ? ''
       : ` · ctrl+o to ${turn.expanded ? 'collapse' : 'expand'}`;
-  const full = `${spinner} ${label} · ${duration}${hint}`;
-  // The expanded summary is the detail view, so allow it to wrap. Only the
-  // collapsed summary must stay on one row.
-  if (turn.expanded || options.maxWidth === undefined || full.length <= options.maxWidth) {
-    return full;
-  }
-
-  // Keep the collapsed line on one row: drop the duration first, then the
-  // hint, but keep the tool, thought, and failure counts.
-  const compact = collapsedBreakdown(turn.counts, active);
-  const shorter = `${spinner} ${compact} · ${duration}${hint}`;
-  if (shorter.length <= options.maxWidth) return shorter;
-  const shortest = `${spinner} ${compact}${hint}`;
-  if (shortest.length <= options.maxWidth) return shortest;
-  return `${spinner} ${compact}`;
+  return `${spinner} ${label} · ${duration}${hint}`;
 }
