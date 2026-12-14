@@ -13,6 +13,8 @@ const MAX_ACTIONS = 12;
 const ACTION_OUTPUT_CHARS = 600;
 /** Bound one task's model-facing history; older output is shortened first. */
 const TURN_MESSAGE_BUDGET = 60_000;
+/** Keep the transcript view close to the live one; the session schema allows this per result. */
+const DISPLAY_OUTPUT_CHARS = 65_536;
 
 /** Stable id for a restored or legacy turn that predates ids. */
 export function newTurnId(): string {
@@ -33,6 +35,11 @@ interface ToolResultLike {
     skippedReason?: string;
     error?: string;
     diff?: string;
+    outputId?: string;
+    runId?: string;
+    background?: boolean;
+    truncated?: boolean;
+    originalBytes?: number;
   }>;
 }
 
@@ -46,6 +53,11 @@ export interface ContextHostResult {
   skippedReason?: string;
   error?: string;
   diff?: string;
+  outputId?: string;
+  runId?: string;
+  background?: boolean;
+  truncated?: boolean;
+  originalBytes?: number;
 }
 
 export interface ContextAction {
@@ -55,6 +67,8 @@ export interface ContextAction {
   summary: string;
   /** Tool-start summary from the live transcript, for exact restoration. */
   label?: string;
+  /** Tool result status when the tool has no per-host result. */
+  ok?: boolean;
   /** Actual shell command, when the action is a command. */
   command?: string;
   outcomes: string[];
@@ -179,15 +193,21 @@ function actionFromToolCall(call: TaskRecord['toolCalls'][number]): ContextActio
     status: entry.status,
     exitCode: entry.exitCode,
     durationMs: entry.durationMs ?? 0,
-    ...(entry.stdout ? { stdout: clip(entry.stdout, 500) } : {}),
-    ...(entry.stderr ? { stderr: clip(entry.stderr, 300) } : {}),
+    ...(entry.stdout ? { stdout: clip(entry.stdout, DISPLAY_OUTPUT_CHARS) } : {}),
+    ...(entry.stderr ? { stderr: clip(entry.stderr, DISPLAY_OUTPUT_CHARS) } : {}),
     ...(entry.skippedReason ? { skippedReason: entry.skippedReason } : {}),
     ...(entry.error ? { error: entry.error } : {}),
-    ...(entry.diff ? { diff: clip(entry.diff, 6_000) } : {}),
+    ...(entry.diff ? { diff: clip(entry.diff, 20_000) } : {}),
+    ...(entry.outputId ? { outputId: entry.outputId } : {}),
+    ...(entry.runId ? { runId: entry.runId } : {}),
+    ...(entry.background ? { background: true } : {}),
+    ...(entry.truncated ? { truncated: true } : {}),
+    ...(entry.originalBytes !== undefined ? { originalBytes: entry.originalBytes } : {}),
   }));
   return {
     ...(call.id ? { id: call.id } : {}),
     tool: result.tool ?? call.name,
+    ok: result.ok,
     summary: result.summary ?? (result.ok === false ? 'Tool failed.' : 'Tool completed.'),
     ...(command ? { command } : {}),
     outcomes: (result.results ?? []).map(outcomeOf),
@@ -223,8 +243,8 @@ function actionFromCommand(result: CommandResult): ContextAction {
               : 'failed',
         exitCode: result.exitCode,
         durationMs: result.durationMs,
-        ...(result.stdout ? { stdout: clip(result.stdout, 500) } : {}),
-        ...(result.stderr ? { stderr: clip(result.stderr, 300) } : {}),
+        ...(result.stdout ? { stdout: clip(result.stdout, DISPLAY_OUTPUT_CHARS) } : {}),
+        ...(result.stderr ? { stderr: clip(result.stderr, DISPLAY_OUTPUT_CHARS) } : {}),
         ...(result.skipReason ? { skippedReason: result.skipReason } : {}),
         ...(result.error ? { error: result.error } : {}),
       },
@@ -235,14 +255,10 @@ function actionFromCommand(result: CommandResult): ContextAction {
 function buildActions(task: TaskRecord): ContextAction[] {
   // The plan and final summary are already carried separately. Keep the
   // operational calls whose results matter for follow-up work.
-  const hidden = new Set(['propose_plan', 'summarize', 'ask_user']);
-  const operational = task.toolCalls.filter((call) => !hidden.has(call.name));
   const actions =
-    operational.length > 0
-      ? operational.map(actionFromToolCall)
-      : task.toolCalls.length === 0
-        ? task.commandResults.map(actionFromCommand)
-        : [];
+    task.toolCalls.length > 0
+      ? task.toolCalls.map(actionFromToolCall)
+      : task.commandResults.map(actionFromCommand);
   return actions.slice(-MAX_ACTIONS);
 }
 
@@ -350,11 +366,11 @@ export function contextTurnFromTask(
 ): ContextTurn {
   const labels = new Map<string, string>();
   for (const step of task.activity ?? []) {
-    if (step.kind === 'tool' && step.label) labels.set(step.callId, step.label);
+    if (step.kind === 'tool' && step.label !== undefined) labels.set(step.callId, step.label);
   }
   const actions = buildActions(task).map((action) => ({
     ...action,
-    ...(action.id && labels.get(action.id) ? { label: labels.get(action.id) } : {}),
+    ...(action.id && labels.has(action.id) ? { label: labels.get(action.id) } : {}),
     summary: redactor.redact(action.summary),
     outcomes: action.outcomes.map((outcome) => redactor.redact(outcome)),
     ...(action.output ? { output: redactor.redact(action.output) } : {}),

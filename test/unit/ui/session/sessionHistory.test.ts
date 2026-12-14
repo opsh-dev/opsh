@@ -219,6 +219,48 @@ describe('session history', () => {
     expect(outputs[2]?.diff).toContain('+new');
   });
 
+  it('keeps result status and longer output for restored tool blocks', () => {
+    const output = 'line\n'.repeat(200);
+    const { items } = buildSessionHistory(
+      {
+        summary: '',
+        turns: [
+          {
+            prompt: 'read a log',
+            steps: [{ kind: 'tool', action: 0 }],
+            summary: 'Done.',
+            status: 'completed',
+            actions: [
+              {
+                tool: 'read_file',
+                ok: false,
+                label: 'read /var/log/app.log',
+                summary: 'Read failed',
+                outcomes: ['web-01: failed exit 1'],
+                results: [
+                  {
+                    host: 'web-01',
+                    status: 'failed',
+                    exitCode: 1,
+                    durationMs: 9,
+                    stdout: output,
+                  },
+                ],
+              },
+            ],
+            at: '2026-11-26T09:00:02.000Z',
+          },
+        ],
+      },
+      nextIds(),
+    );
+    const tool = items.find((item) => item.kind === 'tool');
+    const host = items.find((item) => item.kind === 'host-output');
+    expect(tool).toMatchObject({ kind: 'tool', ok: false, text: 'read /var/log/app.log' });
+    expect(host).toMatchObject({ kind: 'host-output', status: 'failed', exitCode: 1 });
+    expect(host?.kind === 'host-output' ? host.stdout : '').toBe(output);
+  });
+
   it('returns an empty transcript for an empty context', () => {
     expect(buildSessionHistory({ summary: '', turns: [] }, nextIds())).toEqual({
       items: [],

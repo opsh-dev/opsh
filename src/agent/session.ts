@@ -116,6 +116,7 @@ const turnSchema = z.object({
       z.object({
         id: z.string().max(200).optional(),
         tool: z.string().max(200),
+        ok: z.boolean().optional(),
         summary: z.string().max(200_000),
         label: z.string().max(2_000).optional(),
         command: z.string().max(2_000).optional(),
@@ -128,11 +129,16 @@ const turnSchema = z.object({
               status: z.string().max(40),
               exitCode: z.number().int().nullable(),
               durationMs: z.number().nonnegative(),
-              stdout: z.string().max(20_000).optional(),
-              stderr: z.string().max(20_000).optional(),
+              stdout: z.string().max(65_536).optional(),
+              stderr: z.string().max(65_536).optional(),
               skippedReason: z.string().max(20_000).optional(),
               error: z.string().max(20_000).optional(),
               diff: z.string().max(20_000).optional(),
+              outputId: z.string().max(200).optional(),
+              runId: z.string().max(200).optional(),
+              background: z.boolean().optional(),
+              truncated: z.boolean().optional(),
+              originalBytes: z.number().int().nonnegative().optional(),
             }),
           )
           .max(200)

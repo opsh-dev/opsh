@@ -86,6 +86,7 @@ function actionItems(
     text: action.label ?? action.command ?? action.summary,
     at,
     tool: action.tool,
+    ...(action.ok !== undefined ? { ok: action.ok } : {}),
     ...(hosts.length > 0 ? { hosts } : {}),
     turnId,
   };
