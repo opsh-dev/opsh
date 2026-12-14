@@ -16,7 +16,7 @@ interface PendingWrite {
  * so the stable `x-opsh-client-id` chooses this object; it owns the run and
  * host attachments that the rest of the daemon routes against.
  */
-export class HttpClient implements ClientHandle {
+export class ConnectedClient implements ClientHandle {
   readonly id: string;
   readonly kind: ClientKind;
   readonly label: string;
@@ -139,14 +139,14 @@ export class HttpClient implements ClientHandle {
 
 export interface ClientRegistryHooks {
   /** A client id was seen for the first time. */
-  onNew?(client: HttpClient): void;
+  onNew?(client: ConnectedClient): void;
   /** A client was removed explicitly or expired; its attachments are gone. */
-  onGone?(client: HttpClient): void;
+  onGone?(client: ConnectedClient): void;
 }
 
 /** The clients this daemon has seen, keyed by their self-assigned id. */
-export class HttpClients {
-  private readonly clients = new Map<string, HttpClient>();
+export class ClientRegistry {
+  private readonly clients = new Map<string, ConnectedClient>();
 
   constructor(private readonly hooks: ClientRegistryHooks = {}) {}
 
@@ -154,21 +154,21 @@ export class HttpClients {
     return this.clients.size;
   }
 
-  all(): HttpClient[] {
+  all(): ConnectedClient[] {
     return [...this.clients.values()];
   }
 
-  get(id: string): HttpClient | undefined {
+  get(id: string): ConnectedClient | undefined {
     return this.clients.get(id);
   }
 
-  getOrCreate(identity: ClientIdentity): HttpClient {
+  getOrCreate(identity: ClientIdentity): ConnectedClient {
     const existing = this.clients.get(identity.id);
     if (existing && !existing.closed) {
       existing.touch();
       return existing;
     }
-    const client = new HttpClient(identity);
+    const client = new ConnectedClient(identity);
     this.clients.set(identity.id, client);
     this.hooks.onNew?.(client);
     return client;

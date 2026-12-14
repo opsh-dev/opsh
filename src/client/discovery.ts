@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
-import { daemonLogPath, isProcessAlive, readRegistration } from '../protocol/endpoint.js';
+import { daemonLogPath, readRegistration } from '../protocol/registration.js';
+import { isProcessAlive } from '../util/process.js';
 import { probeDaemon } from '../protocol/health.js';
 import { PROTOCOL_VERSION, type ClientKind, type DaemonRegistration } from '../protocol/types.js';
 import { DaemonClient, clientIdentity } from './client.js';

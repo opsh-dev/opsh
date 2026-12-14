@@ -1,20 +1,6 @@
-import { requestHttp } from './httpClient.js';
-import type { ClientIdentity, DaemonInfo, DaemonRegistration } from './types.js';
-
-/** HTTP Basic credentials for the daemon password. */
-export function basicAuth(password: string): string {
-  return `Basic ${Buffer.from(`opsh:${password}`).toString('base64')}`;
-}
-
-/** Headers a client sends so the daemon can route prompts and events to it. */
-export function clientHeaders(identity: ClientIdentity): Record<string, string> {
-  return {
-    'x-opsh-client-id': identity.id,
-    'x-opsh-client-kind': identity.kind,
-    'x-opsh-client-pid': String(identity.pid),
-    'x-opsh-client-version': identity.version,
-  };
-}
+import { basicAuth } from './auth.js';
+import { requestHttp } from './transport.js';
+import type { DaemonInfo, DaemonRegistration } from './types.js';
 
 /**
  * Ask a registered daemon for its health and identity. Discovery uses this

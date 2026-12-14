@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { ConversationContextSnapshot } from '../agent/context.js';
 import { OPSH_VERSION } from '../config/defaults.js';
-import { basicAuth, clientHeaders, probeDaemon } from '../protocol/health.js';
-import { openHttpStream, requestHttp } from '../protocol/httpClient.js';
+import { basicAuth, clientHeaders } from '../protocol/auth.js';
+import { probeDaemon } from '../protocol/health.js';
+import { openHttpStream, requestHttp } from '../protocol/transport.js';
 import { SseDecoder, type SseMessage } from '../protocol/sse.js';
 import {
   PROTOCOL_VERSION,

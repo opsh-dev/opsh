@@ -8,9 +8,10 @@ import { RunStream } from '../../../src/client/runStream.js';
 import { resetModelCatalogSourceForTests } from '../../../src/llm/catalogSource.js';
 import { resetCredentialCacheForTests } from '../../../src/llm/credentials.js';
 import type { LLMProvider } from '../../../src/llm/types.js';
-import { readRegistration, registrationPath } from '../../../src/protocol/endpoint.js';
-import { basicAuth, probeDaemon } from '../../../src/protocol/health.js';
-import { requestHttp } from '../../../src/protocol/httpClient.js';
+import { readRegistration, registrationPath } from '../../../src/protocol/registration.js';
+import { basicAuth } from '../../../src/protocol/auth.js';
+import { probeDaemon } from '../../../src/protocol/health.js';
+import { requestHttp } from '../../../src/protocol/transport.js';
 import type {
   AttachResult,
   ClientKind,

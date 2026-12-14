@@ -3,7 +3,7 @@ import path from 'node:path';
 import process from 'node:process';
 import type { DaemonClient } from '../../client/client.js';
 import { DaemonUnavailableError, ensureDaemon, findDaemon, liveRegistration } from '../../client/discovery.js';
-import { daemonLogPath, ensurePrivateDir } from '../../protocol/endpoint.js';
+import { daemonLogPath, ensurePrivateDir } from '../../protocol/registration.js';
 import type { RunInfo } from '../../protocol/types.js';
 import { fail } from '../../startup.js';
 import { splitArgs } from '../args.js';

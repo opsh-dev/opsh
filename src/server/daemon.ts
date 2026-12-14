@@ -10,10 +10,9 @@ import {
   clearRegistration,
   daemonLogPath,
   ensurePrivateDir,
-  isProcessAlive,
   readRegistration,
   writeRegistration,
-} from '../protocol/endpoint.js';
+} from '../protocol/registration.js';
 import { probeDaemon } from '../protocol/health.js';
 import { parseParams } from '../protocol/schema.js';
 import {
@@ -27,9 +26,10 @@ import {
 import { Redactor } from '../safety/redaction.js';
 import { UserError } from '../util/errors.js';
 import { daemonDir } from '../util/paths.js';
-import { HttpClients, type HttpClient } from './client.js';
+import { isProcessAlive } from '../util/process.js';
+import { ClientRegistry, type ConnectedClient } from './clients.js';
 import { WorkspaceContexts, hostStatuses, type ServicesFactory, type WorkspaceContext } from './contexts.js';
-import { RequestError } from './errors.js';
+import { RequestError } from './requestError.js';
 import { createHttpServer } from './http.js';
 import { InteractionBroker, type Audience } from './interactions.js';
 import { RunError, RunManager, promptScope, type ProviderFactory } from './runs.js';
@@ -74,7 +74,7 @@ export interface RunningDaemon {
  * Start the opsh daemon: one process that owns SSH connections, runs, and
  * approvals for this user, and serves clients over a loopback HTTP API.
  *
- * The transport follows the opencode service model: a 0600 registration file
+ * The transport uses a managed local service model: a 0600 registration file
  * advertises a loopback URL, a per-start password, and the daemon's identity;
  * clients probe `/api/info`, send requests as ordinary HTTP calls, and follow
  * runs and host status over server-sent events. The engine, executor, policy,
@@ -113,7 +113,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
     }
 
     const password = randomBytes(32).toString('base64url');
-    const clients = new HttpClients({
+    const clients = new ClientRegistry({
       onNew: (client) => {
         log(`client connected: ${client.label}`);
         checkIdle();
@@ -331,7 +331,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
     };
 
     /** The global feed: run status, host status, notices, and run-less interactions. */
-    const openGlobalStream = (client: HttpClient, sink: SseSink): (() => void) => {
+    const openGlobalStream = (client: ConnectedClient, sink: SseSink): (() => void) => {
       const detach = client.attachSink(undefined, sink);
       sink.write('server.connected', { clientId: client.id });
       for (const run of runs.list({ active: true })) sink.write('run-status', run);

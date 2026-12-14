@@ -3,6 +3,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { daemonDir } from '../util/paths.js';
 import { UserError } from '../util/errors.js';
+import { isProcessAlive } from '../util/process.js';
 import type { DaemonRegistration } from './types.js';
 
 /**
@@ -92,17 +93,6 @@ export async function clearRegistration(pid: number): Promise<void> {
   const current = await readRegistration();
   if (current && current.pid !== pid) return;
   await fs.rm(registrationPath(), { force: true });
-}
-
-/** `process.kill(pid, 0)` is a liveness probe; EPERM still means the process exists. */
-export function isProcessAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
 }
 
 interface LockFile {

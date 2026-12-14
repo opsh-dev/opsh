@@ -1,20 +1,12 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { parseClientIdentity } from '../protocol/schema.js';
-import { encodeSse } from '../protocol/sse.js';
-import {
-  MAX_BODY_BYTES,
-  MAX_QUEUED_BYTES,
-  type ClientIdentity,
-  type ErrorCode,
-  type Method,
-} from '../protocol/types.js';
-import { HttpClient, type HttpClients } from './client.js';
+import { MAX_BODY_BYTES, type ClientIdentity, type ErrorCode, type Method } from '../protocol/types.js';
+import { ConnectedClient, type ClientRegistry } from './clients.js';
+import { SseStream } from './sse.js';
 import type { SseSink } from './types.js';
 
-const HEARTBEAT_MS = 15_000;
-
-export class HttpFailure extends Error {
+class HttpFailure extends Error {
   constructor(
     readonly status: number,
     readonly code: ErrorCode,
@@ -25,22 +17,22 @@ export class HttpFailure extends Error {
   }
 }
 
-export function secretEqual(actual: string, expected: string): boolean {
+function secretEqual(actual: string, expected: string): boolean {
   const a = createHash('sha256').update(actual).digest();
   const b = createHash('sha256').update(expected).digest();
   return timingSafeEqual(a, b);
 }
 
-export interface HttpServerOptions {
+interface HttpServerOptions {
   password: string;
-  clients: HttpClients;
+  clients: ClientRegistry;
   maxBodyBytes?: number;
   /** Validate and run one request; the HTTP layer has already authenticated it. */
-  dispatch: (client: HttpClient, method: Method, params: unknown) => Promise<unknown>;
+  dispatch: (client: ConnectedClient, method: Method, params: unknown) => Promise<unknown>;
   /** Attach the global feed; returns a detach that removes only this stream. */
-  openGlobalStream: (client: HttpClient, sink: SseSink) => () => void;
+  openGlobalStream: (client: ConnectedClient, sink: SseSink) => () => void;
   /** Attach one run's feed; returns a detach that removes only this stream. */
-  openRunStream: (client: HttpClient, runId: string, fromSeq: number, sink: SseSink) => () => void;
+  openRunStream: (client: ConnectedClient, runId: string, fromSeq: number, sink: SseSink) => () => void;
   hasRun: (runId: string) => boolean;
   log: (line: string) => void;
 }
@@ -114,7 +106,7 @@ function isInfoRequest(req: IncomingMessage, url: URL): boolean {
   return req.method === 'GET' && url.pathname === '/api/info';
 }
 
-function requiredIdentity(req: IncomingMessage, clients: HttpClients): HttpClient {
+function requiredIdentity(req: IncomingMessage, clients: ClientRegistry): ConnectedClient {
   let raw: ClientIdentity;
   try {
     raw = parseClientIdentity(req.headers);
@@ -128,13 +120,13 @@ function requiredIdentity(req: IncomingMessage, clients: HttpClients): HttpClien
  * Health checks carry the password but no client headers. They neither join
  * the client registry nor keep the daemon alive.
  */
-function optionalIdentity(req: IncomingMessage, clients: HttpClients): HttpClient {
+function optionalIdentity(req: IncomingMessage, clients: ClientRegistry): ConnectedClient {
   try {
     return clients.getOrCreate(parseClientIdentity(req.headers));
   } catch {
     // Health checks are not part of the client registry: they only need the
     // password, and must not keep an idle daemon alive.
-    return new HttpClient({ id: `probe_${process.pid}`, kind: 'cli', pid: process.pid, version: 'probe' });
+    return new ConnectedClient({ id: `probe_${process.pid}`, kind: 'cli', pid: process.pid, version: 'probe' });
   }
 }
 
@@ -265,7 +257,7 @@ function openStream(
   req: IncomingMessage,
   res: ServerResponse,
   options: HttpServerOptions,
-  client: HttpClient,
+  client: ConnectedClient,
   runId: string | undefined,
   fromSeq: number,
 ): void {
@@ -308,69 +300,4 @@ function toFailure(error: unknown): HttpFailure {
   return new HttpFailure(500, 'internal', message);
 }
 
-/** One SSE response. Writes are dropped when the peer stops reading. */
-class SseStream implements SseSink {
-  closed = false;
-  private readonly heartbeat: ReturnType<typeof setInterval>;
 
-  constructor(
-    req: IncomingMessage,
-    private readonly res: ServerResponse,
-    private readonly log: (line: string) => void,
-    private readonly onClose: () => void,
-  ) {
-    res.writeHead(200, {
-      'content-type': 'text/event-stream; charset=utf-8',
-      'cache-control': 'no-cache, no-transform',
-      connection: 'keep-alive',
-      'x-accel-buffering': 'no',
-      'x-content-type-options': 'nosniff',
-    });
-    res.flushHeaders?.();
-    res.write('retry: 500\n\n');
-    res.socket?.setNoDelay(true);
-    res.socket?.setTimeout(0);
-    req.on('close', () => this.finish());
-    res.on('close', () => this.finish());
-    res.on('error', () => this.finish());
-    this.heartbeat = setInterval(() => {
-      if (this.closed) return;
-      try {
-        this.res.write(': ping\n\n');
-      } catch {
-        this.finish();
-      }
-    }, HEARTBEAT_MS);
-    this.heartbeat.unref?.();
-  }
-
-  write(event: string, data: unknown, id?: number | string): void {
-    if (this.closed) return;
-    try {
-      this.res.write(encodeSse({ event, data, ...(id !== undefined ? { id: String(id) } : {}) }));
-    } catch {
-      this.finish();
-      return;
-    }
-    if (this.res.writableLength > MAX_QUEUED_BYTES) {
-      this.log(`client is not reading; closing event stream after ${MAX_QUEUED_BYTES} bytes`);
-      this.finish();
-    }
-  }
-
-  close(): void {
-    this.finish();
-  }
-
-  private finish(): void {
-    if (this.closed) return;
-    this.closed = true;
-    clearInterval(this.heartbeat);
-    try {
-      this.res.end();
-    } catch {
-      // The socket may already be gone.
-    }
-    this.onClose();
-  }
-}
