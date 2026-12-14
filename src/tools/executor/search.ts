@@ -93,6 +93,22 @@ export function matchGlob(path: string, pattern: string): boolean {
   return globToRegExp(pattern).test(candidate);
 }
 
+
+/**
+ * A search root and a pattern often both name the same directory, for example
+ * a root and a pattern that repeats it. Candidates are relative to the
+ * root, so strip a matching root prefix from the pattern.
+ */
+export function normalizeSearchPattern(pattern: string, root: string): string {
+  const cleanRoot = root.replace(/^\.\/+/, '').replace(/\/+$/, '');
+  const cleanPattern = pattern.replace(/^\.\/+/, '').replace(/\/+$/, '');
+  if (!cleanRoot) return cleanPattern;
+  if (cleanPattern === cleanRoot) return '*';
+  return cleanPattern.startsWith(`${cleanRoot}/`)
+    ? cleanPattern.slice(cleanRoot.length + 1)
+    : cleanPattern;
+}
+
 export function compileSearchPattern(
   pattern: string,
   literal: boolean,
@@ -295,8 +311,14 @@ async function nativeSearch(
   const profile = runtime.options.targets.profile(host);
   if (!profile.resolved || profile.platform !== 'linux' || !profile.supportsExec) return undefined;
   const started = Date.now();
-  const pattern = typeof input.pattern === 'string' ? input.pattern.trim() : '';
-  const include = typeof input.include === 'string' ? input.include.trim() : '';
+  const pattern = normalizeSearchPattern(
+    typeof input.pattern === 'string' ? input.pattern.trim() : '',
+    root,
+  );
+  const include = normalizeSearchPattern(
+    typeof input.include === 'string' ? input.include.trim() : '',
+    root,
+  );
 
   if (tool === 'glob') {
     const command = `find ${quotePosix(root)} -maxdepth ${MAX_SEARCH_DEPTH} -type f 2>/dev/null | head -n ${MAX_SEARCH_FILES + 1}`;
@@ -382,12 +404,14 @@ export async function remoteSearch(
   const caseSensitive = input.caseSensitive !== false;
   const limit = searchLimit(input.limit);
   const root = path || '.';
+  const effectivePattern = normalizeSearchPattern(pattern, root);
+  const effectiveInclude = normalizeSearchPattern(include, root);
   const timeoutMs = runtime.options.config.commandTimeoutMs;
   let regex: RegExp | undefined;
   let glob: RegExp | undefined;
   try {
     regex = tool === 'grep' ? compileSearchPattern(pattern, literal, caseSensitive) : undefined;
-    glob = tool === 'glob' ? globToRegExp(pattern) : undefined;
+    glob = tool === 'glob' ? globToRegExp(effectivePattern) : undefined;
   } catch (error) {
     return runtime.blockedResult(tool, hosts, (error as Error).message);
   }
@@ -412,8 +436,8 @@ export async function remoteSearch(
         const paths: string[] = [];
         for (const file of walked.files) {
           const relative = relativeRemote(file, root);
-          if (include && !matchGlob(relative, include)) continue;
-          const candidate = pattern.includes('/')
+          if (effectiveInclude && !matchGlob(relative, effectiveInclude)) continue;
+          const candidate = effectivePattern.includes('/')
             ? relative
             : (relative.split('/').pop() ?? relative);
           if (!glob!.test(candidate)) continue;
@@ -437,7 +461,7 @@ export async function remoteSearch(
       for (const file of walked.files) {
         if (matches.length >= limit) break;
         const relative = relativeRemote(file, root);
-        if (include && !matchGlob(relative, include)) continue;
+        if (effectiveInclude && !matchGlob(relative, effectiveInclude)) continue;
         if (classifyReadPath(file, profile.platform) === 'sensitive') {
           skippedSensitive++;
           continue;

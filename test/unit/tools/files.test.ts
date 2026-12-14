@@ -223,6 +223,23 @@ describe('remote file writes', () => {
     );
   });
 
+  it('reads numbered line ranges remotely', async () => {
+    const readFile = vi.fn(async () => ({
+      content: 'a\nb\nc\n',
+      truncated: false,
+      size: 6,
+      mode: 0o644,
+    }));
+    const { executor } = setup(readFile);
+
+    const result = await executor.readFile(
+      { scope: 'remote', hosts: ['web-01'], path: '/tmp/f', line_offset: 2, line_limit: 2 },
+      context(),
+    );
+    expect(result.ok).toBe(true);
+    expect(result.results[0]?.stdout).toBe('2: b\n3: c');
+  });
+
   it('edits one exact match and preserves the mode', async () => {
     const readFile = vi.fn(async () => ({
       content: 'a=1\nb=2\n',

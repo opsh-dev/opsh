@@ -45,7 +45,7 @@ This session is read-only. The engine rejects write_file, edit_file, delete_file
   const local = localOnly
     ? `
 LOCAL-ONLY TASK
-No remote hosts are selected. The launch workspace is ${options.workspaceRoot ?? '(unknown)'}. Use scope "local" with list_files, read_file, write_file, edit_file, delete_file, move_file, mkdir, and run_command. run_command runs with your local user privileges and always asks; it is not sandboxed to the workspace.
+No remote hosts are selected. The launch workspace is ${options.workspaceRoot ?? '(unknown)'}. Use scope "local" with list_files, read_file, write_file, edit_file, multi_edit, delete_file, move_file, mkdir, and run_command. run_command runs with your local user privileges and always asks; it is not sandboxed to the workspace.
 If the task needs a remote host, ask the operator to select one with /target (or Space in the sidebar). Do not attempt remote work.
 `
     : '';
@@ -66,9 +66,9 @@ TARGET PLATFORMS:
 `;
   const workflow = localOnly
     ? options.readOnly
-      ? `- Explore with glob and grep using scope "local", then read only the relevant ranges with read_file offset and max_bytes. Do not write files; the plan is your answer.
+      ? `- Explore with glob and grep using scope "local", then read only the relevant ranges with read_file line_offset and line_limit (or byte offsets for binary-sized ranges). Do not write files; the plan is your answer.
 - Finish with a numbered plan: which files change, what changes, and how the operator can verify them.`
-      : `- Explore with glob and grep using scope "local", then read only the relevant ranges with read_file offset and max_bytes. Change files with write_file, edit_file, multi_edit, delete_file, move_file, mkdir, or run_command. Prefer multi_edit for related edits to one file. File changes show a diff and need approval; run_command always asks.
+      : `- Explore with glob and grep using scope "local", then read only the relevant ranges with read_file line_offset and line_limit (or byte offsets for binary-sized ranges). Change files with write_file, edit_file, multi_edit, delete_file, move_file, mkdir, or run_command. Prefer multi_edit for related edits to one file. File changes show a diff and need approval; run_command always asks.
 - Touch only the files the task needs; do not create unrelated files or reformat content you were not asked to change.`
     : options.readOnly
       ? `- Investigate with glob, grep, read_file, and read-only commands using scope "remote". Do not call propose_plan: in plan mode your reply is the plan, not an approval flow.
@@ -134,8 +134,8 @@ ${focus}${commandStyle}
 ${workflow}
 - Run independent read-only calls (glob, grep, read_file, list_files) together; they run at the same time, so they cannot depend on each other.
 - Use run_command with background true for long-running remote work, then list_jobs and job_output. Do not poll in a loop; the job keeps running between turns.
-- Use glob to find files and grep to find code before reading whole files. Do not read every file in a tree just to review it.
-- For a large file, read successive ranges with read_file offset and max_bytes instead of retrying the same call with a larger limit. A range past the response budget is truncated, not rejected.
+- Use glob to find files and grep to find code before reading whole files. Do not read every file in a tree just to review it. Prefer glob over list_files; list a directory only when the selection is genuinely directory-shaped.
+- For a large file, read successive line ranges with read_file line_offset and line_limit instead of retrying the same call with a larger limit. Line output is numbered. Byte offset and max_bytes remain available for byte-oriented ranges. A range past the response budget is truncated, not rejected.
 - When done, ${finish}. Keep it concise and operational.
 - If a result is truncated, say so. Use read_output with its output_id when you need more than the compact result; otherwise request a narrower command.
 - If you need a decision, use ask_user.

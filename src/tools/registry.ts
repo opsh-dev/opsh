@@ -291,7 +291,7 @@ const TOOLS: ToolSpec[] = [
   defineTool({
     name: 'read_file',
     description:
-      'Read a text file with a byte limit. scope "local" reads a workspace-relative file; scope "remote" reads a path on each target host. Prefer grep and glob to find relevant files, then read targeted ranges with offset and max_bytes.',
+      'Read a text file. Use line_offset and line_limit for numbered line ranges, or offset and max_bytes for byte ranges. scope "local" reads a workspace-relative file; scope "remote" reads a path on each target host. Prefer grep and glob to find relevant files before reading.',
     input: z
       .object({
         scope,
@@ -303,6 +303,19 @@ const TOOLS: ToolSpec[] = [
           .min(0)
           .optional()
           .describe('Byte offset to start reading from. Use with max_bytes to read later sections of a large file.'),
+        line_offset: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe('1-based line to start reading from. Use with line_limit instead of byte offsets.'),
+        line_limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(2_000)
+          .optional()
+          .describe('Number of lines to read (default 200, maximum 2000).'),
         max_bytes: z
           .number()
           .min(1)

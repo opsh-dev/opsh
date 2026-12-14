@@ -20,7 +20,7 @@ approval, and audit rules.
 | `list_files` | Lists a workspace directory. | Lists a directory over SFTP on each target host. |
 | `glob` | Finds workspace paths matching a glob such as `**/*.ts`. | Uses `find` on resolved Linux targets and SFTP elsewhere. |
 | `grep` | Searches workspace file contents by regex or literal text; sensitive files are skipped. | Uses native `grep` on resolved Linux targets and SFTP elsewhere; sensitive files are skipped. |
-| `read_file` | Reads a workspace-relative file; sensitive paths ask first. `offset` and `max_bytes` select a range. | Reads an absolute path on each target host; sensitive paths ask first. `offset` and `max_bytes` select a range. |
+| `read_file` | Reads a workspace-relative file; `line_offset`/`line_limit` select numbered lines, or `offset`/`max_bytes` select bytes. Sensitive paths ask first. | Reads an absolute path on each target host; line or byte ranges apply per host. Sensitive paths ask first. |
 | `write_file` | Atomic write inside the workspace, with a diff and approval. | Atomic write on each target host, with a diff and approval. |
 | `edit_file` | Replaces one exact text block in a workspace file; `replace_all` replaces every occurrence. | Replaces one exact text block on each target host; `replace_all` replaces every occurrence. |
 | `multi_edit` | Applies several ordered edits to one workspace file in one approval and one diff. | Applies several ordered edits to one target file in one approval and one diff. |
@@ -79,6 +79,9 @@ source.
 - A target host outside the current target set is rejected before any I/O.
 - A local path that uses `..`, a symlink, or a path outside the launch directory
   is rejected. The workspace root is fixed at launch.
+- `glob` accepts a workspace-relative pattern (`src/**/*`) or a root plus a
+  root-relative pattern (`**/*` with `path: "src"`). When the pattern repeats
+  the search path, opsh normalizes it before matching.
 
 Examples:
 
@@ -86,10 +89,11 @@ Examples:
 { "tool": "read_file", "scope": "local", "path": "src/main.ts" }
 ```
 
-`read_file` returns at most `max_bytes` starting at `offset` (bytes). A file
-larger than the requested range is truncated, not rejected; the result says so.
-Read later sections with a larger `offset`. Read ranges are capped to leave room
-for `app.maxToolResultChars`, so prefer ranges that fit that budget.
+`read_file` returns numbered lines with `line_offset` and `line_limit`, or at
+most `max_bytes` starting at `offset` when using the byte form. A file larger
+than the requested range is truncated, not rejected; the result says so. Read
+later sections with the next line or offset. Ranges are capped to leave room for
+`app.maxToolResultChars`, so prefer ranges that fit that budget.
 
 Prefer `glob` to find files and `grep` to find code before reading whole files.
 Both search tools are read-only and remain available in plan mode. Local

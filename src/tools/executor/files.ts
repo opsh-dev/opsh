@@ -4,6 +4,7 @@ import { profileLabel } from '../../core/profile.js';
 import { classifyReadPath, classifyWritePath, type PathSensitivity } from '../../safety/paths.js';
 import { mapLimit } from '../../util/mapLimit.js';
 import { applyEdits, type FileEdit } from './edits.js';
+import { sliceLines } from './lines.js';
 import type { ToolRuntime } from './runtime.js';
 import type { ToolContext, ToolHostResult, ToolResult } from './types.js';
 
@@ -345,6 +346,18 @@ export async function readFile(
   }
   const path = attemptedPath;
   if (!path) return runtime.blockedResult('read_file', validation.hosts, 'path must be a non-empty string');
+  const lineMode = typeof input.line_offset === 'number' || typeof input.line_limit === 'number';
+  if (lineMode && (input.offset !== undefined || input.max_bytes !== undefined)) {
+    return runtime.blockedResult('read_file', validation.hosts, 'use either line_offset/line_limit or offset/max_bytes, not both');
+  }
+  const lineOffset =
+    typeof input.line_offset === 'number' && input.line_offset > 0
+      ? Math.floor(input.line_offset)
+      : 1;
+  const lineLimit =
+    typeof input.line_limit === 'number' && input.line_limit > 0
+      ? Math.min(2_000, Math.floor(input.line_limit))
+      : 200;
   const resultLimit = Math.max(1_024, (options.config.maxToolResultChars ?? 12_000) - 1_024);
   const requestedBytes =
     typeof input.max_bytes === 'number' && input.max_bytes > 0
@@ -407,6 +420,60 @@ export async function readFile(
     runtime.emit({ type: 'host-start', name: 'read_file', host });
     const started = Date.now();
     try {
+      if (lineMode) {
+        const file = await options.sessions.readFile(
+          host,
+          path,
+          WRITE_LIMIT_BYTES,
+          options.config.commandTimeoutMs,
+          0,
+        );
+        if (file.content.includes('\u0000')) {
+          return {
+            host,
+            status: 'failed',
+            exitCode: null,
+            durationMs: Date.now() - started,
+            stdout: '',
+            stderr: '',
+            error: 'binary files are not supported by read_file line mode',
+          };
+        }
+        const slice = sliceLines(file.content, lineOffset, lineLimit);
+        const note = file.truncated ? ' (file larger than 1 MiB; only the first 1 MiB was scanned)' : '';
+        const next = slice.next ? `; next line ${slice.next}` : '';
+        const result: ToolHostResult = {
+          host,
+          status: 'ok',
+          exitCode: 0,
+          durationMs: Date.now() - started,
+          stdout: options.redactor.redact(slice.text || '(no lines in range)'),
+          stderr: '',
+          ...(file.truncated ? { truncated: true, originalBytes: file.size } : {}),
+        };
+        runtime.emit({ type: 'host-data', host, stream: 'stdout', chunk: result.stdout });
+        await runtime.writeAudit({
+          ts: new Date().toISOString(),
+          taskId: context.taskId,
+          host,
+          command: options.redactor.redact(`read_file ${path} lines ${slice.start}-${slice.end}${note}${next}`),
+          risk: 'read-only',
+          approvalSource: approval?.source ?? 'auto',
+          exitCode: 0,
+          durationMs: Date.now() - started,
+          timedOut: false,
+          userPrompt: options.redactor.redact(context.prompt),
+          cwd: options.cwd ?? process.cwd(),
+          action: 'read',
+          scope: 'remote',
+          decision: 'allow',
+          path: options.redactor.redact(path),
+          policyRule: approval?.rule ?? 'read.allow',
+          capabilities: approval?.capabilities ?? ['read'],
+          ...(context.planHash ? { planHash: context.planHash } : {}),
+        });
+        return result;
+      }
       const file = await options.sessions.readFile(
         host,
         path,
@@ -461,7 +528,9 @@ export async function readFile(
   const result: ToolResult = {
     tool: 'read_file',
     ok: results.every((entry) => entry.status === 'ok' || entry.status === 'skipped'),
-    summary: `Read ${options.redactor.redact(path)}${offset > 0 ? ` from offset ${offset}` : ''} on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts${results.some((entry) => entry.truncated) ? ', truncated' : ''}`,
+    summary: lineMode
+      ? `Read ${options.redactor.redact(path)} lines ${lineOffset}-${lineOffset + lineLimit - 1} on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts`
+      : `Read ${options.redactor.redact(path)}${offset > 0 ? ` from offset ${offset}` : ''} on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts${results.some((entry) => entry.truncated) ? ', truncated' : ''}`,
     results,
   };
   return result;

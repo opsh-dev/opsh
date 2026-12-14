@@ -67,12 +67,8 @@ export function turnSummaryLine(
         ]!
       : GLYPHS.ready);
   const duration = formatTurnDuration(turnDurationMs(turn, options.now));
-  const thoughts = turn.counts.thoughts;
-  const tools = turnToolCount(turn.counts);
-  const parts = [
-    thoughts > 0 ? countLabel(thoughts, 'thought') : undefined,
-    tools > 0 ? countLabel(tools, 'tool call') : undefined,
-  ].filter((part): part is string => Boolean(part));
+  const steps = turnToolCount(turn.counts);
+  const parts = steps > 0 ? [countLabel(steps, 'step')] : [];
   const label = parts.length > 0 ? parts.join(', ') : active ? 'Thinking…' : 'no steps';
   // Only the turn Ctrl+O actually targets advertises the shortcut; older
   // summaries remain clickable but would otherwise show a dead hint.

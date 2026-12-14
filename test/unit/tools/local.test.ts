@@ -189,6 +189,30 @@ describe('local tools', () => {
     expect(approveTransfer).not.toHaveBeenCalled();
   });
 
+  it('matches a glob whose pattern repeats the search path', async () => {
+    const { executor, context, root } = await setup();
+    await fs.mkdir(path.join(root, 'src', 'nested'), { recursive: true });
+    await fs.writeFile(path.join(root, 'src', 'nested', 'file.ts'), 'export {};\n');
+
+    const result = await executor.glob(
+      { scope: 'local', pattern: 'src/**/*.ts', path: 'src' },
+      context,
+    );
+    expect(result.ok).toBe(true);
+    expect(result.results[0]?.stdout).toContain('nested/file.ts');
+  });
+
+  it('reads numbered line ranges', async () => {
+    const { executor, context } = await setup();
+    const result = await executor.readFile(
+      { scope: 'local', path: 'deploy.sh', line_offset: 2, line_limit: 1 },
+      context,
+    );
+    expect(result.ok).toBe(true);
+    expect(result.results[0]?.stdout).toBe('2: echo deploy');
+    expect(result.summary).toContain('lines 2-2');
+  });
+
   it('edits one exact match after approval', async () => {
     const { executor, context, approveLocalWrite } = await setup();
     const result = await executor.localEdit(
