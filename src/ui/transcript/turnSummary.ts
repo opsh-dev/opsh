@@ -118,10 +118,9 @@ export function retrySummaryLine(retry: AgentTurnRetryState, now = Date.now()): 
 }
 
 function statusBreakdown(counts: TurnCounts): string[] {
-  return [
-    counts.running > 0 ? `${counts.running} running` : '',
-    counts.failed > 0 ? `${counts.failed} failed` : '',
-  ].filter((part) => part.length > 0);
+  // Running calls change on every tool transition. Showing that count on the
+  // summary makes the line flicker, so only failures get a status suffix.
+  return counts.failed > 0 ? [`${counts.failed} failed`] : [];
 }
 
 function thoughtLabel(counts: TurnCounts): string {

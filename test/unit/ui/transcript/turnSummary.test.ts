@@ -144,14 +144,14 @@ describe('turn summary line', () => {
     }
   });
 
-  it('reports running work on the summary line', () => {
+  it('does not add a running term that can flicker', () => {
     const line = turnSummaryLine({
       counts: {
         ...counts,
         thoughts: 0,
         commands: 0,
         edits: 0,
-        reads: 0,
+        reads: 2,
         searches: 0,
         other: 0,
         failed: 0,
@@ -160,7 +160,7 @@ describe('turn summary line', () => {
       startedAt: 0,
       expanded: false,
     });
-    expect(line).toContain('2 running');
-    expect(line).not.toContain('Thinking');
+    expect(line).toContain('2 reads');
+    expect(line).not.toContain('running');
   });
 });
