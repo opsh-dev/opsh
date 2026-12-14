@@ -40,8 +40,8 @@ describe('ActivityRecorder', () => {
       expect(recorder.steps[0].text).toHaveLength(2_000);
     }
 
-    for (let index = 0; index < 60; index++) recorder.tool(`call-${index}`);
-    expect(recorder.steps).toHaveLength(50);
+    for (let index = 0; index < 260; index++) recorder.tool(`call-${index}`);
+    expect(recorder.steps).toHaveLength(200);
     expect(recorder.steps.at(-1)).toMatchObject({ kind: 'tool' });
   });
 });

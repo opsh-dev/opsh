@@ -89,6 +89,44 @@ describe('conversation context', () => {
     ]);
   });
 
+  it('keeps every action for transcript restoration while bounding the model summary', () => {
+    const calls = Array.from({ length: 20 }, (_, index) => ({
+      id: `call-${index}`,
+      name: 'read_file',
+      input: { path: `file-${index}.ts` },
+      result: {
+        tool: 'read_file',
+        ok: true,
+        summary: `summary-${index}`,
+        results: [],
+      },
+    }));
+    const context = new ConversationContext();
+    context.record(
+      task({
+        activity: calls.map((call, index) => ({
+          kind: 'tool' as const,
+          callId: call.id,
+          label: `label-${index}`,
+        })),
+        toolCalls: calls,
+      }),
+      new Redactor(),
+    );
+
+    const turn = context.snapshot().turns[0]!;
+    expect(turn.actions).toHaveLength(20);
+    expect(turn.actions[0]?.label).toBe('label-0');
+    expect(turn.actions[19]?.label).toBe('label-19');
+    expect(turn.steps).toHaveLength(20);
+    expect(turn.steps?.[19]).toEqual({ kind: 'tool', action: 19 });
+
+    // The model-facing fallback still uses only the most recent dozen actions.
+    const text = JSON.stringify(context.messages());
+    expect(text).toContain('summary-19');
+    expect(text).not.toContain('summary-0');
+  });
+
   it('uses native turn messages instead of the clipped action projection', () => {
     const context = new ConversationContext();
     context.record(task(), new Redactor(), undefined, [

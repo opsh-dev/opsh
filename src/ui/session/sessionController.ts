@@ -19,6 +19,7 @@ import { modelDisplay } from '../../llm/registry.js';
 import type { Redactor } from '../../safety/redaction.js';
 import type { Tone } from '../format.js';
 import { buildSessionHistory } from './sessionHistory.js';
+import { restoreTruncatedTaskHistory } from './taskBackfill.js';
 import { TabViewStore, type TabViewBridge, type TabViewState } from './tabView.js';
 import type { SessionTabState, SessionTabTransition, UIState } from '../state.js';
 import type { TranscriptStream } from '../transcript/transcriptStream.js';
@@ -400,12 +401,12 @@ export class SessionController {
           .filter((id) => !new Set(this.deps.hiddenSessionIds()).has(id));
 
     if (resume && resume !== 'latest') {
-      const file = await this.store.load(resume);
+      const file = await this.loadSession(resume);
       if (!file) throw new Error(`opsh: session "${resume}" was not found.`);
       if (!openIds.includes(resume)) openIds.push(resume);
       for (const id of openIds) {
         if (id === resume) continue;
-        const other = await this.store.load(id);
+        const other = await this.loadSession(id);
         if (other) this.createTab(other);
       }
       const tab = this.createTab(file);
@@ -428,7 +429,7 @@ export class SessionController {
       if (!openIds.includes(latest.meta.id)) openIds.push(latest.meta.id);
       for (const id of openIds) {
         if (id === latest.meta.id) continue;
-        const other = await this.store.load(id);
+        const other = await this.loadSession(id);
         if (other) this.createTab(other);
       }
       const tab = this.createTab(latest);
@@ -441,7 +442,7 @@ export class SessionController {
     }
 
     for (const id of openIds) {
-      const file = await this.store.load(id);
+      const file = await this.loadSession(id);
       if (file) this.createTab(file);
     }
     this.order = openIds.filter((id) => this.tabs.has(id));
@@ -635,6 +636,13 @@ export class SessionController {
 
   async save(): Promise<boolean> {
     return this.activeTab ? this.saveTab(this.activeTab) : true;
+  }
+
+  /** Load a session and repair transcripts saved under the old action cap. */
+  private async loadSession(id: string): Promise<SessionFile | undefined> {
+    const file = await this.store.load(id);
+    if (file) await restoreTruncatedTaskHistory(file.context);
+    return file;
   }
 
   private async saveTab(tab: OpenTab, quiet = false): Promise<boolean> {
@@ -915,7 +923,7 @@ export class SessionController {
       const wasOpen = this.deps.getState().sessionTabs.some((tab) => tab.id === id);
       const existing = this.tabs.get(id);
       const opened = existing === undefined;
-      const file = existing?.file ?? (await this.store.load(id));
+      const file = existing?.file ?? (await this.loadSession(id));
       if (!file) {
         this.deps.error(`Session "${id}" was not found.`);
         return;
@@ -1026,7 +1034,7 @@ export class SessionController {
     const closing = index >= 0 ? tabs[index] : undefined;
     const transition = closing ? this.closeTransition(closing, index, false) : undefined;
     const open = this.tabs.get(id);
-    const file = open?.file ?? (await this.store.load(id));
+    const file = open?.file ?? (await this.loadSession(id));
     const running = open?.runtime.isBusy() === true || open?.view.snapshot().taskRunning === true;
     const blank = open ? this.isBlankScratch(open) : !file;
     this.order = this.order.filter((tabId) => tabId !== id);
@@ -1058,7 +1066,7 @@ export class SessionController {
     for (const tab of candidates) {
       const open = this.tabs.get(tab.id);
       if (open) return open.file;
-      const file = await this.store.load(tab.id);
+      const file = await this.loadSession(tab.id);
       if (file) return file;
     }
     return undefined;
@@ -1125,7 +1133,7 @@ export class SessionController {
       tab.view.update({ showWelcome: false });
       return this.saveTab(tab, true);
     }
-    const file = await this.store.load(id);
+    const file = await this.loadSession(id);
     if (!file) return false;
     file.meta.title = name;
     file.meta.titleSource = 'manual';

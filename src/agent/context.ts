@@ -9,7 +9,11 @@ import { compactMessages, estimateMessagesChars } from './compaction.js';
 const CONTEXT_CHAR_BUDGET = 48_000;
 const SUMMARY_CHAR_LIMIT = 8_000;
 const MAX_TURNS = 100;
+/** Actions included in the compact model-facing turn summary. */
 const MAX_ACTIONS = 12;
+/** Actions and steps kept for restoring the visible transcript; matches the session schema. */
+const MAX_STORED_ACTIONS = 200;
+const MAX_STORED_STEPS = 200;
 const ACTION_OUTPUT_CHARS = 600;
 /** Bound one task's model-facing history; older output is shortened first. */
 const TURN_MESSAGE_BUDGET = 60_000;
@@ -177,16 +181,58 @@ function resultOutput(result: ToolResultLike): string | undefined {
   return parts.length > 0 ? clip(parts.join('\n\n'), ACTION_OUTPUT_CHARS) : undefined;
 }
 
+/** Best-effort tool-start label for task files saved before labels were kept. */
+function startLabel(name: string, input: Record<string, unknown> | undefined): string | undefined {
+  const text = (key: string): string =>
+    typeof input?.[key] === 'string' ? (input[key] as string).trim() : '';
+  switch (name) {
+    case 'read_file':
+      return text('path') ? `read ${text('path')}` : undefined;
+    case 'list_files':
+      return text('path') || '.';
+    case 'glob':
+    case 'grep': {
+      const pattern = text('pattern');
+      if (!pattern) return undefined;
+      const path = text('path');
+      return `${pattern}${path ? ` in ${path}` : ''}`;
+    }
+    case 'run_command':
+      return text('command') || undefined;
+    case 'write_file':
+      return text('path') ? `write ${text('path')}` : undefined;
+    case 'edit_file':
+      return text('path') ? `edit ${text('path')}` : undefined;
+    case 'multi_edit':
+      return text('path') ? `multi-edit ${text('path')}` : undefined;
+    case 'delete_file':
+    case 'mkdir':
+      return text('path') || undefined;
+    case 'move_file':
+      return text('from') && text('to') ? `${text('from')} -> ${text('to')}` : undefined;
+    case 'webfetch':
+      return text('url') || undefined;
+    default:
+      return undefined;
+  }
+}
+
 function actionFromToolCall(call: TaskRecord['toolCalls'][number]): ContextAction {
   const result = call.result as ToolResultLike | undefined;
-  const input = call.input as { command?: unknown } | undefined;
+  const input = call.input as Record<string, unknown> | undefined;
   const command =
     call.name === 'run_command' && typeof input?.command === 'string'
       ? clip(input.command.trim(), 500)
       : undefined;
+  const label = startLabel(call.name, input);
   if (!result || typeof result !== 'object') {
     const fallback = call.error ? clip(call.error, ACTION_OUTPUT_CHARS) : 'No result recorded.';
-    return { tool: call.name, summary: fallback, outcomes: [] };
+    return {
+      tool: call.name,
+      summary: fallback,
+      outcomes: [],
+      ...(label ? { label } : {}),
+    };
   }
   const results = (result.results ?? []).map((entry) => ({
     host: entry.host,
@@ -209,6 +255,7 @@ function actionFromToolCall(call: TaskRecord['toolCalls'][number]): ContextActio
     tool: result.tool ?? call.name,
     ok: result.ok,
     summary: result.summary ?? (result.ok === false ? 'Tool failed.' : 'Tool completed.'),
+    ...(label ? { label } : {}),
     ...(command ? { command } : {}),
     outcomes: (result.results ?? []).map(outcomeOf),
     ...(resultOutput(result) ? { output: resultOutput(result) } : {}),
@@ -253,13 +300,14 @@ function actionFromCommand(result: CommandResult): ContextAction {
 }
 
 function buildActions(task: TaskRecord): ContextAction[] {
-  // The plan and final summary are already carried separately. Keep the
-  // operational calls whose results matter for follow-up work.
+  // The plan and final summary are already carried separately. Keep every
+  // operational call for transcript restoration; the model-facing summary
+  // below trims its own list to MAX_ACTIONS.
   const actions =
     task.toolCalls.length > 0
       ? task.toolCalls.map(actionFromToolCall)
       : task.commandResults.map(actionFromCommand);
-  return actions.slice(-MAX_ACTIONS);
+  return actions.slice(-MAX_STORED_ACTIONS);
 }
 
 function assistantText(turn: ContextTurn): string {
@@ -270,6 +318,7 @@ function assistantText(turn: ContextTurn): string {
   if (turn.actions.length > 0) {
     sections.push(
       `Actions:\n${turn.actions
+        .slice(-MAX_ACTIONS)
         .map((action) => {
           const lines = [`- ${action.tool}: ${action.summary}`];
           if (action.outcomes.length > 0) lines.push(`  ${action.outcomes.join('; ')}`);
@@ -409,7 +458,7 @@ export function contextTurnFromTask(
     ...(turnMode ? { mode: turnMode } : {}),
     targetExpression: task.targetExpression,
     targetHosts: [...task.targetHosts],
-    ...(steps.length > 0 ? { steps } : {}),
+    ...(steps.length > 0 ? { steps: steps.slice(0, MAX_STORED_STEPS) } : {}),
     ...(task.plan
       ? {
           plan: redactor.redact(task.plan.text),
