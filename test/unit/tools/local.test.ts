@@ -200,6 +200,13 @@ describe('local tools', () => {
     );
     expect(result.ok).toBe(true);
     expect(result.results[0]?.stdout).toContain('nested/file.ts');
+
+    const workspaceRelative = await executor.glob(
+      { scope: 'local', pattern: 'src/**/*.ts' },
+      context,
+    );
+    expect(workspaceRelative.ok).toBe(true);
+    expect(workspaceRelative.results[0]?.stdout).toContain('src/nested/file.ts');
   });
 
   it('reads numbered line ranges', async () => {

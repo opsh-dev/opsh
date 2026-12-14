@@ -177,8 +177,9 @@ function localSearchEntries(
   for (const entry of workspace.listTreeSync()) {
     if (entry.type !== 'file') continue;
     if (prefix && entry.path !== prefix && !entry.path.startsWith(`${prefix}/`)) continue;
-    const relative =
-      !prefix || entry.path === prefix
+    const relative = !prefix
+      ? entry.path
+      : entry.path === prefix
         ? (entry.path.split('/').pop() ?? entry.path)
         : entry.path.slice(prefix.length + 1);
     entries.push({ path: entry.path, relative });
