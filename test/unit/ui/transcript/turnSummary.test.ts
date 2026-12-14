@@ -137,12 +137,7 @@ describe('turn summary line', () => {
       finishedAt: 5_000,
       expanded: false,
     });
-    expect(line).toContain('2 commands');
-    expect(line).toContain('1 edit');
-    expect(line).toContain('3 reads');
-    expect(line).toContain('4 searches');
-    expect(line).toContain('1 tool');
-    expect(line).toContain('1 failed');
+    expect(line).toContain('2 commands, 1 edit, 3 reads, 4 searches, 1 tool, 1 failed');
     expect(line).not.toContain('thought');
   });
 
@@ -152,7 +147,7 @@ describe('turn summary line', () => {
       { maxWidth: 28 },
     );
     expect(line.length).toBeLessThanOrEqual(28);
-    expect(line).toContain('11 tools');
+    expect(line).toContain('11 tools, 1 failed');
     expect(line).not.toContain('commands');
   });
 

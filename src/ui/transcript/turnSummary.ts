@@ -133,7 +133,7 @@ function toolBreakdown(counts: TurnCounts, active: boolean): string {
     counts.other > 0 ? countLabel(counts.other, 'tool') : '',
     ...statusBreakdown(counts),
   ].filter((part) => part.length > 0);
-  if (parts.length > 0) return parts.join(' · ');
+  if (parts.length > 0) return parts.join(', ');
   return active ? 'Thinking…' : 'no tools';
 }
 
@@ -167,7 +167,7 @@ export function turnSummaryLine(
   const compact = [
     total > 0 ? countLabel(total, 'tool') : '',
     ...statusBreakdown(turn.counts),
-  ].filter((part) => part.length > 0).join(' · ') || (active ? 'Thinking…' : 'no tools');
+  ].filter((part) => part.length > 0).join(', ') || (active ? 'Thinking…' : 'no tools');
   const shorter = `${spinner} ${compact} · ${duration}${hint}`;
   if (shorter.length <= options.maxWidth) return shorter;
   const shortest = `${spinner} ${compact}${hint}`;
