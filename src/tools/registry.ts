@@ -636,6 +636,41 @@ const TOOLS: ToolSpec[] = [
   }),
 ];
 
+
+/** Tools whose handler emits its own tool-start/tool-result pair. */
+const EVENT_TOOLS = new Set([
+  'run_command',
+  'list_files',
+  'glob',
+  'grep',
+  'read_file',
+  'write_file',
+  'edit_file',
+  'multi_edit',
+  'delete_file',
+  'move_file',
+  'mkdir',
+  'upload_file',
+  'download_file',
+]);
+
+export function toolEmitsEvents(name: string): boolean {
+  return EVENT_TOOLS.has(name);
+}
+
+/** Short, redaction-safe label for a tool call before its handler runs. */
+export function toolStartSummary(name: string, input: Record<string, unknown>): string {
+  if (typeof input.url === 'string') return input.url;
+  if (name === 'read_output' || name === 'job_output' || name === 'job_stop') {
+    return typeof input.id === 'string' ? input.id : name;
+  }
+  if (typeof input.question === 'string') return input.question;
+  if (name === 'propose_plan' || name === 'summarize') return '';
+  if (Array.isArray(input.todos)) return `${input.todos.length} step(s)`;
+  if (name === 'list_jobs') return input.all === true ? 'all' : 'active';
+  return name;
+}
+
 const BY_NAME = new Map(TOOLS.map((tool) => [tool.name, tool]));
 
 export function toolSpec(name: string): ToolSpec | undefined {

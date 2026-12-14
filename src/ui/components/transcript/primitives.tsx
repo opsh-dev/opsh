@@ -6,7 +6,7 @@ import { groupTone } from '../../transcript/toolGroup.js';
 import type { useTheme } from '../ThemeProvider.js';
 
 export function railColor(theme: ReturnType<typeof useTheme>, group: ToolGroup): string {
-  const tone = groupTone(group.outputs);
+  const tone = groupTone(group.outputs, group.tool.ok);
   if (tone === 'error') return theme.text.feedback.error.base;
   if (tone === 'warning') return theme.text.feedback.warning.base;
   if (tone === 'success') return theme.text.feedback.success.base;

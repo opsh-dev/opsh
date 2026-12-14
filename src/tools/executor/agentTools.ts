@@ -106,7 +106,11 @@ export function updateTodo(
   const summary = todos.length === 0
     ? 'Todos cleared'
     : `${counts('completed')}/${todos.length} completed, ${counts('in_progress')} in progress, ${counts('pending')} pending, ${counts('cancelled')} cancelled`;
-  const lines = todos.map((todo, index) => `${index + 1}. [${todo.status}] ${todo.content}`);
+  const safeTodos = todos.map((todo) => ({
+    ...todo,
+    content: runtime.options.redactor.redact(todo.content),
+  }));
+  const lines = safeTodos.map((todo, index) => `${index + 1}. [${todo.status}] ${todo.content}`);
   return {
     tool: 'update_todo',
     ok: true,
@@ -121,6 +125,6 @@ export function updateTodo(
         stderr: '',
       },
     ],
-    data: { todos },
+    data: { todos: safeTodos },
   };
 }

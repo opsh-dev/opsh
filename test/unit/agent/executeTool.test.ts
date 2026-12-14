@@ -49,7 +49,7 @@ function runtime(readOnly = false): {
   return {
     runtime: {
       readOnly,
-      options: { executor: { runCommand, updateTodo }, redactor: new Redactor() },
+      options: { executor: { runCommand, updateTodo, emit: vi.fn() }, redactor: new Redactor() },
     } as unknown as AgentRuntime,
     runCommand,
   };

@@ -87,6 +87,8 @@ export type TranscriptItem =
       risk?: string;
       tool?: string;
       hosts?: string[];
+      /** Result status when a tool has no per-host output. */
+      ok?: boolean;
       byUser?: boolean;
       userCommand?: string;
       /** Approval mode when a `/run` prompt was sent. */

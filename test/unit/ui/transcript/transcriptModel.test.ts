@@ -9,7 +9,7 @@ import {
   retrySummaryLine,
   turnSummaryLine,
 } from '../../../../src/ui/transcript/turnSummary.js';
-import { groupTone } from '../../../../src/ui/transcript/toolGroup.js';
+import { groupTone, toolStepLine } from '../../../../src/ui/transcript/toolGroup.js';
 import {
   hostLineCount,
   hostStatusLabel,
@@ -66,6 +66,33 @@ describe('tool call grouping', () => {
 
     const foreign = groupTranscript([tool(1), host(1, 'other')]);
     expect(foreign.map((block) => block.kind)).toEqual(['tool', 'host-output']);
+  });
+
+  it('groups interleaved parallel results by tool id', () => {
+    const first = { ...tool(1), tool: 'list_files', text: 'read-only: src', hosts: ['local'] };
+    const second = { ...tool(2), tool: 'glob', text: 'read-only: src/**/*.ts', hosts: ['local'] };
+    const blocks = groupTranscript([
+      first,
+      second,
+      host(1, 't1', { host: 'local' }),
+      host(2, 't2', { host: 'local' }),
+    ]);
+    expect(blocks.map((block) => block.kind)).toEqual(['tool-group', 'tool-group']);
+    expect((blocks[0] as ToolGroup).outputs.map((item) => item.id)).toEqual(['h1']);
+    expect((blocks[1] as ToolGroup).outputs.map((item) => item.id)).toEqual(['h2']);
+    expect(toolStepLine(blocks[0] as ToolGroup)).toBe('✓ list · src · local');
+    expect(toolStepLine(blocks[1] as ToolGroup)).toBe('✓ glob · src/**/*.ts · local');
+  });
+
+  it('renders local tool headers consistently', () => {
+    const toolItem = { ...tool(1), tool: 'list_files', text: 'read-only: src', hosts: ['local'] };
+    const group: ToolGroup = {
+      kind: 'tool-group',
+      id: 'group-t1',
+      tool: toolItem as ToolGroup['tool'],
+      outputs: [host(1, 't1', { host: 'local' }) as ToolGroup['outputs'][number]],
+    };
+    expect(toolStepLine(group)).toBe('✓ list · src · local');
   });
 
   it('marks blocked results as errors in the block rail', () => {

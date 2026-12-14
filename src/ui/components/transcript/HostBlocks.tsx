@@ -12,7 +12,7 @@ import {
   hostStdout,
   hostTailPreview,
 } from '../../transcript/hostOutputText.js';
-import { toolParts, toolStepLine } from '../../transcript/toolGroup.js';
+import { groupIcon, toolHostSuffix, toolParts, toolStepLine } from '../../transcript/toolGroup.js';
 import { textAttributes } from '../style.js';
 import { useTheme } from '../ThemeProvider.js';
 import { hostSurface, Rail, railColor } from './primitives.js';
@@ -126,8 +126,8 @@ export function ToolGroupBlock(props: {
   const theme = useTheme();
   const { group } = props;
   const parts = toolParts(group.tool);
-  const totalHosts = Math.max(group.tool.hosts?.length ?? 0, group.outputs.length);
-  const hostCount = `${totalHosts} ${totalHosts === 1 ? 'host' : 'hosts'}`;
+  const icon = groupIcon(group.outputs, group.tool.ok);
+  const hostSuffix = toolHostSuffix(group.tool, group.outputs);
 
   if (group.tool.byUser === true) {
     // `/run` keeps its operator prompt in the normal You box, with the grouped
@@ -167,13 +167,13 @@ export function ToolGroupBlock(props: {
           <span fg={theme.text.base}>{toolStepLine(group)}</span>
         ) : (
           <>
-            <span fg={theme.text.muted}>{parts.icon} </span>
+            <span fg={theme.text.muted}>{icon} </span>
             <span attributes={textAttributes({ bold: true })} fg={theme.text.base}>{parts.label}</span>
-            {parts.risk ? <span fg={riskColor(theme, parts.risk)}>  {parts.risk}</span> : null}
+            {parts.risk ? <span fg={riskColor(theme, parts.risk)}> · {parts.risk}</span> : null}
             {!parts.isCommand && parts.summary ? (
-              <span fg={theme.text.muted}>  {parts.summary}</span>
+              <span fg={theme.text.muted}> · {parts.summary}</span>
             ) : null}
-            <span fg={theme.text.faint}>  {hostCount}</span>
+            {hostSuffix ? <span fg={theme.text.faint}>{hostSuffix}</span> : null}
           </>
         )}
       </text>

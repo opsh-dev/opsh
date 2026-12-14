@@ -1,7 +1,7 @@
 import type { LLMToolUseBlock } from '../llm/types.js';
 import type { TaskRecord, TodoItem } from '../core/types.js';
 import type { ToolResult } from '../tools/executor.js';
-import { toolSpec } from '../tools/registry.js';
+import { toolEmitsEvents, toolSpec, toolStartSummary } from '../tools/registry.js';
 import type { AgentRuntime } from './runtime.js';
 import type { RunTaskOptions } from './types.js';
 
@@ -41,6 +41,16 @@ export function executeTool(
       results: [],
     };
   }
+  const executor = runtime.options.executor;
+  if (!toolEmitsEvents(spec.name)) {
+    executor.emit({
+      type: 'tool-start',
+      name: spec.name,
+      summary: runtime.options.redactor.redact(toolStartSummary(spec.name, parsed.input)),
+      hosts: [],
+      callId: toolUse.id,
+    });
+  }
   const context = {
     taskId: task.id,
     callId: toolUse.id,
@@ -53,9 +63,18 @@ export function executeTool(
     ...(task.planHash ? { planHash: task.planHash } : {}),
     ...(run.workspace ? { workspace: run.workspace } : {}),
   };
-  const result = spec.handler(runtime.options.executor, parsed.input, context);
-  if (toolUse.name === 'update_todo' && Array.isArray(parsed.input.todos)) {
-    task.todos = parsed.input.todos as TodoItem[];
-  }
-  return result;
+  const finish = (result: ToolResult): ToolResult => {
+    if (!toolEmitsEvents(spec.name)) {
+      executor.emit({ type: 'tool-result', name: spec.name, result, callId: toolUse.id });
+    }
+    if (toolUse.name === 'update_todo' && Array.isArray(parsed.input.todos)) {
+      task.todos = (parsed.input.todos as TodoItem[]).map((todo) => ({
+        ...todo,
+        content: runtime.options.redactor.redact(todo.content),
+      }));
+    }
+    return result;
+  };
+  const result = spec.handler(executor, parsed.input, context);
+  return result instanceof Promise ? result.then(finish) : finish(result);
 }

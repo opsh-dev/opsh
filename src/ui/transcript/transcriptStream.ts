@@ -513,6 +513,14 @@ export class TranscriptStream {
             event.result.ok ? 'info' : 'warn',
           );
         }
+        if (toolId) {
+          const transcript = [...this.deps.getState().transcript];
+          const index = transcript.findIndex((item) => item.kind === 'tool' && item.id === toolId);
+          if (index >= 0) {
+            transcript[index] = { ...(transcript[index] as Extract<TranscriptItem, { kind: 'tool' }>), ok: event.result.ok };
+            this.deps.update({ transcript });
+          }
+        }
         if (event.callId) this.activeToolIds.delete(event.callId);
         if (!event.callId || this.activeToolId === toolId) this.activeToolId = undefined;
         break;
