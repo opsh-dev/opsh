@@ -54,11 +54,6 @@ export class TranscriptStream {
       id: turnId,
       expanded: false,
       startedAt: Date.now(),
-      thoughts: 0,
-      commands: 0,
-      edits: 0,
-      reads: 0,
-      searches: 0,
     };
     this.deps.update({ turns, activeTurnId: turnId });
     return turnId;
@@ -74,17 +69,6 @@ export class TranscriptStream {
     this.deps.update({
       turns: { ...state.turns, [id]: { ...turn, finishedAt } },
       activeTurnId: id,
-    });
-  }
-
-  private bumpTurn(field: 'thoughts' | 'commands' | 'edits' | 'reads' | 'searches'): void {
-    const id = this.turnId();
-    if (!id) return;
-    const state = this.deps.getState();
-    const turn = state.turns[id];
-    if (!turn) return;
-    this.deps.update({
-      turns: { ...state.turns, [id]: { ...turn, [field]: turn[field] + 1 } },
     });
   }
 
@@ -291,7 +275,6 @@ export class TranscriptStream {
           ...(turnId ? { turnId } : {}),
         };
         this.streamingThinkingId = itemId;
-        this.bumpTurn('thoughts');
       }
       transcript.push(item);
     } else {
@@ -377,17 +360,6 @@ export class TranscriptStream {
           ...(userMode ? { userMode } : {}),
           ...(turnId ? { turnId } : {}),
         });
-        const count =
-          event.name === 'run_command'
-            ? 'commands'
-            : event.name === 'write_file' || event.name === 'edit_file'
-              ? 'edits'
-              : event.name === 'read_file'
-                ? 'reads'
-                : event.name === 'grep' || event.name === 'glob'
-                  ? 'searches'
-                  : undefined;
-        if (count) this.bumpTurn(count);
         this.deps.update({ transcript });
         break;
       }

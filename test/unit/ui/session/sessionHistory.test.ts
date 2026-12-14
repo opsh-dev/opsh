@@ -124,11 +124,6 @@ describe('session history', () => {
       expanded: false,
       startedAt: Date.parse('2026-11-26T09:59:52.000Z'),
       finishedAt: Date.parse('2026-11-26T10:00:00.000Z'),
-      thoughts: 2,
-      commands: 1,
-      edits: 0,
-      reads: 0,
-      searches: 0,
     });
     expect(Object.keys(turns)).toHaveLength(2);
   });

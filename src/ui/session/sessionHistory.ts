@@ -68,7 +68,6 @@ function actionItems(
   turnId: string,
   at: number,
   nextId: () => string,
-  state: AgentTurnState,
 ): TranscriptItem[] {
   const items: TranscriptItem[] = [];
   const outcomes = action.outcomes
@@ -91,9 +90,6 @@ function actionItems(
     turnId,
   };
   items.push(tool);
-  if (action.tool === 'run_command' || action.tool === undefined) state.commands += 1;
-  else if (action.tool === 'write_file' || action.tool === 'edit_file') state.edits += 1;
-  else if (action.tool === 'read_file') state.reads += 1;
 
   if (results.length > 0) {
     for (const result of results) {
@@ -203,11 +199,6 @@ export function buildSessionHistory(
       expanded: false,
       startedAt,
       finishedAt: at,
-      thoughts: 0,
-      commands: 0,
-      edits: 0,
-      reads: 0,
-      searches: 0,
     };
     turns[turnId] = state;
 
@@ -238,7 +229,6 @@ export function buildSessionHistory(
             turnId,
             ...(step.durationMs !== undefined ? { durationMs: step.durationMs } : {}),
           });
-          state.thoughts += 1;
         } else if (step.kind === 'assistant') {
           items.push({
             id: nextId(),
@@ -252,7 +242,7 @@ export function buildSessionHistory(
           const action = turn.actions[step.action];
           if (!action || usedActions.has(step.action)) continue;
           usedActions.add(step.action);
-          items.push(...actionItems(action, turnId, at, nextId, state));
+          items.push(...actionItems(action, turnId, at, nextId));
         }
       }
     } else if (turn.thinking?.trim()) {
@@ -264,14 +254,13 @@ export function buildSessionHistory(
         at,
         turnId,
       });
-      state.thoughts += 1;
     }
 
     pushPlan();
     for (let index = 0; index < turn.actions.length; index++) {
       if (usedActions.has(index)) continue;
       const action = turn.actions[index]!;
-      items.push(...actionItems(action, turnId, at, nextId, state));
+      items.push(...actionItems(action, turnId, at, nextId));
     }
 
     items.push({

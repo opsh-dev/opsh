@@ -22,13 +22,19 @@ export interface ToolGroup {
 
 export type TranscriptBlock = TranscriptItem | ToolGroup;
 
-/** Aggregate step counters shown in a collapsed agent turn. */
+/** Aggregate tool-call counters shown in a collapsed agent turn. */
 export interface TurnCounts {
   thoughts: number;
   commands: number;
   edits: number;
   reads: number;
   searches: number;
+  /** Finished tools outside the command/file/search buckets. */
+  other: number;
+  /** Finished calls that failed, timed out, or were blocked. */
+  failed: number;
+  /** Calls that have started but not finished yet. */
+  running: number;
 }
 
 /** A user prompt and the agent work it triggered, rendered as one turn. */

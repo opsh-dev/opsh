@@ -386,11 +386,6 @@ describe('agent turn state', () => {
     const state = store.getSnapshot();
     expect(state.turns[turnId]).toMatchObject({
       expanded: false,
-      thoughts: 1,
-      commands: 1,
-      edits: 0,
-      reads: 0,
-      searches: 0,
     });
     expect(state.turns[turnId]?.finishedAt).toBeTypeOf('number');
     expect(state.activeTurnId).toBe(turnId);

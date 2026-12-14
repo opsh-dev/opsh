@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { LLMToolDefinition } from '../llm/types.js';
+import { toolCatalogEntry } from './catalog.js';
 import type { ToolExecutor } from './executor.js';
 import type { ToolContext, ToolResult } from './executor/types.js';
 
@@ -104,6 +105,9 @@ function modelDefinition(
 }
 
 function defineTool<Input extends Record<string, unknown>>(config: ToolConfig<Input>): ToolSpec {
+  if (!toolCatalogEntry(config.name)) {
+    throw new Error(`Tool "${config.name}" is missing transcript catalog metadata.`);
+  }
   return {
     name: config.name,
     description: config.description,

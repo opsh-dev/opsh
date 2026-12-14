@@ -142,10 +142,5 @@ export interface AgentTurnState {
   expanded: boolean;
   startedAt: number;
   finishedAt?: number;
-  thoughts: number;
-  commands: number;
-  edits: number;
-  reads: number;
-  searches: number;
   retry?: AgentTurnRetryState;
 }

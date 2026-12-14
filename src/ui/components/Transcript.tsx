@@ -60,6 +60,7 @@ export const Transcript = React.memo(function Transcript(props: {
   rows: readonly TranscriptRow[];
   scroll: React.RefObject<ScrollBoxRenderable | null>;
   viewportHeight: number;
+  width: number;
   view: TranscriptViewState;
   syntaxStyle: SyntaxStyle;
   finalSyntaxStyle: SyntaxStyle;
@@ -156,6 +157,7 @@ export const Transcript = React.memo(function Transcript(props: {
             onHeight={onHeight}
             syntaxStyle={props.syntaxStyle}
             finalSyntaxStyle={props.finalSyntaxStyle}
+            width={Math.max(1, props.width - 2)}
             onToggleTurn={props.onToggleTurn}
             onTurnMenu={props.onTurnMenu}
           />

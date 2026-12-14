@@ -128,6 +128,7 @@ function Welcome({ info }: { info: WelcomeInfo }): React.ReactNode {
 /** Collapsed execution summary; the click target mirrors Ctrl+O. */
 function TurnSummary(props: {
   row: Extract<TranscriptRow, { kind: 'summary' }>;
+  maxWidth: number;
   onToggleTurn?: (id: string) => void;
 }): React.ReactNode {
   const theme = useTheme();
@@ -137,7 +138,10 @@ function TurnSummary(props: {
   const spinner = active
     ? TURN_SPINNER_FRAMES[Math.floor(Date.now() / 120) % TURN_SPINNER_FRAMES.length]!
     : GLYPHS.ready;
-  const line = turnSummaryLine({ ...row, counts: row }, { spinner, showHint: row.showHint });
+  const line = turnSummaryLine(
+    { ...row, counts: row },
+    { spinner, showHint: row.showHint, maxWidth: props.maxWidth },
+  );
   return (
     <box
       flexDirection="column"
@@ -166,6 +170,7 @@ function RetryLine(props: { retry: AgentTurnRetryState }): React.ReactNode {
 export interface RowStyles {
   syntaxStyle: SyntaxStyle;
   finalSyntaxStyle: SyntaxStyle;
+  width: number;
   onToggleTurn?: (id: string) => void;
 }
 
@@ -184,7 +189,13 @@ export function RowContent(props: RowStyles & { row: TranscriptRow }): React.Rea
     case 'retry':
       return <RetryLine retry={row.retry} />;
     case 'summary':
-      return <TurnSummary row={row} onToggleTurn={props.onToggleTurn} />;
+      return (
+        <TurnSummary
+          row={row}
+          maxWidth={props.width}
+          onToggleTurn={props.onToggleTurn}
+        />
+      );
     case 'step':
       return (
         <Rail color={theme.background.raised.high}>

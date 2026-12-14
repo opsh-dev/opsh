@@ -1,31 +1,7 @@
+import { toolLabel } from '../../tools/catalog.js';
 import { GLYPHS, SPINNER_FRAMES } from '../design.js';
 import { countLabel } from '../format.js';
 import type { HostOutputItem, ToolGroup, ToolItem } from './blocks.js';
-
-const TOOL_LABELS: Record<string, string> = {
-  run_command: 'shell',
-  read_file: 'read',
-  read_output: 'output',
-  write_file: 'write',
-  edit_file: 'edit',
-  multi_edit: 'multi-edit',
-  list_files: 'list',
-  delete_file: 'delete',
-  move_file: 'move',
-  mkdir: 'mkdir',
-  grep: 'search',
-  glob: 'glob',
-  upload_file: 'upload',
-  download_file: 'download',
-  list_jobs: 'jobs',
-  job_output: 'job output',
-  job_stop: 'stop job',
-  update_todo: 'todo',
-  webfetch: 'fetch',
-  propose_plan: 'plan',
-  ask_user: 'ask',
-  summarize: 'summary',
-};
 
 const PATH_TOOLS = new Set(['read_file', 'write_file', 'edit_file', 'multi_edit']);
 
@@ -51,7 +27,7 @@ export function toolParts(tool: ToolItem): {
     : rawSummary;
   return {
     name,
-    label: TOOL_LABELS[name] ?? name,
+    label: toolLabel(name),
     ...(risk ? { risk } : {}),
     summary,
     isCommand: name === 'run_command',

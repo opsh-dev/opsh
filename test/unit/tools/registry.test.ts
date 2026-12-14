@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { toolCatalogEntry, toolCatalogNames } from '../../../src/tools/catalog.js';
 import {
   isParallelTool,
   isPlanGatedTool,
@@ -53,6 +54,10 @@ describe('tool registry', () => {
   it('defines every tool once with a consistent model schema', () => {
     const names = toolsForMode(false, true, true).map((tool) => tool.name);
     expect(names).toHaveLength(22);
+    for (const name of names) {
+      expect(toolCatalogEntry(name), `missing transcript metadata for ${name}`).toBeDefined();
+    }
+    expect([...toolCatalogNames()].sort()).toEqual([...names].sort());
     expect(new Set(names).size).toBe(names.length);
     for (const name of names) {
       const spec = toolSpec(name);

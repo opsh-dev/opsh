@@ -13,7 +13,7 @@ import type {
   UserItem,
 } from './blocks.js';
 import { toolParts } from './toolGroup.js';
-import { countTurnSteps } from './turnSummary.js';
+import { countTurnSteps, emptyTurnCounts } from './turnSummary.js';
 import type { AgentTurnState, TranscriptItem } from './types.js';
 
 /**
@@ -341,12 +341,12 @@ export function buildTranscriptTurns(
       }
     }
 
-    const counts = countTurnSteps(steps);
     const first = turn.items[0];
     const state = turns[turn.id];
     const startedAt = state?.startedAt ?? turn.user?.at ?? first?.at ?? Date.now();
     const finishedAt =
       state?.finishedAt ?? (final?.kind === 'summary' ? final.at : undefined);
+    const counts = countTurnSteps(steps, { active: finishedAt === undefined });
     const agentTurn: AgentTurnBlock = {
       kind: 'agent-turn',
       id: turn.id,
@@ -429,7 +429,7 @@ export function buildTranscriptTurns(
       notes: [],
       startedAt: item.at,
       expanded: false,
-      counts: { thoughts: 0, commands: 0, edits: 0, reads: 0, searches: 0 },
+      counts: emptyTurnCounts(),
     });
   }
   return output;
