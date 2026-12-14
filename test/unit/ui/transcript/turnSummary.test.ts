@@ -120,7 +120,7 @@ describe('turn counts', () => {
 
 describe('turn summary line', () => {
   const counts: TurnCounts = {
-    thoughts: 9,
+    thoughts: 2,
     commands: 2,
     edits: 1,
     reads: 3,
@@ -130,34 +130,58 @@ describe('turn summary line', () => {
     running: 0,
   };
 
-  it('shows the finished work breakdown without thought noise', () => {
+  it('shows totals and thoughts without status detail when collapsed', () => {
     const line = turnSummaryLine({
       counts,
       startedAt: 0,
       finishedAt: 5_000,
       expanded: false,
     });
-    expect(line).toContain('2 commands, 1 edit, 3 reads, 4 searches, 1 tool, 1 failed');
-    expect(line).not.toContain('thought');
-  });
-
-  it('folds to a total and then drops the duration at narrow widths', () => {
-    const line = turnSummaryLine(
-      { counts, startedAt: 0, finishedAt: 5_000, expanded: false },
-      { maxWidth: 28 },
-    );
-    expect(line.length).toBeLessThanOrEqual(28);
-    expect(line).toContain('11 tools, 1 failed');
+    expect(line).toContain('11 tools, 2 thoughts');
+    expect(line).not.toContain('failed');
     expect(line).not.toContain('commands');
   });
 
-  it('reports running work while the turn is active', () => {
+  it('shows the category breakdown plus thoughts when expanded', () => {
     const line = turnSummaryLine({
-      counts: { ...counts, commands: 0, edits: 0, reads: 0, searches: 0, other: 0, failed: 0, running: 2 },
+      counts,
+      startedAt: 0,
+      finishedAt: 5_000,
+      expanded: true,
+    });
+    expect(line).toContain(
+      '2 commands, 1 edit, 3 reads, 4 searches, 1 tool, 2 thoughts, 1 failed',
+    );
+  });
+
+  it('folds to the collapsed total at narrow widths', () => {
+    const line = turnSummaryLine(
+      { counts, startedAt: 0, finishedAt: 5_000, expanded: false },
+      { maxWidth: 40 },
+    );
+    expect(line.length).toBeLessThanOrEqual(40);
+    expect(line).toContain('11 tools, 2 thoughts');
+    expect(line).not.toContain('commands');
+  });
+
+  it('counts active work without naming its status when collapsed', () => {
+    const line = turnSummaryLine({
+      counts: {
+        ...counts,
+        thoughts: 0,
+        commands: 0,
+        edits: 0,
+        reads: 0,
+        searches: 0,
+        other: 0,
+        failed: 0,
+        running: 2,
+      },
       startedAt: 0,
       expanded: false,
     });
-    expect(line).toContain('2 running');
+    expect(line).toContain('2 tools');
+    expect(line).not.toContain('running');
     expect(line).not.toContain('Thinking');
   });
 });

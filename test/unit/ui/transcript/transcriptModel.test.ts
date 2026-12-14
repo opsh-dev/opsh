@@ -182,17 +182,17 @@ describe('agent turn layout', () => {
       failed: 0,
       running: 0,
     });
-    expect(turnSummaryLine(turn)).toContain('1 command');
+    expect(turnSummaryLine(turn)).toContain('1 tool, 1 thought');
     expect(turnSummaryLine(turn)).toContain('18.4s');
     expect(turnSummaryLine(turn)).toContain('ctrl+o to expand');
     expect(turnSummaryLine(turn, { showHint: false })).not.toContain('ctrl+o');
-    expect(turnSummaryLine(turn, { showHint: false })).toContain('1 command');
+    expect(turnSummaryLine(turn, { showHint: false })).toContain('1 tool, 1 thought');
   });
 
-  it('breaks down tool categories without thought noise', () => {
+  it('breaks down tool categories plus thoughts when expanded', () => {
     const line = turnSummaryLine({
       counts: {
-        thoughts: 9,
+        thoughts: 2,
         commands: 2,
         edits: 1,
         reads: 3,
@@ -203,14 +203,9 @@ describe('agent turn layout', () => {
       },
       startedAt: 0,
       finishedAt: 5_000,
-      expanded: false,
+      expanded: true,
     });
-    expect(line).toContain('2 commands');
-    expect(line).toContain('1 edit');
-    expect(line).toContain('3 reads');
-    expect(line).toContain('4 searches');
-    expect(line).toContain('1 tool');
-    expect(line).not.toContain('thought');
+    expect(line).toContain('2 commands, 1 edit, 3 reads, 4 searches, 1 tool, 2 thoughts');
   });
 
   it('keeps queued prompts out of the running turn grouping', () => {
