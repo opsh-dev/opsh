@@ -33,29 +33,37 @@ const absolutePath = z
 
 const clientIdentity = z
   .object({
+    id: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/),
     kind: z.enum(['tui', 'exec', 'cli']),
     pid: z.number().int().nonnegative(),
     version: z.string().max(64),
   })
   .strict();
 
-export const helloSchema = z
-  .object({
-    type: z.literal('hello'),
-    protocol: z.number().int(),
-    token: z.string().max(256),
-    client: clientIdentity,
-  })
-  .strict();
+/** Header names a client sends with every request and SSE subscription. */
+export const CLIENT_HEADERS = {
+  id: 'x-opsh-client-id',
+  kind: 'x-opsh-client-kind',
+  pid: 'x-opsh-client-pid',
+  version: 'x-opsh-client-version',
+} as const;
 
-export const requestSchema = z
-  .object({
-    type: z.literal('request'),
-    id: z.number().int().nonnegative(),
-    method: z.string().max(64),
-    params: z.unknown(),
-  })
-  .strict();
+/**
+ * Parse the identity headers. A request without them is not a client this
+ * daemon can route prompts or events to, so it is refused.
+ */
+export function parseClientIdentity(headers: Record<string, string | string[] | undefined>): ClientIdentity {
+  const one = (value: string | string[] | undefined): string | undefined =>
+    Array.isArray(value) ? value[0] : value;
+  const parsed = clientIdentity.safeParse({
+    id: one(headers[CLIENT_HEADERS.id]),
+    kind: one(headers[CLIENT_HEADERS.kind]),
+    pid: Number(one(headers[CLIENT_HEADERS.pid])),
+    version: one(headers[CLIENT_HEADERS.version]),
+  });
+  if (!parsed.success) throw new Error('invalid client identity headers');
+  return parsed.data;
+}
 
 const contextSchema = z.unknown().transform((value, ctx) => {
   try {
@@ -207,10 +215,6 @@ export function parseParams<M extends Method>(method: M, raw: unknown): Params<M
     throw new Error(`invalid ${method} parameters${at}: ${issue?.message ?? 'invalid value'}`);
   }
   return parsed.data;
-}
-
-export function parseHello(raw: unknown): { protocol: number; token: string; client: ClientIdentity } {
-  return helloSchema.parse(raw);
 }
 
 /** Short label for audit records and run listings, for example `tui pid 4242`. */

@@ -59,7 +59,7 @@ async function serve(): Promise<void> {
     fail((error as Error).message);
   }
   if (process.stderr.isTTY) {
-    process.stderr.write(`opsh daemon listening on ${daemon.registration.endpoint} (pid ${process.pid}); Ctrl+C stops it\n`);
+    process.stderr.write(`opsh daemon listening on ${daemon.registration.url} (pid ${process.pid}); Ctrl+C stops it\n`);
   }
   await daemon.closed;
   process.exit(0);
@@ -87,9 +87,11 @@ async function connected(): Promise<DaemonClient> {
 }
 
 async function start(): Promise<void> {
-  const running = await liveRegistration();
+  const running = await findDaemon('cli');
   if (running) {
-    process.stdout.write(`opsh daemon is already running (pid ${running.pid})\n`);
+    const pid = running.registration.pid;
+    running.close();
+    process.stdout.write(`opsh daemon is already running (pid ${pid})\n`);
     return;
   }
   let client: DaemonClient;
@@ -101,7 +103,7 @@ async function start(): Promise<void> {
   }
   const info = await client.request('daemon.info', {});
   client.close();
-  process.stdout.write(`opsh daemon started (pid ${info.pid}, ${info.endpoint})\n`);
+  process.stdout.write(`opsh daemon started (pid ${info.pid}, ${info.url})\n`);
 }
 
 async function stop(args: string[]): Promise<void> {
@@ -157,9 +159,9 @@ async function status(args: string[]): Promise<void> {
   process.stdout.write(
     [
       `opsh daemon running: pid ${info.pid}, opsh ${info.version}, up ${age(info.startedAt)}`,
-      `endpoint: ${info.endpoint}`,
+      `url: ${info.url}`,
       `log: ${daemonLogPath()}`,
-      `clients: ${info.clients - 1}`,
+      `clients: ${info.clients}`,
       `active runs: ${info.runs.length}`,
       ...info.runs.map(runLine),
     ].join('\n') + '\n',
@@ -207,7 +209,6 @@ async function follow(args: string[]): Promise<void> {
     const { run } = await followRun(client, runId, {
       json: flags.has('json'),
       interactive: !flags.has('no-input') && Boolean(process.stdin.isTTY),
-      attach: true,
     });
     process.exitCode = exitCodeFor(run.status);
     if (run.error) process.stderr.write(`opsh: ${run.error}\n`);

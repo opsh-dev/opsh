@@ -15,7 +15,6 @@ function fakeClient(id: string): ClientHandle & { sent: ServerMessage[] } {
     send: (message: ServerMessage) => {
       sent.push(message);
     },
-    sendFrame: () => {},
   } as ClientHandle & { sent: ServerMessage[] };
 }
 

@@ -12,7 +12,6 @@ import { Workspace } from '../core/workspace.js';
 import type { LlmConfig, LlmModelConfig } from '../llm/config.js';
 import { createProvider, findAnyModel, pickInitialModel } from '../llm/registry.js';
 import type { LLMProvider } from '../llm/types.js';
-import { encodeFrame } from '../protocol/framing.js';
 import type {
   AttachResult,
   EventEnvelope,
@@ -26,7 +25,7 @@ import type { ToolExecutor } from '../tools/executor.js';
 import type { WorkspaceContext, WorkspaceContexts } from './contexts.js';
 import type { Audience, InteractionBroker, InteractionOutcome } from './interactions.js';
 import type { SessionWriter } from './sessionWriter.js';
-import type { ClientHandle } from './types.js';
+import type { ClientHandle, SseSink } from './types.js';
 
 /** Replay buffer per run. Older host output is dropped first when it fills. */
 const MAX_BUFFER_BYTES = 32 * 1024 * 1024;
@@ -123,8 +122,7 @@ export class DaemonRun {
       event,
       ...(context ? { context } : {}),
     };
-    const frame = encodeFrame({ type: 'event', ...envelope });
-    const bytes = Buffer.byteLength(frame);
+    const bytes = Buffer.byteLength(JSON.stringify({ type: 'event', ...envelope }));
     const hostData = event.type === 'tool-event' && event.event.type === 'host-data';
     if (event.type === 'task-checkpoint') {
       // Each checkpoint supersedes the previous one.
@@ -137,7 +135,7 @@ export class DaemonRun {
     this.buffer.push({ envelope, bytes, hostData });
     this.bufferBytes += bytes;
     this.trim();
-    for (const client of this.subscribers.values()) client.sendFrame(frame);
+    for (const client of this.subscribers.values()) client.send({ type: 'event', ...envelope });
   }
 
   /** Buffered events after `fromSeq`, and whether some of them were dropped. */
@@ -400,7 +398,7 @@ export class RunManager {
       // Let the daemon's own session writes land before the TUI takes over.
       await this.options.sessions.flush(run.request.sessionId);
     }
-    run.subscribers.set(client.id, client);
+    if (!run.finished) run.subscribers.set(client.id, client);
     const { events, truncated } = run.replay(fromSeq);
     const interactions: Interaction[] = run.finished ? [] : this.options.broker.takeFor(run.audience, client);
     this.options.broker.refresh();
@@ -410,6 +408,46 @@ export class RunManager {
       truncated,
       interactions,
       ...(run.finished && run.finalContext ? { context: run.finalContext } : {}),
+    };
+  }
+
+  /**
+   * Open a run's SSE feed. The stream attaches first, then replays buffered
+   * events after `fromSeq` synchronously, so no event can slip between the
+   * replay snapshot and the live subscription.
+   */
+  openStream(client: ClientHandle, runId: string, fromSeq: number, sink: SseSink): () => void {
+    const run = this.require(runId);
+    run.subscribers.set(client.id, client);
+    const detachSink = client.attachSink?.(runId, sink) ?? (() => {});
+    sink.write('server.connected', { clientId: client.id });
+    const { events, truncated } = run.replay(fromSeq);
+    for (const envelope of events) sink.write('event', envelope, envelope.seq);
+    if (truncated) {
+      sink.write('notice', {
+        text: 'Earlier host output of this task was dropped from the daemon replay buffer.',
+        tone: 'warn',
+      });
+    }
+    if (!run.finished) {
+      for (const interaction of this.options.broker.takeFor(run.audience, client)) {
+        sink.write('interaction', interaction);
+      }
+      // Re-evaluate recipients now that this stream can answer.
+      this.options.broker.refresh();
+    }
+    if (run.finished) {
+      sink.write('run-end', {
+        run: this.snapshot(run),
+        ...(run.finalContext ? { context: run.finalContext } : {}),
+      });
+      // Let the caller wire the detach before the response ends.
+      setImmediate(() => sink.close());
+    }
+    return () => {
+      detachSink();
+      run.subscribers.delete(client.id);
+      this.options.broker.refresh();
     };
   }
 

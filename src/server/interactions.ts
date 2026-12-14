@@ -96,8 +96,8 @@ export class InteractionBroker {
   }
 
   /**
-   * Pending interactions for `audience`, marked delivered to `client`. Used
-   * by attach so they arrive in the attach result instead of separately.
+   * Pending interactions for `audience`, marked delivered to `client`. Attach
+   * and an SSE open both use this; `RunStream` drops the duplicate by id.
    */
   takeFor(audience: Audience, client: ClientHandle): Interaction[] {
     const found: Interaction[] = [];

@@ -2,10 +2,11 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import { daemonLogPath, isProcessAlive, readRegistration } from '../protocol/endpoint.js';
+import { probeDaemon } from '../protocol/health.js';
 import { PROTOCOL_VERSION, type ClientKind, type DaemonRegistration } from '../protocol/types.js';
 import { DaemonClient, clientIdentity } from './client.js';
 
-/** How long `ensureDaemon` waits for a freshly spawned daemon to accept clients. */
+/** How long `ensureDaemon` waits for a freshly spawned daemon to answer. */
 const START_TIMEOUT_MS = 15_000;
 
 export class DaemonUnavailableError extends Error {
@@ -23,9 +24,9 @@ export async function liveRegistration(): Promise<DaemonRegistration | undefined
 }
 
 /**
- * Connect to the running daemon, or return `undefined` when none is running.
- * A daemon from a different opsh release (different protocol) is reported as
- * an error so the caller can tell the operator to restart it.
+ * Find and probe the running daemon, or return `undefined` when none answers.
+ * A daemon from a different opsh release is reported as an error so the
+ * caller can tell the operator to restart it.
  */
 export async function findDaemon(kind: ClientKind, timeoutMs = 2_000): Promise<DaemonClient | undefined> {
   const registration = await liveRegistration();
@@ -35,13 +36,14 @@ export async function findDaemon(kind: ClientKind, timeoutMs = 2_000): Promise<D
       `opsh: the running daemon (pid ${registration.pid}, opsh ${registration.version}) speaks protocol ${registration.protocol}; this opsh speaks ${PROTOCOL_VERSION}. Restart it with "opsh daemon stop" and "opsh daemon start".`,
     );
   }
-  try {
-    return await DaemonClient.connect(registration, clientIdentity(kind), timeoutMs);
-  } catch (error) {
-    // A registration left by a crashed daemon whose pid was reused.
-    if (/ECONNREFUSED|ENOENT|timed out/.test((error as Error).message)) return undefined;
-    throw error;
+  const info = await probeDaemon(registration, timeoutMs);
+  if (!info) return undefined;
+  if (info.protocol !== PROTOCOL_VERSION) {
+    throw new DaemonUnavailableError(
+      `opsh: the running daemon (pid ${registration.pid}, opsh ${registration.version}) speaks protocol ${info.protocol}; this opsh speaks ${PROTOCOL_VERSION}. Restart it with "opsh daemon stop" and "opsh daemon start".`,
+    );
   }
+  return DaemonClient.connect(registration, clientIdentity(kind), timeoutMs);
 }
 
 /**

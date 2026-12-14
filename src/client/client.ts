@@ -1,7 +1,9 @@
-import net from 'node:net';
+import { randomUUID } from 'node:crypto';
 import type { ConversationContextSnapshot } from '../agent/context.js';
 import { OPSH_VERSION } from '../config/defaults.js';
-import { encodeFrame, FrameDecoder } from '../protocol/framing.js';
+import { basicAuth, clientHeaders, probeDaemon } from '../protocol/health.js';
+import { openHttpStream, requestHttp } from '../protocol/httpClient.js';
+import { SseDecoder, type SseMessage } from '../protocol/sse.js';
 import {
   PROTOCOL_VERSION,
   type ClientIdentity,
@@ -15,7 +17,6 @@ import {
   type Params,
   type Result,
   type RunInfo,
-  type ServerMessage,
 } from '../protocol/types.js';
 
 /** Events for one run, in order. */
@@ -26,9 +27,10 @@ export interface RunListener {
   resolved(interactionId: string, by?: string): void;
 }
 
-/** Messages for a run nobody watches yet are kept briefly, then dropped. */
-const ORPHAN_TTL_MS = 60_000;
-const MAX_ORPHAN_MESSAGES = 10_000;
+/** A request that took longer than this is treated as a lost daemon. */
+const REQUEST_TIMEOUT_MS = 120_000;
+const RECONNECT_BASE_MS = 250;
+const RECONNECT_MAX_MS = 5_000;
 
 export class DaemonRequestError extends Error {
   constructor(
@@ -40,99 +42,69 @@ export class DaemonRequestError extends Error {
   }
 }
 
-export function clientIdentity(kind: ClientKind): ClientIdentity {
-  return { kind, pid: process.pid, version: OPSH_VERSION };
+export class DaemonTransportError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DaemonTransportError';
+  }
 }
 
-type RunMessage = Extract<ServerMessage, { type: 'event' | 'run-end' | 'interaction' }>;
+export function clientIdentity(kind: ClientKind): ClientIdentity {
+  return { id: `cl_${randomUUID()}`, kind, pid: process.pid, version: OPSH_VERSION };
+}
 
-interface PendingRequest {
-  resolve: (value: unknown) => void;
-  reject: (error: Error) => void;
+interface StreamHandle {
+  stop(): void;
 }
 
 /**
- * One authenticated connection to the daemon. Requests are matched to
- * responses by id; run events, interactions, and host status are pushed.
+ * One authenticated connection to the daemon. Requests are ordinary HTTP
+ * calls; run events, interactions, host status, and notices arrive over
+ * server-sent events. The stable client id lets the daemon keep one attachment
+ * set across independent requests.
  */
 export class DaemonClient {
-  private readonly decoder = new FrameDecoder();
-  private nextId = 1;
-  private readonly pending = new Map<number, PendingRequest>();
+  private readonly baseUrl: string;
+  private readonly auth: string;
+  private readonly headers: Record<string, string>;
   private readonly runs = new Map<string, RunListener>();
-  private readonly orphans = new Map<string, { at: number; messages: RunMessage[] }>();
+  private readonly runStreams = new Map<string, StreamHandle>();
+  private global?: StreamHandle;
   private readonly interactionListeners = new Set<(interaction: Interaction) => void>();
   private readonly resolvedListeners = new Set<(interactionId: string, by?: string) => void>();
   private readonly hostListeners = new Set<(cwd: string, hosts: HostStatus[]) => void>();
   private readonly noticeListeners = new Set<(text: string, tone: 'info' | 'warn' | 'error') => void>();
-  private readonly closeListeners = new Set<(error?: Error) => void>();
   private readonly runStatusListeners = new Set<(run: RunInfo) => void>();
+  private readonly closeListeners = new Set<(error?: Error) => void>();
   private ended = false;
   private closeError?: Error;
 
   private constructor(
-    private readonly socket: net.Socket,
     readonly registration: DaemonRegistration,
-    readonly clientId: string,
+    readonly identity: ClientIdentity,
   ) {
-    socket.on('data', (data: Buffer) => this.onData(data));
-    socket.on('error', (error) => this.end(error));
-    socket.on('close', () => this.end());
+    this.baseUrl = registration.url.replace(/\/+$/, '');
+    this.auth = basicAuth(registration.password);
+    this.headers = clientHeaders(identity);
   }
 
-  /** Connect, present the token, and wait for the welcome. */
-  static connect(
+  /** Probe the daemon and create a client, refusing a protocol mismatch. */
+  static async connect(
     registration: DaemonRegistration,
     identity: ClientIdentity,
     timeoutMs = 3_000,
   ): Promise<DaemonClient> {
-    return new Promise((resolve, reject) => {
-      const socket = net.connect(registration.endpoint);
-      const decoder = new FrameDecoder();
-      let settled = false;
-      const fail = (error: Error): void => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        socket.destroy();
-        reject(error);
-      };
-      const timer = setTimeout(() => fail(new Error('opsh: timed out connecting to the daemon')), timeoutMs);
-      const onData = (data: Buffer): void => {
-        let values: unknown[];
-        try {
-          values = decoder.push(data);
-        } catch (error) {
-          fail(error as Error);
-          return;
-        }
-        const first = values[0] as ServerMessage | undefined;
-        if (!first) return;
-        if (first.type === 'fatal') {
-          fail(new DaemonRequestError(first.error.code, first.error.message));
-          return;
-        }
-        if (first.type !== 'welcome') {
-          fail(new Error('opsh: unexpected first message from the daemon'));
-          return;
-        }
-        settled = true;
-        clearTimeout(timer);
-        socket.off('data', onData);
-        socket.off('error', fail);
-        const client = new DaemonClient(socket, registration, first.clientId);
-        // Anything after the welcome in the same chunk belongs to the client.
-        for (const value of values.slice(1)) client.dispatch(value as ServerMessage);
-        resolve(client);
-      };
-      socket.on('data', onData);
-      socket.once('error', fail);
-      socket.once('connect', () => {
-        socket.write(
-          encodeFrame({ type: 'hello', protocol: PROTOCOL_VERSION, token: registration.token, client: identity }),
-        );
-      });
-    });
+    const info = await probeDaemon(registration, timeoutMs);
+    if (!info) {
+      throw new DaemonTransportError(`opsh: could not reach the daemon at ${registration.url}`);
+    }
+    if (info.protocol !== PROTOCOL_VERSION) {
+      throw new DaemonRequestError(
+        'protocol-mismatch',
+        `opsh: the running daemon (pid ${registration.pid}, opsh ${registration.version}) speaks protocol ${info.protocol}; this opsh speaks ${PROTOCOL_VERSION}. Restart it with "opsh daemon stop" and "opsh daemon start".`,
+      );
+    }
+    return new DaemonClient(registration, identity);
   }
 
   get closed(): boolean {
@@ -143,49 +115,119 @@ export class DaemonClient {
     if (this.ended) {
       return Promise.reject(this.closeError ?? new Error('opsh: the daemon connection is closed'));
     }
-    const id = this.nextId++;
-    return new Promise<Result<M>>((resolve, reject) => {
-      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
-      this.socket.write(encodeFrame({ type: 'request', id, method, params }));
-    });
+    return this.dispatch(method, params) as Promise<Result<M>>;
   }
 
-  /** Receive one run's messages, including any that arrived before this call. */
+  /** Register one run's listener. The stream opens in `subscribeRun`. */
   watchRun(runId: string, listener: RunListener): () => void {
     this.runs.set(runId, listener);
-    const parked = this.orphans.get(runId);
-    this.orphans.delete(runId);
-    for (const message of parked?.messages ?? []) this.deliverRun(listener, message);
     return () => {
       if (this.runs.get(runId) === listener) this.runs.delete(runId);
     };
   }
 
-  /** Interactions that belong to no watched run, such as a host password prompt. */
+  /** Open (or replace) the SSE feed for a watched run. */
+  subscribeRun(runId: string, fromSeq: number): () => void {
+    this.runStreams.get(runId)?.stop();
+    let sequence = fromSeq;
+    let handle: StreamHandle | undefined;
+    let wrapped: StreamHandle | undefined;
+    const finish = (run: RunInfo, context?: ConversationContextSnapshot): void => {
+      queueMicrotask(() => {
+        if (wrapped && this.runStreams.get(runId) === wrapped) this.runStreams.delete(runId);
+        handle?.stop();
+      });
+      this.runs.get(runId)?.end(run, context);
+    };
+    handle = this.stream(
+      () => `/api/run/${encodeURIComponent(runId)}/event?fromSeq=${sequence}`,
+      (message) => {
+        const listener = this.runs.get(runId);
+        if (!listener) return;
+        if (message.event === 'event') {
+          const envelope = message.data as EventEnvelope;
+          if (envelope.seq > sequence) sequence = envelope.seq;
+          listener.event(envelope);
+          return;
+        }
+        if (message.event === 'run-end') {
+          const data = message.data as { run: RunInfo; context?: ConversationContextSnapshot };
+          finish(data.run, data.context);
+          return;
+        }
+        if (message.event === 'interaction') {
+          listener.interaction(message.data as Interaction);
+          return;
+        }
+        if (message.event === 'interaction-resolved') {
+          const data = message.data as { interactionId: string; by?: string };
+          listener.resolved(data.interactionId, data.by);
+          return;
+        }
+        if (message.event === 'fatal') {
+          const data = message.data as { message: string };
+          finish(failedRun(runId, data.message));
+        }
+      },
+    );
+    wrapped = {
+      stop: () => {
+        handle?.stop();
+        if (wrapped && this.runStreams.get(runId) === wrapped) this.runStreams.delete(runId);
+      },
+    };
+    this.runStreams.set(runId, wrapped);
+    return () => {
+      if (wrapped && this.runStreams.get(runId) === wrapped) this.runStreams.delete(runId);
+      handle?.stop();
+    };
+  }
+
+  /** Interactions not attached to a watched run, such as a host password prompt. */
   onInteraction(listener: (interaction: Interaction) => void): () => void {
     this.interactionListeners.add(listener);
-    return () => this.interactionListeners.delete(listener);
+    this.ensureGlobal();
+    return () => {
+      this.interactionListeners.delete(listener);
+      this.maybeGlobal();
+    };
   }
 
   onInteractionResolved(listener: (interactionId: string, by?: string) => void): () => void {
     this.resolvedListeners.add(listener);
-    return () => this.resolvedListeners.delete(listener);
+    this.ensureGlobal();
+    return () => {
+      this.resolvedListeners.delete(listener);
+      this.maybeGlobal();
+    };
   }
 
   onHosts(listener: (cwd: string, hosts: HostStatus[]) => void): () => void {
     this.hostListeners.add(listener);
-    return () => this.hostListeners.delete(listener);
+    this.ensureGlobal();
+    return () => {
+      this.hostListeners.delete(listener);
+      this.maybeGlobal();
+    };
   }
 
   onNotice(listener: (text: string, tone: 'info' | 'warn' | 'error') => void): () => void {
     this.noticeListeners.add(listener);
-    return () => this.noticeListeners.delete(listener);
+    this.ensureGlobal();
+    return () => {
+      this.noticeListeners.delete(listener);
+      this.maybeGlobal();
+    };
   }
 
   /** Any run started or ended, including runs of other clients. */
   onRunStatus(listener: (run: RunInfo) => void): () => void {
     this.runStatusListeners.add(listener);
-    return () => this.runStatusListeners.delete(listener);
+    this.ensureGlobal();
+    return () => {
+      this.runStatusListeners.delete(listener);
+      this.maybeGlobal();
+    };
   }
 
   onClose(listener: (error?: Error) => void): () => void {
@@ -195,86 +237,216 @@ export class DaemonClient {
 
   close(): void {
     if (this.ended) return;
-    this.socket.end();
+    // Best effort: the daemon removes the client and its watcher entries now.
+    void requestHttp(`${this.baseUrl}/api/client/close`, {
+      method: 'POST',
+      headers: { ...this.headers, authorization: this.auth },
+      timeoutMs: 1_000,
+    }).catch(() => {});
     this.end();
   }
 
-  private onData(data: Buffer): void {
-    let values: unknown[];
-    try {
-      values = this.decoder.push(data);
-    } catch (error) {
-      this.socket.destroy();
-      this.end(error as Error);
-      return;
-    }
-    for (const value of values) this.dispatch(value as ServerMessage);
-  }
-
-  private dispatch(message: ServerMessage): void {
-    switch (message.type) {
-      case 'response': {
-        const pending = this.pending.get(message.id);
-        if (!pending) return;
-        this.pending.delete(message.id);
-        if (message.ok) pending.resolve(message.result);
-        else pending.reject(new DaemonRequestError(message.error.code, message.error.message));
-        return;
+  private async dispatch(method: Method, params: unknown): Promise<unknown> {
+    const p = params as Record<string, unknown>;
+    switch (method) {
+      case 'daemon.info':
+        return this.json('GET', '/api/info');
+      case 'daemon.stop':
+        return this.json('POST', '/api/daemon/stop', p);
+      case 'run.start':
+        return this.json('POST', '/api/run', p);
+      case 'run.cancel':
+        return this.json('POST', `/api/run/${encodeURIComponent(String(p.runId))}/cancel`);
+      case 'run.list': {
+        const query = new URLSearchParams();
+        if (typeof p.sessionId === 'string') query.set('sessionId', p.sessionId);
+        if (p.active === true) query.set('active', 'true');
+        const suffix = query.size > 0 ? `?${query.toString()}` : '';
+        return this.json('GET', `/api/runs${suffix}`);
       }
-      case 'event':
-        this.routeRun(message.runId, message);
-        return;
-      case 'run-end':
-        this.routeRun(message.run.id, message);
-        return;
-      case 'interaction': {
-        // A run's interaction waits for that run's watcher, like its events.
-        const runId = message.interaction.runId;
-        if (runId) this.routeRun(runId, message);
-        else for (const listener of this.interactionListeners) listener(message.interaction);
-        return;
-      }
-      case 'interaction-resolved':
-        for (const listener of this.runs.values()) listener.resolved(message.interactionId, message.by);
-        for (const listener of this.resolvedListeners) listener(message.interactionId, message.by);
-        return;
-      case 'hosts':
-        for (const listener of this.hostListeners) listener(message.cwd, message.hosts);
-        return;
-      case 'run-status':
-        for (const listener of this.runStatusListeners) listener(message.run);
-        return;
-      case 'notice':
-        for (const listener of this.noticeListeners) listener(message.text, message.tone);
-        return;
+      case 'run.attach':
+        return this.json('POST', `/api/run/${encodeURIComponent(String(p.runId))}/attach`, {
+          ...(p.fromSeq !== undefined ? { fromSeq: p.fromSeq } : {}),
+        });
+      case 'run.detach':
+        return this.json('POST', `/api/run/${encodeURIComponent(String(p.runId))}/detach`);
+      case 'interaction.reply':
+        return this.json(
+          'POST',
+          `/api/interaction/${encodeURIComponent(String(p.interactionId))}/reply`,
+          { reply: p.reply },
+        );
+      case 'hosts.watch':
+      case 'hosts.unwatch':
+      case 'context.refresh':
+        return this.json('POST', `/api/${method.replace('.', '/')}`, p);
+      case 'hosts.connect':
+      case 'hosts.disconnect':
+      case 'hosts.reconnect':
+        return this.json('POST', `/api/${method.replace('.', '/')}`, p);
       default:
+        throw new Error(`opsh: unknown daemon method ${String(method)}`);
+    }
+  }
+
+  private async json(httpMethod: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> {
+    const headers: Record<string, string> = {
+      ...this.headers,
+      authorization: this.auth,
+      accept: 'application/json',
+    };
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    let response;
+    try {
+      response = await requestHttp(`${this.baseUrl}${path}`, {
+        method: httpMethod,
+        headers,
+        ...(body !== undefined ? { body } : {}),
+        timeoutMs: REQUEST_TIMEOUT_MS,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const failure = new DaemonTransportError(`opsh: the daemon did not answer (${message})`);
+      this.end(failure);
+      throw failure;
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const failure = readError(response.status, response.body);
+      if (response.status === 401) this.end(failure);
+      throw failure;
+    }
+    if (response.status === 204 || response.body.length === 0) return {};
+    try {
+      return JSON.parse(response.body.toString('utf8')) as unknown;
+    } catch {
+      throw new DaemonRequestError('internal', 'opsh: the daemon returned invalid JSON');
+    }
+  }
+
+  /**
+   * One SSE subscription with reconnect. `path` is re-evaluated for every
+   * attempt so a run stream can resume from the last delivered sequence.
+   */
+  private stream(path: () => string, onMessage: (message: SseMessage) => void): StreamHandle {
+    let current: ReturnType<typeof openHttpStream> | undefined;
+    let stopped = false;
+    const loop = async (): Promise<void> => {
+      let attempt = 0;
+      let failures = 0;
+      while (!stopped && !this.ended) {
+        try {
+          const decoder = new SseDecoder();
+          const text = new TextDecoder();
+          const subscription = openHttpStream(
+            `${this.baseUrl}${path()}`,
+            {
+              ...this.headers,
+              authorization: this.auth,
+              accept: 'text/event-stream',
+            },
+            (chunk) => {
+              for (const message of decoder.push(text.decode(chunk, { stream: true }))) onMessage(message);
+            },
+          );
+          current = subscription;
+          const result = await subscription.promise;
+          if (stopped || this.ended) return;
+          if (result.status !== 200) {
+            const failure = readError(result.status, result.body);
+            if (result.status === 401) {
+              this.end(failure);
+              return;
+            }
+            if (result.status === 404) {
+              onMessage({ event: 'fatal', data: { code: failure.code, message: failure.message } });
+              return;
+            }
+            throw failure;
+          }
+          attempt = 0;
+          failures = 0;
+        } catch (error) {
+          if (stopped || this.ended) return;
+          if (error instanceof DaemonRequestError && error.code === 'unauthorized') {
+            this.end(error);
+            return;
+          }
+          failures += 1;
+        }
+        if (stopped || this.ended) return;
+        if (failures >= 5) {
+          this.end(new DaemonTransportError('opsh: lost the connection to the daemon'));
+          return;
+        }
+        attempt += 1;
+        await delay(Math.min(RECONNECT_BASE_MS * attempt, RECONNECT_MAX_MS));
+      }
+    };
+    void loop();
+    return {
+      stop: () => {
+        stopped = true;
+        current?.abort();
+      },
+    };
+  }
+
+  private ensureGlobal(): void {
+    if (this.global || this.ended) return;
+    this.global = this.stream(
+      () => '/api/event',
+      (message) => this.dispatchGlobal(message),
+    );
+  }
+
+  private maybeGlobal(): void {
+    const wanted =
+      this.interactionListeners.size +
+        this.resolvedListeners.size +
+        this.hostListeners.size +
+        this.noticeListeners.size +
+        this.runStatusListeners.size >
+      0;
+    if (wanted || !this.global) return;
+    this.global.stop();
+    this.global = undefined;
+  }
+
+  private dispatchGlobal(message: SseMessage): void {
+    switch (message.event) {
+      case 'hosts': {
+        const data = message.data as { cwd: string; hosts: HostStatus[] };
+        for (const listener of this.hostListeners) listener(data.cwd, data.hosts);
         return;
-    }
-  }
-
-  private routeRun(runId: string, message: RunMessage): void {
-    const listener = this.runs.get(runId);
-    if (listener) {
-      this.deliverRun(listener, message);
-      return;
-    }
-    const now = Date.now();
-    for (const [id, parked] of this.orphans) {
-      if (now - parked.at > ORPHAN_TTL_MS) this.orphans.delete(id);
-    }
-    const parked = this.orphans.get(runId) ?? { at: now, messages: [] };
-    if (parked.messages.length < MAX_ORPHAN_MESSAGES) parked.messages.push(message);
-    this.orphans.set(runId, parked);
-  }
-
-  private deliverRun(listener: RunListener, message: RunMessage): void {
-    if (message.type === 'event') {
-      const { type: _type, ...envelope } = message;
-      listener.event(envelope);
-    } else if (message.type === 'run-end') {
-      listener.end(message.run, message.context);
-    } else {
-      listener.interaction(message.interaction);
+      }
+      case 'run-status':
+        for (const listener of this.runStatusListeners) listener(message.data as RunInfo);
+        return;
+      case 'notice': {
+        const data = message.data as { text: string; tone: 'info' | 'warn' | 'error' };
+        for (const listener of this.noticeListeners) listener(data.text, data.tone);
+        return;
+      }
+      case 'interaction': {
+        const interaction = message.data as Interaction;
+        if (interaction.runId) {
+          this.runs.get(interaction.runId)?.interaction(interaction);
+        } else {
+          for (const listener of this.interactionListeners) listener(interaction);
+        }
+        return;
+      }
+      case 'interaction-resolved': {
+        const data = message.data as { interactionId: string; by?: string };
+        for (const listener of this.runs.values()) listener.resolved(data.interactionId, data.by);
+        for (const listener of this.resolvedListeners) listener(data.interactionId, data.by);
+        return;
+      }
+      case 'fatal': {
+        const data = message.data as { message: string };
+        this.end(new DaemonRequestError('internal', data.message));
+        return;
+      }
     }
   }
 
@@ -282,8 +454,46 @@ export class DaemonClient {
     if (this.ended) return;
     this.ended = true;
     this.closeError = error ?? new Error('opsh: the daemon connection closed');
-    for (const pending of this.pending.values()) pending.reject(this.closeError);
-    this.pending.clear();
+    for (const handle of this.runStreams.values()) handle.stop();
+    this.runStreams.clear();
+    this.global?.stop();
+    this.global = undefined;
     for (const listener of this.closeListeners) listener(error);
   }
+}
+
+function readError(status: number, body?: Buffer): DaemonRequestError {
+  try {
+    const parsed = JSON.parse(body?.toString('utf8') ?? '') as { error?: { code?: ErrorCode; message?: string } };
+    return new DaemonRequestError(
+      parsed.error?.code ?? 'internal',
+      parsed.error?.message ?? `opsh: the daemon answered HTTP ${status}`,
+    );
+  } catch {
+    return new DaemonRequestError('internal', `opsh: the daemon answered HTTP ${status}`);
+  }
+}
+
+function failedRun(runId: string, error: string): RunInfo {
+  return {
+    id: runId,
+    kind: 'prompt',
+    label: 'run',
+    cwd: '',
+    targetHosts: [],
+    mode: 'build',
+    status: 'failed',
+    startedAt: new Date().toISOString(),
+    attached: 0,
+    pending: 0,
+    startedBy: 'daemon',
+    error,
+  };
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+  });
 }

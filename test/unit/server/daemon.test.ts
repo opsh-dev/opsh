@@ -9,7 +9,10 @@ import { resetModelCatalogSourceForTests } from '../../../src/llm/catalogSource.
 import { resetCredentialCacheForTests } from '../../../src/llm/credentials.js';
 import type { LLMProvider } from '../../../src/llm/types.js';
 import { readRegistration, registrationPath } from '../../../src/protocol/endpoint.js';
+import { basicAuth, probeDaemon } from '../../../src/protocol/health.js';
+import { requestHttp } from '../../../src/protocol/httpClient.js';
 import type {
+  AttachResult,
   ClientKind,
   EventEnvelope,
   Interaction,
@@ -97,9 +100,10 @@ interface Followed {
   resolved: string[];
   ended: Promise<RunInfo>;
   stream: RunStream;
+  attached: Promise<AttachResult | undefined>;
 }
 
-function follow(client: DaemonClient, runId: string): Followed {
+function follow(client: DaemonClient, runId: string, autoAttach = true): Followed {
   const events: EventEnvelope[] = [];
   const interactions: Interaction[] = [];
   const resolved: string[] = [];
@@ -113,7 +117,8 @@ function follow(client: DaemonClient, runId: string): Followed {
     interaction: (interaction) => interactions.push(interaction),
     resolved: (id) => resolved.push(id),
   });
-  return { events, interactions, resolved, ended, stream };
+  const attached = autoAttach ? stream.attach() : Promise.resolve(undefined);
+  return { events, interactions, resolved, ended, stream, attached };
 }
 
 async function until<T>(read: () => T | undefined, timeoutMs = 5_000): Promise<T> {
@@ -173,24 +178,24 @@ afterEach(async () => {
 });
 
 describe('daemon lifecycle', () => {
-  it('registers a private endpoint and removes it on stop', async () => {
+  it('registers a private HTTP endpoint and removes it on stop', async () => {
     const running = await start();
     const registration = await readRegistration();
     expect(registration?.pid).toBe(process.pid);
-    expect(registration?.token).toHaveLength(64);
+    expect(registration?.password.length).toBeGreaterThanOrEqual(32);
+    expect(new URL(registration!.url).hostname).toBe('127.0.0.1');
     if (process.platform !== 'win32') {
       expect((await fs.stat(registrationPath())).mode & 0o777).toBe(0o600);
-      expect((await fs.stat(path.dirname(registrationPath()))).mode & 0o777).toBe(0o700);
-      expect((await fs.lstat(running.registration.endpoint)).isSocket()).toBe(true);
+      expect((await fs.stat(path.dirname(registrationPath()))).mode & 0o700).toBe(0o700);
     }
     const client = await connect('cli');
     const info = await client.request('daemon.info', {});
-    expect(info).toMatchObject({ pid: process.pid, clients: 1, runs: [] });
+    expect(info).toMatchObject({ pid: process.pid, clients: 0, runs: [] });
 
     await running.stop('test');
     daemon = undefined;
     expect(await readRegistration()).toBeUndefined();
-    await expect(fs.lstat(running.registration.endpoint)).rejects.toThrow();
+    await expect(probeDaemon(running.registration, 200)).resolves.toBeUndefined();
   });
 
   it('refuses a second daemon for the same data directory', async () => {
@@ -198,11 +203,23 @@ describe('daemon lifecycle', () => {
     await expect(startDaemon({ settings: { idleTimeoutMinutes: 0 } })).rejects.toThrow(/already running/);
   });
 
-  it('rejects a client with the wrong token', async () => {
+  it('rejects a client with the wrong password', async () => {
     const running = await start();
     await expect(
-      DaemonClient.connect({ ...running.registration, token: 'x'.repeat(64) }, clientIdentity('cli')),
-    ).rejects.toMatchObject({ code: 'unauthorized' });
+      DaemonClient.connect({ ...running.registration, password: 'x'.repeat(64) }, clientIdentity('cli')),
+    ).rejects.toThrow(/could not reach/);
+  });
+
+  it('requires the registration password on every HTTP request', async () => {
+    const running = await start();
+    const url = `${running.registration.url}/api/info`;
+    expect((await requestHttp(url, { method: 'GET', headers: {} })).status).toBe(401);
+    expect(
+      (await requestHttp(url, {
+        method: 'GET',
+        headers: { authorization: basicAuth(running.registration.password) },
+      })).status,
+    ).toBe(200);
   });
 
   it('validates request parameters', async () => {
@@ -280,7 +297,7 @@ describe('daemon runs and approvals', () => {
     expect(refused.accepted).toBe(false);
 
     // Attaching is what grants the right to answer; the first answer wins.
-    const watcher = follow(outsider, run.id);
+    const watcher = follow(outsider, run.id, false);
     const attached = await watcher.stream.attach();
     expect(attached.interactions.map((item) => item.id)).toEqual([interaction.id]);
     const denied = await outsider.request('interaction.reply', {
@@ -329,7 +346,7 @@ describe('daemon runs and approvals', () => {
     await original.stream.detach();
 
     const second = await connect();
-    const resumed = follow(second, run.id);
+    const resumed = follow(second, run.id, false);
     const attached = await resumed.stream.attach();
     expect(attached.interactions.map((item) => item.id)).toEqual([pending.id]);
     expect(resumed.events[0]?.event.type).toBe('task-start');
@@ -592,14 +609,14 @@ describe('opsh exec through the daemon', () => {
 });
 
 describe('private task server', () => {
-  it('serves one owner without a registration and coexists with the shared daemon', async () => {
+  it('serves one owner on its own port without a registration', async () => {
     await start();
     const shared = await readRegistration();
     const server = await startPrivateServer('tui');
     try {
       expect(server.shared).toBe(false);
-      expect(server.client.registration.endpoint).not.toBe(shared?.endpoint);
-      expect(path.basename(server.client.registration.endpoint)).toMatch(/^private-\d+-[0-9a-f]+\.sock$/);
+      expect(server.client.registration.url).not.toBe(shared?.url);
+      expect(new URL(server.client.registration.url).hostname).toBe('127.0.0.1');
       // The shared daemon's registration is untouched; nobody else can find the private one.
       expect(await readRegistration()).toEqual(shared);
       const info = await server.client.request('daemon.info', {});
@@ -607,7 +624,7 @@ describe('private task server', () => {
     } finally {
       await server.close();
     }
-    await expect(fs.stat(server.client.registration.endpoint)).rejects.toThrow();
+    await expect(probeDaemon(server.client.registration, 200)).resolves.toBeUndefined();
     expect(await readRegistration()).toEqual(shared);
   });
 
@@ -627,24 +644,4 @@ describe('private task server', () => {
     expect(await readRegistration()).toBeUndefined();
   });
 
-  it.skipIf(process.platform === 'win32')('removes sockets left by owners that died', async () => {
-    const dir = path.dirname(registrationPath());
-    await fs.mkdir(dir, { recursive: true, mode: 0o700 });
-    const { spawn } = await import('node:child_process');
-    // A process that listens and is then killed leaves its socket file behind.
-    const child = spawn(process.execPath, [
-      '-e',
-      `require('net').createServer().listen(require('path').join(${JSON.stringify(dir)}, 'private-' + process.pid + '-abcdef.sock'), () => console.log('ready'))`,
-    ]);
-    await new Promise<void>((resolve) => child.stdout.once('data', () => resolve()));
-    const orphan = path.join(dir, `private-${child.pid}-abcdef.sock`);
-    const exited = new Promise((resolve) => child.once('exit', resolve));
-    child.kill('SIGKILL');
-    await exited;
-    expect((await fs.lstat(orphan)).isSocket()).toBe(true);
-
-    const server = await startPrivateServer('exec');
-    await server.close();
-    await expect(fs.lstat(orphan)).rejects.toThrow();
-  });
 });

@@ -90,19 +90,14 @@ export class DaemonController implements HostConnections, RemoteRuns {
   async start(request: RunRequest, handlers: RemoteRunHandlers, signal: AbortSignal): Promise<RunInfo | undefined> {
     const run = await this.client.request('run.start', request);
     this.trackRun(run);
-    return this.follow(run, handlers, signal, false);
+    return this.follow(run, handlers, signal);
   }
 
   attach(run: RunInfo, handlers: RemoteRunHandlers, signal: AbortSignal): Promise<RunInfo | undefined> {
-    return this.follow(run, handlers, signal, true);
+    return this.follow(run, handlers, signal);
   }
 
-  private follow(
-    run: RunInfo,
-    handlers: RemoteRunHandlers,
-    signal: AbortSignal,
-    attach: boolean,
-  ): Promise<RunInfo | undefined> {
+  private follow(run: RunInfo, handlers: RemoteRunHandlers, signal: AbortSignal): Promise<RunInfo | undefined> {
     return new Promise((resolve) => {
       let settled = false;
       const finish = (result: RunInfo | undefined): void => {
@@ -132,20 +127,18 @@ export class DaemonController implements HostConnections, RemoteRuns {
         stream.dispose();
         finish(undefined);
       });
-      if (attach) {
-        stream
-          .attach()
-          .then((result) => {
-            if (result.truncated) {
-              this.deps.notice('Earlier host output of this task was dropped from the daemon replay buffer.', 'warn');
-            }
-          })
-          .catch((error: unknown) => {
-            stream.dispose();
-            this.deps.notice(`Could not attach to the running task: ${(error as Error).message}`, 'warn');
-            finish(undefined);
-          });
-      }
+      stream
+        .attach()
+        .then((result) => {
+          if (result.truncated) {
+            this.deps.notice('Earlier host output of this task was dropped from the daemon replay buffer.', 'warn');
+          }
+        })
+        .catch((error: unknown) => {
+          stream.dispose();
+          this.deps.notice(`Could not attach to the running task: ${(error as Error).message}`, 'warn');
+          finish(undefined);
+        });
     });
   }
 

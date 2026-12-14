@@ -10,8 +10,6 @@ export interface FollowOptions {
   json: boolean;
   /** Answer approvals and secrets at this terminal. */
   interactive: boolean;
-  /** Replay from the start; a run this client just started streams live instead. */
-  attach: boolean;
 }
 
 export interface FollowResult {
@@ -88,17 +86,15 @@ export function followRun(client: DaemonClient, runId: string, options: FollowOp
         new Error(`the daemon connection closed; the run may still be going. Reattach with "opsh daemon follow ${runId}".`),
       );
     });
-    if (options.attach) {
-      stream
-        .attach()
-        .then((result) => {
-          if (result.truncated) process.stderr.write('opsh: earlier host output was dropped from the replay buffer\n');
-        })
-        .catch((error: unknown) => {
-          stopClose();
-          reject(error);
-        });
-    }
+    stream
+      .attach()
+      .then((result) => {
+        if (result.truncated) process.stderr.write('opsh: earlier host output was dropped from the replay buffer\n');
+      })
+      .catch((error: unknown) => {
+        stopClose();
+        reject(error);
+      });
   });
 }
 

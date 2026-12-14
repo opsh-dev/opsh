@@ -12,17 +12,26 @@ import type { EffortSetting } from '../llm/effort.js';
 
 /**
  * Wire version. A client and daemon with different versions refuse each other
- * at the handshake; bump it whenever a message shape changes incompatibly.
+ * at the health check; bump it whenever a request or event shape changes
+ * incompatibly.
  */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
-/** Largest single frame either side accepts. A larger frame closes the connection. */
-export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+/** Largest request body or SSE frame either side accepts. */
+export const MAX_BODY_BYTES = 16 * 1024 * 1024;
+
+/** Bytes queued for a client that is not reading before its stream is closed. */
+export const MAX_QUEUED_BYTES = 64 * 1024 * 1024;
 
 /** Who is connected. Only clients that own a session file persist it. */
 export type ClientKind = 'tui' | 'exec' | 'cli';
 
+/**
+ * A client identifies itself on every request. The daemon uses the id to keep
+ * one attachment and watcher set per client across separate HTTP requests.
+ */
 export interface ClientIdentity {
+  id: string;
   kind: ClientKind;
   pid: number;
   version: string;
@@ -33,10 +42,10 @@ export interface DaemonRegistration {
   protocol: number;
   version: string;
   pid: number;
-  /** Unix socket path or Windows named pipe. */
-  endpoint: string;
-  /** Per-start random secret every client must present in its hello. */
-  token: string;
+  /** Loopback base URL, for example `http://127.0.0.1:43127`. */
+  url: string;
+  /** Per-start HTTP Basic password every client must present. */
+  password: string;
   startedAt: string;
 }
 
@@ -45,7 +54,8 @@ export interface DaemonInfo {
   protocol: number;
   pid: number;
   startedAt: string;
-  endpoint: string;
+  url: string;
+  /** Other connected clients, excluding the one asking. */
   clients: number;
   runs: RunInfo[];
 }
@@ -235,15 +245,8 @@ export interface WireError {
   message: string;
 }
 
-export type ClientMessage =
-  | { type: 'hello'; protocol: number; token: string; client: ClientIdentity }
-  | { type: 'request'; id: number; method: Method; params: unknown };
-
+/** A message the daemon pushes to one client, carried as one SSE frame. */
 export type ServerMessage =
-  | { type: 'welcome'; protocol: number; version: string; pid: number; clientId: string }
-  | { type: 'fatal'; error: WireError }
-  | { type: 'response'; id: number; ok: true; result: unknown }
-  | { type: 'response'; id: number; ok: false; error: WireError }
   | ({ type: 'event' } & EventEnvelope)
   | { type: 'run-end'; run: RunInfo; context?: ConversationContextSnapshot }
   /** Broadcast to every client when any run starts or ends. */

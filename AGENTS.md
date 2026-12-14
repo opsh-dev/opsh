@@ -54,7 +54,7 @@ src/
   startup.ts          code cache and lazy native bindings
   util/ llm/ config/ core/ safety/ ssh/ tools/ agent/   engine, lowest layer first
     agent/runbooks.ts, agent/runbookRunner.ts           schema, variables, target narrowing, execution
-  protocol/           task-server wire types, framing, schemas, endpoint
+  protocol/           HTTP/SSE wire types, schemas, registration, and health
   server/             task server (shared daemon or private): runs, approvals routing, services
   client/             task-server client, run streams, discovery
   ui/

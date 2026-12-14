@@ -1,25 +1,19 @@
-import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
-import net from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { daemonDir } from '../util/paths.js';
+import { UserError } from '../util/errors.js';
 import type { DaemonRegistration } from './types.js';
 
 /**
- * Where a daemon listens and how clients find it.
+ * Where a daemon registers and how clients find it.
  *
- * The local security boundary is the filesystem: the daemon directory is
- * mode 0700 and must be owned by the current user, the registration file is
- * mode 0600, and the socket lives in a private directory. Node exposes no
- * peer-credential call for Unix sockets, so a client also proves itself with
- * the per-start token from the registration file. On Windows the named pipe's
- * default ACL is broader, so the token is the boundary there.
+ * The local security boundary is the filesystem: the daemon directory is mode
+ * 0700 and must be owned by the current user, while the registration file is
+ * mode 0600. The daemon listens on a loopback HTTP port and every request must
+ * carry the 256-bit per-start password from that file. Unlike a Unix socket,
+ * a TCP port has no peer-credential check, so the password is the boundary.
  */
-
-/** Unix socket paths are limited to about 104–108 bytes depending on the OS. */
-const MAX_SOCKET_PATH = 100;
 
 export function registrationPath(): string {
   return path.join(daemonDir(), 'daemon.json');
@@ -29,56 +23,9 @@ export function daemonLogPath(): string {
   return path.join(daemonDir(), 'daemon.log');
 }
 
-function shortHash(value: string): string {
-  return createHash('sha256').update(value).digest('hex').slice(0, 16);
-}
-
-/**
- * The endpoint a new daemon should listen on. The data directory keys it, so
- * isolated environments (tests, a second XDG_DATA_HOME) get their own daemon.
- */
-export function defaultEndpoint(platform: NodeJS.Platform = process.platform): string {
-  const dir = daemonDir();
-  if (platform === 'win32') return `\\\\.\\pipe\\opsh-${shortHash(dir)}`;
-  const socket = path.join(dir, 'daemon.sock');
-  if (Buffer.byteLength(socket) <= MAX_SOCKET_PATH) return socket;
-  const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
-  return path.join(os.tmpdir(), `opsh-${uid}-${shortHash(dir)}`, 'daemon.sock');
-}
-
-/**
- * A fresh endpoint for a private server: one TUI or `opsh exec` process and
- * nobody else. It has no registration file, so no other client finds it.
- */
-export function privateEndpoint(platform: NodeJS.Platform = process.platform): string {
-  const id = `${process.pid}-${randomBytes(6).toString('hex')}`;
-  if (platform === 'win32') return `\\\\.\\pipe\\opsh-private-${id}`;
-  const dir = daemonDir();
-  const socket = path.join(dir, `private-${id}.sock`);
-  if (Buffer.byteLength(socket) <= MAX_SOCKET_PATH) return socket;
-  const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
-  return path.join(os.tmpdir(), `opsh-${uid}-${shortHash(dir)}`, `private-${id}.sock`);
-}
-
-/** Remove private sockets left by processes that died without cleaning up. */
-export async function removeOrphanPrivateSockets(dir: string): Promise<void> {
-  let names: string[];
-  try {
-    names = await fs.readdir(dir);
-  } catch {
-    return;
-  }
-  for (const name of names) {
-    const match = /^private-(\d+)-[0-9a-f]+\.sock$/.exec(name);
-    if (!match || isProcessAlive(Number(match[1]))) continue;
-    const file = path.join(dir, name);
-    const stat = await fs.lstat(file).catch(() => undefined);
-    if (stat?.isSocket()) await fs.rm(file, { force: true }).catch(() => {});
-  }
-}
-
-export function isNamedPipe(endpoint: string): boolean {
-  return endpoint.startsWith('\\\\.\\pipe\\');
+/** Held while a shared daemon is starting or running, so two starts cannot race. */
+export function daemonLockPath(): string {
+  return path.join(daemonDir(), 'daemon.lock');
 }
 
 /**
@@ -106,8 +53,8 @@ const registrationSchema = z
     protocol: z.number().int(),
     version: z.string().max(64),
     pid: z.number().int().positive(),
-    endpoint: z.string().min(1).max(4_096),
-    token: z.string().min(32).max(256),
+    url: z.string().min(1).max(4_096),
+    password: z.string().min(32).max(256),
     startedAt: z.string().max(64),
   })
   .strict();
@@ -158,17 +105,48 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
-/** Whether something accepts connections at `endpoint` within `timeoutMs`. */
-export function probeEndpoint(endpoint: string, timeoutMs = 1_000): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = net.connect(endpoint);
-    const done = (ok: boolean): void => {
-      clearTimeout(timer);
-      socket.destroy();
-      resolve(ok);
-    };
-    const timer = setTimeout(() => done(false), timeoutMs);
-    socket.once('connect', () => done(true));
-    socket.once('error', () => done(false));
-  });
+interface LockFile {
+  pid: number;
+  at: number;
+}
+
+async function readLock(): Promise<LockFile | undefined> {
+  try {
+    const parsed = JSON.parse(await fs.readFile(daemonLockPath(), 'utf8')) as Partial<LockFile>;
+    return Number.isInteger(parsed.pid) && parsed.pid! > 0 ? { pid: parsed.pid!, at: Number(parsed.at) || 0 } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Claim the shared daemon slot. The lock is created exclusively, so two
+ * processes starting at the same time cannot both listen and overwrite each
+ * other's registration. A lock left by a dead process is removed.
+ */
+export async function acquireDaemonLock(): Promise<() => Promise<void>> {
+  await ensurePrivateDir(daemonDir());
+  const file = daemonLockPath();
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const handle = await fs.open(file, 'wx', 0o600);
+      try {
+        await handle.writeFile(`${JSON.stringify({ pid: process.pid, at: Date.now() })}\n`);
+      } finally {
+        await handle.close();
+      }
+      return async () => {
+        const current = await readLock();
+        if (current?.pid === process.pid) await fs.rm(file, { force: true }).catch(() => {});
+      };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      const lock = await readLock();
+      if (lock && isProcessAlive(lock.pid)) {
+        throw new UserError(`opsh: a daemon is already running or starting (pid ${lock.pid})`);
+      }
+      await fs.rm(file, { force: true }).catch(() => {});
+    }
+  }
+  throw new UserError('opsh: could not acquire the daemon lock');
 }

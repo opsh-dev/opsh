@@ -20,7 +20,7 @@ opsh daemon status     # pid, clients, and active runs
 opsh daemon stop       # stop it once no run is active
 ```
 
-The daemon is local and per user. It listens on a Unix socket in a private directory (a named pipe on Windows) and accepts only clients that present the token from its registration file. It never listens on a network port.
+The daemon is local and per user. It listens on `127.0.0.1` on an ephemeral port and accepts only clients that present the password from its registration file (HTTP Basic). It never listens on a non-loopback address.
 
 ## How clients use it
 
@@ -82,10 +82,11 @@ opsh daemon serve            run the daemon in the foreground
 | Path | Contents |
 | --- | --- |
 | `~/.local/share/opsh/daemon/` | Private directory, mode `0700`, owned by you. |
-| `daemon/daemon.json` | Registration: pid, endpoint, protocol, and the per-start token. Mode `0600`. |
-| `daemon/daemon.sock` | The Unix socket. A long data path moves it to a private directory under the system temp directory. |
+| `daemon/daemon.json` | Registration: pid, loopback URL, protocol, and the per-start password. Mode `0600`. |
+| `daemon/daemon.lock` | Held while the shared daemon starts or runs, so two starts cannot race. Mode `0600`. |
 | `daemon/daemon.log` | Redacted lifecycle log of the shared daemon. Mode `0600`, rotated at 5 MiB. |
-| `daemon/private-<pid>-<id>.sock` | A private server's socket, removed when it stops. One left by a process that died is removed by the next private server. |
+
+A private server uses an ephemeral loopback port and writes none of these files.
 
 ## Lifecycle
 

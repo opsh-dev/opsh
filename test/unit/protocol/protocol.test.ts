@@ -2,57 +2,71 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FrameDecoder, FrameError, encodeFrame } from '../../../src/protocol/framing.js';
 import {
+  acquireDaemonLock,
   clearRegistration,
-  defaultEndpoint,
+  daemonLockPath,
   ensurePrivateDir,
   readRegistration,
   registrationPath,
   writeRegistration,
 } from '../../../src/protocol/endpoint.js';
-import { clientLabel, isMethod, parseHello, parseParams } from '../../../src/protocol/schema.js';
+import { CLIENT_HEADERS, isMethod, parseClientIdentity, parseParams } from '../../../src/protocol/schema.js';
+import { SseDecoder, SseError, encodeSse } from '../../../src/protocol/sse.js';
 import { PROTOCOL_VERSION, type DaemonRegistration } from '../../../src/protocol/types.js';
 
-describe('frame decoder', () => {
-  it('splits values across arbitrary chunk boundaries', () => {
-    const decoder = new FrameDecoder();
-    const bytes = Buffer.from(encodeFrame({ a: 1 }) + encodeFrame({ b: 'ü' }) + encodeFrame([3]));
-    const values: unknown[] = [];
-    for (let i = 0; i < bytes.length; i += 3) values.push(...decoder.push(bytes.subarray(i, i + 3)));
-    expect(values).toEqual([{ a: 1 }, { b: 'ü' }, [3]]);
+describe('server-sent events', () => {
+  it('encodes an event with an id and data', () => {
+    expect(encodeSse({ event: 'event', id: '3', data: { seq: 3 } })).toBe(
+      'id: 3\nevent: event\ndata: {"seq":3}\n\n',
+    );
   });
 
-  it('skips blank lines', () => {
-    expect(new FrameDecoder().push(Buffer.from('\n\n{"x":1}\n'))).toEqual([{ x: 1 }]);
+  it('splits frames across arbitrary chunk boundaries', () => {
+    const decoder = new SseDecoder();
+    const text =
+      encodeSse({ event: 'event', id: '1', data: { a: 1 } }) +
+      ': comment\n\n' +
+      encodeSse({ event: 'notice', data: { text: 'hi' } });
+    const values = [];
+    for (let i = 0; i < text.length; i += 3) values.push(...decoder.push(text.slice(i, i + 3)));
+    expect(values).toEqual([
+      { event: 'event', id: '1', data: { a: 1 } },
+      { event: 'notice', data: { text: 'hi' } },
+    ]);
   });
 
-  it('rejects frames over the limit, even before the newline arrives', () => {
-    const decoder = new FrameDecoder(8);
-    expect(() => decoder.push(Buffer.from('"0123456789"\n'))).toThrow(FrameError);
-    const partial = new FrameDecoder(8);
-    partial.push(Buffer.from('"0123'));
-    expect(() => partial.push(Buffer.from('456789'))).toThrow(FrameError);
+  it('joins multiple data lines and accepts CRLF', () => {
+    const decoder = new SseDecoder();
+    expect(decoder.push('event: notice\r\ndata: {"text":\r\ndata: "hi"}\r\n\r\n')).toEqual([
+      { event: 'notice', data: { text: 'hi' } },
+    ]);
   });
 
-  it('rejects invalid JSON', () => {
-    expect(() => new FrameDecoder().push(Buffer.from('{nope\n'))).toThrow(/not valid JSON/);
+  it('rejects invalid JSON and oversized frames', () => {
+    expect(() => new SseDecoder().push('event: event\ndata: nope\n\n')).toThrow(SseError);
+    const small = new SseDecoder(8);
+    expect(() => small.push('data: 123456789\n\n')).toThrow(/larger than/);
   });
 });
 
 describe('protocol schema', () => {
-  const hello = {
-    type: 'hello',
-    protocol: PROTOCOL_VERSION,
-    token: 't',
-    client: { kind: 'tui', pid: 42, version: '1.0.0' },
-  };
-
-  it('parses a hello and labels the client', () => {
-    const parsed = parseHello(hello);
-    expect(clientLabel(parsed.client)).toBe('tui pid 42');
-    expect(() => parseHello({ ...hello, extra: true })).toThrow();
-    expect(() => parseHello({ ...hello, client: { ...hello.client, kind: 'root' } })).toThrow();
+  it('parses a client identity from headers', () => {
+    const identity = parseClientIdentity({
+      [CLIENT_HEADERS.id]: 'cl_123',
+      [CLIENT_HEADERS.kind]: 'tui',
+      [CLIENT_HEADERS.pid]: '42',
+      [CLIENT_HEADERS.version]: '1.0.0',
+    });
+    expect(identity).toEqual({ id: 'cl_123', kind: 'tui', pid: 42, version: '1.0.0' });
+    expect(() =>
+      parseClientIdentity({
+        [CLIENT_HEADERS.id]: 'bad id',
+        [CLIENT_HEADERS.kind]: 'tui',
+        [CLIENT_HEADERS.pid]: '42',
+        [CLIENT_HEADERS.version]: '1.0.0',
+      }),
+    ).toThrow(/invalid client identity/);
   });
 
   it('knows only declared methods', () => {
@@ -90,7 +104,7 @@ describe('protocol schema', () => {
   });
 });
 
-describe('daemon endpoint files', () => {
+describe('daemon registration and lock', () => {
   let home: string;
 
   beforeEach(async () => {
@@ -107,8 +121,8 @@ describe('daemon endpoint files', () => {
     protocol: PROTOCOL_VERSION,
     version: '0.0.0',
     pid,
-    endpoint: defaultEndpoint(),
-    token: 'x'.repeat(64),
+    url: 'http://127.0.0.1:41234',
+    password: 'x'.repeat(64),
     startedAt: new Date().toISOString(),
   });
 
@@ -124,7 +138,7 @@ describe('daemon endpoint files', () => {
 
   it('ignores a malformed registration', async () => {
     await ensurePrivateDir(path.dirname(registrationPath()));
-    await fs.writeFile(registrationPath(), JSON.stringify({ ...registration(1), token: 'short' }));
+    await fs.writeFile(registrationPath(), JSON.stringify({ ...registration(1), password: 'short' }));
     expect(await readRegistration()).toBeUndefined();
   });
 
@@ -147,10 +161,14 @@ describe('daemon endpoint files', () => {
     await expect(ensurePrivateDir(link)).rejects.toThrow(/not a link/);
   });
 
-  it('keeps socket paths short and uses a named pipe on Windows', () => {
-    vi.stubEnv('XDG_DATA_HOME', path.join(home, 'x'.repeat(120)));
-    const endpoint = defaultEndpoint('linux');
-    expect(Buffer.byteLength(endpoint)).toBeLessThanOrEqual(108);
-    expect(defaultEndpoint('win32')).toMatch(/^\\\\\.\\pipe\\opsh-[0-9a-f]{16}$/);
+  it('holds one daemon lock at a time and clears a stale one', async () => {
+    const release = await acquireDaemonLock();
+    await expect(acquireDaemonLock()).rejects.toThrow(/already running or starting/);
+    await release();
+    await expect(fs.stat(daemonLockPath())).rejects.toThrow();
+
+    await fs.writeFile(daemonLockPath(), JSON.stringify({ pid: 999_999_999, at: 0 }));
+    const again = await acquireDaemonLock();
+    await again();
   });
 });

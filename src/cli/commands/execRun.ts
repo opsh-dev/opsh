@@ -110,7 +110,7 @@ export async function runExec(options: ExecOptions, connect: () => Promise<TaskS
   };
   process.once('SIGINT', onSigint);
   try {
-    const result = await followRun(client, run.id, { json: options.json, interactive: false, attach: false });
+    const result = await followRun(client, run.id, { json: options.json, interactive: false });
     if (options.json) {
       const task = result.task;
       process.stdout.write(
