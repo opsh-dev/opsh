@@ -25,8 +25,12 @@ CLI (src/cli.ts → src/cli/commands/)
   ├─ subcommands: hosts import/list/add/remove, models list/use/remove,
   │               sessions list/export/remove, runs list/show/kill,
   │               runbook list/show/validate/run, exec, attach, audit tail/verify,
-  │               config validate
+  │               config validate, daemon start/stop/status/list/follow/cancel/serve
+  ├─ protocol/  HTTP API types, SSE framing, schemas, registration and health
+  ├─ server/    task server: HTTP API, client registry, runs, interactions, services
+  ├─ client/    daemon client, ordered run streams, discovery and spawn
   └─ TUI (src/ui/App.tsx → AppController.ts)
+        ├─ ui/remote/           task server client: runs, approvals, host status, inventory
         │
         ├─ agent/services.ts    config/SSH/tool assembly shared by TUI and CLI
         ├─ agent/headless.ts    one non-interactive task, flag-based approvals
@@ -202,6 +206,19 @@ There is no alternate execution path in the TUI or CLI. `opsh exec` runs the sam
 `/run` skips the LLM and plan gate, but calls the same command path with the same target set, classifier, approval manager, concurrency, timeout, redaction, audit, and task history. It is implemented by `AgentEngine.runDirectCommand` and is not a safety bypass.
 
 Runbooks are a coordinator, not a second executor. `AgentEngine.runRunbook` resolves variables and step targets, classifies every step, optionally takes a whole-runbook preview approval, then calls `ToolExecutor.runCommand` once per step. Runbooks do not store a target: they execute on the current target, and a step can narrow it but never expand it. The CLI requires `--target` explicitly. Plan mode refuses a runbook containing any modifying or destructive step before the first step executes. The TUI and `opsh runbook run` share the same runner and safety path.
+
+## Daemon
+
+Every task runs in a task server (`src/server/`); frontends only send requests and render events. There is one execution path. The server comes in two scopes started by the same `startDaemon`: `shared`, the user's background daemon found through its registration file, and `private`, started inside one TUI or `opsh exec` process on an ephemeral loopback port with no registration, no idle stop, and no log file. `src/cli/taskServer.ts` picks one; the UI receives it through `TaskServerSource`, because `protocol` sits above `agent`, `server` and `client` sit above `protocol` and below `cli`, and the UI may use `client` and `protocol` but never `server`. `test/unit/architecture.test.ts` enforces this.
+
+The TUI keeps only what needs no execution: configuration and inventory (`loadWorkspace`, `LocalHostInventory`), each tab's conversation (`AgentRuntime` holds a `ConversationContext`, sends it with each run, and takes the updated one back with `task-end`), and model-only helpers (`/btw`, session titles, and context-window discovery). If the shared daemon goes away, the TUI starts a private server for new tasks.
+
+- **Transport.** A loopback HTTP API with JSON requests and server-sent events. The daemon binds `127.0.0.1` on an ephemeral port and writes a `0600` registration with its URL, pid, protocol, and a per-start HTTP Basic password. Clients probe `/api/info` before use and ask the operator to restart on a protocol mismatch. Bodies and SSE frames are capped at 16 MiB; a client that stops reading for 64 MiB is disconnected. Request calls are ordinary HTTP; pushes are `event`, `run-end`, `run-status`, `interaction`, `interaction-resolved`, `hosts`, and `notice`. A run feed replays its buffer from `fromSeq` before streaming live, so a client can attach mid-run without losing output.
+- **Workspace contexts.** `WorkspaceContexts` keeps one `Services` bundle per real operator directory, because project `opsh.yaml` and project hosts depend on it. A fingerprint of the config files decides when to rebuild; a context with active runs is retired and closed after them. Idle contexts are evicted LRU.
+- **Runs.** `RunManager` validates a `RunRequest` (session, plan lock, hosts, workspace, runbook, model) before anything runs, then starts the task after the `run.start` response so no event precedes the run id. Each run keeps a 32 MiB replay buffer of sequence-numbered events: host data is dropped first and only the latest checkpoint is kept. `RunStream` attaches to get the snapshot and buffered events, then opens the SSE feed from the last delivered sequence and drops duplicates by sequence number. Pending interactions raised before the feed opens are kept by the daemon client until its stream attaches.
+- **Interactions.** `InteractionBroker` delivers approvals and secret prompts to the clients attached to the run, accepts the first valid reply from a current recipient, and denies on timeout when nobody is attached. SSH and sudo prompts reach the owning run through `AsyncLocalStorage` (`promptScope`). Approval managers are per session in the daemon so remembered denials last across that session's runs.
+- **Sessions.** An attached TUI saves its sessions as before. The daemon writes a session file only when no TUI is attached, reloading it before each write and merging with `mergeContextSnapshot`, the same logic the TUI uses.
+- **Audit.** Every process with an `AuditLog` serializes its own writes per path and re-reads the chain head when the file size differs from its last write, so the daemon, the TUI, and `opsh exec` can share one log.
 
 ## Process ownership
 

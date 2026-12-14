@@ -3,16 +3,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_CONFIG } from '../../../src/config/defaults.js';
-import type { AgentEngine } from '../../../src/agent/engine.js';
 import type { LlmModelConfig } from '../../../src/llm/config.js';
 import type { LLMProvider, LLMRequest } from '../../../src/llm/types.js';
 import type { TaskRecord } from '../../../src/core/types.js';
-import { ApprovalManager } from '../../../src/safety/approval.js';
+import type { RunInfo, RunRequest } from '../../../src/protocol/types.js';
 import { Redactor } from '../../../src/safety/redaction.js';
 import { AgentRuntime, type AgentRuntimeDeps } from '../../../src/ui/agentRuntime.js';
 import { UIStore } from '../../../src/ui/store.js';
 import { TranscriptStream } from '../../../src/ui/transcript/transcriptStream.js';
-import { targetRuntime } from '../../support/targets.js';
+import type { RemoteRunHandlers, RemoteRuns } from '../../../src/ui/remote/types.js';
 
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -35,7 +34,6 @@ function taskRecord(): TaskRecord {
 function setup() {
   const store = new UIStore();
   const redactor = new Redactor();
-  const approvals = new ApprovalManager({ config: { profile: 'build' }, redactor });
   const stream = new TranscriptStream({
     getState: () => store.getSnapshot(),
     update: (patch) => store.update(patch),
@@ -46,21 +44,21 @@ function setup() {
   });
 
   const pending: Array<() => void> = [];
-  const calls: Array<{ kind: 'prompt' | 'direct'; run: unknown }> = [];
-  const agent = {
-    hasProvider: () => true,
-    setApprovalPolicy: vi.fn(),
-    runTask: async (run: unknown): Promise<TaskRecord> => {
-      calls.push({ kind: 'prompt', run });
-      await new Promise<void>((resolve) => pending.push(resolve));
-      return taskRecord();
+  const calls: Array<{ kind: RunRequest['kind']; run: RunRequest }> = [];
+  /** Events the fake server emits when a run starts. */
+  const onStart: Array<(handlers: RemoteRunHandlers) => void> = [];
+  const backend: RemoteRuns = {
+    start: async (request, handlers, signal) => {
+      calls.push({ kind: request.kind, run: request });
+      for (const emit of onStart) emit(handlers);
+      const cancelled = await new Promise<boolean>((resolve) => {
+        pending.push(() => resolve(false));
+        signal.addEventListener('abort', () => resolve(true), { once: true });
+      });
+      return { id: `run-${calls.length}`, status: cancelled ? 'cancelled' : 'completed' } as RunInfo;
     },
-    runDirectCommand: async (run: unknown): Promise<TaskRecord> => {
-      calls.push({ kind: 'direct', run });
-      await new Promise<void>((resolve) => pending.push(resolve));
-      return taskRecord();
-    },
-  } as unknown as AgentEngine;
+    attach: async () => undefined,
+  };
 
   const deps = {
     getState: () => store.getSnapshot(),
@@ -71,18 +69,20 @@ function setup() {
       store.notice(text, tone),
     error: (text: string) => store.error(text),
     config: () => DEFAULT_CONFIG,
-    targets: () => targetRuntime([]),
-    executor: () => ({}),
-    approvals: () => approvals,
     redactor: () => redactor,
     stream: () => stream,
     enqueueInteraction: () => undefined,
     preferences: () => ({ effortByModel: {}, setSession: () => undefined }),
+    backend: () => backend,
+    sessionId: () => 'ses_queue0000001',
   } as unknown as AgentRuntimeDeps;
 
   const runtime = new AgentRuntime(deps);
-  (runtime as unknown as { agent?: AgentEngine }).agent = agent;
-  (runtime as unknown as { provider?: unknown }).provider = {};
+  (runtime as unknown as { activeModel: LlmModelConfig }).activeModel = {
+    id: 'mock',
+    provider: 'anthropic',
+    model: 'test',
+  } as LlmModelConfig;
   store.update({
     targetExpression: 'web-01',
     targetHosts: ['web-01'],
@@ -91,9 +91,9 @@ function setup() {
 
   return {
     store,
-    approvals,
     runtime,
     calls,
+    onStart,
     releaseNext(): void {
       const resolve = pending.shift();
       if (!resolve) throw new Error('no pending task');
@@ -103,16 +103,15 @@ function setup() {
 }
 
 describe('prompt queue', () => {
-  it('queues a prompt and applies the policy selected while the first task runs', async () => {
+  it('queues a prompt and sends the policy selected while the first task runs', async () => {
     const harness = setup();
     const first = harness.runtime.runPrompt('first');
     await flush();
     expect(harness.calls.map((call) => call.kind)).toEqual(['prompt']);
-    expect(harness.approvals.getMode()).toBe('build');
+    expect(harness.calls[0]?.run.mode).toBe('build');
 
     harness.runtime.requestApprovalMode('plan');
     expect(harness.store.getSnapshot().approvalMode).toBe('plan');
-    expect(harness.approvals.getMode()).toBe('build');
 
     await harness.runtime.runPrompt('second');
     const queuedItem = harness.store
@@ -125,7 +124,7 @@ describe('prompt queue', () => {
     harness.releaseNext();
     await flush();
     expect(harness.calls).toHaveLength(2);
-    expect(harness.approvals.getMode()).toBe('plan');
+    expect(harness.calls[1]?.run.mode).toBe('plan');
     const transcript = harness.store.getSnapshot().transcript;
     const activeItem = transcript.find(
       (item) => item.kind === 'user' && item.text === 'second',
@@ -218,15 +217,12 @@ describe('prompt queue', () => {
   it('cycles the next-prompt mode between plan and build', () => {
     const harness = setup();
     expect(harness.store.getSnapshot().approvalMode).toBe('build');
-    expect(harness.approvals.getMode()).toBe('build');
 
     harness.runtime.cycleApprovalMode();
     expect(harness.store.getSnapshot().approvalMode).toBe('plan');
-    expect(harness.approvals.getMode()).toBe('plan');
 
     harness.runtime.cycleApprovalMode();
     expect(harness.store.getSnapshot().approvalMode).toBe('build');
-    expect(harness.approvals.getMode()).toBe('build');
   });
 
   it('names an untitled session with the active model and low effort', async () => {
@@ -259,25 +255,19 @@ describe('prompt queue', () => {
   it('attaches the session turn id to the starting prompt', async () => {
     const harness = setup();
     const task = taskRecord();
-    const agent = (
-      harness.runtime as unknown as {
-        agent: { runTask: (run: unknown) => Promise<TaskRecord> };
-      }
-    ).agent;
-    agent.runTask = async (run: unknown): Promise<TaskRecord> => {
-      const onEvent = (run as { onEvent?: (event: unknown) => void }).onEvent;
-      onEvent?.({ type: 'task-start', task });
-      return task;
-    };
+    harness.onStart.push((handlers) => handlers.event({ type: 'task-start', task }));
 
-    await harness.runtime.runPrompt('first');
+    const run = harness.runtime.runPrompt('first');
+    await flush();
+    harness.releaseNext();
+    await run;
     const item = harness.store
       .getSnapshot()
       .transcript.find((entry) => entry.kind === 'user' && entry.text === 'first');
     expect(item?.kind === 'user' ? item.sessionTurnId : undefined).toBe(task.id);
   });
 
-  it('runs a prompt locally when no target is selected', async () => {
+  it('sends a workspace-only prompt when no target is selected', async () => {
     const harness = setup();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opsh-local-prompt-'));
     try {
@@ -291,14 +281,10 @@ describe('prompt queue', () => {
       await flush();
 
       expect(harness.calls).toHaveLength(1);
-      const queued = harness.calls[0]?.run as {
-        targetExpression: string;
-        targetHosts: string[];
-        workspace?: unknown;
-      };
+      const queued = harness.calls[0]?.run as RunRequest & { workspaceRoot?: string };
       expect(queued.targetExpression).toBe('manual');
       expect(queued.targetHosts).toEqual([]);
-      expect(queued.workspace).toBeDefined();
+      expect(queued.workspaceRoot).toBe(fs.realpathSync(dir));
 
       harness.releaseNext();
       await run;

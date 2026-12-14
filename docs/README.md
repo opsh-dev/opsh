@@ -11,6 +11,7 @@ New here? Start with [Getting started](GETTING-STARTED.md), then add hosts and a
 | [TUI](TUI.md) | Full-screen UI, scrolling, keys, slash commands, and `/run` |
 | [Tools](TOOLS.md) | Unified local/remote operations, the `scope` parameter, and approvals |
 | [Runbooks](RUNBOOKS.md) | Saved procedures, variables, targets, and execution |
+| [Daemon](DAEMON.md) | Background runs that survive closing the terminal, and `opsh daemon` |
 | [Security model](../SECURITY.md) | Threat model, enforced controls, and known limits |
 | [Architecture](DESIGN.md) | Layers, state, agent loop, and SSH internals |
 | [Development](DEVELOPMENT.md) | Build, test, project layout, review workflow, and fixtures |

@@ -18,14 +18,25 @@ export function auditRecordHash(record: object): string {
 }
 
 /**
- * Append-only JSON Lines audit log with a hash chain. Writes are serialized
- * within one process; the chain is verified with `opsh audit verify`. Multiple
- * opsh processes appending to the same file can race, so the verifier treats a
- * broken chain as a signal to investigate rather than proof of local tampering.
+ * Serialized appends per resolved file. Several `AuditLog` instances in one
+ * process (for example one per daemon workspace) share a chain, so their
+ * writes must not interleave between reading the last hash and appending.
+ */
+const fileWrites = new Map<string, Promise<void>>();
+
+/**
+ * Append-only JSON Lines audit log with a hash chain. Writes to one file are
+ * serialized within the process, and the cached last hash is re-read whenever
+ * the file size differs from what this instance last wrote, so appends by
+ * another instance or process extend the chain instead of forking it. Two
+ * processes appending at the same instant can still race, so the verifier
+ * treats a broken chain as a signal to investigate rather than proof of local
+ * tampering.
  */
 export class AuditLog {
-  private writes: Promise<void> = Promise.resolve();
   private lastHash?: string;
+  /** File size after this instance's last append; detects other writers. */
+  private lastSize?: number;
 
   constructor(
     private readonly config: AuditConfig,
@@ -38,23 +49,39 @@ export class AuditLog {
 
   append(entry: AuditEntry): Promise<void> {
     if (!this.config.enabled) return Promise.resolve();
-    const next = this.writes.then(() => this.appendOne(entry));
+    const key = path.resolve(this.config.path);
+    const previous = fileWrites.get(key) ?? Promise.resolve();
+    const next = previous.then(() => this.appendOne(entry));
     // Keep the queue usable after a failed write; the caller still sees the error.
-    this.writes = next.catch(() => undefined);
+    fileWrites.set(
+      key,
+      next.catch(() => undefined),
+    );
     return next;
   }
 
   private async appendOne(entry: AuditEntry): Promise<void> {
     await fs.mkdir(path.dirname(this.config.path), { recursive: true });
-    this.lastHash ??= await readLastHash(this.config.path);
+    const size = await fileSize(this.config.path);
+    if (this.lastHash === undefined || size !== this.lastSize) {
+      this.lastHash = await readLastHash(this.config.path);
+    }
     const prevHash = this.lastHash;
     const safe = this.redactor.redactObject(entry);
     const record = { ...safe, prevHash };
     const hash = auditRecordHash(record);
-    await fs.appendFile(this.config.path, `${JSON.stringify({ ...record, hash })}\n`, {
-      mode: 0o600,
-    });
+    const line = `${JSON.stringify({ ...record, hash })}\n`;
+    await fs.appendFile(this.config.path, line, { mode: 0o600 });
     this.lastHash = hash;
+    this.lastSize = size + Buffer.byteLength(line, 'utf8');
+  }
+}
+
+async function fileSize(file: string): Promise<number> {
+  try {
+    return (await fs.stat(file)).size;
+  } catch {
+    return 0;
   }
 }
 

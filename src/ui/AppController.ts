@@ -1,11 +1,7 @@
 import type { HostConfig, OpshConfig } from '../config/types.js';
 import { saveHostsFile } from '../config/loader.js';
 import { rulesDir } from '../util/paths.js';
-import { ConnectionManager } from '../ssh/manager.js';
 import { Redactor } from '../safety/redaction.js';
-import { ApprovalManager } from '../safety/approval.js';
-import { InMemorySudo } from '../safety/sudo.js';
-import { ToolExecutor } from '../tools/executor.js';
 import { modelApiKeyEnv, modelDisplay, modelKeySource } from '../llm/registry.js';
 import { refreshModelCatalogIfStale } from '../llm/catalogSource.js';
 import { resolveTarget, targetCountLabel } from '../core/target.js';
@@ -20,8 +16,6 @@ import { InteractionController } from './interaction/interactionController.js';
 import { dispatchSlash } from './input/commands.js';
 import { PromptHistoryStore } from './input/promptHistory.js';
 import { Reporter } from './reports.js';
-import type { RunJournal } from '../tools/runs/journal.js';
-import type { RunSupervisor } from '../tools/runs/supervisor.js';
 import { TranscriptStream } from './transcript/transcriptStream.js';
 import { HostController } from './hosts/hostController.js';
 import { AgentRuntime } from './agentRuntime.js';
@@ -31,8 +25,11 @@ import { ModelController } from './models/modelController.js';
 import { UpdateController } from './updateController.js';
 import { UiPreferences } from './preferences.js';
 import { loadCustomThemes } from './theme.js';
-import { createServices } from '../agent/services.js';
-import type { TargetRuntime } from '../core/targetRuntime.js';
+import { loadWorkspace } from '../agent/services.js';
+import type { TaskServer } from '../client/discovery.js';
+import { DaemonController } from './remote/daemonController.js';
+import { LocalHostInventory } from './remote/hostInventory.js';
+import type { HostConnections, TaskServerSource } from './remote/types.js';
 import {
   loadRunbook,
   loadRunbooks,
@@ -51,7 +48,6 @@ import type {
   Approver,
   HostView,
 } from '../core/types.js';
-import type { SshSecretPrompts } from '../ssh/connection.js';
 
 /** Drop `/run` options so the tab title starts at the actual command. */
 function directCommandTitle(raw: string): string {
@@ -64,7 +60,7 @@ function directCommandTitle(raw: string): string {
   return rest.trim();
 }
 
-export class AppController implements Approver, SshSecretPrompts {
+export class AppController implements Approver {
   private store = new UIStore();
   private preferences = new UiPreferences();
   private clipboard?: (text: string) => Promise<void>;
@@ -103,7 +99,7 @@ export class AppController implements Approver, SshSecretPrompts {
     hosts: () => this.hostConfigs,
     groups: () => this.groups,
     setGroups: (groups) => this.setGroups(groups),
-    manager: () => this.manager,
+    manager: () => this.hostConnections(),
     projectHostNames: () => this.projectHostNames,
     configFile: () => this.configFile,
     selectedHostName: () => this.selectedHostName(),
@@ -166,15 +162,12 @@ export class AppController implements Approver, SshSecretPrompts {
     notice: (text, tone) => this.notice(text, tone),
     error: (text) => this.error(text),
     config: () => this.config,
-    targets: () => this.targets,
-    executor: () => this.executor,
-    approvals: () => this.approvals,
     redactor: () => this.redactor,
     stream: () => this.stream,
     enqueueInteraction: (interaction) => this.dialogs.enqueueInteraction(interaction),
     preferences: () => this.preferences,
+    backend: () => undefined,
   });
-  private createExecutor!: (approvals: ApprovalManager) => ToolExecutor;
   private sessions = new SessionController({
     getState: () => this.state,
     update: (patch) => this.update(patch),
@@ -188,6 +181,7 @@ export class AppController implements Approver, SshSecretPrompts {
     autoTitle: () => this.config.app.autoTitle,
     onActivate: () => this.dialogs.syncActiveSession(),
     createTab: (id, view, file) => this.createTabRuntime(id, view, file),
+    taskRunningElsewhere: (id) => this.daemonUi?.activeRunFor(id) !== undefined,
     setActiveRuntime: (runtime, stream) => {
       this.runtime = runtime as AgentRuntime;
       this.stream = stream;
@@ -267,14 +261,13 @@ export class AppController implements Approver, SshSecretPrompts {
   private configFile = '';
   private projectFile?: string;
   private warnings: string[] = [];
-  private manager!: ConnectionManager;
+  /** Host metadata; connections belong to the task server. */
+  private inventory = new LocalHostInventory([], () => this.syncHosts());
+  /** Where tasks run and hosts connect: the shared daemon or this TUI's private server. */
+  private server?: TaskServer;
+  private daemonUi?: DaemonController;
+  private servers?: TaskServerSource;
   private redactor!: Redactor;
-  private approvals!: ApprovalManager;
-  private sudo!: InMemorySudo;
-  private executor!: ToolExecutor;
-  private targets!: TargetRuntime;
-  private runs!: RunSupervisor;
-  private journal!: RunJournal;
   private hostConfigs: HostConfig[] = [];
   private groups: string[] = [];
   private runbooks: RunbookDocument[] = [];
@@ -313,18 +306,8 @@ export class AppController implements Approver, SshSecretPrompts {
     return this.store.nextTranscriptId();
   }
 
-  /** Build one tab's isolated agent, transcript stream, approvals, and executor. */
+  /** Build one tab's conversation, task queue, and transcript stream. Its tasks run in the server. */
   private createTabRuntime(id: string, view: TabViewStore, file: SessionFile): TabRuntimeBundle {
-    const approver: Approver = {
-      requestApproval: (request, signal) =>
-        this.dialogs.requestApproval(request, signal, id),
-    };
-    const approvals = new ApprovalManager({
-      config: this.config.approval,
-      redactor: this.redactor,
-      approver,
-    });
-    const executor = this.createExecutor(approvals);
     const stream = new TranscriptStream({
       getState: () => view.runtimeState(),
       update: (patch) => view.update(patch),
@@ -341,9 +324,6 @@ export class AppController implements Approver, SshSecretPrompts {
       notice: (text, tone) => view.notice(text, tone),
       error: (text) => view.error(text),
       config: () => this.config,
-      targets: () => this.targets,
-      executor: () => executor,
-      approvals: () => approvals,
       redactor: () => this.redactor,
       stream: () => stream,
       enqueueInteraction: (interaction) => {
@@ -357,6 +337,8 @@ export class AppController implements Approver, SshSecretPrompts {
           void this.sessions.handleTaskEnd(id);
         }
       },
+      backend: () => (this.daemonUi?.connected ? this.daemonUi : undefined),
+      sessionId: () => id,
     });
     runtime.restore();
     if (
@@ -368,6 +350,9 @@ export class AppController implements Approver, SshSecretPrompts {
     if (file.context.turns.length > 0 || file.context.summary.trim()) {
       runtime.restoreContext(file.context);
     }
+    const running = this.daemonUi?.activeRunFor(id);
+    // After the tab is registered, follow the task this session left running.
+    if (running) queueMicrotask(() => void runtime.reattach(running));
     return { runtime, stream };
   }
 
@@ -397,15 +382,17 @@ export class AppController implements Approver, SshSecretPrompts {
     this.store.error(text);
   }
 
-  async init(options: { resume?: string } = {}): Promise<void> {
+  /**
+   * Load configuration and inventory, then connect to a task server: the
+   * shared daemon when one runs and may be used, otherwise a private server
+   * inside this process. `servers` comes from the CLI, which may start one.
+   */
+  async init(options: { resume?: string; daemon?: boolean; servers?: TaskServerSource } = {}): Promise<void> {
     try {
       // Session initialization replaces the transcript with the launch tab's
       // history, so startup notices must be replayed after it finishes.
       const startupNotices: Array<{ text: string; tone?: Tone }> = [];
-      const services = await createServices({
-        approver: this,
-        prompts: this,
-        promptSecret: (title, label, host, signal) => this.requestSecret(title, label, host, signal),
+      const services = await loadWorkspace({
         notice: (text, tone) => startupNotices.push({ text, ...(tone ? { tone } : {}) }),
       });
 
@@ -419,36 +406,24 @@ export class AppController implements Approver, SshSecretPrompts {
       this.groups = services.groups;
       this.privateKeys = services.privateKeys;
       this.redactor = services.redactor;
-      this.approvals = services.approvals;
-      this.sudo = services.sudo;
-      this.manager = services.manager;
-      this.executor = services.executor;
-      this.targets = services.targets;
-      this.runs = services.runs;
-      this.journal = services.journal;
-      this.createExecutor = services.createExecutor;
+      this.inventory = new LocalHostInventory(this.hostConfigs, () => this.syncHosts());
       this.preferences = new UiPreferences(services.savedState, (message) =>
         this.notice(message, 'warn'),
       );
-      this.manager.on('status', (view?: HostView) => {
-        this.syncHosts();
-        if (!view) return;
-        if (view.status === 'connecting') {
-          // A fresh attempt may fail with the same message as the last one, so
-          // let the status handler surface it again instead of suppressing it.
-          for (const key of this.seenHostErrors) {
-            if (key.startsWith(`${view.host.name}:`)) this.seenHostErrors.delete(key);
-          }
+      if (options.servers) {
+        this.servers = options.servers;
+        const useShared = options.daemon !== false && this.config.daemon.use === 'auto';
+        const server = await options.servers.connect(useShared, (text) =>
+          startupNotices.push({ text, tone: 'warn' }),
+        );
+        await this.useServer(server);
+        if (server.shared) {
+          startupNotices.push({
+            text: `Connected to the opsh daemon (pid ${server.client.registration.pid}). Tasks keep running after you quit; reopen a session to follow its task.`,
+            tone: 'info',
+          });
         }
-        if ((view.status === 'error' || view.status === 'auth-failed') && view.error) {
-          const key = `${view.host.name}:${view.error}`;
-          if (!this.seenHostErrors.has(key)) {
-            this.seenHostErrors.add(key);
-            this.error(`${view.host.name}: ${view.error}`);
-          }
-        }
-      });
-      this.manager.on('hosts', () => this.syncHosts());
+      }
 
       const target = resolveTarget('all', this.hostConfigs);
       this.update({
@@ -500,10 +475,8 @@ export class AppController implements Approver, SshSecretPrompts {
         );
       }
       if (this.projectFile) this.notice(`Project config merged: ${this.projectFile}`, 'info');
+      // The server connects eager hosts when this TUI starts watching them.
       this.updates.start(this.config.ui.checkForUpdates);
-      this.manager
-        .connectAllEager()
-        .catch((error) => this.error(`Eager connect: ${(error as Error).message}`));
     } catch (error) {
       this.update({ ready: false, startupError: (error as Error).message });
       throw error;
@@ -515,7 +488,7 @@ export class AppController implements Approver, SshSecretPrompts {
    * but the sidebar index and every host action must agree on one order.
    */
   private orderedHosts(): HostView[] {
-    const views = new Map(this.manager.list().map((view) => [view.host.name, view]));
+    const views = new Map(this.hostConnections().list().map((view) => [view.host.name, view]));
     const ordered: HostView[] = [];
     for (const host of this.hostConfigs) {
       const view = views.get(host.name);
@@ -533,12 +506,88 @@ export class AppController implements Approver, SshSecretPrompts {
     this.update({ hosts: this.orderedHosts() });
   }
 
-  password(host: string, label: string, signal?: AbortSignal): Promise<string> {
-    return this.dialogs.requestSecret('SSH authentication', `${label} for ${host}:`, host, signal);
+  /** Refresh the sidebar and report a host's new connection error once. */
+  private hostStatusChanged(view?: HostView): void {
+    this.syncHosts();
+    if (!view) return;
+    if (view.status === 'connecting') {
+      // A fresh attempt may fail with the same message as the last one, so
+      // let the status handler surface it again instead of suppressing it.
+      for (const key of this.seenHostErrors) {
+        if (key.startsWith(`${view.host.name}:`)) this.seenHostErrors.delete(key);
+      }
+    }
+    if ((view.status === 'error' || view.status === 'auth-failed') && view.error) {
+      const key = `${view.host.name}:${view.error}`;
+      if (!this.seenHostErrors.has(key)) {
+        this.seenHostErrors.add(key);
+        this.error(`${view.host.name}: ${view.error}`);
+      }
+    }
   }
 
-  passphrase(host: string, keyPath: string, signal?: AbortSignal): Promise<string> {
-    return this.dialogs.requestSecret('SSH key passphrase', `Passphrase for ${keyPath} (${host}):`, host, signal);
+  /** The task server's view of the hosts, or the bare inventory while none is connected. */
+  private hostConnections(): HostConnections {
+    if (this.daemonUi?.connected) return this.daemonUi;
+    const offline = async (): Promise<void> => {
+      throw new Error('opsh: the task server is not available. Restart opsh.');
+    };
+    return {
+      getHost: (name) => this.inventory.getHost(name),
+      addHost: (host) => this.inventory.addHost(host),
+      replaceHost: (name, host) => this.inventory.replaceHost(name, host),
+      removeHost: (name) => this.inventory.removeHost(name),
+      list: () => this.inventory.list(),
+      status: () => 'disconnected',
+      error: () => undefined,
+      connect: offline,
+      disconnect: offline,
+      reconnect: offline,
+    };
+  }
+
+  /** Send tasks and host actions to `server`, answering its prompts in this TUI. */
+  private async useServer(server: TaskServer): Promise<void> {
+    const controller = new DaemonController(server.client, {
+      cwd: this.state.workspaceRoot || process.cwd(),
+      local: this.inventory,
+      requestApproval: (request, signal, sessionId) => this.dialogs.requestApproval(request, signal, sessionId),
+      requestSecret: (title, label, host, signal) => this.dialogs.requestSecret(title, label, host, signal),
+      notice: (text, tone) => this.notice(text, tone),
+      onHostView: (view) => this.hostStatusChanged(view),
+      onDisconnect: () => void this.serverLost(),
+    });
+    try {
+      await controller.initialize();
+    } catch (error) {
+      controller.close();
+      await server.close();
+      throw error;
+    }
+    this.server = server;
+    this.daemonUi = controller;
+    this.syncHosts();
+  }
+
+  /**
+   * The shared daemon went away. Its tasks may still be running there; new
+   * tasks go to a private server so this TUI stays usable.
+   */
+  private async serverLost(): Promise<void> {
+    const lost = this.server;
+    this.daemonUi = undefined;
+    this.server = undefined;
+    this.syncHosts();
+    if (!lost?.shared || !this.servers) {
+      this.error('The task server stopped. Restart opsh.');
+      return;
+    }
+    try {
+      await this.useServer(await this.servers.startPrivate());
+      this.notice('Lost the connection to the opsh daemon. New tasks run in a private server in this process.', 'warn');
+    } catch (error) {
+      this.error(`Lost the connection to the opsh daemon and could not start a private server: ${(error as Error).message}`);
+    }
   }
 
   async runPrompt(raw: string): Promise<void> {
@@ -1272,6 +1321,7 @@ export class AppController implements Approver, SshSecretPrompts {
   private async persistHosts(): Promise<void> {
     try {
       await saveHostsFile(this.hostConfigs, this.groups);
+      await this.daemonUi?.refreshContext();
     } catch (error) {
       this.error(`Could not save hosts.yaml: ${(error as Error).message}`);
     }
@@ -1323,16 +1373,26 @@ export class AppController implements Approver, SshSecretPrompts {
 
   async shutdown(): Promise<void> {
     this.updates.stop();
-    this.runtime.cancel();
-    this.dialogs.cancelAll();
-    // Stop commands and let their exit records land before the connections close.
-    await this.runs?.drain();
-    await this.journal?.flush();
+    const server = this.server;
+    if (server?.shared) {
+      // Detach first: tasks in the daemon keep running, and closed dialogs
+      // must not reach it as denials.
+      this.daemonUi?.close();
+      this.dialogs.cancelAll();
+    } else {
+      // A private server stops with this TUI: cancel its tasks, then let it
+      // stop their remote commands and flush its run journal while the final
+      // events still reach the sessions.
+      this.dialogs.cancelAll();
+      this.runtime.cancel();
+      await server?.close();
+    }
+    this.daemonUi = undefined;
+    this.server = undefined;
     await this.sessions.saveOnShutdown();
-    this.sudo?.clear();
     await this.preferences.flush();
     await this.promptHistory.flush();
-    await this.manager?.shutdown();
+    if (server?.shared) await server.close();
   }
 
   configForDisplay(): { configFile: string; rulesDir: string } {

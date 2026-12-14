@@ -1,9 +1,7 @@
 import type { OpshConfig } from '../config/types.js';
 import type { LlmModelConfig } from '../llm/config.js';
-import { tasksDir } from '../util/paths.js';
-import { AgentEngine, type AgentEvent } from '../agent/engine.js';
+import type { AgentEvent } from '../agent/engine.js';
 import type { RunbookDocument } from '../agent/runbooks.js';
-import type { TargetRuntime } from '../core/targetRuntime.js';
 import { BTW_SYSTEM_PROMPT, btwMessages } from '../agent/btw.js';
 import { Workspace } from '../core/workspace.js';
 import type { PromptMention } from '../core/types.js';
@@ -11,30 +9,18 @@ import { generateSessionTitle } from '../agent/title.js';
 import { discoverContextWindow } from '../llm/contextWindow.js';
 import { ConversationContext, type ConversationContextSnapshot } from '../agent/context.js';
 import { isEffortSetting, toReasoningEffort, type EffortSetting } from '../llm/effort.js';
-import {
-  createProvider,
-  findAnyModel,
-  modelDisplay,
-  modelPricing,
-  pickInitialModel,
-} from '../llm/registry.js';
-import { retryConfigFor } from '../llm/retry.js';
-import type { LLMProvider } from '../llm/types.js';
-import type { ApprovalManager } from '../safety/approval.js';
-import {
-  APPROVAL_MODES,
-  APPROVAL_MODE_ORDER,
-  isApprovalMode,
-  type ApprovalMode,
-} from '../safety/modes.js';
+import { createProvider, findAnyModel, modelDisplay, pickInitialModel } from '../llm/registry.js';
+import type { LLMMessage, LLMProvider } from '../llm/types.js';
+import { APPROVAL_MODE_ORDER, isApprovalMode, type ApprovalMode } from '../safety/modes.js';
 import type { Redactor } from '../safety/redaction.js';
-import type { ToolExecutor } from '../tools/executor.js';
 import type { Tone } from './format.js';
 import type { UiPreferences } from './preferences.js';
 import type { UIState } from './state.js';
 import type { TranscriptStream } from './transcript/transcriptStream.js';
 import type { Interaction } from './interaction/types.js';
 import type { TranscriptItem } from './transcript/types.js';
+import type { RunInfo, RunRequest, RunRequestBase } from '../protocol/types.js';
+import type { RemoteRunHandlers, RemoteRuns } from './remote/types.js';
 
 export interface AgentRuntimeDeps {
   getState: () => UIState;
@@ -44,14 +30,18 @@ export interface AgentRuntimeDeps {
   notice: (text: string, tone?: Tone) => void;
   error: (text: string) => void;
   config: () => OpshConfig;
-  targets: () => TargetRuntime;
-  executor: () => ToolExecutor;
-  approvals: () => ApprovalManager;
   redactor: () => Redactor;
   stream: () => TranscriptStream;
   enqueueInteraction: (interaction: Interaction) => void;
   preferences: () => UiPreferences;
   onTaskEvent?: (event: AgentEvent) => void;
+  /**
+   * The server that runs this tab's tasks: the shared daemon or this TUI's
+   * private one. `undefined` only while it is being replaced.
+   */
+  backend: () => RemoteRuns | undefined;
+  /** Durable session this runtime belongs to, sent with daemon runs. */
+  sessionId?: () => string | undefined;
 }
 
 interface QueuedPromptRun {
@@ -89,12 +79,15 @@ interface QueuedRunbookRun {
 type QueuedRun = QueuedPromptRun | QueuedDirectRun | QueuedRunbookRun;
 
 /**
- * Owns the agent, provider, active model, reasoning-effort persistence, and
- * the task/direct-command entry points. Host and UI state are reached through
- * accessors so the runtime can be tested and replaced independently.
+ * One tab's conversation, active model, reasoning effort, and task queue.
+ * Every task, direct command, and runbook runs in a server (the shared daemon
+ * or this TUI's private one) through the same protocol; this class sends the
+ * request and the conversation, renders the events, and takes the updated
+ * conversation back. Only model-only helpers (`/btw`, session titles, context
+ * window discovery) call the provider from this process.
  */
 export class AgentRuntime {
-  private agent?: AgentEngine;
+  /** Provider for `/btw` and titles; tasks use the server's. */
   private provider?: LLMProvider;
   private activeModel?: LlmModelConfig;
   /** Context window learned from an OpenAI-compatible /models endpoint. */
@@ -104,7 +97,7 @@ export class AgentRuntime {
   private effortByModel: Record<string, EffortSetting> = {};
   private abortController?: AbortController;
   private btwAbort?: AbortController;
-  private pendingContext?: ConversationContextSnapshot;
+  private readonly context = new ConversationContext();
   /** Transcript user item for the task currently running, if any. */
   private activePromptItem?: string;
   private readonly queue: QueuedRun[] = [];
@@ -120,43 +113,24 @@ export class AgentRuntime {
     return this.activeModel ? this.effortByModel[this.activeModel.id] ?? 'default' : 'default';
   }
 
-  contextMessages(): ReturnType<AgentEngine['contextMessages']> {
-    if (this.agent) return this.agent.contextMessages();
-    if (this.pendingContext) {
-      const context = new ConversationContext();
-      context.restore(this.pendingContext);
-      return context.messages();
-    }
-    return [];
+  contextMessages(): LLMMessage[] {
+    return this.context.messages();
   }
 
-  contextView(): ReturnType<AgentEngine['contextView']> {
-    if (this.agent) return this.agent.contextView();
-    if (this.pendingContext) {
-      const context = new ConversationContext();
-      context.restore(this.pendingContext);
-      return context.view();
-    }
-    return {
-      summary: '',
-      turns: [],
-      messages: [],
-      estimatedTokens: 0,
-    };
+  contextView(): ReturnType<ConversationContext['view']> {
+    return this.context.view();
   }
 
   contextSnapshot(): ConversationContextSnapshot {
-    return this.agent?.contextSnapshot() ?? this.pendingContext ?? { summary: '', turns: [] };
+    return this.context.snapshot();
   }
 
   restoreContext(snapshot: ConversationContextSnapshot): void {
-    if (this.agent) this.agent.restoreContext(snapshot);
-    else this.pendingContext = structuredClone(snapshot);
+    this.context.restore(structuredClone(snapshot));
   }
 
   clearContext(): void {
-    this.pendingContext = undefined;
-    this.agent?.clearContext();
+    this.context.clear();
   }
 
   restore(): void {
@@ -181,15 +155,6 @@ export class AgentRuntime {
     if (this.activeModel?.contextWindow && this.activeModel.contextWindow > 0) return;
     this.contextWindowHint = window;
     this.deps.update({ contextWindow: window });
-    if (this.agent) {
-      const model = this.activeModel;
-      const config = this.deps.config();
-      const maxTokens = Math.min(
-        config.llm.maxTokens,
-        model?.maxOutputTokens ?? config.llm.maxTokens,
-      );
-      this.agent.setModelLimits(window, maxTokens);
-    }
   }
 
   /** Discover a missing context window from an OpenAI-compatible endpoint. */
@@ -203,13 +168,6 @@ export class AgentRuntime {
       if (model.contextWindow && model.contextWindow > 0) return;
       this.contextWindowOverride = window;
       this.deps.update({ contextWindow: window });
-      if (this.agent) {
-        const maxTokens = Math.min(
-          config.llm.maxTokens,
-          model.maxOutputTokens ?? config.llm.maxTokens,
-        );
-        this.agent.setModelLimits(window, maxTokens);
-      }
     });
   }
 
@@ -222,15 +180,8 @@ export class AgentRuntime {
     const model = this.activeModel;
     if (!model || signal?.aborted) return undefined;
     const config = this.deps.config();
-    let provider = this.provider;
-    if (!provider) {
-      try {
-        provider = createProvider(model, config.llm);
-        this.provider = provider;
-      } catch {
-        return undefined;
-      }
-    }
+    const provider = this.localProvider();
+    if (!provider) return undefined;
     return generateSessionTitle(provider, {
       prompt,
       ...(signal ? { signal } : {}),
@@ -375,9 +326,7 @@ export class AgentRuntime {
     let raw = '';
     const effort = toReasoningEffort(this.modelEffort);
     try {
-      if (!this.provider) await this.ensureAgent();
-      if (controller.signal.aborted) return;
-      const provider = this.provider;
+      const provider = this.localProvider();
       if (!provider) {
         throw new Error('No AI model is configured. Add one with /models, then try /btw again.');
       }
@@ -430,6 +379,18 @@ export class AgentRuntime {
     }
   }
 
+  /** The active model's provider for model-only requests, or `undefined` without a usable key. */
+  private localProvider(): LLMProvider | undefined {
+    if (this.provider) return this.provider;
+    if (!this.activeModel) return undefined;
+    try {
+      this.provider = createProvider(this.activeModel, this.deps.config().llm);
+    } catch {
+      return undefined;
+    }
+    return this.provider;
+  }
+
   cancelBtw(): void {
     this.btwAbort?.abort();
     this.btwAbort = undefined;
@@ -477,132 +438,133 @@ export class AgentRuntime {
   }
 
   private async startRun(run: QueuedRun): Promise<void> {
-    this.setActiveApprovalMode(run.mode);
-    if (run.kind === 'prompt') await this.startPrompt(run);
-    else if (run.kind === 'runbook') await this.startRunbook(run);
-    else await this.startDirect(run);
-  }
-
-  private async startPrompt(run: QueuedPromptRun): Promise<void> {
-    let agent: AgentEngine;
-    try {
-      agent = await this.ensureAgent(run.mode);
-      this.requireProvider(agent);
-      this.startContextDiscovery();
-    } catch (error) {
+    const backend = this.deps.backend();
+    if (!backend) {
       this.removeRunItem(run.id);
-      this.deps.error((error as Error).message);
+      this.deps.error('opsh: the task server is not available. Restart opsh.');
       return;
     }
+    await this.startRemote(run, backend);
+  }
+
+  /** Send a queued task to the server and render it as it runs. */
+  private async startRemote(run: QueuedRun, remote: RemoteRuns): Promise<void> {
+    if (run.kind === 'prompt' && !this.activeModel) {
+      this.removeRunItem(run.id);
+      this.deps.error('opsh: no AI model is selected. Add llm.models entries in config.yaml, then choose one with /models.');
+      return;
+    }
+    const base = this.remoteRequestBase(run);
+    const request: RunRequest =
+      run.kind === 'prompt'
+        ? {
+            ...base,
+            kind: 'prompt',
+            prompt: run.prompt,
+            ...(run.workspace ? { workspaceRoot: run.workspace.root } : {}),
+            ...(run.mentions && run.mentions.length > 0 ? { mentions: run.mentions } : {}),
+          }
+        : run.kind === 'direct'
+          ? {
+              ...base,
+              kind: 'direct',
+              command: run.command,
+              ...(run.sudo ? { sudo: true } : {}),
+              ...(run.timeout ? { timeout: run.timeout } : {}),
+            }
+          : { ...base, kind: 'runbook', runbook: run.runbook, variables: run.variables, confirmRunbook: true };
+    await this.followRemote(run.id, run.kind, (handlers, signal) => remote.start(request, handlers, signal));
+  }
+
+  /**
+   * Follow a daemon run that is already in flight for this session, for
+   * example one started before the TUI was last closed. New prompts queue
+   * behind it, as they would behind a local task.
+   */
+  async reattach(run: RunInfo): Promise<void> {
+    const remote = this.deps.backend();
+    if (!remote || this.isBusy()) return;
+    const id = this.addRunItem(run.label, run.mode, false);
+    this.draining = true;
+    try {
+      await this.followRemote(id, run.kind, (handlers, signal) => remote.attach(run, handlers, signal));
+    } finally {
+      this.draining = false;
+    }
+    await this.drain();
+  }
+
+  private remoteRequestBase(run: QueuedRun): RunRequestBase {
+    const state = this.deps.getState();
+    const sessionId = this.deps.sessionId?.();
+    const window = this.effectiveContextWindow();
+    return {
+      ...(sessionId ? { sessionId, persistSession: true } : {}),
+      cwd: state.workspaceRoot || process.cwd(),
+      targetExpression: run.targetExpression,
+      targetHosts: run.targetHosts,
+      mode: run.mode,
+      ...(this.activeModel ? { modelId: this.activeModel.id } : {}),
+      effort: state.effort,
+      ...(window ? { contextWindow: window } : {}),
+      context: this.contextSnapshot(),
+      approvals: { kind: 'interactive' },
+    };
+  }
+
+  private async followRemote(
+    itemId: string,
+    kind: QueuedRun['kind'],
+    launch: (handlers: RemoteRunHandlers, signal: AbortSignal) => Promise<RunInfo | undefined>,
+  ): Promise<void> {
+    const direct = kind === 'direct';
     const controller = new AbortController();
     this.abortController = controller;
     this.deps.stream().resetStreaming();
-    this.deps.stream().setDirectUserItem(undefined);
-    const turnId = this.deps.stream().beginTurn();
-    this.activateRunItem(run.id, turnId);
-    this.activePromptItem = run.id;
-    this.deps.update({
-      taskRunning: true,
-      cancelArmed: false,
-      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
-    });
-    try {
-      const task = await agent.runTask({
-        prompt: run.prompt,
-        targetExpression: run.targetExpression,
-        targetHosts: run.targetHosts,
-        ...(run.workspace ? { workspace: run.workspace } : {}),
-        ...(run.mentions && run.mentions.length > 0 ? { mentions: run.mentions } : {}),
-        signal: controller.signal,
-        onEvent: (event) => this.handleEvent(event),
-      });
-      this.deps.stream().setCurrentTask(task);
-    } catch (error) {
-      this.deps.error(this.deps.redactor().redact((error as Error).message));
-    } finally {
-      this.deps.stream().finishTurn();
-      this.activePromptItem = undefined;
-      this.deps.update({ taskRunning: false, cancelArmed: false });
-      this.abortController = undefined;
-    }
-  }
-
-  private async startRunbook(run: QueuedRunbookRun): Promise<void> {
-    let agent: AgentEngine;
-    try {
-      agent = await this.ensureAgent(run.mode);
-    } catch (error) {
-      this.removeRunItem(run.id);
-      this.deps.error((error as Error).message);
-      return;
-    }
-    const controller = new AbortController();
-    this.abortController = controller;
-    this.deps.stream().resetStreaming();
-    this.deps.stream().setDirectUserItem(undefined);
-    const turnId = this.deps.stream().beginTurn();
-    this.activateRunItem(run.id, turnId);
-    this.activePromptItem = run.id;
-    this.deps.update({
-      taskRunning: true,
-      cancelArmed: false,
-      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
-    });
-    try {
-      await agent.runRunbook({
-        runbook: run.runbook,
-        variables: run.variables,
-        targetExpression: run.targetExpression,
-        targetHosts: run.targetHosts,
-        signal: controller.signal,
-        confirmRunbook: true,
-        onEvent: (event) => this.handleEvent(event),
-      });
-    } catch (error) {
-      this.deps.error(this.deps.redactor().redact((error as Error).message));
-    } finally {
-      this.deps.stream().finishTurn();
-      this.activePromptItem = undefined;
-      this.deps.update({ taskRunning: false, cancelArmed: false });
-      this.abortController = undefined;
-    }
-  }
-
-  private async startDirect(run: QueuedDirectRun): Promise<void> {
-    let agent: AgentEngine;
-    try {
-      agent = await this.ensureAgent(run.mode);
-    } catch (error) {
-      this.removeRunItem(run.id);
-      this.deps.error((error as Error).message);
-      return;
-    }
-    const controller = new AbortController();
-    this.abortController = controller;
-    this.deps.stream().resetStreaming();
-    this.activateRunItem(run.id);
-    this.activePromptItem = run.id;
-    this.deps.stream().setDirectUserItem(run.id);
-    this.deps.update({
-      taskRunning: true,
-      cancelArmed: false,
-      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
-    });
-    try {
-      await agent.runDirectCommand({
-        command: run.command,
-        prompt: `/run ${run.command}`,
-        targetExpression: run.targetExpression,
-        targetHosts: run.targetHosts,
-        ...(run.sudo ? { sudo: true } : {}),
-        ...(run.timeout ? { timeout: run.timeout } : {}),
-        signal: controller.signal,
-        onEvent: (event) => this.handleEvent(event),
-      });
-    } catch (error) {
-      this.deps.error(this.deps.redactor().redact((error as Error).message));
-    } finally {
+    if (direct) {
+      this.activateRunItem(itemId);
+      this.deps.stream().setDirectUserItem(itemId);
+    } else {
       this.deps.stream().setDirectUserItem(undefined);
+      this.activateRunItem(itemId, this.deps.stream().beginTurn());
+    }
+    this.activePromptItem = itemId;
+    this.deps.update({
+      taskRunning: true,
+      cancelArmed: false,
+      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+    });
+    let started = false;
+    try {
+      const result = await launch(
+        {
+          event: (event, context) => {
+            started = true;
+            // The final conversation must be in place before task-end saves the session.
+            if (context) this.restoreContext(context);
+            if (event.type === 'task-end' && kind === 'prompt') this.deps.stream().setCurrentTask(event.task);
+            this.handleEvent(event);
+          },
+          end: (_run, context) => {
+            if (context) this.restoreContext(context);
+          },
+        },
+        controller.signal,
+      );
+      if (!result) {
+        this.deps.notice(
+          'Lost the connection to the opsh daemon; the task keeps running there. Reopen this session to follow it.',
+          'warn',
+        );
+      } else if (result.error && result.status === 'failed') {
+        this.deps.error(this.deps.redactor().redact(result.error));
+      }
+    } catch (error) {
+      if (!started) this.removeRunItem(itemId);
+      this.deps.error(this.deps.redactor().redact((error as Error).message));
+    } finally {
+      if (direct) this.deps.stream().setDirectUserItem(undefined);
+      else this.deps.stream().finishTurn();
       this.activePromptItem = undefined;
       this.deps.update({ taskRunning: false, cancelArmed: false });
       this.abortController = undefined;
@@ -673,77 +635,6 @@ export class AgentRuntime {
     if (changed) this.deps.update({ transcript: next });
   }
 
-  private approvalPolicy(mode: ApprovalMode): { confirmMultiHost: boolean; planFirst: boolean } {
-    const preset = APPROVAL_MODES[mode];
-    return {
-      confirmMultiHost: preset.multiHostConfirmation,
-      planFirst: preset.planFirst,
-    };
-  }
-
-  private async ensureAgent(mode: ApprovalMode = this.deps.getState().approvalMode): Promise<AgentEngine> {
-    if (this.agent) return this.agent;
-    const config = this.deps.config();
-    if (!config) throw new Error('opsh is not initialized');
-    try {
-      this.provider = this.activeModel ? createProvider(this.activeModel, config.llm) : undefined;
-    } catch (error) {
-      this.provider = undefined;
-    }
-    const pricing = modelPricing(this.activeModel, config.llm);
-    const maxTokens = Math.min(
-      config.llm.maxTokens,
-      this.activeModel?.maxOutputTokens ?? config.llm.maxTokens,
-    );
-    this.agent = new AgentEngine({
-      ...(this.provider ? { provider: this.provider } : {}),
-      executor: this.deps.executor(),
-      approvals: this.deps.approvals(),
-      redactor: this.deps.redactor(),
-      targets: this.deps.targets(),
-      maxToolIterations: config.app.maxToolIterations,
-      maxToolResultChars: config.app.maxToolResultChars,
-      maxContextChars: config.app.maxContextChars,
-      compactionKeepTokens: config.app.compactionKeepTokens,
-      ...(this.effectiveContextWindow()
-        ? { contextWindow: this.effectiveContextWindow()! }
-        : {}),
-      maxTokens,
-      temperature: config.llm.temperature,
-      ...(toReasoningEffort(this.deps.getState().effort)
-        ? { reasoningEffort: toReasoningEffort(this.deps.getState().effort)! }
-        : {}),
-      maxCostUsd: config.llm.maxCostUsd,
-      llmRetry: retryConfigFor(this.activeModel, config.llm),
-      inputCostPerMTok: pricing.inputPerMTok,
-      outputCostPerMTok: pricing.outputPerMTok,
-      cacheReadCostPerMTok: pricing.cacheReadPerMTok,
-      cacheWriteCostPerMTok: pricing.cacheWritePerMTok,
-      confirmThreshold: config.app.confirmThreshold,
-      ...this.approvalPolicy(mode),
-      tasksDir: tasksDir(),
-      onEvent: (event) => this.handleEvent(event),
-    });
-    if (this.pendingContext) {
-      this.agent.restoreContext(this.pendingContext);
-      this.pendingContext = undefined;
-    }
-    return this.agent;
-  }
-
-  private requireProvider(agent: AgentEngine): void {
-    if (this.provider && agent.hasProvider()) return;
-    if (!this.activeModel) {
-      throw new Error('opsh: no AI model is selected. Add llm.models entries in config.yaml, then choose one with /models.');
-    }
-    try {
-      this.provider = createProvider(this.activeModel, this.deps.config().llm);
-      agent.setProvider(this.provider);
-    } catch (error) {
-      throw error;
-    }
-  }
-
   requestApprovalMode(arg: string): void {
     const state = this.deps.getState();
     if (state.approvalLocked) {
@@ -756,11 +647,8 @@ export class AgentRuntime {
     }
     if (arg === state.approvalMode) return;
     // The prompt box always shows the operator's next choice. A running task
-    // keeps the mode it started with; the next queued or fresh task applies it.
+    // keeps the mode it started with; each queued run carries its own.
     this.deps.update({ approvalMode: arg });
-    if (!state.taskRunning && !this.draining && this.queue.length === 0) {
-      this.applyApprovalMode(arg);
-    }
   }
 
   cycleApprovalMode(): void {
@@ -772,18 +660,6 @@ export class AgentRuntime {
     const index = APPROVAL_MODE_ORDER.indexOf(state.approvalMode);
     const next = APPROVAL_MODE_ORDER[(index + 1) % APPROVAL_MODE_ORDER.length];
     if (next) this.requestApprovalMode(next);
-  }
-
-  private setActiveApprovalMode(mode: ApprovalMode): void {
-    const preset = APPROVAL_MODES[mode];
-    this.deps.approvals().setMode(mode);
-    this.agent?.setApprovalPolicy(preset.multiHostConfirmation, preset.planFirst);
-  }
-
-  private applyApprovalMode(mode: ApprovalMode): void {
-    if (this.deps.getState().approvalLocked) return;
-    this.setActiveApprovalMode(mode);
-    this.deps.update({ approvalMode: mode });
   }
 
   async selectModel(id: string): Promise<void> {
@@ -815,23 +691,7 @@ export class AgentRuntime {
     this.contextWindowOverride = undefined;
     this.contextWindowHint = undefined;
     this.provider = provider;
-    if (provider) this.agent?.setProvider(provider);
-    else this.agent?.clearProvider();
-    const pricing = modelPricing(model, config.llm);
-    this.agent?.setPricing(
-      pricing.inputPerMTok,
-      pricing.outputPerMTok,
-      pricing.cacheReadPerMTok,
-      pricing.cacheWritePerMTok,
-    );
-    this.agent?.setLlmRetry(retryConfigFor(model, config.llm));
-    const maxTokens = Math.min(
-      config.llm.maxTokens,
-      model.maxOutputTokens ?? config.llm.maxTokens,
-    );
-    this.agent?.setModelLimits(model.contextWindow, maxTokens);
     const effort = this.effortByModel[model.id] ?? 'default';
-    this.agent?.setReasoningEffort(effort);
     this.deps.update({
       modelId: model.id,
       modelLabel: modelDisplay(model),
@@ -856,7 +716,6 @@ export class AgentRuntime {
       return;
     }
     this.deps.update({ effort });
-    this.agent?.setReasoningEffort(effort);
     if (this.activeModel) {
       this.effortByModel[this.activeModel.id] = effort;
       this.deps.preferences().setSession(this.activeModel.id, this.effortByModel);

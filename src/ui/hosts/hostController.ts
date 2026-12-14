@@ -6,7 +6,7 @@ import {
 } from '../../core/hostTarget.js';
 import { groupOrder, hostGroup, reorderGroup, UNGROUPED } from '../../core/group.js';
 import { renameTargetHost } from './targetRename.js';
-import type { ConnectionManager } from '../../ssh/manager.js';
+import type { HostConnections } from '../remote/types.js';
 import type { Tone } from '../format.js';
 import type { UIState } from '../state.js';
 import { HOST_AUTH_OPTIONS, type HostAuthOption, type HostFormValues } from './hostForm.js';
@@ -20,7 +20,7 @@ export interface HostControllerDeps {
   hosts: () => HostConfig[];
   groups: () => string[];
   setGroups: (groups: string[]) => void;
-  manager: () => ConnectionManager;
+  manager: () => HostConnections;
   projectHostNames: () => Set<string>;
   configFile: () => string;
   selectedHostName: () => string | undefined;
