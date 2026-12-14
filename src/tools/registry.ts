@@ -339,6 +339,31 @@ const TOOLS: ToolSpec[] = [
     handler: (executor, input, context) => executor.readOutput(input, context),
   }),
   defineTool({
+    name: 'webfetch',
+    description:
+      'Fetch an HTTP or HTTPS URL and return text (HTML is reduced to text). Build mode only. The destination follows safety.egress; a destination outside the inventory and egress allowlist asks for approval, and redirects are checked before they are followed. Responses are limited to 1 MiB.',
+    input: z
+      .object({
+        url: z
+          .string()
+          .min(1)
+          .max(4_096)
+          .describe('HTTP or HTTPS URL. Credentials are not allowed in the URL.'),
+        timeout: z
+          .number()
+          .min(1)
+          .max(120)
+          .optional()
+          .describe('Timeout in seconds. Defaults to 30, maximum 120.'),
+      })
+      .strict(),
+    availableInPlan: false,
+    blockedInPlan: true,
+    parallelSafe: false,
+    planGate: false,
+    handler: (executor, input, context) => executor.webFetch(input, context),
+  }),
+  defineTool({
     name: 'list_jobs',
     description:
       'List background jobs in this workspace. By default only active jobs are shown; set all true to include finished jobs. Use job_output to read a job and job_stop to cancel one started by this task.',
@@ -571,6 +596,32 @@ const TOOLS: ToolSpec[] = [
     parallelSafe: false,
     planGate: false,
     handler: (executor, input, context) => executor.askUser(input, context),
+  }),
+  defineTool({
+    name: 'update_todo',
+    description:
+      'Maintain a short step list for a multi-step task. Send the full list each time; an empty list clears it. This is model-visible progress, not an approval.',
+    input: z
+      .object({
+        todos: z
+          .array(
+            z
+              .object({
+                content: z.string().min(1).describe('Brief description of the step.'),
+                status: z
+                  .enum(['pending', 'in_progress', 'completed', 'cancelled'])
+                  .describe('Current step status.'),
+              })
+              .strict(),
+          )
+          .max(100),
+      })
+      .strict(),
+    availableInPlan: true,
+    blockedInPlan: false,
+    parallelSafe: false,
+    planGate: false,
+    handler: (executor, input, context) => executor.updateTodo(input, context),
   }),
   defineTool({
     name: 'summarize',

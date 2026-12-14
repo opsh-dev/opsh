@@ -265,6 +265,11 @@ export interface PromptMention {
   type: 'file' | 'directory';
 }
 
+export interface TodoItem {
+  content: string;
+  status: 'pending' | 'in_progress' | 'completed' | 'cancelled';
+}
+
 export interface TaskRecord {
   id: string;
   prompt: string;
@@ -279,6 +284,8 @@ export interface TaskRecord {
   plan?: TaskPlan;
   /** SHA-256 of the approved plan text, recorded with every subsequent action. */
   planHash?: string;
+  /** Operator-visible step list maintained by the model. */
+  todos?: TodoItem[];
   commandResults: CommandResult[];
   toolCalls: ToolCallRecord[];
   /** Visible retry attempts, persisted in the task history. */

@@ -1,5 +1,5 @@
 import type { LLMToolUseBlock } from '../llm/types.js';
-import type { TaskRecord } from '../core/types.js';
+import type { TaskRecord, TodoItem } from '../core/types.js';
 import type { ToolResult } from '../tools/executor.js';
 import { toolSpec } from '../tools/registry.js';
 import type { AgentRuntime } from './runtime.js';
@@ -53,5 +53,9 @@ export function executeTool(
     ...(task.planHash ? { planHash: task.planHash } : {}),
     ...(run.workspace ? { workspace: run.workspace } : {}),
   };
-  return spec.handler(runtime.options.executor, parsed.input, context);
+  const result = spec.handler(runtime.options.executor, parsed.input, context);
+  if (toolUse.name === 'update_todo' && Array.isArray(parsed.input.todos)) {
+    task.todos = parsed.input.todos as TodoItem[];
+  }
+  return result;
 }

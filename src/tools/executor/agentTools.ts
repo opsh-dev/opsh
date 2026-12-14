@@ -83,3 +83,44 @@ export function summarize(
     data: { final: true },
   };
 }
+
+const TODO_STATUSES = new Set(['pending', 'in_progress', 'completed', 'cancelled']);
+
+export function updateTodo(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  _context: ToolContext,
+): ToolResult {
+  const raw = Array.isArray(input.todos) ? input.todos : [];
+  const todos = raw.flatMap((item) => {
+    if (!item || typeof item !== 'object') return [];
+    const value = item as { content?: unknown; status?: unknown };
+    if (typeof value.content !== 'string' || !value.content.trim()) return [];
+    if (typeof value.status !== 'string' || !TODO_STATUSES.has(value.status)) return [];
+    return [{ content: value.content.trim(), status: value.status as 'pending' | 'in_progress' | 'completed' | 'cancelled' }];
+  });
+  if (todos.length !== raw.length) {
+    return runtime.blockedResult('update_todo', [], 'each todo needs non-empty content and a valid status');
+  }
+  const counts = (status: string): number => todos.filter((todo) => todo.status === status).length;
+  const summary = todos.length === 0
+    ? 'Todos cleared'
+    : `${counts('completed')}/${todos.length} completed, ${counts('in_progress')} in progress, ${counts('pending')} pending, ${counts('cancelled')} cancelled`;
+  const lines = todos.map((todo, index) => `${index + 1}. [${todo.status}] ${todo.content}`);
+  return {
+    tool: 'update_todo',
+    ok: true,
+    summary: `Todos updated: ${summary}`,
+    results: [
+      {
+        host: 'local',
+        status: 'ok',
+        exitCode: 0,
+        durationMs: 0,
+        stdout: lines.join('\n'),
+        stderr: '',
+      },
+    ],
+    data: { todos },
+  };
+}

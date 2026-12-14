@@ -18,8 +18,8 @@ approval, and audit rules.
 | Tool | `scope: "local"` | `scope: "remote"` |
 | --- | --- | --- |
 | `list_files` | Lists a workspace directory. | Lists a directory over SFTP on each target host. |
-| `glob` | Finds workspace paths matching a glob such as `**/*.ts`. | Finds paths on each target host over SFTP. |
-| `grep` | Searches workspace file contents by regex or literal text; sensitive files are skipped. | Searches target files over SFTP; sensitive files are skipped. |
+| `glob` | Finds workspace paths matching a glob such as `**/*.ts`. | Uses `find` on resolved Linux targets and SFTP elsewhere. |
+| `grep` | Searches workspace file contents by regex or literal text; sensitive files are skipped. | Uses native `grep` on resolved Linux targets and SFTP elsewhere; sensitive files are skipped. |
 | `read_file` | Reads a workspace-relative file; sensitive paths ask first. `offset` and `max_bytes` select a range. | Reads an absolute path on each target host; sensitive paths ask first. `offset` and `max_bytes` select a range. |
 | `write_file` | Atomic write inside the workspace, with a diff and approval. | Atomic write on each target host, with a diff and approval. |
 | `edit_file` | Replaces one exact text block in a workspace file; `replace_all` replaces every occurrence. | Replaces one exact text block on each target host; `replace_all` replaces every occurrence. |
@@ -54,6 +54,18 @@ to read retained output, and `job_stop` to cancel a job started by the current
 task. Local background commands are not supported; run a foreground local
 command or start the process outside opsh. Jobs started by another task are
 operator-controlled through `opsh runs`.
+
+`update_todo` maintains a small task-local step list. The model sends the full
+list on each update; the task record keeps the latest one. It is progress
+reporting, not an approval or a target mutation.
+
+`webfetch` fetches an HTTP or HTTPS URL and reduces HTML to text. It is build
+mode only. The destination follows `safety.egress`: inventory and loopback are
+allowed, the egress allowlist can add hosts, and any other destination asks for
+approval. Redirects are checked against the same policy before they are
+followed. Responses are limited to 1 MiB and 120 seconds; URLs with embedded
+credentials are refused. Every fetch is audited with the URL and approval
+source.
 
 ## Scope rules
 
@@ -176,6 +188,9 @@ Remote operations keep the existing safety model:
   (`readdir`, `unlink`/`rmdir`, `rename`, `mkdir`) on every profile. The target
   needs no `ls`, `rm`, `mv`, or `mkdir`; vendor profiles have no SFTP and these
   tools fail closed.
+- `grep` and `glob` use native `grep`/`find` on resolved Linux targets, with
+  exclusions for sensitive files and common build directories. Other profiles,
+  and unresolved targets, use the bounded SFTP walker.
 - Remote recursive delete walks the tree with `lstat`, removes symlinks instead
   of following them, and refuses more than 10,000 entries or 32 levels below the
   requested path.
@@ -223,6 +238,8 @@ and runbook runs fail closed for local mutations, transfers, and local commands.
   `multi_edit`.
 - `src/tools/executor/outputs.ts` persists redacted output for `read_output`.
 - `src/tools/executor/jobs.ts` lists, reads, and stops background runs.
+- `src/tools/executor/webfetch.ts` applies the egress policy and bounded HTTP
+  fetch for `webfetch`.
 - `src/tools/runs/supervisor.ts` owns remote run handles, retained live output,
   and background start/stop.
 - `src/core/workspace.ts` owns local path resolution, containment, atomic

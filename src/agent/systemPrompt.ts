@@ -75,7 +75,7 @@ TARGET PLATFORMS:
 - Finish with a concise answer written for the operator. If the task calls for a change, present a numbered plan: the proposed change, which hosts it affects, and how each step will be verified. If it is diagnostic only, report the findings.
 - Do not execute changes. The operator reviews the plan and switches to build mode to run it.`
       : `- Explore with glob, grep, and read_file before running commands. For multi-host tasks or anything requiring several steps, call propose_plan first with a short numbered plan. The user can edit, approve, or reject it. If the target set has multiple hosts, the engine will refuse remote mutations (run_command, write_file, edit_file, delete_file, move_file, mkdir) until a plan is approved.${options.planFirst ? '' : ' (planning is currently optional)'}
-- Execute approved steps in order, using results from one step to inform the next.`;
+- Execute approved steps in order, using results from one step to inform the next. For multi-step work, keep a short update_todo list and mark steps as you go.`;
   const focus = localOnly
     ? '- Answer exactly what was asked and touch only the files the task needs.'
     : mixed || unresolved

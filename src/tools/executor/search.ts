@@ -223,9 +223,149 @@ function relativeRemote(file: string, root: string): string {
   return file.startsWith(`${clean}/`) ? file.slice(clean.length + 1) : file;
 }
 
+
+/** Single-quote a POSIX shell argument. Linux-native search only. */
+function quotePosix(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+const NATIVE_EXCLUDES = [
+  '--exclude-dir=.git',
+  '--exclude-dir=.hg',
+  '--exclude-dir=.svn',
+  '--exclude-dir=.next',
+  '--exclude-dir=.cache',
+  '--exclude-dir=node_modules',
+  '--exclude-dir=dist',
+  '--exclude-dir=build',
+  '--exclude-dir=out',
+  '--exclude-dir=target',
+  '--exclude-dir=vendor',
+  '--exclude-dir=coverage',
+  '--exclude-dir=.ssh',
+  '--exclude=id_*',
+  '--exclude=*.pem',
+  '--exclude=*.key',
+  '--exclude=*.p12',
+  '--exclude=*.pfx',
+  '--exclude=.env',
+  '--exclude=.env.*',
+  '--exclude=credentials',
+  '--exclude=secrets*',
+  '--exclude=tokens*',
+  '--exclude=shadow',
+  '--exclude=gshadow',
+  '--exclude=sudoers',
+  '--exclude=authorized_keys',
+  '--exclude=master.passwd',
+  '--exclude=passwd.edit',
+  '--exclude=environ',
+  '--exclude=kcore',
+];
+
+async function nativeExec(
+  runtime: ToolRuntime,
+  host: string,
+  command: string,
+  context: ToolContext,
+) {
+  return runtime.options.sessions.exec(host, command, {
+    timeoutMs: runtime.options.config.commandTimeoutMs,
+    signal: context.signal,
+    ...(runtime.options.config.maxCaptureBytes
+      ? { maxCaptureBytes: runtime.options.config.maxCaptureBytes }
+      : {}),
+  });
+}
+
+function nativeRelative(file: string, root: string): string {
+  return relativeRemote(file, root);
+}
+
+/** Linux targets have GNU find/grep; other profiles keep the SFTP walker. */
+async function nativeSearch(
+  runtime: ToolRuntime,
+  host: string,
+  input: Record<string, unknown>,
+  context: ToolContext,
+  root: string,
+  limit: number,
+  tool: 'grep' | 'glob',
+): Promise<{ exitCode: number; stdout: string; stderr: string; durationMs: number; timedOut: boolean; remoteKilled: boolean } | undefined> {
+  const profile = runtime.options.targets.profile(host);
+  if (!profile.resolved || profile.platform !== 'linux' || !profile.supportsExec) return undefined;
+  const started = Date.now();
+  const pattern = typeof input.pattern === 'string' ? input.pattern.trim() : '';
+  const include = typeof input.include === 'string' ? input.include.trim() : '';
+
+  if (tool === 'glob') {
+    const command = `find ${quotePosix(root)} -maxdepth ${MAX_SEARCH_DEPTH} -type f 2>/dev/null | head -n ${MAX_SEARCH_FILES + 1}`;
+    const exec = await nativeExec(runtime, host, command, context);
+    if (exec.exitCode !== 0 && exec.exitCode !== null) return undefined;
+    const lines = exec.stdout.split(/\r?\n/).filter(Boolean);
+    const paths: string[] = [];
+    let truncated = lines.length > MAX_SEARCH_FILES;
+    const glob = globToRegExp(pattern);
+    for (const file of lines.slice(0, MAX_SEARCH_FILES)) {
+      const relative = nativeRelative(file, root);
+      if (relative.split('/').some((part) => part === '..' || isIgnoredDirectory(part))) continue;
+      if (include && !matchGlob(relative, include)) continue;
+      const candidate = pattern.includes('/') ? relative : (relative.split('/').pop() ?? relative);
+      if (!glob.test(candidate)) continue;
+      paths.push(relative);
+      if (paths.length >= limit) {
+        truncated = true;
+        break;
+      }
+    }
+    return {
+      exitCode: 0,
+      stdout: formatGlob(paths, truncated),
+      stderr: '',
+      durationMs: Date.now() - started,
+      timedOut: exec.timedOut,
+      remoteKilled: exec.remoteKilled,
+    };
+  }
+
+  const literal = input.literal === true;
+  const caseSensitive = input.caseSensitive !== false;
+  const args = [
+    'grep',
+    '-r',
+    '-n',
+    '-I',
+    '-m',
+    String(limit),
+    ...(literal ? ['-F'] : []),
+    ...(caseSensitive ? [] : ['-i']),
+    ...(include ? [`--include=${include}`] : []),
+    ...NATIVE_EXCLUDES,
+    '-e',
+    quotePosix(pattern),
+    quotePosix(root),
+  ];
+  const command = `${args.join(' ')} 2>/dev/null | head -n ${limit + 1}`;
+  const exec = await nativeExec(runtime, host, command, context);
+  if (exec.exitCode === 127) return undefined;
+  if (exec.exitCode !== 0 && exec.exitCode !== 1) return undefined;
+  const lines = exec.stdout.split(/\r?\n/).filter(Boolean);
+  const truncated = lines.length > limit;
+  const body = lines.slice(0, limit).join('\n');
+  return {
+    exitCode: exec.exitCode,
+    stdout: truncated ? `${body}\n\n(Results are truncated; narrow the path, include, or pattern.)` : body || 'No matches found',
+    stderr: '',
+    durationMs: Date.now() - started,
+    timedOut: exec.timedOut,
+    remoteKilled: exec.remoteKilled,
+  };
+}
+
 /**
- * Run a read-only grep or glob over one target host. Recursion and file reads
- * use SFTP, so the search does not depend on the target's shell dialect.
+ * Run a read-only grep or glob over one target host. Linux targets use GNU
+ * find/grep; other profiles use the SFTP walker so the search stays independent
+ * of the target shell dialect.
  */
 export async function remoteSearch(
   runtime: ToolRuntime,
@@ -263,6 +403,8 @@ export async function remoteSearch(
         : 'Searches file paths over SFTP.',
     execute: async (host) => {
       const started = Date.now();
+      const native = await nativeSearch(runtime, host, input, context, root, limit, tool);
+      if (native) return native;
       const walked = await collectRemoteFiles(runtime, host, root, timeoutMs);
       const profile = runtime.options.targets.profile(host);
 

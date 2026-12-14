@@ -17,7 +17,7 @@ import { targetRuntime } from '../../support/targets.js';
 
 const dirs: string[] = [];
 
-async function setup(profile: 'build' | 'plan' = 'build') {
+async function setup(profile: 'build' | 'plan' = 'build', target = host('web-01')) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-unified-'));
   dirs.push(root);
   await fs.writeFile(path.join(root, 'a.txt'), 'hello\n');
@@ -48,6 +48,26 @@ async function setup(profile: 'build' | 'plan' = 'build') {
     status: () => 'connected' as ConnectionStatus,
     exec: vi.fn(async (_host: string, command: string, _options: ExecOptions): Promise<ExecResult> => {
       commands.push(command);
+      if (command.startsWith('find ')) {
+        return {
+          exitCode: 0,
+          stdout: '/srv/a.txt\n',
+          stderr: '',
+          timedOut: false,
+          remoteKilled: false,
+          durationMs: 1,
+        };
+      }
+      if (command.startsWith('grep ')) {
+        return {
+          exitCode: 0,
+          stdout: '/srv/a.txt:1:remote content\n',
+          stderr: '',
+          timedOut: false,
+          remoteKilled: false,
+          durationMs: 1,
+        };
+      }
       return {
         exitCode: 0,
         stdout: `ran ${command}`,
@@ -88,7 +108,7 @@ async function setup(profile: 'build' | 'plan' = 'build') {
       commandTimeoutMs: 5_000,
       failFast: false,
     },
-    targets: targetRuntime([host('web-01')]),
+    targets: targetRuntime([target]),
     onEvent: (event) => events.push(event),
   });
   const context: ToolContext = {
@@ -258,7 +278,7 @@ describe('unified scope operations', () => {
     expect(grepped.results[0]?.stdout).toContain('Line 1:');
   });
 
-  it('searches remote files over SFTP with glob and grep', async () => {
+  it('searches remote files with native glob and grep on Linux', async () => {
     const { executor, context } = await setup();
 
     const globbed = await executor.glob(
@@ -275,6 +295,17 @@ describe('unified scope operations', () => {
     expect(grepped.ok).toBe(true);
     expect(grepped.results[0]?.stdout).toContain('a.txt');
     expect(grepped.results[0]?.stdout).toContain('remote content');
+  });
+
+  it('falls back to SFTP search on non-Linux targets', async () => {
+    const { executor, context } = await setup('build', host('web-01', { platform: 'windows', shell: 'powershell' }));
+
+    const globbed = await executor.glob(
+      { scope: 'remote', hosts: ['web-01'], pattern: '*.txt' },
+      context,
+    );
+    expect(globbed.ok).toBe(true);
+    expect(globbed.results[0]?.stdout).toContain('a.txt');
   });
 
   it('deletes locally into the trash and moves or creates directories', async () => {

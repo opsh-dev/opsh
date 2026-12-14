@@ -40,10 +40,16 @@ function runtime(readOnly = false): {
     summary: 'ran',
     results: [],
   }));
+  const updateTodo = vi.fn((): ToolResult => ({
+    tool: 'update_todo',
+    ok: true,
+    summary: 'updated',
+    results: [],
+  }));
   return {
     runtime: {
       readOnly,
-      options: { executor: { runCommand }, redactor: new Redactor() },
+      options: { executor: { runCommand, updateTodo }, redactor: new Redactor() },
     } as unknown as AgentRuntime,
     runCommand,
   };
@@ -63,6 +69,21 @@ describe('executeTool validation', () => {
     expect(result.ok).toBe(false);
     expect(result.summary).toContain('Invalid arguments for tool "run_command"');
     expect(runCommand).not.toHaveBeenCalled();
+  });
+
+  it('records a todo list on the task', async () => {
+    const { runtime: agentRuntime } = runtime();
+    const current = task();
+    const result = await executeTool(
+      agentRuntime,
+      call('update_todo', { todos: [{ content: 'check disk', status: 'in_progress' }] }),
+      current,
+      new Set(['web-01']),
+      run(),
+      new AbortController().signal,
+    );
+    expect(result.ok).toBe(true);
+    expect(current.todos).toEqual([{ content: 'check disk', status: 'in_progress' }]);
   });
 
   it('redacts the provided arguments in a repair message', async () => {

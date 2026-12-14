@@ -12,6 +12,7 @@ import type {
   TaskPlan,
 } from '../../core/types.js';
 import type { ApprovalManager } from '../../safety/approval.js';
+import type { EgressOptions } from '../../safety/egress.js';
 import type { AuditLog } from '../../safety/audit.js';
 import type { Redactor } from '../../safety/redaction.js';
 import type { RiskClassifier } from '../../safety/risk.js';
@@ -151,6 +152,8 @@ export interface ToolExecutorOptions {
   config: ToolExecutorConfig;
   /** Session target inventory and resolved profiles. */
   targets: TargetRuntime;
+  /** Egress policy used by network tools such as webfetch. */
+  egress?: EgressOptions;
   /**
    * Operator directory recorded in audit entries. Defaults to the process
    * working directory; the daemon passes the client's directory instead.

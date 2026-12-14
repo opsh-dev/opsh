@@ -2,9 +2,10 @@ import type { RiskLevel } from '../config/types.js';
 import type { AuditEntry, CommandResult } from '../core/types.js';
 import type { Redactor } from '../safety/redaction.js';
 import { truncateMiddle } from '../util/text.js';
-import { askUser, proposePlan, summarize } from './executor/agentTools.js';
+import { askUser, proposePlan, summarize, updateTodo } from './executor/agentTools.js';
 import { jobOutput, jobStop, listJobs } from './executor/jobs.js';
 import { persistOutput, readOutput as readOutputTool } from './executor/outputs.js';
+import { webFetch } from './executor/webfetch.js';
 import {
   deleteFile as deleteFileTool,
   editFile as editFileTool,
@@ -324,6 +325,10 @@ export class ToolExecutor implements ToolRuntime {
     return summarize(this.scoped(context), input, context);
   }
 
+  updateTodo(input: Record<string, unknown>, context: ToolContext): ToolResult {
+    return updateTodo(this.scoped(context), input, context);
+  }
+
   readOutput(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
     return readOutputTool(this.scoped(context), input, context);
   }
@@ -338,6 +343,10 @@ export class ToolExecutor implements ToolRuntime {
 
   jobStop(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
     return jobStop(this.scoped(context), input, context);
+  }
+
+  webFetch(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    return webFetch(this.scoped(context), input, context);
   }
 }
 
