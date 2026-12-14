@@ -127,6 +127,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
       },
     });
     const broker = new InteractionBroker({ timeoutMs: () => settings.approvalTimeoutMinutes * 60_000 });
+    const sessions = new SessionWriter(log);
     let runs!: RunManager;
     let url = '';
 
@@ -227,7 +228,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
     runs = new RunManager({
       contexts,
       broker,
-      sessions: new SessionWriter(log),
+      sessions,
       ...(options.providerFactory ? { providerFactory: options.providerFactory } : {}),
       retainMs: () => settings.retainRunsMinutes * 60_000,
       log,
@@ -412,6 +413,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
           client.send({ type: 'notice', text: `opsh daemon is stopping (${reason}).`, tone: 'warn' });
         }
         await runs.cancelAll(STOP_GRACE_MS);
+        await sessions.flushAll();
         broker.abortAll();
         runs.close();
         await contexts.shutdownAll();

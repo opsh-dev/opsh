@@ -450,6 +450,33 @@ describe('daemon session persistence', () => {
     const after = await new SessionStore().load(session.meta.id);
     expect(after?.context.turns.map((turn) => turn.prompt)).toEqual(['write the file']);
   });
+
+  it('flushes a detached session write before stopping', async () => {
+    const running = await start();
+    const store = new SessionStore();
+    const session = store.create('Flush session');
+    await store.save(session);
+
+    const exec = await connect('exec');
+    const detached = await exec.request(
+      'run.start',
+      promptRequest({ sessionId: session.meta.id, persistSession: true }),
+    );
+    const followed = follow(exec, detached.id);
+    const interaction = await until(() => followed.interactions[0]);
+    await exec.request('interaction.reply', {
+      interactionId: interaction.id,
+      reply: { kind: 'approval', decision: { approved: true } },
+    });
+    await followed.ended;
+
+    // Stop immediately: the session write is still queued but must not be lost.
+    await running.stop('test');
+    daemon = undefined;
+    const stored = await new SessionStore().load(session.meta.id);
+    expect(stored?.context.turns.map((turn) => turn.prompt)).toEqual(['write the file']);
+    expect(stored?.pendingTurn).toBeUndefined();
+  });
 });
 
 describe('daemon errors', () => {

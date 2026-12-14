@@ -109,6 +109,11 @@ async function readLock(): Promise<LockFile | undefined> {
   }
 }
 
+/** The process starting or running the shared daemon, if a lock is held. */
+export async function daemonLockHolder(): Promise<number | undefined> {
+  return (await readLock())?.pid;
+}
+
 /**
  * Claim the shared daemon slot. The lock is created exclusively, so two
  * processes starting at the same time cannot both listen and overwrite each

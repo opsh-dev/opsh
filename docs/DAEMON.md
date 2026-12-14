@@ -94,6 +94,6 @@ A private server uses an ephemeral loopback port and writes none of these files.
 - With no client connected and no active run, the daemon stops after `daemon.idleTimeoutMinutes` (30 by default; `0` disables).
 - Finished runs stay listed for `daemon.retainRunsMinutes` (one day by default).
 - `opsh daemon stop` refuses while runs are active; `--force` cancels them, waits for their remote commands to be stopped, and then exits. `SIGTERM` behaves like `--force`.
-- A client of a different protocol version is refused with a message asking to restart the daemon. After upgrading opsh, run `opsh daemon stop` and start it again.
+- A client of a different protocol version is refused, and `opsh daemon stop --force` stops the old daemon (cancelling its active runs). After upgrading opsh, stop the old daemon and start it again.
 
 See [Configuration](CONFIGURATION.md#daemon) for the settings and the [Security model](../SECURITY.md#daemon) for the local trust boundary.

@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
-import { daemonLogPath, readRegistration } from '../protocol/registration.js';
+import { daemonLockHolder, daemonLogPath, readRegistration } from '../protocol/registration.js';
 import { isProcessAlive } from '../util/process.js';
 import { probeDaemon } from '../protocol/health.js';
 import { PROTOCOL_VERSION, type ClientKind, type DaemonRegistration } from '../protocol/types.js';
@@ -34,14 +34,14 @@ export async function findDaemon(kind: ClientKind, timeoutMs = 2_000): Promise<D
   if (!registration) return undefined;
   if (registration.protocol !== PROTOCOL_VERSION) {
     throw new DaemonUnavailableError(
-      `opsh: the running daemon (pid ${registration.pid}, opsh ${registration.version}) speaks protocol ${registration.protocol}; this opsh speaks ${PROTOCOL_VERSION}. Restart it with "opsh daemon stop" and "opsh daemon start".`,
+      `opsh: the running daemon (pid ${registration.pid}, opsh ${registration.version}) speaks protocol ${registration.protocol}; this opsh speaks ${PROTOCOL_VERSION}. Stop it with "opsh daemon stop --force" (this cancels active runs), then start it again.`,
     );
   }
   const info = await probeDaemon(registration, timeoutMs);
   if (!info) return undefined;
   if (info.protocol !== PROTOCOL_VERSION) {
     throw new DaemonUnavailableError(
-      `opsh: the running daemon (pid ${registration.pid}, opsh ${registration.version}) speaks protocol ${info.protocol}; this opsh speaks ${PROTOCOL_VERSION}. Restart it with "opsh daemon stop" and "opsh daemon start".`,
+      `opsh: the running daemon (pid ${registration.pid}, opsh ${registration.version}) speaks protocol ${info.protocol}; this opsh speaks ${PROTOCOL_VERSION}. Stop it with "opsh daemon stop --force" (this cancels active runs), then start it again.`,
     );
   }
   return DaemonClient.connect(registration, clientIdentity(kind), timeoutMs);
@@ -115,6 +115,9 @@ export async function ensureDaemon(kind: ClientKind): Promise<DaemonClient> {
       // Another start may have won the race; use that daemon if it is up.
       const winner = await findDaemon(kind).catch(() => undefined);
       if (winner) return winner;
+      // ... or it may still be booting while holding the startup lock.
+      const holder = await daemonLockHolder();
+      if (holder !== undefined && isProcessAlive(holder)) continue;
       const reason = await lastLogLine();
       throw new DaemonUnavailableError(
         `opsh: the daemon could not start${reason ? `: ${reason.replace(/^(start failed: )?(opsh: )?/, '')}` : ''}. See ${daemonLogPath()}.`,

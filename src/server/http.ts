@@ -299,5 +299,3 @@ function toFailure(error: unknown): HttpFailure {
   if (code !== undefined && status[code] !== undefined) return new HttpFailure(status[code], code, message);
   return new HttpFailure(500, 'internal', message);
 }
-
-

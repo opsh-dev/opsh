@@ -48,6 +48,11 @@ export class SessionWriter {
     await this.chains.get(sessionId);
   }
 
+  /** Wait for every queued write, for example before the daemon exits. */
+  async flushAll(): Promise<void> {
+    while (this.chains.size > 0) await Promise.all([...this.chains.values()]);
+  }
+
   private enqueue(sessionId: string, write: () => Promise<void>): Promise<void> {
     if (!isSessionId(sessionId)) return Promise.resolve();
     const previous = this.chains.get(sessionId) ?? Promise.resolve();

@@ -3,8 +3,12 @@ import path from 'node:path';
 import process from 'node:process';
 import type { DaemonClient } from '../../client/client.js';
 import { DaemonUnavailableError, ensureDaemon, findDaemon, liveRegistration } from '../../client/discovery.js';
-import { daemonLogPath, ensurePrivateDir } from '../../protocol/registration.js';
-import type { RunInfo } from '../../protocol/types.js';
+import { basicAuth } from '../../protocol/auth.js';
+import { probeDaemon } from '../../protocol/health.js';
+import { clearRegistration, daemonLogPath, ensurePrivateDir } from '../../protocol/registration.js';
+import { requestHttp } from '../../protocol/transport.js';
+import { PROTOCOL_VERSION, type DaemonRegistration, type RunInfo } from '../../protocol/types.js';
+import { isProcessAlive } from '../../util/process.js';
 import { fail } from '../../startup.js';
 import { splitArgs } from '../args.js';
 import { exitCodeFor, followRun } from '../daemonRun.js';
@@ -106,26 +110,94 @@ async function start(): Promise<void> {
   process.stdout.write(`opsh daemon started (pid ${info.pid}, ${info.url})\n`);
 }
 
+const STOP_TIMEOUT_MS = 20_000;
+
 async function stop(args: string[]): Promise<void> {
   const { flags } = splitArgs(args);
+  const force = flags.has('force');
   const registration = await liveRegistration();
   if (!registration) {
     process.stdout.write('opsh daemon is not running\n');
     return;
   }
+  if (registration.protocol !== PROTOCOL_VERSION) {
+    await stopIncompatible(registration, force);
+    return;
+  }
   const client = await connected();
   try {
-    await client.request('daemon.stop', { force: flags.has('force') });
+    await client.request('daemon.stop', { force });
   } catch (error) {
     client.close();
     fail(`opsh: ${(error as Error).message}`);
   }
   client.close();
-  const deadline = Date.now() + 20_000;
-  while (Date.now() < deadline && (await liveRegistration())?.pid === registration.pid) {
-    await new Promise((resolve) => setTimeout(resolve, 100));
+  if (!(await waitForStop(registration.pid))) {
+    fail(`opsh: the daemon did not stop within ${STOP_TIMEOUT_MS / 1_000}s. See ${daemonLogPath()}.`);
   }
   process.stdout.write(`opsh daemon stopped (pid ${registration.pid})\n`);
+}
+
+/**
+ * A daemon from another protocol cannot be asked to stop through the current
+ * client. After verifying that the registered pid really answers as this
+ * daemon, try the HTTP stop route, then fall back to SIGTERM. Active runs are
+ * cancelled, so `--force` is required.
+ */
+async function stopIncompatible(registration: DaemonRegistration, force: boolean): Promise<void> {
+  if (!force) {
+    fail(
+      `opsh: the running daemon (pid ${registration.pid}, opsh ${registration.version}) speaks protocol ${registration.protocol}; this opsh speaks ${PROTOCOL_VERSION}. Stop it with "opsh daemon stop --force" (this cancels active runs).`,
+    );
+  }
+  const info = await probeDaemon(registration, 1_000);
+  if (!info || info.pid !== registration.pid) {
+    fail(
+      `opsh: could not verify the daemon at ${registration.url} (pid ${registration.pid}); stop it manually with "kill ${registration.pid}" if you are sure.`,
+    );
+  }
+  process.stdout.write(
+    `opsh: stopping an incompatible daemon (pid ${registration.pid}); active runs will be cancelled\n`,
+  );
+  if (!(await requestCompatibleStop(registration))) {
+    try {
+      process.kill(registration.pid, 'SIGTERM');
+    } catch (error) {
+      fail(`opsh: could not signal daemon pid ${registration.pid}: ${(error as Error).message}`);
+    }
+  }
+  if (!(await waitForStop(registration.pid))) {
+    fail(`opsh: daemon pid ${registration.pid} did not stop within ${STOP_TIMEOUT_MS / 1_000}s.`);
+  }
+  await clearRegistration(registration.pid).catch(() => {});
+  process.stdout.write(`opsh daemon stopped (pid ${registration.pid})\n`);
+}
+
+/** Ask an HTTP daemon to stop even though this client speaks another protocol. */
+async function requestCompatibleStop(registration: DaemonRegistration): Promise<boolean> {
+  try {
+    const result = await requestHttp(new URL('/api/daemon/stop', registration.url).toString(), {
+      method: 'POST',
+      headers: {
+        authorization: basicAuth(registration.password),
+        'content-type': 'application/json',
+      },
+      body: { force: true },
+      timeoutMs: 5_000,
+    });
+    return result.status >= 200 && result.status < 300;
+  } catch {
+    return false;
+  }
+}
+
+async function waitForStop(pid: number): Promise<boolean> {
+  const deadline = Date.now() + STOP_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    if (!isProcessAlive(pid)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return !isProcessAlive(pid);
 }
 
 function age(since: string): string {
@@ -233,4 +305,3 @@ async function cancel(args: string[]): Promise<void> {
     client.close();
   }
 }
-

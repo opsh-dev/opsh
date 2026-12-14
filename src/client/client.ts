@@ -102,7 +102,7 @@ export class DaemonClient {
     if (info.protocol !== PROTOCOL_VERSION) {
       throw new DaemonRequestError(
         'protocol-mismatch',
-        `opsh: the running daemon (pid ${registration.pid}, opsh ${registration.version}) speaks protocol ${info.protocol}; this opsh speaks ${PROTOCOL_VERSION}. Restart it with "opsh daemon stop" and "opsh daemon start".`,
+        `opsh: the running daemon (pid ${registration.pid}, opsh ${registration.version}) speaks protocol ${info.protocol}; this opsh speaks ${PROTOCOL_VERSION}. Stop it with "opsh daemon stop --force" (this cancels active runs), then start it again.`,
       );
     }
     return new DaemonClient(registration, identity);
