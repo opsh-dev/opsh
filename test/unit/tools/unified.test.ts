@@ -334,6 +334,22 @@ describe('unified scope operations', () => {
     expect(blocked.summary).toMatch(/plan mode/i);
   });
 
+  it('starts a remote command in the background and lists it', async () => {
+    const { executor, context } = await setup();
+    const result = await executor.runCommand(
+      { scope: 'remote', hosts: ['web-01'], command: 'sleep 1', background: true },
+      context,
+    );
+    expect(result.ok).toBe(true);
+    expect(result.summary).toContain('background');
+    expect(result.results[0]?.runId).toMatch(/^run_/);
+    expect(result.results[0]?.background).toBe(true);
+
+    const jobs = executor.listJobs({ all: true }, context);
+    expect(jobs.ok).toBe(true);
+    expect(jobs.results[0]?.stdout).toContain(result.results[0]!.runId!);
+  });
+
   it('routes remote list, delete, move, and mkdir through SFTP', async () => {
     const { executor, context, sessions } = await setup();
 

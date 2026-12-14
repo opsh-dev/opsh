@@ -276,4 +276,65 @@ describe('remote file writes', () => {
     expect(approveWrite).not.toHaveBeenCalled();
     expect(writeFileAtomic).not.toHaveBeenCalled();
   });
+
+  it('applies several remote edits in one write', async () => {
+    const readFile = vi.fn(async () => ({
+      content: 'a=1\nb=2\n',
+      truncated: false,
+      size: 8,
+      mode: 0o640,
+    }));
+    const { executor, approveWrite, writeFileAtomic } = setup(readFile);
+
+    const result = await executor.multiEdit(
+      {
+        hosts: ['web-01'],
+        path: '/etc/app.conf',
+        edits: [
+          { old_text: 'a=1', new_text: 'a=3' },
+          { old_text: 'b=2', new_text: 'b=4' },
+        ],
+      },
+      context(),
+    );
+
+    expect(result.ok).toBe(true);
+    expect(approveWrite).toHaveBeenCalledTimes(1);
+    expect(writeFileAtomic).toHaveBeenCalledWith(
+      'web-01',
+      '/etc/app.conf',
+      'a=3\nb=4\n',
+      expect.objectContaining({ mode: 0o640, backup: true }),
+    );
+  });
+
+  it('replaces every occurrence when replace_all is true', async () => {
+    const readFile = vi.fn(async () => ({
+      content: 'a=1\na=1\n',
+      truncated: false,
+      size: 8,
+      mode: 0o640,
+    }));
+    const { executor, writeFileAtomic } = setup(readFile);
+
+    const result = await executor.editFile(
+      {
+        hosts: ['web-01'],
+        path: '/etc/app.conf',
+        old_text: 'a=1',
+        new_text: 'a=3',
+        replace_all: true,
+      },
+      context(),
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.summary).toContain('all occurrences');
+    expect(writeFileAtomic).toHaveBeenCalledWith(
+      'web-01',
+      '/etc/app.conf',
+      'a=3\na=3\n',
+      expect.objectContaining({ mode: 0o640, backup: true }),
+    );
+  });
 });

@@ -168,7 +168,7 @@ const TOOLS: ToolSpec[] = [
   defineTool({
     name: 'run_command',
     description:
-      'Run one shell command. scope "local" runs it in the launch workspace with your local user privileges; it always asks and is not sandboxed. scope "remote" requires hosts from the current target set; commands are risk-classified and modifying or destructive commands need approval. Always set a timeout.',
+      'Run one shell command. scope "local" runs it in the launch workspace with your local user privileges; it always asks and is not sandboxed. scope "remote" requires hosts from the current target set; commands are risk-classified and modifying or destructive commands need approval. Set background true for a long-running remote command; use list_jobs, job_output, and job_stop to follow it. Always set a timeout.',
     input: z
       .object({
         scope,
@@ -184,6 +184,12 @@ const TOOLS: ToolSpec[] = [
           .optional()
           .describe(
             'POSIX remote scope only. Run through sudo; the user is prompted for a password. Windows and vendor targets reject it.',
+          ),
+        background: z
+          .boolean()
+          .optional()
+          .describe(
+            'Remote scope only. Start the command, return its run id immediately, and keep it running after this tool call. Use job_output to read it.',
           ),
       })
       .strict(),
@@ -311,6 +317,76 @@ const TOOLS: ToolSpec[] = [
     handler: (executor, input, context) => executor.readFile(input, context),
   }),
   defineTool({
+    name: 'read_output',
+    description:
+      'Read more of a redacted command output when a run_command or local command result was truncated. Use the output_id shown in that result. Local, remote, and streamed output are already redacted.',
+    input: z
+      .object({
+        id: z.string().min(1).describe('Output id from a truncated tool result, for example out_1a2b3c4d.'),
+        stream: z.enum(['stdout', 'stderr']).optional().describe('Stream to read. Defaults to stdout.'),
+        offset: z.number().int().min(0).optional().describe('Byte offset to start reading from.'),
+        max_bytes: z
+          .number()
+          .min(1)
+          .optional()
+          .describe('Maximum bytes to return (default 64 KiB, capped by opsh config).'),
+      })
+      .strict(),
+    availableInPlan: true,
+    blockedInPlan: false,
+    parallelSafe: true,
+    planGate: false,
+    handler: (executor, input, context) => executor.readOutput(input, context),
+  }),
+  defineTool({
+    name: 'list_jobs',
+    description:
+      'List background jobs in this workspace. By default only active jobs are shown; set all true to include finished jobs. Use job_output to read a job and job_stop to cancel one started by this task.',
+    input: z
+      .object({
+        all: z.boolean().optional().describe('Include finished jobs. Defaults to false.'),
+      })
+      .strict(),
+    availableInPlan: true,
+    blockedInPlan: false,
+    parallelSafe: true,
+    planGate: false,
+    handler: (executor, input, context) => executor.listJobs(input, context),
+  }),
+  defineTool({
+    name: 'job_output',
+    description:
+      'Read output from a background run_command. The run_id is shown in the start result and by list_jobs. Output is redacted and follows the configured output cap.',
+    input: z
+      .object({
+        id: z.string().min(1).describe('Run id returned by a background run_command.'),
+        stream: z.enum(['stdout', 'stderr']).optional().describe('Stream to read. Defaults to stdout.'),
+        offset: z.number().int().min(0).optional().describe('Byte offset to start reading from.'),
+        max_bytes: z
+          .number()
+          .min(1)
+          .optional()
+          .describe('Maximum bytes to return (default 64 KiB, capped by opsh config).'),
+      })
+      .strict(),
+    availableInPlan: true,
+    blockedInPlan: false,
+    parallelSafe: true,
+    planGate: false,
+    handler: (executor, input, context) => executor.jobOutput(input, context),
+  }),
+  defineTool({
+    name: 'job_stop',
+    description:
+      'Stop a background job started by this task. Jobs owned by other tasks are operator-controlled and must be killed with "opsh runs kill".',
+    input: z.object({ id: z.string().min(1).describe('Run id to stop.') }).strict(),
+    availableInPlan: false,
+    blockedInPlan: true,
+    parallelSafe: false,
+    planGate: false,
+    handler: (executor, input, context) => executor.jobStop(input, context),
+  }),
+  defineTool({
     name: 'write_file',
     description:
       'Write a text file. scope "local" writes inside the workspace; scope "remote" writes to target hosts. A diff is shown and the user must approve every write. Existing files keep their mode and ownership unless mode is provided. Prefer edit_file for small changes.',
@@ -338,14 +414,21 @@ const TOOLS: ToolSpec[] = [
   defineTool({
     name: 'edit_file',
     description:
-      'Edit a text file by replacing one exact, unique old_text block with new_text. scope "local" edits a workspace file; scope "remote" edits a target file. It shows a precise diff and preserves the existing mode.',
+      'Edit a text file by replacing an exact old_text block with new_text. By default old_text must occur exactly once; set replace_all true to replace every occurrence. scope "local" edits a workspace file; scope "remote" edits a target file. It shows a precise diff and preserves the existing mode.',
     input: z
       .object({
         scope,
         hosts,
         path: z.string().min(1),
-        old_text: z.string().min(1).describe('Exact existing text to replace. It must occur exactly once in the file.'),
+        old_text: z
+          .string()
+          .min(1)
+          .describe('Exact existing text to replace. It must occur exactly once unless replace_all is true.'),
         new_text: z.string().describe('Replacement text. Use an empty string to delete.'),
+        replace_all: z
+          .boolean()
+          .optional()
+          .describe('Replace every occurrence of old_text instead of requiring exactly one. Defaults to false.'),
       })
       .strict(),
     availableInPlan: false,
@@ -353,6 +436,36 @@ const TOOLS: ToolSpec[] = [
     parallelSafe: false,
     planGate: true,
     handler: (executor, input, context) => executor.editFile(input, context),
+  }),
+  defineTool({
+    name: 'multi_edit',
+    description:
+      'Apply several exact edits to one file in a single approval and one diff. Each old_text must match exactly once unless replace_all is true; edits run in order. scope "local" edits a workspace file; scope "remote" edits a target file. Use this instead of several edit_file calls for related changes.',
+    input: z
+      .object({
+        scope,
+        hosts,
+        path: z.string().min(1),
+        edits: z
+          .array(
+            z
+              .object({
+                old_text: z.string().min(1).describe('Exact existing text to replace.'),
+                new_text: z.string().describe('Replacement text. Use an empty string to delete.'),
+                replace_all: z.boolean().optional().describe('Replace every occurrence in this step.'),
+              })
+              .strict(),
+          )
+          .min(1)
+          .max(100)
+          .describe('Ordered edits applied to the file.'),
+      })
+      .strict(),
+    availableInPlan: false,
+    blockedInPlan: true,
+    parallelSafe: false,
+    planGate: true,
+    handler: (executor, input, context) => executor.multiEdit(input, context),
   }),
   defineTool({
     name: 'delete_file',

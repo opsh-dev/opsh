@@ -17,12 +17,13 @@ approval, and audit rules.
 
 | Tool | `scope: "local"` | `scope: "remote"` |
 | --- | --- | --- |
-| `list_files` | Lists a workspace directory. | Runs a read-only `ls -la` on each target host. |
+| `list_files` | Lists a workspace directory. | Lists a directory over SFTP on each target host. |
 | `glob` | Finds workspace paths matching a glob such as `**/*.ts`. | Finds paths on each target host over SFTP. |
 | `grep` | Searches workspace file contents by regex or literal text; sensitive files are skipped. | Searches target files over SFTP; sensitive files are skipped. |
 | `read_file` | Reads a workspace-relative file; sensitive paths ask first. `offset` and `max_bytes` select a range. | Reads an absolute path on each target host; sensitive paths ask first. `offset` and `max_bytes` select a range. |
 | `write_file` | Atomic write inside the workspace, with a diff and approval. | Atomic write on each target host, with a diff and approval. |
-| `edit_file` | Replaces one exact, unique text block in a workspace file. | Replaces one exact, unique text block on each target host. |
+| `edit_file` | Replaces one exact text block in a workspace file; `replace_all` replaces every occurrence. | Replaces one exact text block on each target host; `replace_all` replaces every occurrence. |
+| `multi_edit` | Applies several ordered edits to one workspace file in one approval and one diff. | Applies several ordered edits to one target file in one approval and one diff. |
 | `delete_file` | Moves the entry to `.opsh/trash` after a destructive approval. | Runs `rm -f` or `rm -rf` on each target host. |
 | `move_file` | Renames inside the workspace; an existing destination is refused. | Runs `mv` on each target host. |
 | `mkdir` | Creates a directory, including parents, in the workspace. | Runs `mkdir -p` on each target host. |
@@ -36,6 +37,23 @@ Two transfer tools remain deliberately cross-scope:
 
 Transfers are limited to text up to 1 MiB. Use `read_file` with scope `local`
 to inspect downloaded content.
+
+### Output and background jobs
+
+A large or truncated command result includes an `output_id`. `read_output`
+reads more of that redacted output by byte offset, for stdout or stderr. This
+covers the output retained by `app.maxCaptureBytes`; it is not an unbounded
+stream. Local commands and remote commands both produce output ids. Retained
+output lives under `~/.local/share/opsh/outputs/` with mode `0600`; the daemon
+prunes sets older than 7 days or beyond 200 retained sets.
+
+`run_command` accepts `background: true` for remote commands. The call returns
+a run id immediately; the command keeps running while the task continues. Use
+`list_jobs` to find active runs (or `all: true` for finished ones), `job_output`
+to read retained output, and `job_stop` to cancel a job started by the current
+task. Local background commands are not supported; run a foreground local
+command or start the process outside opsh. Jobs started by another task are
+operator-controlled through `opsh runs`.
 
 ## Scope rules
 
@@ -201,6 +219,12 @@ and runbook runs fail closed for local mutations, transfers, and local commands.
   deletes, moves, mkdir, and local command execution.
 - `src/tools/executor/files.ts` and `src/tools/executor/commands.ts` implement
   the remote file and command paths.
+- `src/tools/executor/edits.ts` applies ordered exact edits for `edit_file` and
+  `multi_edit`.
+- `src/tools/executor/outputs.ts` persists redacted output for `read_output`.
+- `src/tools/executor/jobs.ts` lists, reads, and stops background runs.
+- `src/tools/runs/supervisor.ts` owns remote run handles, retained live output,
+  and background start/stop.
 - `src/core/workspace.ts` owns local path resolution, containment, atomic
   writes, the trash directory, and local process execution.
 - `src/safety/approval.ts` and `src/safety/policy.ts` map capabilities, scope,

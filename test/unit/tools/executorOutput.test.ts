@@ -41,14 +41,14 @@ function result(overrides: Partial<CommandResult> = {}): CommandResult {
 }
 
 describe('captured output metadata', () => {
-  it('leaves a normal result untruncated', () => {
-    const host = executor().toToolHostResult(result({ stdoutBytes: 2, stderrBytes: 0 }));
+  it('leaves a normal result untruncated', async () => {
+    const host = await executor().toToolHostResult(result({ stdoutBytes: 2, stderrBytes: 0 }));
     expect(host.truncated).toBeUndefined();
     expect(host.stdout).toBe('ok');
   });
 
-  it('reports the original size when the capture ceiling dropped bytes', () => {
-    const host = executor().toToolHostResult(
+  it('reports the original size when the capture ceiling dropped bytes', async () => {
+    const host = await executor().toToolHostResult(
       result({
         stdout: 'head\n… omitted …\ntail',
         stdoutTruncated: true,
@@ -60,8 +60,8 @@ describe('captured output metadata', () => {
     expect(host.originalBytes).toBe(2_000_000);
   });
 
-  it('combines stdout and stderr sizes when both are present', () => {
-    const host = executor().toToolHostResult(
+  it('combines stdout and stderr sizes when both are present', async () => {
+    const host = await executor().toToolHostResult(
       result({
         stdout: 'out',
         stderr: 'err',

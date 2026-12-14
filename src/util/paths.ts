@@ -100,6 +100,11 @@ export function runsDir(): string {
   return path.join(dataDir(), 'runs');
 }
 
+/** Redacted command output kept for `read_output` when a result is too large for the model. */
+export function outputsDir(): string {
+  return path.join(dataDir(), 'outputs');
+}
+
 /** Daemon registration, log, and (usually) socket. Mode 0700. */
 export function daemonDir(): string {
   return path.join(dataDir(), 'daemon');

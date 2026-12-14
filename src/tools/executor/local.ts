@@ -8,6 +8,8 @@ import { profileLabel } from '../../core/profile.js';
 import type { OperationScope } from '../../core/types.js';
 import type { Workspace } from '../../core/workspace.js';
 import { mapLimit } from '../../util/mapLimit.js';
+import { applyEdits, type FileEdit } from './edits.js';
+import { persistOutput } from './outputs.js';
 import type { ToolRuntime } from './runtime.js';
 import {
   compileSearchPattern,
@@ -410,6 +412,7 @@ export async function localEdit(
   const path = typeof input.path === 'string' ? input.path.trim() : '';
   const oldText = typeof input.old_text === 'string' ? input.old_text : undefined;
   const newText = typeof input.new_text === 'string' ? input.new_text : undefined;
+  const replaceAll = input.replace_all === true;
   if (!path) return blocked('edit_file', 'path must be a non-empty string');
   if (!oldText) return blocked('edit_file', 'old_text must be a non-empty string');
   if (newText === undefined) return blocked('edit_file', 'new_text must be a string');
@@ -417,10 +420,13 @@ export async function localEdit(
   try {
     const previous = await workspace.readText(path, MAX_LOCAL_BYTES);
     const first = previous.content.indexOf(oldText);
-    if (first < 0 || previous.content.indexOf(oldText, first + oldText.length) >= 0) {
-      return blocked('edit_file', 'old_text must match exactly once');
+    if (first < 0) return blocked('edit_file', 'old_text was not found');
+    if (!replaceAll && previous.content.indexOf(oldText, first + oldText.length) >= 0) {
+      return blocked('edit_file', 'old_text must match exactly once; set replace_all true to replace every occurrence');
     }
-    const next = `${previous.content.slice(0, first)}${newText}${previous.content.slice(first + oldText.length)}`;
+    const next = replaceAll
+      ? previous.content.split(oldText).join(newText)
+      : `${previous.content.slice(0, first)}${newText}${previous.content.slice(first + oldText.length)}`;
     const approval = await runtime.options.approvals.approveLocalWrite(
       workspace.resolve(path),
       diffText(path, previous.content, next),
@@ -443,9 +449,54 @@ export async function localEdit(
       path,
       approval,
     );
-    return localResult('edit_file', `Edited ${path}`, '', started);
+    return localResult('edit_file', `Edited ${path}${replaceAll ? ' (all occurrences)' : ''}`, '', started);
   } catch (error) {
     return blocked('edit_file', runtime.options.redactor.redact((error as Error).message));
+  }
+}
+
+export async function localMultiEdit(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolResult> {
+  const workspace = workspaceOf(context);
+  if (!workspace) return blocked('multi_edit', 'No local workspace is active.');
+  const path = typeof input.path === 'string' ? input.path.trim() : '';
+  const edits = Array.isArray(input.edits) ? (input.edits as FileEdit[]) : [];
+  if (!path) return blocked('multi_edit', 'path must be a non-empty string');
+  if (edits.length === 0) return blocked('multi_edit', 'edits must be a non-empty array');
+  const started = Date.now();
+  try {
+    const previous = await workspace.readText(path, MAX_LOCAL_BYTES);
+    const applied = applyEdits(previous.content, edits);
+    if (!applied.ok) return blocked('multi_edit', applied.error);
+    if (applied.content === previous.content) return blocked('multi_edit', 'the edits made no changes');
+    const approval = await runtime.options.approvals.approveLocalWrite(
+      workspace.resolve(path),
+      diffText(path, previous.content, applied.content),
+      context.signal,
+    );
+    if (!approval.approved) {
+      await auditLocal(runtime, context, 'write', `multi_edit ${path}`, 'deny', path, approval);
+      return blocked('multi_edit', approval.reason ?? 'Local edit denied');
+    }
+    const written = await workspace.writeAtomic(path, applied.content, {
+      mode: previous.mode,
+      expected: { exists: true, hash: previous.hash },
+    });
+    await auditLocal(
+      runtime,
+      context,
+      'write',
+      `multi_edit ${path} (${edits.length} edits, ${written.size} bytes)`,
+      'allow',
+      path,
+      approval,
+    );
+    return localResult('multi_edit', `Edited ${path} (${edits.length} edits)`, '', started);
+  } catch (error) {
+    return blocked('multi_edit', runtime.options.redactor.redact((error as Error).message));
   }
 }
 
@@ -1053,6 +1104,16 @@ export async function runLocalCommand(
         : ok
           ? `Local command exited 0 in ${outcome.durationMs} ms`
           : `Local command exited ${outcome.exitCode ?? 'without a status'}`;
+    const redactedStdout = runtime.options.redactor.redact(outcome.stdout);
+    const redactedStderr = runtime.options.redactor.redact(outcome.stderr);
+    const outputId = await persistOutput(runtime, {
+      taskId: context.taskId,
+      host: 'local',
+      command,
+      stdout: redactedStdout,
+      stderr: redactedStderr,
+      truncated: outcome.truncated,
+    });
     const result: ToolHostResult = {
       host: 'local',
       status: outcome.timedOut
@@ -1062,9 +1123,10 @@ export async function runLocalCommand(
           : 'failed',
       exitCode: outcome.exitCode,
       durationMs: outcome.durationMs,
-      stdout: runtime.options.redactor.redact(outcome.stdout),
-      stderr: runtime.options.redactor.redact(outcome.stderr),
+      stdout: redactedStdout,
+      stderr: redactedStderr,
       truncated: outcome.truncated,
+      ...(outputId ? { outputId } : {}),
       ...(outcome.timedOut ? { error: 'timed out' } : {}),
     };
     return {

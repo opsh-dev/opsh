@@ -224,7 +224,7 @@ The TUI keeps only what needs no execution: configuration and inventory (`loadWo
 
 Every remote command is a supervised run, not an `await` hidden in a tool handler:
 
-- `RunSupervisor` assigns a `run_…` id, tracks `starting → running → stopping → exited/failed/timeout/killed/interrupted`, and owns the SSH handle.
+- `RunSupervisor` assigns a `run_…` id, tracks `starting → running → stopping → exited/failed/timeout/killed/interrupted`, and owns the SSH handle. `start()` returns a run id immediately for a background command; bounded, redacted streamed output stays available through `getOutput()` for `job_output` until the record is pruned.
 - `SshConnection.startExec` returns that handle. `stop()` sends TERM to the remote process group, then KILL after a short grace, and always resolves through `ExecResult` so the audit trail survives cancellation.
 - Cancelling a task calls `stopTask(taskId)` before the task is finalized. Shutdown drains the registry before the SSH connections close.
 - `RunJournal` writes redacted start/exit records atomically under `~/.local/share/opsh/runs/` (mode `0600`, no output). Startup marks records whose owner process is gone as `interrupted`; a live owner is never reconciled. `opsh runs list|show` reads them, and `opsh runs kill <id> --yes` reconnects to kill an orphan.

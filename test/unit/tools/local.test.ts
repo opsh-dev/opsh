@@ -201,4 +201,65 @@ describe('local tools', () => {
       'echo next',
     );
   });
+
+  it('applies several edits in one approval', async () => {
+    const { executor, context, approveLocalWrite, root } = await setup();
+    await fs.writeFile(path.join(root, 'deploy.sh'), 'a=1\nb=2\n');
+
+    const result = await executor.multiEdit(
+      {
+        scope: 'local',
+        path: 'deploy.sh',
+        edits: [
+          { old_text: 'a=1', new_text: 'a=3' },
+          { old_text: 'b=2', new_text: 'b=4' },
+        ],
+      },
+      context,
+    );
+
+    expect(result.ok).toBe(true);
+    expect(approveLocalWrite).toHaveBeenCalledTimes(1);
+    expect(await fs.readFile(path.join(root, 'deploy.sh'), 'utf8')).toBe('a=3\nb=4\n');
+  });
+
+  it('does not write when a later multi-edit step fails', async () => {
+    const { executor, context, approveLocalWrite, root } = await setup();
+    await fs.writeFile(path.join(root, 'deploy.sh'), 'a=1\nb=2\n');
+
+    const result = await executor.multiEdit(
+      {
+        scope: 'local',
+        path: 'deploy.sh',
+        edits: [
+          { old_text: 'a=1', new_text: 'a=3' },
+          { old_text: 'missing', new_text: 'x' },
+        ],
+      },
+      context,
+    );
+
+    expect(result.ok).toBe(false);
+    expect(approveLocalWrite).not.toHaveBeenCalled();
+    expect(await fs.readFile(path.join(root, 'deploy.sh'), 'utf8')).toBe('a=1\nb=2\n');
+  });
+
+  it('replaces every occurrence only with replace_all', async () => {
+    const { executor, context, root } = await setup();
+    await fs.writeFile(path.join(root, 'deploy.sh'), 'echo deploy\necho deploy\n');
+
+    const refused = await executor.localEdit(
+      { path: 'deploy.sh', old_text: 'echo deploy', new_text: 'echo next' },
+      context,
+    );
+    expect(refused.ok).toBe(false);
+
+    const result = await executor.localEdit(
+      { path: 'deploy.sh', old_text: 'echo deploy', new_text: 'echo next', replace_all: true },
+      context,
+    );
+    expect(result.ok).toBe(true);
+    expect(result.summary).toContain('all occurrences');
+    expect(await fs.readFile(path.join(root, 'deploy.sh'), 'utf8')).toBe('echo next\necho next\n');
+  });
 });

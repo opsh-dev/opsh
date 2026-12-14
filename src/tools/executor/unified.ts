@@ -4,13 +4,19 @@ import { profileLabel } from '../../core/profile.js';
 import type { ToolContext, ToolResult } from './types.js';
 import type { ToolRuntime } from './runtime.js';
 import { runCommand as runRemoteCommand } from './commands.js';
-import { editFile as editRemoteFile, readFile as readRemoteFile, writeFile as writeRemoteFile } from './files.js';
+import {
+  editFile as editRemoteFile,
+  multiEditFile,
+  readFile as readRemoteFile,
+  writeFile as writeRemoteFile,
+} from './files.js';
 import {
   deleteLocal,
   localEdit,
   localGlob,
   localGrep,
   localList,
+  localMultiEdit,
   localRead,
   localWrite,
   mkdirLocal,
@@ -32,7 +38,7 @@ interface ScopeResolution {
  * model calls. In a local-only task, an omitted scope can only mean the
  * workspace, so it is inferred rather than failing the call.
  */
-function resolveScope(
+export function resolveScope(
   input: Record<string, unknown>,
   context: ToolContext,
 ): ScopeResolution | { error: string } {
@@ -324,6 +330,24 @@ export async function editFile(
   );
 }
 
+export async function multiEdit(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolResult> {
+  const scope = resolveScope(input, context);
+  if ('error' in scope) return scopedError(runtime, 'multi_edit', scope.error);
+  const summary = withRisk('modifying', `multi-edit ${pathOf(input)}`);
+  if (scope.scope === 'local') {
+    return runTool(runtime, 'multi_edit', summary, ['local'], () =>
+      localMultiEdit(runtime, input, context),
+    );
+  }
+  return runTool(runtime, 'multi_edit', summary, scope.hosts, () =>
+    multiEditFile(runtime, { ...input, hosts: scope.hosts }, context),
+  );
+}
+
 export async function deleteFile(
   runtime: ToolRuntime,
   input: Record<string, unknown>,
@@ -485,6 +509,9 @@ export async function runCommand(
   const command = typeof input.command === 'string' ? input.command.trim() : '';
   const summary = withRisk(commandRisk(runtime, input), command);
   if (scope.scope === 'local') {
+    if (input.background === true) {
+      return scopedError(runtime, 'run_command', 'background is supported only for remote commands');
+    }
     return runTool(runtime, 'run_command', summary, ['local'], () =>
       runLocalCommand(runtime, input, context),
     );

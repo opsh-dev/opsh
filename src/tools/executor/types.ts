@@ -6,6 +6,7 @@ import type {
   ExecOptions,
   ExecResult,
   RemoteDirectoryEntry,
+  RunId,
   RunningCommand,
   SudoPrompt,
   TaskPlan,
@@ -121,6 +122,12 @@ export interface ToolHostResult {
   error?: string;
   /** Unified diff shown for an approved write/edit. */
   diff?: string;
+  /** Redacted output file id, when `read_output` can retrieve more detail. */
+  outputId?: string;
+  /** Run id when the command was started in the background. */
+  runId?: RunId;
+  /** True when the result only reports that a background run started. */
+  background?: boolean;
 }
 
 export interface ToolResult {

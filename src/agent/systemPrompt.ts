@@ -68,7 +68,7 @@ TARGET PLATFORMS:
     ? options.readOnly
       ? `- Explore with glob and grep using scope "local", then read only the relevant ranges with read_file offset and max_bytes. Do not write files; the plan is your answer.
 - Finish with a numbered plan: which files change, what changes, and how the operator can verify them.`
-      : `- Explore with glob and grep using scope "local", then read only the relevant ranges with read_file offset and max_bytes. Change files with write_file, edit_file, delete_file, move_file, mkdir, or run_command. File changes show a diff and need approval; run_command always asks.
+      : `- Explore with glob and grep using scope "local", then read only the relevant ranges with read_file offset and max_bytes. Change files with write_file, edit_file, multi_edit, delete_file, move_file, mkdir, or run_command. Prefer multi_edit for related edits to one file. File changes show a diff and need approval; run_command always asks.
 - Touch only the files the task needs; do not create unrelated files or reformat content you were not asked to change.`
     : options.readOnly
       ? `- Investigate with glob, grep, read_file, and read-only commands using scope "remote". Do not call propose_plan: in plan mode your reply is the plan, not an approval flow.
@@ -133,10 +133,11 @@ WORKFLOW:
 ${focus}${commandStyle}
 ${workflow}
 - Run independent read-only calls (glob, grep, read_file, list_files) together; they run at the same time, so they cannot depend on each other.
+- Use run_command with background true for long-running remote work, then list_jobs and job_output. Do not poll in a loop; the job keeps running between turns.
 - Use glob to find files and grep to find code before reading whole files. Do not read every file in a tree just to review it.
 - For a large file, read successive ranges with read_file offset and max_bytes instead of retrying the same call with a larger limit. A range past the response budget is truncated, not rejected.
 - When done, ${finish}. Keep it concise and operational.
-- If a result is truncated, say so and request a narrower command if more detail is essential.
+- If a result is truncated, say so. Use read_output with its output_id when you need more than the compact result; otherwise request a narrower command.
 - If you need a decision, use ask_user.
 `;
 }

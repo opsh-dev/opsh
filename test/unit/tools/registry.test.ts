@@ -52,7 +52,7 @@ describe('tool registry', () => {
 
   it('defines every tool once with a consistent model schema', () => {
     const names = toolsForMode(false, true, true).map((tool) => tool.name);
-    expect(names).toHaveLength(15);
+    expect(names).toHaveLength(20);
     expect(new Set(names).size).toBe(names.length);
     for (const name of names) {
       const spec = toolSpec(name);

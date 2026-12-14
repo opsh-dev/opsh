@@ -209,6 +209,10 @@ export async function runCommand(
   }
 
   const failFast = options.config.failFast;
+  const background = input.background === true;
+  if (background && meta?.execute) {
+    return runtime.blockedResult(toolName, connected, 'background is not supported for this operation');
+  }
   const abort = new AbortController();
   const combinedSignal = AbortSignal.any ? AbortSignal.any([context.signal, abort.signal]) : context.signal;
   const results: CommandResult[] = [];
@@ -233,7 +237,7 @@ export async function runCommand(
       return result;
     }
     try {
-      const execResult = await runtime.runs.run({
+      const spec = {
         taskId: context.taskId,
         host,
         command,
@@ -245,9 +249,77 @@ export async function runCommand(
         ...(sudoPassword ? { sudoPassword } : {}),
         ...(meta?.execute ? { execute: () => meta.execute!(host) } : {}),
         signal: combinedSignal,
-        onStdout: (chunk) => runtime.emit({ type: 'host-data', host, stream: 'stdout', chunk: options.redactor.redact(chunk) }),
-        onStderr: (chunk) => runtime.emit({ type: 'host-data', host, stream: 'stderr', chunk: options.redactor.redact(chunk) }),
-      });
+        onStdout: (chunk: string) =>
+          runtime.emit({ type: 'host-data', host, stream: 'stdout', chunk: options.redactor.redact(chunk) }),
+        onStderr: (chunk: string) =>
+          runtime.emit({ type: 'host-data', host, stream: 'stderr', chunk: options.redactor.redact(chunk) }),
+      };
+      if (background) {
+        const started = runtime.runs.start(spec);
+        const result: CommandResult = {
+          host,
+          command: options.redactor.redact(command),
+          risk,
+          runId: started.runId,
+          background: true,
+          exitCode: 0,
+          stdout: `Started background run ${started.runId}. Follow it with job_output.`,
+          stderr: '',
+          durationMs: 0,
+          timedOut: false,
+          remoteKilled: false,
+          skipped: false,
+          startedAt,
+          endedAt: new Date().toISOString(),
+        };
+        runtime.emit({ type: 'host-complete', result });
+        await runtime.writeAudit({
+          ts: result.endedAt,
+          taskId: context.taskId,
+          host,
+          command: options.redactor.redact(command),
+          risk,
+          approvalSource: approval.source,
+          exitCode: null,
+          durationMs: 0,
+          timedOut: false,
+          userPrompt: options.redactor.redact(context.prompt),
+          cwd: options.cwd ?? process.cwd(),
+          action: auditAction,
+          scope: 'remote',
+          decision: 'allow',
+          rule: baseRisk.ruleId,
+          ...(approval.rule ? { policyRule: approval.rule } : {}),
+          capabilities,
+          ...(context.planHash ? { planHash: context.planHash } : {}),
+        });
+        void started.done
+          .then((final) =>
+            runtime.writeAudit({
+              ts: new Date().toISOString(),
+              taskId: context.taskId,
+              host,
+              command: options.redactor.redact(command),
+              risk,
+              approvalSource: approval.source,
+              exitCode: final.exitCode,
+              durationMs: final.durationMs,
+              timedOut: final.timedOut,
+              userPrompt: options.redactor.redact(context.prompt),
+              cwd: options.cwd ?? process.cwd(),
+              action: auditAction,
+              scope: 'remote',
+              decision: 'allow',
+              rule: baseRisk.ruleId,
+              ...(approval.rule ? { policyRule: approval.rule } : {}),
+              capabilities,
+              ...(context.planHash ? { planHash: context.planHash } : {}),
+            }),
+          )
+          .catch(() => {});
+        return result;
+      }
+      const execResult = await runtime.runs.run(spec);
       const result: CommandResult = {
         host,
         command: options.redactor.redact(command),
@@ -335,12 +407,17 @@ export async function runCommand(
 
   const ordered = validation.hosts.map((host) => results.find((result) => result.host === host)!).filter(Boolean);
   const anyFailed = ordered.some((result) => !result.skipped && (result.exitCode !== 0 || result.timedOut || result.error));
-  const toolResults: ToolHostResult[] = ordered.map((result) => runtime.toToolHostResult(result));
-  const summary = `${ordered.length} host(s): ${toolResults.filter((item) => item.status === 'ok').length} ok, ${
-    toolResults.filter((item) => item.status === 'failed' || item.status === 'timeout').length
-  } failed, ${toolResults.filter((item) => item.status === 'skipped').length} skipped${
-    abortedForFailFast ? ' (fail-fast aborted remaining hosts)' : ''
-  }`;
+  const toolResults: ToolHostResult[] = await Promise.all(
+    ordered.map((result) => runtime.toToolHostResult(result, context)),
+  );
+  const startedBackground = ordered.filter((item) => item.background === true).length;
+  const summary = startedBackground > 0
+    ? `Started ${startedBackground} background job(s); use job_output with the run_id to follow them`
+    : `${ordered.length} host(s): ${toolResults.filter((item) => item.status === 'ok').length} ok, ${
+        toolResults.filter((item) => item.status === 'failed' || item.status === 'timeout').length
+      } failed, ${toolResults.filter((item) => item.status === 'skipped').length} skipped${
+        abortedForFailFast ? ' (fail-fast aborted remaining hosts)' : ''
+      }`;
   const result: ToolResult = {
     tool: toolName,
     ok: !anyFailed,

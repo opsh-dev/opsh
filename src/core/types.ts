@@ -68,6 +68,8 @@ export interface CommandResult {
   risk: RiskLevel;
   /** Registry id for this host's exec, when the run supervisor is in use. */
   runId?: RunId;
+  /** True when this result only reports a command started in the background. */
+  background?: boolean;
   exitCode: number | null;
   signal?: string;
   stdout: string;
