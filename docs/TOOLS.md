@@ -205,9 +205,12 @@ and runbook runs fail closed for local mutations, transfers, and local commands.
   writes, the trash directory, and local process execution.
 - `src/safety/approval.ts` and `src/safety/policy.ts` map capabilities, scope,
   and risk to `allow`, `ask`, or `deny`.
-- `src/tools/definitions.ts` exposes one model-facing catalog with the `scope`
-  parameter. `toolsForMode` hides mutations in plan mode and transfers when a
-  workspace or target set is unavailable.
+- `src/tools/registry.ts` is the single model-facing catalog. Each tool
+  declares a zod input schema, plan/parallel/plan-gate metadata, and one
+  handler. `toolsForMode` hides mutations in plan mode and transfers when a
+  workspace or target set is unavailable, and every model call is validated
+  before it reaches the executor. Invalid arguments return a repair message
+  with the failing paths instead of an opaque tool failure.
 
 The transcript, audit log, and approval dialogs use the same tool result shape
 for a local operation (one `local` result) and a remote operation (one result

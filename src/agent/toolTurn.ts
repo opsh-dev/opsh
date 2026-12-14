@@ -6,27 +6,15 @@ import {
   type ToolResult,
 } from '../tools/executor.js';
 import type { TaskPlan, TaskRecord } from '../core/types.js';
+import { isParallelTool, isPlanGatedTool } from '../tools/registry.js';
 import { mapLimit } from '../util/mapLimit.js';
 import type { ActivityRecorder } from './activity.js';
 import type { AgentRuntime } from './runtime.js';
 import type { RunTaskOptions } from './types.js';
 
-/** Read-only tools that can safely run together in one model round. */
-const PARALLEL_READ_TOOLS = new Set(['read_file', 'list_files', 'glob', 'grep']);
-
-/** Tools that change a target and therefore need an approved plan on multi-host tasks. */
-const MUTATING_TOOLS = new Set([
-  'run_command',
-  'write_file',
-  'edit_file',
-  'delete_file',
-  'move_file',
-  'mkdir',
-]);
-
 /** A multi-host plan gate applies to remote mutations, not local workspace work. */
 function isRemoteMutation(name: string, input: Record<string, unknown>): boolean {
-  if (!MUTATING_TOOLS.has(name)) return false;
+  if (!isPlanGatedTool(name)) return false;
   if (input.scope === 'local') return false;
   return input.scope === 'remote' || Array.isArray(input.hosts);
 }
@@ -133,10 +121,10 @@ export async function runToolTurn(options: ToolTurnOptions): Promise<ToolTurnRes
       continue;
     }
 
-    if (PARALLEL_READ_TOOLS.has(toolUse.name)) {
+    if (isParallelTool(toolUse.name)) {
       const group: LLMToolUseBlock[] = [];
       let cursor = index;
-      while (cursor < toolUses.length && PARALLEL_READ_TOOLS.has(toolUses[cursor]!.name)) {
+      while (cursor < toolUses.length && isParallelTool(toolUses[cursor]!.name)) {
         group.push(toolUses[cursor]!);
         cursor++;
       }

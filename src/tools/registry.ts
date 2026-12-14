@@ -1,0 +1,508 @@
+import { z } from 'zod';
+import type { LLMToolDefinition } from '../llm/types.js';
+import type { ToolExecutor } from './executor.js';
+import type { ToolContext, ToolResult } from './executor/types.js';
+
+/** Where a tool may run. Unified tools accept either scope and reject the wrong one in their handler. */
+type ToolRequires = 'any' | 'both';
+
+/** The result of validating one model tool call. */
+export type ToolParseResult =
+  | { ok: true; input: Record<string, unknown> }
+  | { ok: false; message: string };
+
+export interface ToolSpec {
+  name: string;
+  description: string;
+  /** Model-facing definition generated from `input`. */
+  definition: LLMToolDefinition;
+  availableInPlan: boolean;
+  /** Refuse execution in plan mode even if a caller bypasses the tool list. */
+  blockedInPlan: boolean;
+  /** Safe to run beside other read-only tools in one model round. */
+  parallelSafe: boolean;
+  /** A remote mutation that needs an approved plan on a multi-host target. */
+  planGate: boolean;
+  requires: ToolRequires;
+  /** Validate one model call. An omitted `scope` is accepted for older callers and inferred by the handler. */
+  parse(value: unknown): ToolParseResult;
+  handler(
+    executor: ToolExecutor,
+    input: Record<string, unknown>,
+    context: ToolContext,
+  ): Promise<ToolResult> | ToolResult;
+}
+
+interface ToolConfig<Input extends Record<string, unknown>> {
+  name: string;
+  description: string;
+  input: z.ZodType<Input>;
+  availableInPlan: boolean;
+  blockedInPlan: boolean;
+  parallelSafe: boolean;
+  planGate: boolean;
+  requires?: ToolRequires;
+  handler: (executor: ToolExecutor, input: Input, context: ToolContext) => Promise<ToolResult> | ToolResult;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+interface IssueLike {
+  path: PropertyKey[];
+  message: string;
+}
+
+/** Compact, actionable feedback for a model that sent invalid arguments. */
+export function invalidArgumentsMessage(tool: string, issues: readonly IssueLike[], value: unknown): string {
+  const details = issues.slice(0, 5).map((issue) => {
+    const at = issue.path.length > 0 ? issue.path.map(String).join('.') : 'root';
+    return `- ${at}: ${issue.message}`;
+  });
+  if (issues.length > 5) details.push(`- ...and ${issues.length - 5} more`);
+  const rendered = JSON.stringify(value, null, 2) ?? String(value);
+  const provided = rendered.length > 4_000 ? `${rendered.slice(0, 4_000)}\n…` : rendered;
+  return [
+    `Invalid arguments for tool "${tool}":`,
+    details.join('\n'),
+    '',
+    'Arguments provided:',
+    provided,
+    '',
+    'Update the arguments and call the tool again.',
+  ].join('\n');
+}
+
+/**
+ * Build the model-facing JSON Schema. Runtime validation accepts an omitted
+ * `scope` with `hosts` for compatibility, but the model is still told to choose
+ * one explicitly.
+ */
+function modelDefinition(
+  name: string,
+  description: string,
+  input: z.ZodType,
+): LLMToolDefinition {
+  const raw = z.toJSONSchema(input) as {
+    properties?: Record<string, unknown>;
+    required?: string[];
+  };
+  const properties = raw.properties ?? {};
+  const required = new Set(raw.required ?? []);
+  if (Object.hasOwn(properties, 'scope')) required.add('scope');
+  return {
+    name,
+    description,
+    input_schema: {
+      type: 'object',
+      properties,
+      ...(required.size > 0 ? { required: [...required] } : {}),
+      additionalProperties: false,
+    },
+  };
+}
+
+function defineTool<Input extends Record<string, unknown>>(config: ToolConfig<Input>): ToolSpec {
+  return {
+    name: config.name,
+    description: config.description,
+    definition: modelDefinition(config.name, config.description, config.input),
+    availableInPlan: config.availableInPlan,
+    blockedInPlan: config.blockedInPlan,
+    parallelSafe: config.parallelSafe,
+    planGate: config.planGate,
+    requires: config.requires ?? 'any',
+    parse(value) {
+      if (!isRecord(value)) {
+        return {
+          ok: false,
+          message: invalidArgumentsMessage(config.name, [{ path: [], message: 'must be an object' }], value),
+        };
+      }
+      const parsed = config.input.safeParse(value);
+      if (!parsed.success) {
+        return { ok: false, message: invalidArgumentsMessage(config.name, parsed.error.issues, value) };
+      }
+      return { ok: true, input: parsed.data as Record<string, unknown> };
+    },
+    handler: (executor, input, context) => config.handler(executor, input as Input, context),
+  };
+}
+
+const scope = z
+  .enum(['local', 'remote'])
+  .optional()
+  .describe(
+    'Execution scope. "local" means the launch workspace; typed file tools stay inside it, while run_command uses your local privileges and is not sandboxed. "remote" means hosts from the current target set.',
+  );
+
+const hosts = z
+  .array(z.string())
+  .optional()
+  .describe(
+    'Remote host names from the current target set. Required when scope is "remote"; omit when scope is "local".',
+  );
+
+const TOOLS: ToolSpec[] = [
+  defineTool({
+    name: 'propose_plan',
+    description:
+      'Propose a short numbered plan before a multi-step or multi-host task. The operator can approve, edit, or reject it before commands run. Call this before run_command when operating on more than one host or when the task needs several steps.',
+    input: z
+      .object({
+        plan: z
+          .string()
+          .min(1)
+          .describe(
+            'A concise numbered plan. Include which hosts groups are involved and how results will be verified.',
+          ),
+      })
+      .strict(),
+    availableInPlan: false,
+    blockedInPlan: false,
+    parallelSafe: false,
+    planGate: false,
+    handler: (executor, input, context) => executor.proposePlan(input, context),
+  }),
+  defineTool({
+    name: 'run_command',
+    description:
+      'Run one shell command. scope "local" runs it in the launch workspace with your local user privileges; it always asks and is not sandboxed. scope "remote" requires hosts from the current target set; commands are risk-classified and modifying or destructive commands need approval. Always set a timeout.',
+    input: z
+      .object({
+        scope,
+        hosts,
+        command: z.string().min(1).describe('Exact shell command to run.'),
+        timeout: z
+          .number()
+          .min(1)
+          .optional()
+          .describe('Timeout in seconds. Defaults to the configured command timeout; processes are killed on timeout.'),
+        sudo: z
+          .boolean()
+          .optional()
+          .describe(
+            'POSIX remote scope only. Run through sudo; the user is prompted for a password. Windows and vendor targets reject it.',
+          ),
+      })
+      .strict(),
+    availableInPlan: true,
+    blockedInPlan: false,
+    parallelSafe: false,
+    planGate: true,
+    handler: (executor, input, context) => executor.runCommand(input, context),
+  }),
+  defineTool({
+    name: 'list_files',
+    description:
+      'List a directory. scope "local" lists a workspace-relative directory; scope "remote" runs a read-only listing on each target host.',
+    input: z
+      .object({
+        scope,
+        hosts,
+        path: z
+          .string()
+          .optional()
+          .describe('Directory path. Local paths are workspace-relative; remote paths are absolute.'),
+      })
+      .strict(),
+    availableInPlan: true,
+    blockedInPlan: false,
+    parallelSafe: true,
+    planGate: false,
+    handler: (executor, input, context) => executor.listFiles(input, context),
+  }),
+  defineTool({
+    name: 'glob',
+    description:
+      'Find files by path. scope "local" searches the workspace; scope "remote" searches target hosts over SFTP. Prefer this over listing directories when you know the file pattern. Examples: "**/*.ts", "src/**/*.tsx".',
+    input: z
+      .object({
+        scope,
+        hosts,
+        pattern: z
+          .string()
+          .min(1)
+          .describe('Glob pattern matched against paths. Supports *, **, ?, {a,b}, and character classes.'),
+        path: z
+          .string()
+          .optional()
+          .describe(
+            'Directory to search. Local paths are workspace-relative; remote paths are on the host. Defaults to the workspace or home directory.',
+          ),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe('Maximum files to return (default 200, maximum 200).'),
+      })
+      .strict(),
+    availableInPlan: true,
+    blockedInPlan: false,
+    parallelSafe: true,
+    planGate: false,
+    handler: (executor, input, context) => executor.glob(input, context),
+  }),
+  defineTool({
+    name: 'grep',
+    description:
+      'Search file contents. scope "local" searches the workspace; scope "remote" searches target hosts over SFTP. Use this to locate code, symbols, and text before reading whole files.',
+    input: z
+      .object({
+        scope,
+        hosts,
+        pattern: z.string().min(1).describe('Regular expression or literal text to match in file contents.'),
+        path: z
+          .string()
+          .optional()
+          .describe(
+            'File or directory to search. Local paths are workspace-relative; remote paths are on the host. Defaults to the workspace or home directory.',
+          ),
+        include: z
+          .string()
+          .optional()
+          .describe('Glob pattern to filter files, for example "*.ts" or "*.{ts,tsx}".'),
+        literal: z.boolean().optional().describe('Treat pattern as exact text instead of a regular expression.'),
+        caseSensitive: z.boolean().optional().describe('Use case-sensitive matching (default true).'),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe('Maximum matching lines to return (default 200, maximum 200).'),
+      })
+      .strict(),
+    availableInPlan: true,
+    blockedInPlan: false,
+    parallelSafe: true,
+    planGate: false,
+    handler: (executor, input, context) => executor.grep(input, context),
+  }),
+  defineTool({
+    name: 'read_file',
+    description:
+      'Read a text file with a byte limit. scope "local" reads a workspace-relative file; scope "remote" reads a path on each target host. Prefer grep and glob to find relevant files, then read targeted ranges with offset and max_bytes.',
+    input: z
+      .object({
+        scope,
+        hosts,
+        path: z.string().min(1),
+        offset: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe('Byte offset to start reading from. Use with max_bytes to read later sections of a large file.'),
+        max_bytes: z
+          .number()
+          .min(1)
+          .optional()
+          .describe('Maximum bytes to return (capped by opsh config). The read is truncated, not rejected, when the file is larger.'),
+      })
+      .strict(),
+    availableInPlan: true,
+    blockedInPlan: false,
+    parallelSafe: true,
+    planGate: false,
+    handler: (executor, input, context) => executor.readFile(input, context),
+  }),
+  defineTool({
+    name: 'write_file',
+    description:
+      'Write a text file. scope "local" writes inside the workspace; scope "remote" writes to target hosts. A diff is shown and the user must approve every write. Existing files keep their mode and ownership unless mode is provided. Prefer edit_file for small changes.',
+    input: z
+      .object({
+        scope,
+        hosts,
+        path: z.string().min(1),
+        content: z.string(),
+        mode: z
+          .number()
+          .int()
+          .min(0)
+          .max(0o7777)
+          .optional()
+          .describe('Optional Unix mode, e.g. 420 for 0644. Omit to preserve an existing file mode.'),
+      })
+      .strict(),
+    availableInPlan: false,
+    blockedInPlan: true,
+    parallelSafe: false,
+    planGate: true,
+    handler: (executor, input, context) => executor.writeFile(input, context),
+  }),
+  defineTool({
+    name: 'edit_file',
+    description:
+      'Edit a text file by replacing one exact, unique old_text block with new_text. scope "local" edits a workspace file; scope "remote" edits a target file. It shows a precise diff and preserves the existing mode.',
+    input: z
+      .object({
+        scope,
+        hosts,
+        path: z.string().min(1),
+        old_text: z.string().min(1).describe('Exact existing text to replace. It must occur exactly once in the file.'),
+        new_text: z.string().describe('Replacement text. Use an empty string to delete.'),
+      })
+      .strict(),
+    availableInPlan: false,
+    blockedInPlan: true,
+    parallelSafe: false,
+    planGate: true,
+    handler: (executor, input, context) => executor.editFile(input, context),
+  }),
+  defineTool({
+    name: 'delete_file',
+    description:
+      'Delete a file or directory. scope "local" moves it to .opsh/trash inside the workspace; scope "remote" runs rm on each target host. Deletion always requires approval; set recursive true for directories.',
+    input: z
+      .object({
+        scope,
+        hosts,
+        path: z.string().min(1),
+        recursive: z.boolean().optional().describe('Required for directories. Defaults to false.'),
+      })
+      .strict(),
+    availableInPlan: false,
+    blockedInPlan: true,
+    parallelSafe: false,
+    planGate: true,
+    handler: (executor, input, context) => executor.deleteFile(input, context),
+  }),
+  defineTool({
+    name: 'move_file',
+    description:
+      'Move or rename a file or directory. scope "local" moves it within the workspace; scope "remote" uses mv on target hosts. Moving always requires approval.',
+    input: z
+      .object({
+        scope,
+        hosts,
+        from: z.string().min(1).describe('Existing path.'),
+        to: z.string().min(1).describe('Destination path.'),
+      })
+      .strict(),
+    availableInPlan: false,
+    blockedInPlan: true,
+    parallelSafe: false,
+    planGate: true,
+    handler: (executor, input, context) => executor.moveFile(input, context),
+  }),
+  defineTool({
+    name: 'mkdir',
+    description:
+      'Create a directory. scope "local" creates it inside the workspace; scope "remote" uses mkdir on target hosts. Creating a directory requires approval.',
+    input: z
+      .object({
+        scope,
+        hosts,
+        path: z.string().min(1),
+        recursive: z.boolean().optional().describe('Create missing parents when true. Defaults to true.'),
+      })
+      .strict(),
+    availableInPlan: false,
+    blockedInPlan: true,
+    parallelSafe: false,
+    planGate: true,
+    handler: (executor, input, context) => executor.mkdir(input, context),
+  }),
+  defineTool({
+    name: 'upload_file',
+    description:
+      'Upload a UTF-8 file from the active local workspace to remote hosts. The operator must approve the transfer, and the remote write is atomic.',
+    input: z
+      .object({
+        hosts: z.array(z.string()).min(1),
+        local_path: z.string().min(1).describe('Workspace-relative local file.'),
+        remote_path: z.string().min(1).describe('Absolute remote path.'),
+      })
+      .strict(),
+    availableInPlan: false,
+    blockedInPlan: true,
+    parallelSafe: false,
+    planGate: false,
+    requires: 'both',
+    handler: (executor, input, context) => executor.uploadFile(input, context),
+  }),
+  defineTool({
+    name: 'download_file',
+    description:
+      'Download a UTF-8 file from a remote host into the active local workspace. The operator must approve the transfer. Returns the local path, size, and SHA-256; use read_file with scope "local" to inspect the contents.',
+    input: z
+      .object({
+        hosts: z.array(z.string()).min(1),
+        remote_path: z.string().min(1).describe('Absolute remote path.'),
+        local_path: z.string().min(1).describe('Workspace-relative destination.'),
+      })
+      .strict(),
+    availableInPlan: false,
+    blockedInPlan: true,
+    parallelSafe: false,
+    planGate: false,
+    requires: 'both',
+    handler: (executor, input, context) => executor.downloadFile(input, context),
+  }),
+  defineTool({
+    name: 'ask_user',
+    description: 'Ask the operator a question when a decision or missing information blocks safe execution.',
+    input: z
+      .object({
+        question: z.string().min(1),
+        options: z.array(z.string()).optional().describe('Optional suggested answers.'),
+      })
+      .strict(),
+    availableInPlan: true,
+    blockedInPlan: false,
+    parallelSafe: false,
+    planGate: false,
+    handler: (executor, input, context) => executor.askUser(input, context),
+  }),
+  defineTool({
+    name: 'summarize',
+    description:
+      'Finish the task with a concise report of findings, per-host impact, failures, skipped hosts, and recommended next actions. Optional: a plain final assistant message also ends the task.',
+    input: z.object({ findings: z.string().min(1) }).strict(),
+    availableInPlan: true,
+    blockedInPlan: false,
+    parallelSafe: false,
+    planGate: false,
+    handler: (executor, input, context) => executor.summarize(input, context),
+  }),
+];
+
+const BY_NAME = new Map(TOOLS.map((tool) => [tool.name, tool]));
+
+export function toolSpec(name: string): ToolSpec | undefined {
+  return BY_NAME.get(name);
+}
+
+/** Names that may run together in one model round. */
+export function isParallelTool(name: string): boolean {
+  return BY_NAME.get(name)?.parallelSafe === true;
+}
+
+/** Names that need an approved plan for a multi-host remote mutation. */
+export function isPlanGatedTool(name: string): boolean {
+  return BY_NAME.get(name)?.planGate === true;
+}
+
+/**
+ * Tools offered to the model. Read-only sessions never expose file writes,
+ * uploads/downloads, or plan approval: in plan mode the plan is the answer.
+ * Unified operations stay available when either a workspace or a target set
+ * exists; the handler rejects a scope that is unavailable.
+ */
+export function toolsForMode(
+  readOnly: boolean,
+  hasWorkspace = false,
+  hasTargets = true,
+): LLMToolDefinition[] {
+  return TOOLS.filter((tool) => {
+    if (!hasWorkspace && !hasTargets) return false;
+    if (tool.requires === 'both' && (!hasWorkspace || !hasTargets)) return false;
+    if (readOnly && !tool.availableInPlan) return false;
+    return true;
+  }).map((tool) => tool.definition);
+}

@@ -10,7 +10,7 @@ import { Redactor } from '../../../src/safety/redaction.js';
 import { RiskClassifier } from '../../../src/safety/risk.js';
 import { InMemorySudo } from '../../../src/safety/sudo.js';
 import { ToolExecutor } from '../../../src/tools/executor.js';
-import { toolsForMode } from '../../../src/tools/definitions.js';
+import { toolsForMode } from '../../../src/tools/registry.js';
 import type { ToolContext, ToolStreamEvent } from '../../../src/tools/executor/types.js';
 import { host } from '../../support/fixtures.js';
 import { targetRuntime } from '../../support/targets.js';

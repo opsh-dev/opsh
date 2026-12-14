@@ -1,7 +1,7 @@
 import type { LLMContentBlock, LLMMessage, LLMToolUseBlock } from '../llm/types.js';
 import { LLMError, describeFailure } from '../llm/errors.js';
 import { policyFromConfig, type RetryInfo } from '../llm/retry.js';
-import { toolsForMode } from '../tools/definitions.js';
+import { toolsForMode } from '../tools/registry.js';
 import { newTaskId } from './taskId.js';
 import { detectionFailureMessage } from '../core/targetRuntime.js';
 import { UserError } from '../util/errors.js';
