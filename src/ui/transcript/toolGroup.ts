@@ -95,3 +95,15 @@ export function toolStepLine(group: ToolGroup): string {
   if (parts.isCommand) return `${icon} shell · $ ${parts.summary}${suffix}`;
   return `${icon} ${parts.label}${parts.summary ? ` · ${parts.summary}` : ''}${suffix}`;
 }
+
+/** Concise reason shown inline when a collapsed tool result needs attention. */
+export function toolNote(group: ToolGroup): string | undefined {
+  for (const output of group.outputs) {
+    if (output.error) return output.error;
+    if (!output.skippedReason) continue;
+    if (output.status === 'blocked') return `reason: ${output.skippedReason}`;
+    if (output.status === 'skipped') return `skipped: ${output.skippedReason}`;
+    return output.skippedReason;
+  }
+  return undefined;
+}

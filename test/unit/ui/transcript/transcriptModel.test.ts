@@ -9,7 +9,7 @@ import {
   retrySummaryLine,
   turnSummaryLine,
 } from '../../../../src/ui/transcript/turnSummary.js';
-import { groupTone, toolParts, toolStepLine } from '../../../../src/ui/transcript/toolGroup.js';
+import { groupTone, toolNote, toolParts, toolStepLine } from '../../../../src/ui/transcript/toolGroup.js';
 import {
   hostLineCount,
   hostStatusLabel,
@@ -118,6 +118,35 @@ describe('tool call grouping', () => {
     }) as Extract<TranscriptItem, { kind: 'host-output' }>;
     expect(groupTone([blocked])).toBe('error');
     expect(hostStatusLabel(blocked)).toBe('blocked');
+  });
+
+  it('surfaces the first reason for a collapsed tool row', () => {
+    const toolItem = { ...tool(1), tool: 'run_command', text: 'modifying: uptime', hosts: ['local'] };
+    const blocked = host(1, 't1', {
+      host: 'local',
+      status: 'blocked',
+      skippedReason: 'Plan mode blocks local commands',
+    }) as Extract<TranscriptItem, { kind: 'host-output' }>;
+    expect(
+      toolNote({
+        kind: 'tool-group',
+        id: 'group-t1',
+        tool: toolItem as ToolGroup['tool'],
+        outputs: [blocked],
+      }),
+    ).toBe('reason: Plan mode blocks local commands');
+    const failed = host(2, 't2', {
+      status: 'failed',
+      error: 'permission denied',
+    }) as Extract<TranscriptItem, { kind: 'host-output' }>;
+    expect(
+      toolNote({
+        kind: 'tool-group',
+        id: 'group-t2',
+        tool: toolItem as ToolGroup['tool'],
+        outputs: [failed],
+      }),
+    ).toBe('permission denied');
   });
 
   it('trims trailing blank lines from displayed output', () => {
