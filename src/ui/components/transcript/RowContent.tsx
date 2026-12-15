@@ -10,7 +10,7 @@ import { textAttributes } from '../style.js';
 import { useTheme } from '../ThemeProvider.js';
 import { Block, StepBlock } from './Blocks.js';
 import { CommandTurnView } from './CommandTurn.js';
-import { Markdown, Rail, useActiveTicker } from './primitives.js';
+import { Markdown, Rail, useActiveTicker, useClickToggle } from './primitives.js';
 import { UserPrompt } from './UserPrompt.js';
 
 function readyCommands(
@@ -138,13 +138,19 @@ function TurnSummary(props: {
     ? TURN_SPINNER_FRAMES[Math.floor(Date.now() / 120) % TURN_SPINNER_FRAMES.length]!
     : GLYPHS.ready;
   const line = turnSummaryLine({ ...row, counts: row }, { spinner, showHint: row.showHint });
+  const [hovered, setHovered] = React.useState(false);
+  const click = useClickToggle(() => props.onToggleTurn?.(row.turnId));
   return (
     <box
       flexDirection="column"
-      onMouseDown={() => props.onToggleTurn?.(row.turnId)}
+      onMouseOver={() => setHovered(true)}
+      onMouseOut={() => setHovered(false)}
+      {...click}
     >
       <text wrapMode="word">
-        <span fg={active ? theme.hue.accent[200] : theme.text.muted}>{line}</span>
+        <span fg={hovered ? theme.text.base : active ? theme.hue.accent[200] : theme.text.muted}>
+          {line}
+        </span>
       </text>
     </box>
   );

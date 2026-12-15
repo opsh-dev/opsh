@@ -325,6 +325,8 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
       task.endedAt = new Date().toISOString();
     }
   } catch (error) {
+    // Keep any partial reasoning/answer streamed before the abort or failure.
+    activity.finishInterrupted();
     task.status = signal.aborted ? 'cancelled' : 'failed';
     task.endedAt = new Date().toISOString();
     task.summary = signal.aborted

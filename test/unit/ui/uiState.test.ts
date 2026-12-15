@@ -79,6 +79,34 @@ describe('streaming text', () => {
     const thinking = store.getSnapshot().transcript.find((item) => item.kind === 'thinking');
     expect(thinking?.text).toBe('Planning');
   });
+
+  it('keeps the streamed answer visible when the task is cancelled', () => {
+    const store = new UIStore();
+    const stream = makeStream(store);
+    stream.beginTurn();
+    stream.handleAgentEvent({ type: 'assistant-text', text: 'Half an answer' } as never);
+    stream.handleAgentEvent({
+      type: 'task-end',
+      task: {
+        id: 'cancelled-task',
+        status: 'cancelled',
+        summary: 'Task cancelled by the operator.',
+        endedAt: new Date().toISOString(),
+      },
+    } as never);
+
+    const transcript = store.getSnapshot().transcript;
+    expect(transcript.find((item) => item.kind === 'assistant')).toMatchObject({
+      text: 'Half an answer',
+      streaming: false,
+    });
+    const blocks = buildTranscriptTurns(transcript, store.getSnapshot().turns);
+    expect(blocks[0]).toMatchObject({
+      kind: 'agent-turn',
+      final: { kind: 'assistant', text: 'Half an answer' },
+      afterFinal: [{ kind: 'notice', text: 'Task cancelled by the operator.' }],
+    });
+  });
 });
 
 describe('retry state', () => {

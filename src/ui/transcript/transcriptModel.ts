@@ -292,22 +292,30 @@ export function buildTranscriptTurns(
     }
     const lastExecution = lastIndexWhere(blocks, isExecutionBlock);
     const summaryIndex = lastIndexWhere(blocks, (block) => block.kind === 'summary');
-    let finalIndex = -1;
-    if (summaryIndex >= 0) {
-      finalIndex = summaryIndex;
-    } else {
-      for (let index = blocks.length - 1; index >= 0; index--) {
-        const block = blocks[index]!;
-        if (block.kind === 'assistant' && (lastExecution < 0 || index > lastExecution)) {
-          finalIndex = index;
-          break;
-        }
+    let answerIndex = -1;
+    for (let index = blocks.length - 1; index >= 0; index--) {
+      const block = blocks[index]!;
+      if (block.kind === 'assistant' && (lastExecution < 0 || index > lastExecution)) {
+        answerIndex = index;
+        break;
       }
     }
+    const summaryBlock = summaryIndex >= 0 ? blocks[summaryIndex] : undefined;
+    const answerBlock = answerIndex >= 0 ? blocks[answerIndex] : undefined;
+    // A cancelled task that already streamed part of its answer keeps that
+    // text as the final answer; the cancellation message becomes a trailing
+    // status line instead of replacing the output.
+    const cancelledWithAnswer =
+      summaryBlock?.kind === 'summary' &&
+      summaryBlock.status === 'cancelled' &&
+      answerBlock?.kind === 'assistant' &&
+      answerBlock.text.trim().length > 0;
+    const finalIndex = cancelledWithAnswer ? answerIndex : summaryIndex >= 0 ? summaryIndex : answerIndex;
 
     const intermediate: AssistantItem[] = [];
     const steps: TranscriptBlock[] = [];
     const notes: TranscriptItem[] = [];
+    const afterFinal: TranscriptItem[] = [];
     let final: AssistantItem | SummaryItem | undefined;
     blocks.forEach((block, index) => {
       if (index === finalIndex) {
@@ -319,6 +327,16 @@ export function buildTranscriptTurns(
         // Keep narrative in chronological order with the reasoning/tool trace.
         steps.push(block);
       } else if (block.kind === 'summary') {
+        if (cancelledWithAnswer && index === summaryIndex) {
+          afterFinal.push({
+            id: block.id,
+            kind: 'notice',
+            text: block.text,
+            at: block.at,
+            tone: 'info',
+            ...(block.turnId ? { turnId: block.turnId } : {}),
+          });
+        }
         // Only the last summary is the answer; older ones are duplicates.
       } else if (block.kind === 'notice') {
         notes.push(block);
@@ -345,7 +363,12 @@ export function buildTranscriptTurns(
     const state = turns[turn.id];
     const startedAt = state?.startedAt ?? turn.user?.at ?? first?.at ?? Date.now();
     const finishedAt =
-      state?.finishedAt ?? (final?.kind === 'summary' ? final.at : undefined);
+      state?.finishedAt ??
+      (final?.kind === 'summary'
+        ? final.at
+        : summaryBlock?.kind === 'summary'
+          ? summaryBlock.at
+          : undefined);
     const counts = countTurnSteps(steps, { active: finishedAt === undefined });
     const agentTurn: AgentTurnBlock = {
       kind: 'agent-turn',
@@ -355,6 +378,7 @@ export function buildTranscriptTurns(
       steps,
       ...(final ? { final } : {}),
       notes,
+      afterFinal,
       startedAt,
       ...(finishedAt !== undefined ? { finishedAt } : {}),
       expanded: state?.expanded ?? false,
@@ -427,6 +451,7 @@ export function buildTranscriptTurns(
       intermediate: [],
       steps: [],
       notes: [],
+      afterFinal: [],
       startedAt: item.at,
       expanded: false,
       counts: emptyTurnCounts(),

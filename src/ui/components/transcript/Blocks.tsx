@@ -8,7 +8,7 @@ import type { TranscriptItem } from '../../transcript/types.js';
 import { textAttributes } from '../style.js';
 import { useTheme } from '../ThemeProvider.js';
 import { HostSection, StandaloneHost, ToolGroupBlock, ToolStep } from './HostBlocks.js';
-import { Markdown, Rail } from './primitives.js';
+import { Markdown, Rail, useClickToggle } from './primitives.js';
 import { UserPrompt } from './UserPrompt.js';
 import { useExpanded } from './viewState.js';
 
@@ -19,6 +19,7 @@ function ReasoningRow(props: { item: ThinkingItem }): React.ReactNode {
   // Reasoning rows stay compact until clicked; their text needs no extra
   // global toggle once the row itself is expanded.
   const [expanded, toggle] = useExpanded(props.item.id, false);
+  const click = useClickToggle(toggle);
   const duration =
     item.durationMs && item.durationMs > 0
       ? `${GLYPHS.separator}${formatDuration(item.durationMs)}`
@@ -26,7 +27,7 @@ function ReasoningRow(props: { item: ThinkingItem }): React.ReactNode {
         ? `${GLYPHS.separator}${GLYPHS.ellipsis}`
         : '';
   return (
-    <box flexDirection="column" onMouseDown={toggle}>
+    <box flexDirection="column" {...click}>
       <text wrapMode="word">
         <span fg={theme.border.base}>{expanded ? GLYPHS.minus : GLYPHS.plus} </span>
         <span fg={theme.text.faint}>Thought{duration}</span>

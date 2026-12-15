@@ -12,10 +12,10 @@ import {
   hostStdout,
   hostTailPreview,
 } from '../../transcript/hostOutputText.js';
-import { groupIcon, toolHostSuffix, toolParts, toolStepLine } from '../../transcript/toolGroup.js';
+import { groupIcon, groupTone, toolHostSuffix, toolNote, toolParts, toolStepLine } from '../../transcript/toolGroup.js';
 import { textAttributes } from '../style.js';
 import { useTheme } from '../ThemeProvider.js';
-import { hostSurface, Rail, railColor } from './primitives.js';
+import { hostSurface, Rail, railColor, useClickToggle } from './primitives.js';
 import { UserPrompt } from './UserPrompt.js';
 import { useExpanded } from './viewState.js';
 
@@ -46,6 +46,7 @@ function DiffBlock(props: { diff: string }): React.ReactNode {
 export const HostSection = React.memo(function HostSection(props: {
   item: HostOutputItem;
   compact?: boolean;
+  hideHeader?: boolean;
 }): React.ReactNode {
   const theme = useTheme();
   const { item } = props;
@@ -65,11 +66,13 @@ export const HostSection = React.memo(function HostSection(props: {
       paddingLeft={SPACING.sm}
       backgroundColor={hostSurface(theme, item.host)}
     >
-      <text wrapMode="word" fg={theme.text.base}>
-        <span fg={style.color}>{style.icon} </span>
-        <span attributes={textAttributes({ bold: true })} fg={theme.text.base}>{item.host}</span>
-        <span fg={theme.text.faint}> · {hostStatusLabel(item)}{duration}{hidden}</span>
-      </text>
+      {props.hideHeader ? null : (
+        <text wrapMode="word" fg={theme.text.base}>
+          <span fg={style.color}>{style.icon} </span>
+          <span attributes={textAttributes({ bold: true })} fg={theme.text.base}>{item.host}</span>
+          <span fg={theme.text.faint}> · {hostStatusLabel(item)}{duration}{hidden}</span>
+        </text>
+      )}
       {item.collapsed ? null : props.compact ? (
         <>
           {item.status === 'running' ? <text fg={runningColor(theme)}>{GLYPHS.ellipsis} streaming</text> : null}
@@ -229,9 +232,21 @@ export const StandaloneHost = React.memo(function StandaloneHost(props: {
 
 export function ToolStep(props: { group: ToolGroup }): React.ReactNode {
   const theme = useTheme();
-  // Tool/command blocks start expanded; clicking the header collapses the
-  // per-host output without hiding the whole turn.
-  const [expanded, toggle] = useExpanded(props.group.id, true);
+  // Tool/command blocks start as one compact line; clicking the line reveals
+  // the per-host output without hiding the whole turn.
+  const [expanded, toggle] = useExpanded(props.group.id, false);
+  const [hovered, setHovered] = React.useState(false);
+  const click = useClickToggle(toggle);
+  const note = expanded ? undefined : toolNote(props.group);
+  const singleLocal =
+    props.group.outputs.length === 1 && props.group.outputs[0]?.host === 'local';
+  const tone = groupTone(props.group.outputs, props.group.tool.ok);
+  const color =
+    tone === 'error'
+      ? theme.text.feedback.error.base
+      : hovered
+        ? theme.text.base
+        : theme.text.muted;
   return (
     <Rail
       color={
@@ -242,17 +257,24 @@ export function ToolStep(props: { group: ToolGroup }): React.ReactNode {
     >
       <box
         flexDirection="column"
-        onMouseDown={toggle}
+        onMouseOver={() => setHovered(true)}
+        onMouseOut={() => setHovered(false)}
+        {...click}
       >
         <text wrapMode="word">
           <span fg={theme.text.faint}>{expanded ? `${GLYPHS.expand} ` : `${GLYPHS.collapse} `}</span>
-          <span fg={theme.text.base}>{toolStepLine(props.group)}</span>
+          <span fg={color}>{toolStepLine(props.group)}</span>
         </text>
+        {note ? (
+          <box paddingLeft={SPACING.sm}>
+            <text wrapMode="word" fg={theme.text.muted}>{note}</text>
+          </box>
+        ) : null}
       </box>
       {expanded ? (
         <box flexDirection="column">
           {props.group.outputs.map((item) => (
-            <HostSection key={item.id} item={item} compact />
+            <HostSection key={item.id} item={item} compact hideHeader={singleLocal} />
           ))}
         </box>
       ) : null}

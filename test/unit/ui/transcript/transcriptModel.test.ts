@@ -9,7 +9,7 @@ import {
   retrySummaryLine,
   turnSummaryLine,
 } from '../../../../src/ui/transcript/turnSummary.js';
-import { groupTone, toolParts, toolStepLine } from '../../../../src/ui/transcript/toolGroup.js';
+import { groupTone, toolNote, toolParts, toolStepLine } from '../../../../src/ui/transcript/toolGroup.js';
 import {
   hostLineCount,
   hostStatusLabel,
@@ -118,6 +118,35 @@ describe('tool call grouping', () => {
     }) as Extract<TranscriptItem, { kind: 'host-output' }>;
     expect(groupTone([blocked])).toBe('error');
     expect(hostStatusLabel(blocked)).toBe('blocked');
+  });
+
+  it('surfaces the first reason for a collapsed tool row', () => {
+    const toolItem = { ...tool(1), tool: 'run_command', text: 'modifying: uptime', hosts: ['local'] };
+    const blocked = host(1, 't1', {
+      host: 'local',
+      status: 'blocked',
+      skippedReason: 'Plan mode blocks local commands',
+    }) as Extract<TranscriptItem, { kind: 'host-output' }>;
+    expect(
+      toolNote({
+        kind: 'tool-group',
+        id: 'group-t1',
+        tool: toolItem as ToolGroup['tool'],
+        outputs: [blocked],
+      }),
+    ).toBe('reason: Plan mode blocks local commands');
+    const failed = host(2, 't2', {
+      status: 'failed',
+      error: 'permission denied',
+    }) as Extract<TranscriptItem, { kind: 'host-output' }>;
+    expect(
+      toolNote({
+        kind: 'tool-group',
+        id: 'group-t2',
+        tool: toolItem as ToolGroup['tool'],
+        outputs: [failed],
+      }),
+    ).toBe('permission denied');
   });
 
   it('trims trailing blank lines from displayed output', () => {
@@ -283,6 +312,35 @@ describe('agent turn layout', () => {
     expect(formatTurnDuration(18_400)).toBe('18.4s');
     expect(turnSummaryLine(turn, { now: 5_000 })).toContain('4.0s');
     expect(turnSummaryLine(turn, { now: 5_000 })).toContain('ctrl+o to collapse');
+  });
+
+  it('keeps a partial streamed answer and adds a cancel notice after it', () => {
+    const items: TranscriptItem[] = [
+      { id: 'u1', kind: 'user', text: 'Check disk usage', at: 0, turnId: 'turn-cancel' },
+      { id: 'a1', kind: 'assistant', text: 'Disk usage is currently', at: 10, turnId: 'turn-cancel' },
+      {
+        id: 's1',
+        kind: 'summary',
+        text: 'Task cancelled by the operator.',
+        at: 20,
+        status: 'cancelled',
+        turnId: 'turn-cancel',
+      },
+    ];
+    const blocks = buildTranscriptTurns(items, {
+      'turn-cancel': {
+        id: 'turn-cancel',
+        expanded: false,
+        startedAt: 0,
+        finishedAt: 20,
+      },
+    });
+    const turn = blocks[0] as AgentTurnBlock;
+    expect(turn.final).toMatchObject({ kind: 'assistant', text: 'Disk usage is currently' });
+    expect(turn.steps).toEqual([]);
+    expect(turn.afterFinal).toMatchObject([
+      { kind: 'notice', text: 'Task cancelled by the operator.', tone: 'info' },
+    ]);
   });
 
   it('shows a live retry countdown on the active turn', () => {

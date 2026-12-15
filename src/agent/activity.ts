@@ -51,15 +51,32 @@ export class ActivityRecorder {
    * instead of an execution step. Buffers reset either way.
    */
   finishTurn(hasToolUses: boolean): void {
+    this.flushBuffers(hasToolUses);
+    this.reset();
+  }
+
+  /**
+   * Flush a turn that stopped mid-stream (for example an operator cancel) so
+   * any partial reasoning and answer remain in the saved trace.
+   */
+  finishInterrupted(): void {
+    this.flushBuffers(true);
+    this.reset();
+  }
+
+  private flushBuffers(includeAssistant: boolean): void {
     if (this.thinkingBuffer.trim()) {
       const duration =
         this.thinkingDuration ??
         (this.thinkingStartedAt !== undefined ? Math.max(0, Date.now() - this.thinkingStartedAt) : undefined);
       this.add('thinking', this.thinkingBuffer, duration);
     }
-    if (hasToolUses && this.assistantBuffer.trim()) {
+    if (includeAssistant && this.assistantBuffer.trim()) {
       this.add('assistant', this.assistantBuffer);
     }
+  }
+
+  private reset(): void {
     this.thinkingBuffer = '';
     this.thinkingStartedAt = undefined;
     this.thinkingDuration = undefined;
