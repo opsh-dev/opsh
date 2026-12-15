@@ -1,4 +1,11 @@
-export type LlmProviderKind = 'anthropic' | 'openai' | 'openai-compatible' | 'openai-responses' | 'gemini';
+export const LLM_PROVIDER_KINDS = [
+  'anthropic',
+  'openai',
+  'openai-compatible',
+  'openai-responses',
+  'gemini',
+] as const;
+export type LlmProviderKind = (typeof LLM_PROVIDER_KINDS)[number];
 
 export interface LlmModelConfig {
   id: string;

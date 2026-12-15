@@ -2,99 +2,25 @@ import { profileLabel } from '../../core/profile.js';
 import { classifyReadPath, classifyWritePath, type PathSensitivity } from '../../safety/paths.js';
 import { mapLimit } from '../../util/mapLimit.js';
 import { toolAuditEntry } from './audit.js';
-import { hashContent, unifiedDiff } from './diff.js';
+import { hashContent } from './diff.js';
+import {
+  applyTextEdit,
+  buildWritePreview,
+  executeFileWrite,
+  isMissingFileError,
+  WRITE_LIMIT_BYTES,
+  type FileSnapshot,
+  type FileWriteBackend,
+} from './fileOps.js';
 import { applyEdits, type FileEdit } from './edits.js';
 import { failedHostResult, skippedHostResult } from './results.js';
+
+export { buildWritePreview, MAX_DIFF_INPUT_CHARS } from './fileOps.js';
+
+const TRANSCRIPT_DIFF_CHARS = 12_000;
 import { sliceLines } from './lines.js';
 import type { ToolRuntime } from './runtime.js';
 import type { ToolContext, ToolHostResult, ToolResult } from './types.js';
-
-/** Above this input size the inline diff is replaced with a bounded preview. */
-export const MAX_DIFF_INPUT_CHARS = 200_000;
-const DIFF_TIMEOUT_MS = 500;
-const MAX_DIFF_EDIT_LENGTH = 20_000;
-const LARGE_WRITE_PREVIEW_CHARS = 6_000;
-const WRITE_LIMIT_BYTES = 1024 * 1024;
-const TRANSCRIPT_DIFF_CHARS = 12_000;
-
-interface FileSnapshot {
-  exists: boolean;
-  content: string;
-  size: number;
-  mode: number;
-  uid?: number;
-  gid?: number;
-  mtimeMs?: number;
-  hash: string;
-}
-
-function lineCount(text: string): number {
-  if (!text) return 0;
-  let count = 1;
-  for (let index = 0; index < text.length; index++) {
-    if (text.charCodeAt(index) === 10) count++;
-  }
-  return count;
-}
-
-function previewText(text: string): string {
-  if (text.length <= LARGE_WRITE_PREVIEW_CHARS) return text;
-  const headSize = Math.floor(LARGE_WRITE_PREVIEW_CHARS * 0.75);
-  const tailSize = LARGE_WRITE_PREVIEW_CHARS - headSize;
-  return `${text.slice(0, headSize)}\n… [preview truncated: ${text.length - LARGE_WRITE_PREVIEW_CHARS} characters not shown] …\n${text.slice(-tailSize)}`;
-}
-
-function isMissingFileError(error: unknown): boolean {
-  const code = (error as { code?: unknown } | undefined)?.code;
-  if (code === 2 || code === 'ENOENT' || code === 'NO_SUCH_FILE') return true;
-  const message = error instanceof Error ? error.message : String(error);
-  return /no such file|not found/i.test(message);
-}
-
-/**
- * Build the approval preview for a write. Normal writes get a real unified
- * diff; very large or very different files get a bounded summary instead so a
- * pathological diff cannot freeze the TUI or the agent loop.
- */
-export function buildWritePreview(
-  oldText: string,
-  newText: string,
-  host: string,
-  path: string,
-): { diff: string; abbreviated: boolean } {
-  if (oldText.length <= MAX_DIFF_INPUT_CHARS && newText.length <= MAX_DIFF_INPUT_CHARS) {
-    const diff = unifiedDiff({
-      oldLabel: `/remote/${host}${path} (current)`,
-      newLabel: `/remote/${host}${path} (new)`,
-      oldText,
-      newText,
-      timeoutMs: DIFF_TIMEOUT_MS,
-      maxEditLength: MAX_DIFF_EDIT_LENGTH,
-    });
-    if (diff !== undefined) return { diff, abbreviated: false };
-  }
-
-  const oldBytes = Buffer.byteLength(oldText, 'utf8');
-  const newBytes = Buffer.byteLength(newText, 'utf8');
-  const oldSummary = oldText
-    ? `${lineCount(oldText)} lines, ${oldBytes} bytes`
-    : 'new file';
-  const summary = [
-    `Large change on ${path} (${host})`,
-    `Current: ${oldSummary}`,
-    `New: ${lineCount(newText)} lines, ${newBytes} bytes`,
-    '',
-    'The inline diff was not generated because the change is too large to review in the terminal.',
-    'Review the previews below before approving.',
-    '',
-    '--- current content (preview) ---',
-    previewText(oldText) || '(empty)',
-    '',
-    '--- new content (preview) ---',
-    previewText(newText),
-  ].join('\n');
-  return { diff: summary, abbreviated: true };
-}
 
 async function readSnapshot(
   runtime: ToolRuntime,
@@ -164,15 +90,30 @@ async function auditContainment(
   }
 }
 
-function countOccurrences(text: string, needle: string): number {
-  let count = 0;
-  let index = 0;
-  for (;;) {
-    const found = text.indexOf(needle, index);
-    if (found < 0) return count;
-    count += 1;
-    index = found + needle.length;
-  }
+function remoteWriteBackend(runtime: ToolRuntime, host: string): FileWriteBackend {
+  return {
+    snapshot: (path) => readSnapshot(runtime, host, path),
+    writeAtomic: async (path, content, { mode, previous }) => {
+      const written = await runtime.options.sessions.writeFileAtomic(host, path, content, {
+        mode,
+        expected: {
+          exists: previous.exists,
+          size: previous.size,
+          mode: previous.mode,
+          ...(previous.uid !== undefined ? { uid: previous.uid } : {}),
+          ...(previous.gid !== undefined ? { gid: previous.gid } : {}),
+          ...(previous.mtimeMs !== undefined ? { mtimeMs: previous.mtimeMs } : {}),
+          hash: previous.hash,
+        },
+        backup: previous.exists,
+        timeoutMs: runtime.options.config.commandTimeoutMs,
+      });
+      return {
+        size: Buffer.byteLength(content, 'utf8'),
+        ...(written.backupPath ? { backupPath: written.backupPath } : {}),
+      };
+    },
+  };
 }
 
 async function performWrite(
@@ -192,31 +133,61 @@ async function performWrite(
   const { options } = runtime;
   const { tool, host, path, content, mode, previous, started, context, sensitivity } = args;
   const preview = buildWritePreview(previous.content, content, host, path);
-  const approval = await options.approvals.approveWrite(
-    host,
-    path,
-    preview.diff,
-    context.signal,
-    sensitivity,
-  );
-  if (!approval.approved) {
-    await runtime.writeAudit(
-      toolAuditEntry(context, options.redactor, options.cwd, {
-        host,
-        command: `${tool} ${path} (denied)`,
-        risk: sensitivity === 'critical' ? 'destructive' : 'modifying',
-        approvalSource: approval.source,
-        exitCode: null,
-        durationMs: Date.now() - started,
-        action: 'write',
-        scope: 'remote',
-        decision: 'deny',
-        path,
-        ...(approval.rule ? { policyRule: approval.rule } : {}),
-        ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
-      }),
-    );
-    runtime.emit({ type: 'blocked', name: tool, reason: approval.reason ?? 'Write denied', hosts: [host] });
+  const risk = sensitivity === 'critical' ? 'destructive' : 'modifying';
+  let outcome;
+  try {
+    outcome = await executeFileWrite(remoteWriteBackend(runtime, host), {
+      tool,
+      path,
+      content,
+      mode,
+      previous,
+      preview,
+      approve: () => options.approvals.approveWrite(host, path, preview.diff, context.signal, sensitivity),
+      onDenied: async (approval) => {
+        await runtime.writeAudit(
+          toolAuditEntry(context, options.redactor, options.cwd, {
+            host,
+            command: `${tool} ${path} (denied)`,
+            risk,
+            approvalSource: approval.source,
+            exitCode: null,
+            durationMs: Date.now() - started,
+            action: 'write',
+            scope: 'remote',
+            decision: 'deny',
+            path,
+            ...(approval.rule ? { policyRule: approval.rule } : {}),
+            ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
+          }),
+        );
+      },
+      onWritten: async (written, approval) => {
+        const bytes = Buffer.byteLength(content, 'utf8');
+        const backup = written.backupPath ? `, backup ${written.backupPath}` : '';
+        await runtime.writeAudit(
+          toolAuditEntry(context, options.redactor, options.cwd, {
+            host,
+            command: `${tool} ${path} (${bytes} bytes, mode ${mode.toString(8)}${backup})`,
+            risk,
+            approvalSource: approval.source,
+            exitCode: 0,
+            durationMs: Date.now() - started,
+            action: 'write',
+            scope: 'remote',
+            decision: 'allow',
+            path,
+            ...(approval.rule ? { policyRule: approval.rule } : {}),
+            ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
+          }),
+        );
+      },
+    });
+  } catch (error) {
+    return failedHostResult(host, started, error);
+  }
+  if (!outcome.approved) {
+    runtime.emit({ type: 'blocked', name: tool, reason: outcome.approval.reason ?? 'Write denied', hosts: [host] });
     return {
       host,
       status: 'blocked',
@@ -224,59 +195,24 @@ async function performWrite(
       durationMs: Date.now() - started,
       stdout: '',
       stderr: '',
-      skippedReason: approval.reason ?? 'Write denied',
+      skippedReason: outcome.approval.reason ?? 'Write denied',
     };
   }
   const bytes = Buffer.byteLength(content, 'utf8');
-  try {
-    const written = await options.sessions.writeFileAtomic(host, path, content, {
-      mode,
-      expected: {
-        exists: previous.exists,
-        size: previous.size,
-        mode: previous.mode,
-        ...(previous.uid !== undefined ? { uid: previous.uid } : {}),
-        ...(previous.gid !== undefined ? { gid: previous.gid } : {}),
-        ...(previous.mtimeMs !== undefined ? { mtimeMs: previous.mtimeMs } : {}),
-        hash: previous.hash,
-      },
-      backup: previous.exists,
-      timeoutMs: options.config.commandTimeoutMs,
-    });
-    const backup = written.backupPath ? `, backup ${written.backupPath}` : '';
-    await runtime.writeAudit(
-      toolAuditEntry(context, options.redactor, options.cwd, {
-        host,
-        command: `${tool} ${path} (${bytes} bytes, mode ${mode.toString(8)}${backup})`,
-        risk: sensitivity === 'critical' ? 'destructive' : 'modifying',
-        approvalSource: approval.source,
-        exitCode: 0,
-        durationMs: Date.now() - started,
-        action: 'write',
-        scope: 'remote',
-        decision: 'allow',
-        path,
-        ...(approval.rule ? { policyRule: approval.rule } : {}),
-        ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
-      }),
-    );
-    return {
-      host,
-      status: 'ok',
-      exitCode: 0,
-      durationMs: Date.now() - started,
-      stdout:
-        tool === 'edit_file'
-          ? `Edited ${path} (${bytes} bytes)`
-          : `Wrote ${bytes} bytes to ${path}`,
-      stderr: '',
-      ...(!preview.abbreviated && preview.diff.length <= TRANSCRIPT_DIFF_CHARS
-        ? { diff: preview.diff }
-        : {}),
-    };
-  } catch (error) {
-    return failedHostResult(host, started, error);
-  }
+  return {
+    host,
+    status: 'ok',
+    exitCode: 0,
+    durationMs: Date.now() - started,
+    stdout:
+      tool === 'edit_file'
+        ? `Edited ${path} (${bytes} bytes)`
+        : `Wrote ${bytes} bytes to ${path}`,
+    stderr: '',
+    ...(!preview.abbreviated && preview.diff.length <= TRANSCRIPT_DIFF_CHARS
+      ? { diff: preview.diff }
+      : {}),
+  };
 }
 
 export async function readFile(
@@ -730,8 +666,8 @@ export async function editFile(
         error: `file ${path} does not exist`,
       };
     }
-    const matches = countOccurrences(previous.content, oldText);
-    if (replaceAll ? matches === 0 : matches !== 1) {
+    const applied = applyTextEdit(previous.content, oldText, newText, replaceAll);
+    if (!applied.ok) {
       return {
         host,
         status: 'failed',
@@ -739,15 +675,10 @@ export async function editFile(
         durationMs: Date.now() - started,
         stdout: '',
         stderr: '',
-        error: replaceAll
-          ? 'old_text was not found'
-          : `old_text must match exactly once; found ${matches} matches. Set replace_all true to replace every occurrence`,
+        error: applied.error,
       };
     }
-    const index = previous.content.indexOf(oldText);
-    const nextContent = replaceAll
-      ? previous.content.split(oldText).join(newText)
-      : `${previous.content.slice(0, index)}${newText}${previous.content.slice(index + oldText.length)}`;
+    const nextContent = applied.content;
     if (Buffer.byteLength(nextContent, 'utf8') > WRITE_LIMIT_BYTES) {
       return {
         host,

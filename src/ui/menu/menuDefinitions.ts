@@ -40,8 +40,7 @@ import {
   type RunbookChoice,
 } from './menu.js';
 import type { MenuArgs, MenuItem, MenuKind, MenuState } from './types.js';
-import type { SessionSummary } from '../../agent/session.js';
-import type { ContextTurn } from '../../agent/context.js';
+import type { ContextTurn, SessionSummary } from '../../schema/session.js';
 
 export interface MenuDeps extends UiStateDeps, UiNoticeDeps, UiErrorDeps {
   models: () => ModelChoice[];

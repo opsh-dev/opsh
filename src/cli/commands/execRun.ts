@@ -1,6 +1,6 @@
 import process from 'node:process';
 import { SessionStore } from '../../agent/session.js';
-import type { ConversationContextSnapshot } from '../../agent/context.js';
+import type { ConversationContextSnapshot } from '../../schema/session.js';
 import { loadConfig } from '../../config/loader.js';
 import { resolveTarget } from '../../core/target.js';
 import { findAnyModel, modelDisplay } from '../../llm/registry.js';

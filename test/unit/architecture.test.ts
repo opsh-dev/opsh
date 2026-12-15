@@ -82,6 +82,7 @@ function violations(
  */
 const ENGINE_LAYERS: readonly (readonly string[])[] = [
   ['util'],
+  ['schema'],
   ['llm'],
   ['config'],
   ['core'],

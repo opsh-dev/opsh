@@ -1,6 +1,6 @@
 import type { LlmModelConfig } from '../llm/config.js';
 import type { OpshConfig } from '../config/types.js';
-import type { ContextView } from '../agent/context.js';
+import type { ContextView } from '../schema/session.js';
 import type { AuditEntry } from '../core/types.js';
 import { modelDisplay } from '../llm/registry.js';
 import type { LLMMessage } from '../llm/types.js';

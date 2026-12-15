@@ -1,10 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { TaskRecord } from '../../core/types.js';
-import {
-  contextTurnFromTask,
-  type ConversationContextSnapshot,
-} from '../../agent/context.js';
+import { contextTurnFromTask } from '../../agent/context.js';
+import type { ConversationContextSnapshot } from '../../schema/session.js';
 import { Redactor } from '../../safety/redaction.js';
 import { tasksDir } from '../../util/paths.js';
 

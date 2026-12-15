@@ -1,7 +1,7 @@
 import type {
   ContextAction,
   ConversationContextSnapshot,
-} from '../../agent/context.js';
+} from '../../schema/session.js';
 import type { ToolItem } from '../transcript/blocks.js';
 import type { AgentTurnState, TranscriptItem } from '../transcript/types.js';
 

@@ -9,6 +9,7 @@ import {
 } from './http.js';
 import { parseSseLine, parseToolArguments } from './stream.js';
 import { credentialFor } from './credentials.js';
+import { providerMeta } from './providerMeta.js';
 import { resolveModel } from './presets.js';
 import type {
   LLMContentBlock,
@@ -112,7 +113,9 @@ function usageOf(usage: ResponsesUsage | undefined): LLMUsage | undefined {
 function endpointFor(model: LlmModelConfig): string {
   const base =
     model.baseURL ??
-    (model.provider === 'openai-responses' ? 'https://api.openai.com/v1' : undefined);
+    (model.provider === 'openai-responses'
+      ? providerMeta('openai-responses').defaultBaseURL
+      : undefined);
   if (!base) {
     throw new Error(
       `opsh: model "${model.id}" uses provider ${model.provider} but has no baseURL. Set llm.models[].baseURL or a preset.`,
@@ -136,7 +139,7 @@ export class OpenAIResponsesProvider implements LLMProvider {
     this.name = this.config.provider;
     this.model = this.config.model;
     this.endpoint = endpointFor(this.config);
-    const env = this.config.apiKeyEnv ?? 'OPENAI_API_KEY';
+    const env = this.config.apiKeyEnv ?? providerMeta('openai-responses').defaultKeyEnv ?? 'OPENAI_API_KEY';
     const key = credentialFor(env);
     if (!key) {
       throw new Error(

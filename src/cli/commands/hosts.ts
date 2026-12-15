@@ -22,6 +22,26 @@ import { Redactor } from '../../safety/redaction.js';
 import { loadHostInventory, nonInteractivePrompts } from '../services.js';
 import { parseArgs } from '../args.js';
 
+export async function cmdHosts(args: string[]): Promise<void> {
+  const [sub, ...rest] = args;
+  switch (sub) {
+    case 'import':
+      return cmdHostsImport(rest);
+    case 'add':
+      return cmdHostsAdd(rest);
+    case 'detect':
+      return cmdHostsDetect(rest);
+    case 'remove':
+    case 'rm':
+      return cmdHostsRemove(rest);
+    case 'list':
+    case undefined:
+      return cmdHostsList();
+    default:
+      fail(`opsh: unknown hosts subcommand "${sub}". See "opsh --help".`);
+  }
+}
+
 export async function cmdHostsImport(args: string[]): Promise<void> {
   await ensureInitialConfigFiles();
   const update = args.includes('--update');

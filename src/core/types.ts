@@ -1,4 +1,6 @@
 import type { ApprovalMode, HostConfig, RiskLevel, TargetPlatform } from '../config/types.js';
+import type { PromptMention, TaskStatus } from '../schema/primitives.js';
+export type { PromptMention } from '../schema/primitives.js';
 
 export type ConnectionStatus =
   | 'disconnected'
@@ -264,13 +266,6 @@ export type TaskActivity =
       detail?: string;
     };
 
-/** A workspace file or folder referenced with `@` in a prompt. */
-export interface PromptMention {
-  /** Workspace-relative path, using `/` separators. */
-  path: string;
-  type: 'file' | 'directory';
-}
-
 export interface TodoItem {
   content: string;
   status: 'pending' | 'in_progress' | 'completed' | 'cancelled';
@@ -307,7 +302,7 @@ export interface TaskRecord {
     cacheReadTokens?: number;
     cacheWriteTokens?: number;
   };
-  status: 'running' | 'completed' | 'cancelled' | 'failed';
+  status: TaskStatus;
 }
 
 export interface AuditEntry {

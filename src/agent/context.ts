@@ -1,29 +1,41 @@
-import { randomBytes } from 'node:crypto';
-import type { LLMContentBlock, LLMMessage } from '../llm/types.js';
+import type { LLMMessage } from '../llm/types.js';
 import type { Redactor } from '../safety/redaction.js';
-import type { CommandResult, PromptMention, TaskRecord } from '../core/types.js';
-import type { ApprovalMode, RiskLevel } from '../config/types.js';
+import type { CommandResult, TaskRecord } from '../core/types.js';
+import type { ApprovalMode } from '../config/types.js';
+import type { PersistedMessage, PersistedMessageBlock } from '../schema/llm.js';
+import {
+  branchTurns,
+  DISPLAY_OUTPUT_CHARS,
+  MAX_STORED_ACTIONS,
+  MAX_STORED_STEPS,
+  MAX_TURNS,
+  newTurnId,
+  SUMMARY_CHAR_LIMIT,
+  type ContextAction,
+  type ContextStep,
+  type ContextTurn,
+  type ConversationContextSnapshot,
+  type ContextView,
+} from '../schema/session.js';
 import { compactMessages, estimateMessagesChars } from './compaction.js';
+
+export { branchTurns, newTurnId } from '../schema/session.js';
+export type {
+  ContextAction,
+  ContextHostResult,
+  ContextStep,
+  ContextTurn,
+  ConversationContextSnapshot,
+  ContextView,
+} from '../schema/session.js';
 
 /** Approximately 12k tokens, leaving room for the new prompt and the response. */
 const CONTEXT_CHAR_BUDGET = 48_000;
-const SUMMARY_CHAR_LIMIT = 8_000;
-const MAX_TURNS = 100;
 /** Actions included in the compact model-facing turn summary. */
 const MAX_ACTIONS = 12;
-/** Actions and steps kept for restoring the visible transcript; matches the session schema. */
-const MAX_STORED_ACTIONS = 200;
-const MAX_STORED_STEPS = 200;
 const ACTION_OUTPUT_CHARS = 600;
 /** Bound one task's model-facing history; older output is shortened first. */
 const TURN_MESSAGE_BUDGET = 60_000;
-/** Keep the transcript view close to the live one; the session schema allows this per result. */
-const DISPLAY_OUTPUT_CHARS = 65_536;
-
-/** Stable id for a restored or legacy turn that predates ids. */
-export function newTurnId(): string {
-  return `turn_${Date.now().toString(36)}_${randomBytes(4).toString('hex')}`;
-}
 
 interface ToolResultLike {
   tool?: string;
@@ -48,123 +60,6 @@ interface ToolResultLike {
     truncated?: boolean;
     originalBytes?: number;
   }>;
-}
-
-export interface ContextHostResult {
-  host: string;
-  status: string;
-  exitCode: number | null;
-  durationMs: number;
-  stdout?: string;
-  stderr?: string;
-  skippedReason?: string;
-  error?: string;
-  diff?: string;
-  outputId?: string;
-  runId?: string;
-  background?: boolean;
-  truncated?: boolean;
-  originalBytes?: number;
-}
-
-export interface ContextAction {
-  /** Tool-call id when the action came from a model tool call. */
-  id?: string;
-  tool: string;
-  summary: string;
-  /** Tool-start summary from the live transcript, for exact restoration. */
-  label?: string;
-  /** Structured risk and detail for rendering without parsing the summary. */
-  risk?: RiskLevel;
-  detail?: string;
-  /** Target/local hosts from the call even when no per-host result exists. */
-  hosts?: string[];
-  /** Tool result status when the tool has no per-host result. */
-  ok?: boolean;
-  /** Actual shell command, when the action is a command. */
-  command?: string;
-  outcomes: string[];
-  output?: string;
-  /** Structured per-host results for exact transcript restoration. */
-  results?: ContextHostResult[];
-}
-
-export type ContextStep =
-  | { kind: 'thinking'; text: string; durationMs?: number }
-  | { kind: 'assistant'; text: string }
-  | { kind: 'tool'; action: number };
-
-export interface ContextTurn {
-  /** Stable turn id; also the parent key for a future session tree. */
-  id?: string;
-  /** Previous turn id, or null at the root. */
-  parentId?: string | null;
-  /** Operator-provided label for this turn/branch. */
-  label?: string;
-  prompt: string;
-  /** Workspace files and folders referenced by the prompt. */
-  mentions?: PromptMention[];
-  /** Approval mode active when the prompt was sent. */
-  mode?: ApprovalMode;
-  /** Target set active when the prompt was sent. */
-  targetExpression?: string;
-  targetHosts?: string[];
-  /** Chronological reasoning, narrative, and tool steps. */
-  steps?: ContextStep[];
-  /** Legacy single reasoning block from earlier session files. */
-  thinking?: string;
-  plan?: string;
-  planStatus?: string;
-  summary: string;
-  status: TaskRecord['status'];
-  actions: ContextAction[];
-  /**
-   * The redacted model-facing messages exchanged in this turn. When present,
-   * cross-task context is rebuilt from these instead of the clipped action
-   * summary. Thinking blocks are deliberately not persisted.
-   */
-  messages?: LLMMessage[];
-  /** Task start time, used to restore the turn duration. */
-  startedAt?: string;
-  at: string;
-}
-
-/**
- * Return the root-to-leaf path for a turn id. A missing or unknown leaf falls
- * back to the flat history so v1 sessions and partially pruned logs still load.
- */
-export function branchTurns(
-  turns: readonly ContextTurn[],
-  leafId?: string,
-): ContextTurn[] {
-  if (!leafId || turns.length === 0) return [...turns];
-  const byId = new Map<string, ContextTurn>();
-  for (const turn of turns) if (turn.id) byId.set(turn.id, turn);
-  if (!byId.has(leafId)) return [...turns];
-  const path: ContextTurn[] = [];
-  const seen = new Set<string>();
-  let current = byId.get(leafId);
-  while (current && current.id && !seen.has(current.id)) {
-    seen.add(current.id);
-    path.push(current);
-    current = current.parentId ? byId.get(current.parentId) : undefined;
-  }
-  return path.reverse();
-}
-
-export interface ContextView {
-  summary: string;
-  turns: ContextTurn[];
-  messages: LLMMessage[];
-  estimatedTokens: number;
-  leafId?: string;
-}
-
-export interface ConversationContextSnapshot {
-  summary: string;
-  turns: ContextTurn[];
-  /** Active turn in the session tree; missing on legacy linear sessions. */
-  leafId?: string;
 }
 
 function clip(text: string, limit: number): string {
@@ -381,10 +276,10 @@ function messagesForTurn(turn: ContextTurn): LLMMessage[] {
 export function prepareTurnMessages(
   messages: readonly LLMMessage[],
   redactor: Redactor,
-): LLMMessage[] {
-  const out: LLMMessage[] = [];
+): PersistedMessage[] {
+  const out: PersistedMessage[] = [];
   for (const message of messages) {
-    const content: LLMContentBlock[] = [];
+    const content: PersistedMessageBlock[] = [];
     for (const block of message.content) {
       if (block.type === 'text') {
         const text = redactor.redact(block.text).trim();
@@ -422,7 +317,7 @@ export function prepareTurnMessages(
   return compactMessages(paired, {
     maxChars: TURN_MESSAGE_BUDGET,
     keepRecentToolResults: 2,
-  });
+  }) as PersistedMessage[];
 }
 
 /** Convert a task (complete or in progress) into a durable context turn. */

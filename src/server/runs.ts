@@ -1,10 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
-import type { ConversationContextSnapshot } from '../agent/context.js';
+import type { ConversationContextSnapshot } from '../schema/session.js';
 import { createEngine } from '../agent/engineFactory.js';
 import { HeadlessApprover } from '../agent/headless.js';
 import { parseRunbook } from '../agent/runbooks.js';
-import { isSessionId } from '../agent/session.js';
+import { isSessionId } from '../schema/session.js';
 import type { AgentEvent } from '../agent/types.js';
 import { loadState } from '../config/state.js';
 import type { ApprovalDecision, ApprovalRequest, Approver, TaskRecord } from '../core/types.js';

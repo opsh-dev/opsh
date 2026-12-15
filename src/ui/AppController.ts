@@ -7,7 +7,7 @@ import { refreshModelCatalogIfStale } from '../llm/catalogSource.js';
 import { resolveTarget, targetCountLabel } from '../core/target.js';
 import { SessionController, type TabRuntimeBundle } from './session/sessionController.js';
 import type { TabViewStore } from './session/tabView.js';
-import type { SessionFile } from '../agent/session.js';
+import type { SessionFile } from '../schema/session.js';
 import { type Tone } from './format.js';
 import type { MenuArgs, MenuKind } from './menu/types.js';
 import type { UIState } from './state.js';

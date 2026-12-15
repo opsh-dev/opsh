@@ -4,6 +4,7 @@ import { anthropicEffortParams } from './effort.js';
 import { LLMError, classifyFailure } from './errors.js';
 import { debugLog, requestTimeoutMs, streamIdleTimeoutMs } from './http.js';
 import { credentialFor } from './credentials.js';
+import { providerMeta } from './providerMeta.js';
 import { resolveModel } from './presets.js';
 import type {
   LLMContentBlock,
@@ -112,13 +113,14 @@ export class AnthropicProvider implements LLMProvider {
     this.name = this.config.provider;
     this.model = this.config.model;
     this.promptCaching = this.config.promptCaching ?? true;
-    const env = this.config.apiKeyEnv ?? 'ANTHROPIC_API_KEY';
+    const defaultEnv = providerMeta('anthropic').defaultKeyEnv ?? 'ANTHROPIC_API_KEY';
+    const env = this.config.apiKeyEnv ?? defaultEnv;
     const apiKey =
       credentialFor(env) ??
-      (env !== 'ANTHROPIC_API_KEY' ? credentialFor('ANTHROPIC_API_KEY') : undefined);
+      (env !== defaultEnv ? credentialFor(defaultEnv) : undefined);
     if (!apiKey) {
       throw new Error(
-        `opsh: model "${this.config.id}" needs an Anthropic API key. Set ${env} (or ANTHROPIC_API_KEY), or choose the provider in /models to store a key.`,
+        `opsh: model "${this.config.id}" needs an Anthropic API key. Set ${env} (or ${defaultEnv}), or choose the provider in /models to store a key.`,
       );
     }
     this.apiKey = apiKey;

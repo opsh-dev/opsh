@@ -1,254 +1,53 @@
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { z } from 'zod';
-import type { ApprovalMode } from '../config/types.js';
-import { EFFORT_SETTINGS, type EffortSetting } from '../llm/effort.js';
-import { newTurnId, type ContextTurn, type ConversationContextSnapshot } from './context.js';
+import {
+  DEFAULT_SESSION_TITLE,
+  MAX_SESSION_BYTES,
+  MAX_TITLE_CHARS,
+  newSessionId,
+  newTurnId,
+  isSessionId,
+  SESSION_VERSION,
+  sessionEntrySchema,
+  sessionFileSchema,
+  storedSessionSchema,
+  titleFromPrompt,
+  type ContextTurn,
+  type SessionEntry,
+  type SessionFile,
+  type SessionHeaderEntry,
+  type SessionSummary,
+  type SessionUi,
+  type StoredSession,
+} from '../schema/session.js';
 import { sessionsDir } from '../util/paths.js';
 
-export const SESSION_VERSION = 2;
-export const DEFAULT_SESSION_TITLE = 'New session';
-const SESSION_ID = /^ses_[A-Za-z0-9_-]{8,80}$/;
-const MAX_SESSION_BYTES = 8 * 1024 * 1024;
-const MAX_TITLE_CHARS = 100;
-const MAX_TURNS = 100;
-
-export interface SessionMeta {
-  id: string;
-  title: string;
-  /** How the title was chosen. Missing means an untitled new session. */
-  titleSource?: 'auto' | 'manual';
-  createdAt: string;
-  updatedAt: string;
-}
-
-/** UI state that is safe and useful to restore; the transcript is rebuilt from context. */
-export interface SessionUi {
-  targetExpression?: string;
-  targetHosts?: string[];
-  approvalMode?: ApprovalMode;
-  modelId?: string;
-  effort?: EffortSetting;
-  /** Latest prompt-context tokens for this session. */
-  contextTokens?: number;
-  /** Model context window used for the percentage. */
-  contextWindow?: number;
-}
-
-export interface SessionFile {
-  version: typeof SESSION_VERSION;
-  meta: SessionMeta;
-  context: ConversationContextSnapshot;
-  /** In-progress turn checkpointed during a task. */
-  pendingTurn?: ContextTurn;
-  ui?: SessionUi;
-}
-
-export interface SessionSummary extends SessionMeta {
-  turns: number;
-}
-
-const stepSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('thinking'),
-    text: z.string().max(20_000),
-    durationMs: z.number().nonnegative().optional(),
-  }),
-  z.object({ kind: z.literal('assistant'), text: z.string().max(20_000) }),
-  z.object({ kind: z.literal('tool'), action: z.number().int().nonnegative() }),
-]);
-
-const messageBlockSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('text'), text: z.string().max(200_000) }).strict(),
-  z
-    .object({
-      type: z.literal('tool_use'),
-      id: z.string().max(200),
-      name: z.string().max(200),
-      input: z.record(z.string(), z.unknown()),
-      thought_signature: z.string().max(100_000).optional(),
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('tool_result'),
-      tool_use_id: z.string().max(200),
-      tool_name: z.string().max(200).optional(),
-      content: z.string().max(200_000),
-      is_error: z.boolean().optional(),
-    })
-    .strict(),
-]);
-
-const messageSchema = z
-  .object({
-    role: z.enum(['user', 'assistant']),
-    content: z.array(messageBlockSchema).max(400),
-  })
-  .strict();
-
-const turnSchema = z.object({
-  id: z.string().max(200).optional(),
-  parentId: z.string().max(200).nullable().optional(),
-  label: z.string().max(60).optional(),
-  prompt: z.string().max(200_000),
-  mentions: z
-    .array(
-      z.object({
-        path: z.string().max(4_000),
-        type: z.enum(['file', 'directory']),
-      }),
-    )
-    .max(200)
-    .optional(),
-  mode: z.enum(['plan', 'build']).optional(),
-  targetExpression: z.string().max(2_000).optional(),
-  targetHosts: z.array(z.string().max(200)).max(1_000).optional(),
-  steps: z.array(stepSchema).max(200).optional(),
-  thinking: z.string().max(20_000).optional(),
-  plan: z.string().max(200_000).optional(),
-  planStatus: z.string().max(40).optional(),
-  summary: z.string().max(200_000),
-  status: z.enum(['running', 'completed', 'cancelled', 'failed']),
-  actions: z
-    .array(
-      z.object({
-        id: z.string().max(200).optional(),
-        tool: z.string().max(200),
-        ok: z.boolean().optional(),
-        summary: z.string().max(200_000),
-        label: z.string().max(2_000).optional(),
-        risk: z.enum(['read-only', 'modifying', 'destructive']).optional(),
-        detail: z.string().max(2_000).optional(),
-        hosts: z.array(z.string().max(200)).max(1_000).optional(),
-        command: z.string().max(2_000).optional(),
-        outcomes: z.array(z.string().max(20_000)).max(200),
-        output: z.string().max(200_000).optional(),
-        results: z
-          .array(
-            z.object({
-              host: z.string().max(200),
-              status: z.string().max(40),
-              exitCode: z.number().int().nullable(),
-              durationMs: z.number().nonnegative(),
-              stdout: z.string().max(65_536).optional(),
-              stderr: z.string().max(65_536).optional(),
-              skippedReason: z.string().max(20_000).optional(),
-              error: z.string().max(20_000).optional(),
-              diff: z.string().max(20_000).optional(),
-              outputId: z.string().max(200).optional(),
-              runId: z.string().max(200).optional(),
-              background: z.boolean().optional(),
-              truncated: z.boolean().optional(),
-              originalBytes: z.number().int().nonnegative().optional(),
-            }),
-          )
-          .max(200)
-          .optional(),
-      }),
-    )
-    .max(200),
-  messages: z.array(messageSchema).max(400).optional(),
-  startedAt: z.string().max(64).optional(),
-  at: z.string().max(64),
-});
-
-const sessionUiSchema = z.object({
-  targetExpression: z.string().max(2_000).optional(),
-  targetHosts: z.array(z.string().max(200)).max(1_000).optional(),
-  approvalMode: z.enum(['plan', 'build']).optional(),
-  modelId: z.string().max(200).optional(),
-  effort: z.enum(EFFORT_SETTINGS).optional(),
-  contextTokens: z.number().int().nonnegative().optional(),
-  contextWindow: z.number().int().nonnegative().optional(),
-});
-
-const metaSchema = z.object({
-  id: z.string().regex(SESSION_ID),
-  title: z.string().max(MAX_TITLE_CHARS),
-  titleSource: z.enum(['auto', 'manual']).optional(),
-  createdAt: z.string().max(64),
-  updatedAt: z.string().max(64),
-});
-
-const contextSchema = z.object({
-  summary: z.string().max(64_000),
-  turns: z.array(turnSchema).max(MAX_TURNS),
-  leafId: z.string().max(200).optional(),
-});
-
-/**
- * Validate a conversation snapshot received from outside the process, such as
- * a daemon client. Throws a `ZodError` when it does not match the session file
- * schema.
- */
-export function parseConversationContext(raw: unknown): ConversationContextSnapshot {
-  return contextSchema.parse(raw) as ConversationContextSnapshot;
-}
-
-const sessionShape = {
-  meta: metaSchema,
-  context: contextSchema,
-  pendingTurn: turnSchema.optional(),
-  ui: sessionUiSchema.optional(),
-};
-
-const sessionSchema = z.object({
-  version: z.literal(SESSION_VERSION),
-  ...sessionShape,
-});
-
-const storedSessionSchema = z.object({
-  version: z.union([z.literal(1), z.literal(2)]),
-  ...sessionShape,
-});
-
-type SessionHeaderEntry = {
-  kind: 'session';
-  version: typeof SESSION_VERSION;
-  id: string;
-  createdAt: string;
-  title: string;
-  titleSource?: 'auto' | 'manual';
-};
-
-type SessionEntry =
-  | SessionHeaderEntry
-  | { kind: 'turn'; turn: ContextTurn }
-  | { kind: 'summary'; summary: string }
-  | { kind: 'pending'; turn: ContextTurn | null }
-  | { kind: 'leaf'; leafId: string }
-  | { kind: 'ui'; ui: SessionUi | null }
-  | { kind: 'meta'; title: string; titleSource?: 'auto' | 'manual'; updatedAt: string };
-
-const headerEntrySchema = z
-  .object({
-    kind: z.literal('session'),
-    version: z.literal(SESSION_VERSION),
-    id: z.string().regex(SESSION_ID),
-    createdAt: z.string().max(64),
-    title: z.string().max(MAX_TITLE_CHARS),
-    titleSource: z.enum(['auto', 'manual']).optional(),
-  })
-  .strict();
-
-const entrySchema = z.discriminatedUnion('kind', [
-  headerEntrySchema,
-  z.object({ kind: z.literal('turn'), turn: turnSchema }).strict(),
-  z.object({ kind: z.literal('summary'), summary: z.string().max(64_000) }).strict(),
-  z.object({ kind: z.literal('pending'), turn: turnSchema.nullable() }).strict(),
-  z.object({ kind: z.literal('leaf'), leafId: z.string().max(200) }).strict(),
-  z.object({ kind: z.literal('ui'), ui: sessionUiSchema.nullable() }).strict(),
-  z
-    .object({
-      kind: z.literal('meta'),
-      title: z.string().max(MAX_TITLE_CHARS),
-      titleSource: z.enum(['auto', 'manual']).optional(),
-      updatedAt: z.string().max(64),
-    })
-    .strict(),
-]);
+export {
+  DEFAULT_SESSION_TITLE,
+  hasSessionContent,
+  isSessionId,
+  MAX_SESSION_BYTES,
+  MAX_TITLE_CHARS,
+  mergeContextSnapshot,
+  newSessionId,
+  newTurnId,
+  parseConversationContext,
+  SESSION_VERSION,
+  sessionEntrySchema,
+  sessionFileSchema,
+  storedSessionSchema,
+  titleFromPrompt,
+  type ContextTurn,
+  type ConversationContextSnapshot,
+  type SessionEntry,
+  type SessionFile,
+  type SessionHeaderEntry,
+  type SessionMeta,
+  type SessionSummary,
+  type SessionUi,
+  type StoredSession,
+} from '../schema/session.js';
 
 interface LogCache {
   header: boolean;
@@ -258,86 +57,6 @@ interface LogCache {
   leafId?: string;
   pendingHash?: string;
   uiHash?: string;
-}
-
-export function newSessionId(): string {
-  return `ses_${Date.now().toString(36)}_${randomBytes(5).toString('hex')}`;
-}
-
-export function isSessionId(value: string): boolean {
-  return SESSION_ID.test(value);
-}
-
-/** One line, no control characters, bounded. Used for automatic titles. */
-export function titleFromPrompt(prompt: string, maxChars = 72): string {
-  const clean = prompt
-    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!clean) return DEFAULT_SESSION_TITLE;
-  const limit = Math.min(MAX_TITLE_CHARS, Math.max(1, maxChars));
-  return clean.length > limit ? `${clean.slice(0, Math.max(0, limit - 1))}…` : clean;
-}
-
-/**
- * Fold a runtime context snapshot into a stored session context. Turns with an
- * id replace the stored copy; id-less turns from older snapshots are matched by
- * content so a second save cannot append them twice. The stored branch leaf
- * survives when the snapshot's leaf is unknown. Shared by the TUI and the
- * daemon, which persists runs that finish while no client is attached.
- */
-export function mergeContextSnapshot(
-  stored: ConversationContextSnapshot,
-  next: ConversationContextSnapshot,
-): ConversationContextSnapshot {
-  const turns = [...stored.turns];
-  const index = new Map<string, number>();
-  const signature = (turn: ContextTurn): string =>
-    `${turn.prompt}\u0000${turn.at}\u0000${turn.status}`;
-  const bySignature = new Map<string, number>();
-  turns.forEach((turn, position) => {
-    if (turn.id) index.set(turn.id, position);
-    else bySignature.set(signature(turn), position);
-  });
-  for (const turn of next.turns) {
-    if (turn.id) {
-      const position = index.get(turn.id);
-      if (position === undefined) {
-        index.set(turn.id, turns.length);
-        turns.push(turn);
-      } else {
-        turns[position] = turn;
-      }
-      continue;
-    }
-    // Legacy/test snapshots may not have ids yet. Match by content and keep
-    // the id already assigned to the stored turn so a second save cannot
-    // append the same turn again.
-    const position = bySignature.get(signature(turn));
-    if (position === undefined) {
-      bySignature.set(signature(turn), turns.length);
-      turns.push(turn);
-    } else {
-      const kept = turns[position]!;
-      turns[position] = { ...turn, id: kept.id, parentId: kept.parentId };
-    }
-  }
-  const storedLeaf = stored.leafId;
-  const leafId =
-    next.leafId && turns.some((turn) => turn.id === next.leafId)
-      ? next.leafId
-      : storedLeaf && turns.some((turn) => turn.id === storedLeaf)
-        ? storedLeaf
-        : turns.at(-1)?.id;
-  return {
-    summary: next.summary,
-    turns: turns.slice(-MAX_TURNS),
-    ...(leafId ? { leafId } : {}),
-  };
-}
-
-export function hasSessionContent(session: SessionFile): boolean {
-  return session.context.turns.length > 0 || session.context.summary.trim().length > 0;
 }
 
 function hashValue(value: unknown): string {
@@ -413,7 +132,7 @@ interface ParsedLog {
   cache: LogCache;
 }
 
-function fileFromLegacy(record: z.infer<typeof storedSessionSchema>): SessionFile {
+function fileFromLegacy(record: StoredSession): SessionFile {
   normalizeTurns(record.context.turns);
   const leafId =
     record.context.leafId && record.context.turns.some((turn) => turn.id === record.context.leafId)
@@ -467,7 +186,7 @@ function parseLog(text: string, withCache = true): ParsedLog | undefined {
     } catch {
       continue;
     }
-    const parsed = entrySchema.safeParse(raw);
+    const parsed = sessionEntrySchema.safeParse(raw);
     if (!parsed.success) continue;
     const entry = parsed.data;
     if (entry.kind === 'session') {
@@ -561,7 +280,7 @@ export class SessionStore {
     }
     session.meta.title = titleFromPrompt(session.meta.title, MAX_TITLE_CHARS);
     session.meta.updatedAt = new Date().toISOString();
-    const record = sessionSchema.parse(session);
+    const record = sessionFileSchema.parse(session);
     // Serialize writes so two saves cannot interleave or leave an older
     // payload after a newer one.
     const write = this.writeChain.then(() => this.saveOne(record));

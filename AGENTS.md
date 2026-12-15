@@ -48,11 +48,12 @@ src/
   cli.ts              CLI entry point and TUI launcher
   cli/                non-interactive subcommands, loaded on demand
     commands/         hosts, models, audit, config, sessions, runs, runbook, exec, attach, daemon, upgrade, uninstall
+    spec.ts           command metadata, dispatch specs, and generated help
     taskServer.ts     picks the shared daemon or starts a private task server
-    args.ts           flag parsing
+    args.ts           command-line argument parsing
     services.ts       one-shot config and host assembly
   startup.ts          code cache and lazy native bindings
-  util/ llm/ config/ core/ safety/ ssh/ tools/ agent/   engine, lowest layer first
+  util/ schema/ llm/ config/ core/ safety/ ssh/ tools/ agent/   engine, lowest layer first
     agent/runbooks.ts, agent/runbookRunner.ts           schema, variables, target narrowing, execution
   protocol/           HTTP/SSE wire types, schemas, registration, and health
   server/             task server: HTTP API, client registry, runs, interactions, services
@@ -80,7 +81,7 @@ docs/                 user and developer documentation
 
 ## Architecture rules
 
-- The engine must not import from `src/ui`. Its folders are layered, and each may import only lower ones: `util` → `llm` → `config` → `core` → `safety`, `ssh` → `tools` → `agent` → `protocol` → `server`, `client` → `update` → `cli`.
+- The engine must not import from `src/ui`. Its folders are layered, and each may import only lower ones: `util` → `schema` → `llm` → `config` → `core` → `safety`, `ssh` → `tools` → `agent` → `protocol` → `server`, `client` → `update` → `cli`.
 - Every task, `/run`, and runbook runs in a task server, never in the TUI or CLI process directly: the shared daemon or a private server from `src/cli/taskServer.ts`. The UI may import `client`, `protocol`, and `update`, never `server` or `cli`. Do not add a second execution path.
 - In `src/ui`, dependencies flow one way: `state.ts` and each feature's `types.ts` → pure rendering and controllers → `AppController.ts` → `App.tsx`.
 - Render modules and components must not import `AppController.ts`; pass state and callbacks.

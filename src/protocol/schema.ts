@@ -1,14 +1,15 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { parseConversationContext } from '../agent/session.js';
-import { EFFORT_SETTINGS } from '../llm/effort.js';
-import { APPROVAL_MODE_ORDER } from '../safety/modes.js';
+import { parseConversationContext } from '../schema/session.js';
+import {
+  approvalModeSchema,
+  effortSettingSchema,
+  promptMentionSchema,
+} from '../schema/primitives.js';
 import type {
   ClientIdentity,
-  InteractionReply,
   Method,
   Params,
-  RunRequest,
 } from './types.js';
 
 /**
@@ -93,29 +94,42 @@ const baseRun = {
   cwd: absolutePath,
   targetExpression: z.string().max(4_096),
   targetHosts: z.array(name).max(MAX_HOSTS),
-  mode: z.enum(APPROVAL_MODE_ORDER as unknown as [string, ...string[]]),
+  mode: approvalModeSchema,
   modelId: z.string().max(256).optional(),
-  effort: z.enum(EFFORT_SETTINGS as unknown as [string, ...string[]]).optional(),
+  effort: effortSettingSchema.optional(),
   contextWindow: z.number().int().positive().max(100_000_000).optional(),
   context: contextSchema.optional(),
   approvals: approvalsSchema,
 };
 
-const mentionSchema = z
-  .object({ path: z.string().min(1).max(4_096), type: z.enum(['file', 'directory']) })
-  .strict();
-
 /**
  * The runbook body is re-parsed with the runbook loader's own schema by the
  * daemon; here it only has to be a plain object of bounded size.
  */
+const runbookVariableSchema = z
+  .object({
+    default: z.string().optional(),
+    description: z.string().min(1).optional(),
+    required: z.boolean().optional(),
+  })
+  .strict();
+const runbookStepSchema = z
+  .object({
+    name: z.string().min(1),
+    command: z.string().min(1),
+    hosts: z.string().min(1).optional(),
+    sudo: z.boolean().optional(),
+    timeout: z.number().int().positive().optional(),
+    continueOnError: z.boolean().optional(),
+  })
+  .strict();
 const runbookSchema = z
   .object({
     id: z.string().min(1).max(256),
     name: z.string().min(1).max(256),
     description: z.string().max(MAX_TEXT).optional(),
-    variables: z.record(z.string().max(256), z.unknown()),
-    steps: z.array(z.unknown()).min(1).max(1_000),
+    variables: z.record(z.string().max(256), runbookVariableSchema),
+    steps: z.array(runbookStepSchema).min(1).max(1_000),
     path: z.string().max(4_096),
     source: z.enum(['user', 'project']),
   })
@@ -128,7 +142,7 @@ export const runRequestSchema = z.discriminatedUnion('kind', [
       kind: z.literal('prompt'),
       prompt: z.string().min(1).max(MAX_TEXT),
       workspaceRoot: absolutePath.optional(),
-      mentions: z.array(mentionSchema).max(1_000).optional(),
+      mentions: z.array(promptMentionSchema).max(1_000).optional(),
     })
     .strict(),
   z
@@ -174,9 +188,9 @@ const cwd = z.object({ cwd: absolutePath }).strict();
 const hostAction = z.object({ cwd: absolutePath, host: name }).strict();
 
 const paramSchemas: { [M in Method]: z.ZodType<Params<M>> } = {
-  'daemon.info': empty as unknown as z.ZodType<Params<'daemon.info'>>,
+  'daemon.info': empty,
   'daemon.stop': z.object({ force: z.boolean().optional() }).strict(),
-  'run.start': runRequestSchema as unknown as z.ZodType<RunRequest>,
+  'run.start': runRequestSchema,
   'run.cancel': runId,
   'run.list': z
     .object({ sessionId: z.string().max(128).optional(), active: z.boolean().optional() })
@@ -187,11 +201,11 @@ const paramSchemas: { [M in Method]: z.ZodType<Params<M>> } = {
       fromSeq: z.number().int().nonnegative().optional(),
     })
     .strict(),
-  'run.detach': runId as unknown as z.ZodType<Params<'run.detach'>>,
+  'run.detach': runId,
   'interaction.reply': z
     .object({
       interactionId: z.string().min(1).max(128),
-      reply: replySchema as unknown as z.ZodType<InteractionReply>,
+      reply: replySchema,
     })
     .strict(),
   'hosts.watch': cwd,

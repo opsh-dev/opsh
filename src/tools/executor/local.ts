@@ -7,8 +7,14 @@ import type { OperationScope } from '../../core/types.js';
 import type { Workspace } from '../../core/workspace.js';
 import { mapLimit } from '../../util/mapLimit.js';
 import { toolAuditEntry } from './audit.js';
-import { hashContent, unifiedDiff } from './diff.js';
+import { hashContent } from './diff.js';
 import { applyEdits, type FileEdit } from './edits.js';
+import {
+  applyTextEdit,
+  executeFileWrite,
+  localWritePreview,
+  WorkspaceFileBackend,
+} from './fileOps.js';
 import { localBlockedResult, localToolResult } from './results.js';
 import { sliceLines } from './lines.js';
 import { persistOutput } from './outputs.js';
@@ -29,25 +35,9 @@ import {
 import type { ToolContext, ToolHostResult, ToolResult } from './types.js';
 
 const MAX_LOCAL_BYTES = 1_048_576;
-const MAX_DIFF_CHARS = 20_000;
 
 function workspaceOf(context: ToolContext): Workspace | undefined {
   return context.workspace;
-}
-
-function diffText(path: string, previous: string, next: string): string {
-  const diff = unifiedDiff({
-    oldLabel: `/${path} (current)`,
-    newLabel: `/${path} (new)`,
-    oldText: previous,
-    newText: next,
-    timeoutMs: 500,
-    maxEditLength: MAX_DIFF_CHARS,
-  });
-  const text = diff ?? 'No inline diff available; review the new content before approving.';
-  return text.length > MAX_DIFF_CHARS
-    ? `${text.slice(0, MAX_DIFF_CHARS)}\n… diff truncated`
-    : text;
 }
 
 async function auditLocal(
@@ -341,41 +331,50 @@ export async function localWrite(
     return localBlockedResult('write_file', 'content exceeds the 1 MiB local write limit');
   }
   const started = Date.now();
-  let previous = '';
-  let previousExists = false;
   try {
-    try {
-      previous = (await workspace.readText(path, MAX_LOCAL_BYTES)).content;
-      previousExists = true;
-    } catch (error) {
-      if (!/no such file|not found|ENOENT/i.test((error as Error).message)) throw error;
-      previous = '';
-    }
-    const approval = await runtime.options.approvals.approveLocalWrite(
-      workspace.resolve(path),
-      diffText(path, previous, content),
-      context.signal,
-    );
-    if (!approval.approved) {
-      await auditLocal(runtime, context, 'write', `write_file ${path}`, 'deny', path, approval);
-      return localBlockedResult('write_file', approval.reason ?? 'Local write denied');
-    }
-    const written = await workspace.writeAtomic(path, content, {
-      ...(mode !== undefined ? { mode } : {}),
-      expected: { exists: previousExists, hash: hashContent(previous) },
-    });
-    await auditLocal(
-      runtime,
-      context,
-      'write',
-      `write_file ${path} (${written.size} bytes)`,
-      'allow',
+    const backend = new WorkspaceFileBackend(workspace);
+    const previous = await backend.snapshot(path);
+    const writeMode = mode ?? previous.mode;
+    const preview = localWritePreview(path, previous.content, content);
+    const outcome = await executeFileWrite(backend, {
+      tool: 'write_file',
       path,
-      approval,
-    );
+      content,
+      mode: writeMode,
+      previous,
+      preview,
+      approve: () =>
+        runtime.options.approvals.approveLocalWrite(
+          workspace.resolve(path),
+          preview.diff,
+          context.signal,
+        ),
+      onDenied: async (approval) => {
+        await auditLocal(runtime, context, 'write', `write_file ${path}`, 'deny', path, approval);
+      },
+      onWritten: async (written, approval) => {
+        await auditLocal(
+          runtime,
+          context,
+          'write',
+          `write_file ${path} (${written.size} bytes)`,
+          'allow',
+          path,
+          approval,
+        );
+      },
+    });
+    if (!outcome.approved) {
+      return localBlockedResult('write_file', outcome.approval.reason ?? 'Local write denied');
+    }
     return {
-      ...localToolResult('write_file', `Wrote ${written.size} bytes to ${path}`, '', started),
-      data: written,
+      ...localToolResult('write_file', `Wrote ${outcome.written.size} bytes to ${path}`, '', started),
+      data: {
+        path: workspace.relative(workspace.resolve(path)),
+        size: outcome.written.size,
+        mode: writeMode,
+        ...(outcome.written.backupPath ? { backupPath: outcome.written.backupPath } : {}),
+      },
     };
   } catch (error) {
     return localBlockedResult('write_file', runtime.options.redactor.redact((error as Error).message));
@@ -398,37 +397,43 @@ export async function localEdit(
   if (newText === undefined) return localBlockedResult('edit_file', 'new_text must be a string');
   const started = Date.now();
   try {
-    const previous = await workspace.readText(path, MAX_LOCAL_BYTES);
-    const first = previous.content.indexOf(oldText);
-    if (first < 0) return localBlockedResult('edit_file', 'old_text was not found');
-    if (!replaceAll && previous.content.indexOf(oldText, first + oldText.length) >= 0) {
-      return localBlockedResult('edit_file', 'old_text must match exactly once; set replace_all true to replace every occurrence');
-    }
-    const next = replaceAll
-      ? previous.content.split(oldText).join(newText)
-      : `${previous.content.slice(0, first)}${newText}${previous.content.slice(first + oldText.length)}`;
-    const approval = await runtime.options.approvals.approveLocalWrite(
-      workspace.resolve(path),
-      diffText(path, previous.content, next),
-      context.signal,
-    );
-    if (!approval.approved) {
-      await auditLocal(runtime, context, 'write', `edit_file ${path}`, 'deny', path, approval);
-      return localBlockedResult('edit_file', approval.reason ?? 'Local edit denied');
-    }
-    const written = await workspace.writeAtomic(path, next, {
-      mode: previous.mode,
-      expected: { exists: true, hash: previous.hash },
-    });
-    await auditLocal(
-      runtime,
-      context,
-      'write',
-      `edit_file ${path} (${written.size} bytes)`,
-      'allow',
+    const backend = new WorkspaceFileBackend(workspace);
+    const previous = await backend.snapshot(path);
+    if (!previous.exists) return localBlockedResult('edit_file', `file ${path} does not exist`);
+    const applied = applyTextEdit(previous.content, oldText, newText, replaceAll);
+    if (!applied.ok) return localBlockedResult('edit_file', applied.error);
+    const preview = localWritePreview(path, previous.content, applied.content);
+    const outcome = await executeFileWrite(backend, {
+      tool: 'edit_file',
       path,
-      approval,
-    );
+      content: applied.content,
+      mode: previous.mode,
+      previous,
+      preview,
+      approve: () =>
+        runtime.options.approvals.approveLocalWrite(
+          workspace.resolve(path),
+          preview.diff,
+          context.signal,
+        ),
+      onDenied: async (approval) => {
+        await auditLocal(runtime, context, 'write', `edit_file ${path}`, 'deny', path, approval);
+      },
+      onWritten: async (written, approval) => {
+        await auditLocal(
+          runtime,
+          context,
+          'write',
+          `edit_file ${path} (${written.size} bytes)`,
+          'allow',
+          path,
+          approval,
+        );
+      },
+    });
+    if (!outcome.approved) {
+      return localBlockedResult('edit_file', outcome.approval.reason ?? 'Local edit denied');
+    }
     return localToolResult('edit_file', `Edited ${path}${replaceAll ? ' (all occurrences)' : ''}`, '', started);
   } catch (error) {
     return localBlockedResult('edit_file', runtime.options.redactor.redact((error as Error).message));
@@ -448,32 +453,46 @@ export async function localMultiEdit(
   if (edits.length === 0) return localBlockedResult('multi_edit', 'edits must be a non-empty array');
   const started = Date.now();
   try {
-    const previous = await workspace.readText(path, MAX_LOCAL_BYTES);
+    const backend = new WorkspaceFileBackend(workspace);
+    const previous = await backend.snapshot(path);
+    if (!previous.exists) return localBlockedResult('multi_edit', `file ${path} does not exist`);
     const applied = applyEdits(previous.content, edits);
     if (!applied.ok) return localBlockedResult('multi_edit', applied.error);
-    if (applied.content === previous.content) return localBlockedResult('multi_edit', 'the edits made no changes');
-    const approval = await runtime.options.approvals.approveLocalWrite(
-      workspace.resolve(path),
-      diffText(path, previous.content, applied.content),
-      context.signal,
-    );
-    if (!approval.approved) {
-      await auditLocal(runtime, context, 'write', `multi_edit ${path}`, 'deny', path, approval);
-      return localBlockedResult('multi_edit', approval.reason ?? 'Local edit denied');
+    if (applied.content === previous.content) {
+      return localBlockedResult('multi_edit', 'the edits made no changes');
     }
-    const written = await workspace.writeAtomic(path, applied.content, {
-      mode: previous.mode,
-      expected: { exists: true, hash: previous.hash },
-    });
-    await auditLocal(
-      runtime,
-      context,
-      'write',
-      `multi_edit ${path} (${edits.length} edits, ${written.size} bytes)`,
-      'allow',
+    const preview = localWritePreview(path, previous.content, applied.content);
+    const outcome = await executeFileWrite(backend, {
+      tool: 'multi_edit',
       path,
-      approval,
-    );
+      content: applied.content,
+      mode: previous.mode,
+      previous,
+      preview,
+      approve: () =>
+        runtime.options.approvals.approveLocalWrite(
+          workspace.resolve(path),
+          preview.diff,
+          context.signal,
+        ),
+      onDenied: async (approval) => {
+        await auditLocal(runtime, context, 'write', `multi_edit ${path}`, 'deny', path, approval);
+      },
+      onWritten: async (written, approval) => {
+        await auditLocal(
+          runtime,
+          context,
+          'write',
+          `multi_edit ${path} (${edits.length} edits, ${written.size} bytes)`,
+          'allow',
+          path,
+          approval,
+        );
+      },
+    });
+    if (!outcome.approved) {
+      return localBlockedResult('multi_edit', outcome.approval.reason ?? 'Local edit denied');
+    }
     return localToolResult('multi_edit', `Edited ${path} (${edits.length} edits)`, '', started);
   } catch (error) {
     return localBlockedResult('multi_edit', runtime.options.redactor.redact((error as Error).message));

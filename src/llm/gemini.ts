@@ -9,6 +9,7 @@ import {
 } from './http.js';
 import { parseSseLine } from './stream.js';
 import { credentialFor } from './credentials.js';
+import { providerMeta } from './providerMeta.js';
 import { resolveModel } from './presets.js';
 import type {
   LLMContentBlock,
@@ -143,7 +144,7 @@ function usageOf(metadata: GeminiChunk['usageMetadata']): LLMUsage | undefined {
 }
 
 function endpointFor(model: LlmModelConfig): string {
-  const base = (model.baseURL ?? 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
+  const base = (model.baseURL ?? providerMeta('gemini').defaultBaseURL ?? '').replace(/\/+$/, '');
   const id = model.model.replace(/^models\//, '');
   return `${base}/models/${encodeURIComponent(id)}:streamGenerateContent?alt=sse`;
 }
@@ -160,11 +161,16 @@ export class GeminiProvider implements LLMProvider {
     this.name = this.config.provider;
     this.model = this.config.model;
     this.endpoint = endpointFor(this.config);
-    const env = this.config.apiKeyEnv ?? 'GEMINI_API_KEY';
-    const key = credentialFor(env) ?? credentialFor('GOOGLE_API_KEY');
+    const meta = providerMeta('gemini');
+    const defaultEnv = meta.defaultKeyEnv ?? 'GEMINI_API_KEY';
+    const env = this.config.apiKeyEnv ?? defaultEnv;
+    const fallbacks = meta.fallbackKeyEnvs ?? [];
+    const key =
+      credentialFor(env) ??
+      fallbacks.map((name) => credentialFor(name)).find((value) => value !== undefined);
     if (!key) {
       throw new Error(
-        `opsh: model "${this.config.id}" needs a Gemini API key. Set ${env} (or GOOGLE_API_KEY), or choose the provider in /models to store a key.`,
+        `opsh: model "${this.config.id}" needs a Gemini API key. Set ${env}${fallbacks.length > 0 ? ` (or ${fallbacks.join(', ')})` : ''}, or choose the provider in /models to store a key.`,
       );
     }
     this.headers = {

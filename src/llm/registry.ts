@@ -1,9 +1,5 @@
 import type { LlmConfig, LlmModelConfig } from './config.js';
-import type { LLMProvider } from './types.js';
-import { AnthropicProvider } from './anthropic.js';
-import { GeminiProvider } from './gemini.js';
-import { OpenAICompatibleProvider } from './openai.js';
-import { OpenAIResponsesProvider } from './openaiResponses.js';
+import { providerMeta } from './providerMeta.js';
 import { resolveModel } from './presets.js';
 import { findCatalogModel } from './catalog.js';
 import { credentialSource, type CredentialSource } from './credentials.js';
@@ -55,11 +51,7 @@ export function modelDisplay(model: LlmModelConfig | undefined): string {
 export function modelApiKeyEnv(model: LlmModelConfig | undefined): string | undefined {
   if (!model) return undefined;
   const resolved = resolveModel(model);
-  if (resolved.apiKeyEnv) return resolved.apiKeyEnv;
-  if (resolved.provider === 'anthropic') return 'ANTHROPIC_API_KEY';
-  if (resolved.provider === 'openai' || resolved.provider === 'openai-responses') return 'OPENAI_API_KEY';
-  if (resolved.provider === 'gemini') return 'GEMINI_API_KEY';
-  return undefined;
+  return resolved.apiKeyEnv ?? providerMeta(resolved.provider).defaultKeyEnv;
 }
 
 export type ModelKeySource = CredentialSource | 'missing' | 'none';
@@ -70,8 +62,11 @@ export function modelKeySource(model: LlmModelConfig | undefined): ModelKeySourc
   if (!env) return 'none';
   const primary = credentialSource(env);
   if (primary) return primary;
-  // Gemini accepts either variable; the provider already falls back this way.
-  if (env === 'GEMINI_API_KEY') return credentialSource('GOOGLE_API_KEY') ?? 'missing';
+  const resolved = model ? resolveModel(model) : undefined;
+  for (const fallback of resolved ? providerMeta(resolved.provider).fallbackKeyEnvs ?? [] : []) {
+    const source = credentialSource(fallback);
+    if (source) return source;
+  }
   return 'missing';
 }
 
@@ -103,19 +98,4 @@ export function modelCapabilities(model: LlmModelConfig): string {
   return parts.join(' · ');
 }
 
-export function createProvider(model: LlmModelConfig, llm?: LlmConfig): LLMProvider {
-  const resolved = resolveModel(model, llm);
-  switch (resolved.provider) {
-    case 'anthropic':
-      return new AnthropicProvider(resolved);
-    case 'openai':
-    case 'openai-compatible':
-      return new OpenAICompatibleProvider(resolved);
-    case 'openai-responses':
-      return new OpenAIResponsesProvider(resolved);
-    case 'gemini':
-      return new GeminiProvider(resolved);
-    default:
-      throw new Error(`opsh: unsupported LLM provider "${String((resolved as { provider?: unknown }).provider)}"`);
-  }
-}
+export { createProvider } from './providers.js';

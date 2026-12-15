@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import type { ConversationContextSnapshot } from '../agent/context.js';
+import type { ConversationContextSnapshot } from '../schema/session.js';
 import { OPSH_VERSION } from '../config/defaults.js';
 import { basicAuth, clientHeaders } from '../protocol/auth.js';
+import {
+  CLIENT_CLOSE_PATH,
+  globalEventPath,
+  requestFor,
+  runEventPath,
+} from '../protocol/routes.js';
 import { probeDaemon } from '../protocol/health.js';
 import { openHttpStream, requestHttp } from '../protocol/transport.js';
 import { SseDecoder, type SseMessage } from '../protocol/sse.js';
@@ -141,7 +147,7 @@ export class DaemonClient {
       this.runs.get(runId)?.end(run, context);
     };
     handle = this.stream(
-      () => `/api/run/${encodeURIComponent(runId)}/event?fromSeq=${sequence}`,
+      () => runEventPath(runId, sequence),
       (message) => {
         const listener = this.runs.get(runId);
         if (!listener) return;
@@ -239,7 +245,7 @@ export class DaemonClient {
   close(): void {
     if (this.ended) return;
     // Best effort: the daemon removes the client and its watcher entries now.
-    void requestHttp(`${this.baseUrl}/api/client/close`, {
+    void requestHttp(`${this.baseUrl}${CLIENT_CLOSE_PATH}`, {
       method: 'POST',
       headers: { ...this.headers, authorization: this.auth },
       timeoutMs: 1_000,
@@ -247,47 +253,9 @@ export class DaemonClient {
     this.end();
   }
 
-  private async dispatch(method: Method, params: unknown): Promise<unknown> {
-    const p = params as Record<string, unknown>;
-    switch (method) {
-      case 'daemon.info':
-        return this.json('GET', '/api/info');
-      case 'daemon.stop':
-        return this.json('POST', '/api/daemon/stop', p);
-      case 'run.start':
-        return this.json('POST', '/api/run', p);
-      case 'run.cancel':
-        return this.json('POST', `/api/run/${encodeURIComponent(String(p.runId))}/cancel`);
-      case 'run.list': {
-        const query = new URLSearchParams();
-        if (typeof p.sessionId === 'string') query.set('sessionId', p.sessionId);
-        if (p.active === true) query.set('active', 'true');
-        const suffix = query.size > 0 ? `?${query.toString()}` : '';
-        return this.json('GET', `/api/runs${suffix}`);
-      }
-      case 'run.attach':
-        return this.json('POST', `/api/run/${encodeURIComponent(String(p.runId))}/attach`, {
-          ...(p.fromSeq !== undefined ? { fromSeq: p.fromSeq } : {}),
-        });
-      case 'run.detach':
-        return this.json('POST', `/api/run/${encodeURIComponent(String(p.runId))}/detach`);
-      case 'interaction.reply':
-        return this.json(
-          'POST',
-          `/api/interaction/${encodeURIComponent(String(p.interactionId))}/reply`,
-          { reply: p.reply },
-        );
-      case 'hosts.watch':
-      case 'hosts.unwatch':
-      case 'context.refresh':
-        return this.json('POST', `/api/${method.replace('.', '/')}`, p);
-      case 'hosts.connect':
-      case 'hosts.disconnect':
-      case 'hosts.reconnect':
-        return this.json('POST', `/api/${method.replace('.', '/')}`, p);
-      default:
-        throw new Error(`opsh: unknown daemon method ${String(method)}`);
-    }
+  private async dispatch<M extends Method>(method: M, params: Params<M>): Promise<unknown> {
+    const request = requestFor(method, params);
+    return this.json(request.http, request.path, request.body);
   }
 
   private async json(httpMethod: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> {
@@ -395,7 +363,7 @@ export class DaemonClient {
   private ensureGlobal(): void {
     if (this.global || this.ended) return;
     this.global = this.stream(
-      () => '/api/event',
+      () => globalEventPath(),
       (message) => this.dispatchGlobal(message),
     );
   }

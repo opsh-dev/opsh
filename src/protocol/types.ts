@@ -1,4 +1,4 @@
-import type { ConversationContextSnapshot } from '../agent/context.js';
+import type { ConversationContextSnapshot } from '../schema/session.js';
 import type { RunbookDocument } from '../agent/runbooks.js';
 import type { AgentEvent } from '../agent/types.js';
 import type { ApprovalMode } from '../config/types.js';

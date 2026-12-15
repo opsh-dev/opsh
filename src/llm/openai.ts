@@ -10,6 +10,7 @@ import {
 } from './http.js';
 import { parseSseLine, parseToolArguments } from './stream.js';
 import { credentialFor } from './credentials.js';
+import { providerMeta } from './providerMeta.js';
 import { resolveModel } from './presets.js';
 import type {
   LLMContentBlock,
@@ -152,7 +153,9 @@ function usageOf(usage: OpenAIUsage | null | undefined, request: LLMRequest, tex
 }
 
 function apiKeyFor(model: LlmModelConfig): string | undefined {
-  const env = model.apiKeyEnv ?? (model.provider === 'openai' ? 'OPENAI_API_KEY' : undefined);
+  const env =
+    model.apiKeyEnv ??
+    (model.provider === 'openai' ? providerMeta('openai').defaultKeyEnv : undefined);
   if (!env) return undefined;
   const key = credentialFor(env);
   if (!key) {
@@ -166,7 +169,7 @@ function apiKeyFor(model: LlmModelConfig): string | undefined {
 function endpointFor(model: LlmModelConfig): string {
   const base =
     model.baseURL ??
-    (model.provider === 'openai' ? 'https://api.openai.com/v1' : undefined);
+    (model.provider === 'openai' ? providerMeta('openai').defaultBaseURL : undefined);
   if (!base) {
     throw new Error(
       `opsh: model "${model.id}" uses provider ${model.provider} but has no baseURL. Set llm.models[].baseURL or a preset.`,

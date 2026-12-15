@@ -1,6 +1,6 @@
-export const EFFORT_SETTINGS = ['default', 'low', 'medium', 'high'] as const;
+import { EFFORT_SETTINGS, type EffortSetting } from '../schema/primitives.js';
 
-export type EffortSetting = (typeof EFFORT_SETTINGS)[number];
+export { EFFORT_SETTINGS, type EffortSetting };
 export type ReasoningEffort = Exclude<EffortSetting, 'default'>;
 
 export function isEffortSetting(value: string): value is EffortSetting {

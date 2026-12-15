@@ -1,18 +1,21 @@
 import type { HostConfig } from '../../config/types.js';
-import type { ConversationContextSnapshot, ContextTurn } from '../../agent/context.js';
-import { branchTurns, contextTurnFromTask, newTurnId } from '../../agent/context.js';
-import { MAX_SESSION_TITLE_CHARS } from '../../agent/title.js';
-import type { LlmModelConfig } from '../../llm/config.js';
+import { contextTurnFromTask } from '../../agent/context.js';
 import {
+  branchTurns,
   DEFAULT_SESSION_TITLE,
-  SessionStore,
   hasSessionContent,
+  mergeContextSnapshot,
+  newTurnId,
   titleFromPrompt,
+  type ContextTurn,
+  type ConversationContextSnapshot,
   type SessionFile,
   type SessionSummary,
   type SessionUi,
-  mergeContextSnapshot,
-} from '../../agent/session.js';
+} from '../../schema/session.js';
+import { MAX_SESSION_TITLE_CHARS } from '../../agent/title.js';
+import type { LlmModelConfig } from '../../llm/config.js';
+import { SessionStore } from '../../agent/session.js';
 import { resolveTarget, targetCountLabel } from '../../core/target.js';
 import type { TaskRecord } from '../../core/types.js';
 import { modelDisplay } from '../../llm/registry.js';

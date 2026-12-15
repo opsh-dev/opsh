@@ -1,9 +1,16 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { LlmModelConfig, LlmProviderKind } from './config.js';
+import { LLM_PROVIDER_KINDS, type LlmModelConfig, type LlmProviderKind } from './config.js';
 import { modelCatalogPath } from '../util/paths.js';
 import { MODEL_CATALOG, type CatalogProvider } from './catalogData.js';
 import { getModelCatalog, setModelCatalog } from './catalog.js';
+import {
+  catalogPresetId,
+  KEYLESS_CATALOG_PROVIDERS,
+  legacyCatalogProviderId,
+  providerKindForCatalog,
+  providerMeta,
+} from './providerMeta.js';
 import { PROVIDER_PRESETS } from './presets.js';
 
 const CATALOG_URL = 'https://models.dev/api.json';
@@ -20,51 +27,6 @@ export interface CatalogLoadResult {
   updatedAt?: number;
   error?: string;
 }
-
-const LOCAL_PROVIDERS = new Set(['lmstudio', 'ollama', 'vllm']);
-const PRESET_ALIASES: Record<string, string> = {
-  togetherai: 'together',
-  'together-ai': 'together',
-};
-const LEGACY_PROVIDER_IDS: Record<string, string> = {
-  google: 'gemini',
-};
-const OPENAI_COMPATIBLE_NPM = new Set([
-  '@ai-sdk/openai-compatible',
-  '@openrouter/ai-sdk-provider',
-  '@ai-sdk/xai',
-  '@ai-sdk/groq',
-  '@ai-sdk/mistral',
-  '@ai-sdk/cerebras',
-  '@ai-sdk/togetherai',
-  '@ai-sdk/deepinfra',
-  '@ai-sdk/perplexity',
-  '@ai-sdk/fireworks',
-]);
-const COMPATIBLE_PROVIDER_IDS = new Set([
-  'openrouter',
-  'deepseek',
-  'xai',
-  'groq',
-  'mistral',
-  'cerebras',
-  'togetherai',
-  'together',
-  'deepinfra',
-  'perplexity',
-  'fireworks',
-  'lmstudio',
-  'ollama',
-  'vllm',
-  'openai-compatible',
-]);
-const PROVIDER_KINDS = new Set<LlmProviderKind>([
-  'anthropic',
-  'openai',
-  'openai-compatible',
-  'openai-responses',
-  'gemini',
-]);
 
 interface CatalogCache {
   version: number;
@@ -119,22 +81,14 @@ function asStringArray(value: unknown): string[] {
 }
 
 function presetFor(providerId: string) {
-  return PROVIDER_PRESETS[PRESET_ALIASES[providerId] ?? providerId];
-}
-
-/** Map a models.dev provider to the provider adapters opsh can actually speak. */
-function providerKind(providerId: string, npm: string | undefined): LlmProviderKind | undefined {
-  if (providerId === 'anthropic' || npm === '@ai-sdk/anthropic') return 'anthropic';
-  if (providerId === 'openai' || npm === '@ai-sdk/openai') return 'openai';
-  if (providerId === 'google' || npm === '@ai-sdk/google') return 'gemini';
-  if (npm && OPENAI_COMPATIBLE_NPM.has(npm)) return 'openai-compatible';
-  if (COMPATIBLE_PROVIDER_IDS.has(providerId)) return 'openai-compatible';
-  return undefined;
+  return PROVIDER_PRESETS[catalogPresetId(providerId)];
 }
 
 function keyEnvFor(providerId: string, env: readonly string[]): string | undefined {
-  if (LOCAL_PROVIDERS.has(providerId)) return undefined;
-  if (providerId === 'google' && env.includes('GEMINI_API_KEY')) return 'GEMINI_API_KEY';
+  if (KEYLESS_CATALOG_PROVIDERS.has(providerId)) return undefined;
+  if (providerKindForCatalog(providerId) === 'gemini' && env.includes('GEMINI_API_KEY')) {
+    return 'GEMINI_API_KEY';
+  }
   return env[0] ?? presetFor(providerId)?.apiKeyEnv;
 }
 
@@ -154,12 +108,12 @@ function baseURLFor(
 ): string | undefined {
   const base = providerApi ?? presetFor(providerId)?.baseURL;
   if (base) return kind === 'anthropic' ? anthropicBaseURLFor(base) : base;
-  if (kind === 'openai-responses') return 'https://api.openai.com/v1';
+  if (kind === 'openai-responses') return providerMeta(kind).defaultBaseURL;
   return undefined;
 }
 
 function legacyIdFor(providerId: string, modelId: string): string | undefined {
-  const legacyProviderId = LEGACY_PROVIDER_IDS[providerId] ?? providerId;
+  const legacyProviderId = legacyCatalogProviderId(providerId);
   const legacyProvider = MODEL_CATALOG.find((provider) => provider.id === legacyProviderId);
   return legacyProvider?.models.find((model) => model.model === modelId)?.id;
 }
@@ -208,7 +162,7 @@ function normalizeModel(
 
   const env = asStringArray(provider.env);
   const apiKeyEnv = keyEnvFor(providerId, env);
-  const presetId = PRESET_ALIASES[providerId] ?? providerId;
+  const presetId = catalogPresetId(providerId);
   const preset = PROVIDER_PRESETS[presetId];
   const apiKeyHeader = preset?.apiKeyHeader;
   const baseURL = baseURLFor(providerId, asString(provider.api), kind);
@@ -224,7 +178,7 @@ function normalizeModel(
   const cacheWriteCostPerMTok = asNumber(cost?.cache_write);
   const reasoning = asBoolean(model.reasoning) === true;
   const needsCompletionTokens = reasoning || /^(?:gpt-5|gpt-6|o[3-9])/.test(servedId);
-  const local = LOCAL_PROVIDERS.has(providerId);
+  const local = KEYLESS_CATALOG_PROVIDERS.has(providerId);
   const supportsTools = asBoolean(model.tool_call) !== false;
   const supportsVision = asBoolean(model.attachment) === true || inputs.some((item) => item.startsWith('image/'));
 
@@ -271,7 +225,7 @@ export function normalizeModelsDevCatalog(raw: unknown): CatalogProvider[] {
     const providerId = asString(provider.id);
     const providerName = asString(provider.name);
     if (!providerId || !providerName || seenProviders.has(providerId)) continue;
-    const kind = providerKind(providerId, asString(provider.npm));
+    const kind = providerKindForCatalog(providerId, asString(provider.npm));
     if (!kind) continue;
     const modelsRecord = asRecord(provider.models);
     if (!modelsRecord) continue;
@@ -311,7 +265,7 @@ function isCatalogProvider(value: unknown): value is CatalogProvider {
       Boolean(asString(model!.id)) &&
       Boolean(asString(model!.model)) &&
       typeof model!.provider === 'string' &&
-      PROVIDER_KINDS.has(model!.provider as LlmProviderKind)
+      (LLM_PROVIDER_KINDS as readonly string[]).includes(model!.provider)
     );
   });
 }
