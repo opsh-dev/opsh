@@ -9,3 +9,21 @@ export function wheelRows(event: WheelEventLike): number {
   if (direction === 'down') return 1;
   return 0;
 }
+
+export interface PointerPoint {
+  x: number;
+  y: number;
+}
+
+/**
+ * True when a left-button press and release form a click on the same cell
+ * without dragging. A drag is a native text selection and must not activate
+ * clickable transcript rows.
+ */
+export function isClickRelease(
+  press: PointerPoint | null,
+  release: PointerPoint,
+  dragged: boolean,
+): boolean {
+  return press !== null && !dragged && press.x === release.x && press.y === release.y;
+}

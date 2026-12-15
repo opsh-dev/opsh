@@ -15,7 +15,7 @@ import {
 import { groupIcon, toolHostSuffix, toolParts, toolStepLine } from '../../transcript/toolGroup.js';
 import { textAttributes } from '../style.js';
 import { useTheme } from '../ThemeProvider.js';
-import { hostSurface, Rail, railColor } from './primitives.js';
+import { hostSurface, Rail, railColor, useClickToggle } from './primitives.js';
 import { UserPrompt } from './UserPrompt.js';
 import { useExpanded } from './viewState.js';
 
@@ -232,6 +232,7 @@ export function ToolStep(props: { group: ToolGroup }): React.ReactNode {
   // Tool/command blocks start expanded; clicking the header collapses the
   // per-host output without hiding the whole turn.
   const [expanded, toggle] = useExpanded(props.group.id, true);
+  const click = useClickToggle(toggle);
   return (
     <Rail
       color={
@@ -240,10 +241,7 @@ export function ToolStep(props: { group: ToolGroup }): React.ReactNode {
           : theme.border.base
       }
     >
-      <box
-        flexDirection="column"
-        onMouseDown={toggle}
-      >
+      <box flexDirection="column" {...click}>
         <text wrapMode="word">
           <span fg={theme.text.faint}>{expanded ? `${GLYPHS.expand} ` : `${GLYPHS.collapse} `}</span>
           <span fg={theme.text.base}>{toolStepLine(props.group)}</span>
