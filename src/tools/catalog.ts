@@ -27,6 +27,7 @@ const TOOL_CATALOG = new Map<string, ToolCatalogEntry>([
   ['list_jobs', { label: 'jobs', count: 'other' }],
   ['job_output', { label: 'job output', count: 'other' }],
   ['job_stop', { label: 'stop job', count: 'other' }],
+  ['job_wait', { label: 'wait job', count: 'other' }],
   ['write_file', { label: 'write', count: 'edits' }],
   ['edit_file', { label: 'edit', count: 'edits' }],
   ['multi_edit', { label: 'multi-edit', count: 'edits' }],

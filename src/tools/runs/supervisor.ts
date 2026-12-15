@@ -80,6 +80,7 @@ export class RunSupervisor {
   private readonly records = new Map<RunId, RunRecord>();
   private readonly handles = new Map<RunId, RunningCommand>();
   private readonly outputs = new Map<RunId, { stdout: CappedText; stderr: CappedText }>();
+  private readonly waiters = new Map<RunId, Array<() => void>>();
   private readonly maxRetained: number;
   private readonly now: () => number;
 
@@ -193,12 +194,25 @@ export class RunSupervisor {
       spec.signal.removeEventListener('abort', onAbort);
       this.handles.delete(id);
       this.emitEnd(record);
+      this.settleWaiters(id);
       this.prune();
     }
   }
 
   get(id: RunId): RunRecord | undefined {
     return this.records.get(id);
+  }
+
+  /** Resolve with the terminal record, or immediately when the run already ended. */
+  wait(id: RunId): Promise<RunRecord | undefined> {
+    const record = this.records.get(id);
+    if (!record) return Promise.resolve(undefined);
+    if (isTerminalStatus(record.status)) return Promise.resolve(record);
+    return new Promise((resolve) => {
+      const pending = this.waiters.get(id) ?? [];
+      pending.push(() => resolve(record));
+      this.waiters.set(id, pending);
+    });
   }
 
   /** Retained streamed output for one run. */
@@ -279,6 +293,13 @@ export class RunSupervisor {
     } catch {
       // Observers must never break the run they observe.
     }
+  }
+
+  private settleWaiters(id: RunId): void {
+    const pending = this.waiters.get(id);
+    if (!pending) return;
+    this.waiters.delete(id);
+    for (const resolve of pending) resolve();
   }
 
   private emitEnd(record: RunRecord): void {

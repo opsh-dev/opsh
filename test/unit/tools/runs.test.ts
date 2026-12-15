@@ -211,6 +211,26 @@ describe('RunSupervisor', () => {
     expect(supervisor.get(started.runId)?.status).toBe('exited');
   });
 
+  it('resolves wait when a background run becomes terminal', async () => {
+    const handles: FakeHandle[] = [];
+    const supervisor = new RunSupervisor(sessions(handles));
+    const started = supervisor.start(spec());
+    await flush();
+
+    let settled = false;
+    const waiting = supervisor.wait(started.runId).then((record) => {
+      settled = true;
+      return record;
+    });
+    await flush();
+    expect(settled).toBe(false);
+    handles[0]!.finish(execResult({ stdout: 'done' }));
+    const record = await waiting;
+    expect(settled).toBe(true);
+    expect(record?.status).toBe('exited');
+    await expect(supervisor.wait(started.runId)).resolves.toMatchObject({ status: 'exited' });
+  });
+
   it('stops a background run requested before its handle exists', async () => {
     const handles: FakeHandle[] = [];
     const supervisor = new RunSupervisor(sessions(handles));

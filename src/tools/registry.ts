@@ -172,7 +172,7 @@ const TOOLS: ToolSpec[] = [
   defineTool({
     name: 'run_command',
     description:
-      'Run one shell command. scope "local" runs it in the launch workspace with your local user privileges; it always asks and is not sandboxed. scope "remote" requires hosts from the current target set; commands are risk-classified and modifying or destructive commands need approval. Set background true for a long-running remote command; use list_jobs, job_output, and job_stop to follow it. Always set a timeout.',
+      'Run one shell command. scope "local" runs it in the launch workspace with your local user privileges; it always asks and is not sandboxed. scope "remote" requires hosts from the current target set; commands are risk-classified and modifying or destructive commands need approval. Set background true for a long-running remote command; use job_wait to block for its result, or list_jobs/job_output/job_stop to inspect or stop it. Always set a timeout.',
     input: z
       .object({
         scope,
@@ -193,7 +193,7 @@ const TOOLS: ToolSpec[] = [
           .boolean()
           .optional()
           .describe(
-            'Remote scope only. Start the command, return its run id immediately, and keep it running after this tool call. Use job_output to read it.',
+            'Remote scope only. Start the command, return its run id immediately, and keep it running after this tool call. Use job_wait to wait for completion, or job_output to read retained output.',
           ),
       })
       .strict(),
@@ -383,7 +383,7 @@ const TOOLS: ToolSpec[] = [
   defineTool({
     name: 'list_jobs',
     description:
-      'List background jobs in this workspace. By default only active jobs are shown; set all true to include finished jobs. Use job_output to read a job and job_stop to cancel one started by this task.',
+      'List background jobs in this workspace. By default only active jobs are shown; set all true to include finished jobs. Use job_wait to wait for one, job_output to read it, and job_stop to cancel one started by this task.',
     input: z
       .object({
         all: z.boolean().optional().describe('Include finished jobs. Defaults to false.'),
@@ -427,6 +427,27 @@ const TOOLS: ToolSpec[] = [
     parallelSafe: false,
     planGate: false,
     handler: (executor, input, context) => executor.jobStop(input, context),
+  }),
+  defineTool({
+    name: 'job_wait',
+    description:
+      'Block until a background run_command finishes, then return its final status and retained output. Prefer this over repeatedly polling job_output; if the timeout expires while the job is still running, continue other work or call job_wait again.',
+    input: z
+      .object({
+        id: z.string().min(1).describe('Run id returned by a background run_command.'),
+        timeout: z
+          .number()
+          .min(1)
+          .max(300)
+          .optional()
+          .describe('Maximum seconds to wait. Defaults to 60, maximum 300.'),
+      })
+      .strict(),
+    availableInPlan: true,
+    blockedInPlan: false,
+    parallelSafe: false,
+    planGate: false,
+    handler: (executor, input, context) => executor.jobWait(input, context),
   }),
   defineTool({
     name: 'write_file',
@@ -722,7 +743,7 @@ export function toolStartInfo(
   }
   let detail = name;
   if (typeof input.url === 'string') detail = input.url;
-  else if (name === 'read_output' || name === 'job_output' || name === 'job_stop') {
+  else if (name === 'read_output' || name === 'job_output' || name === 'job_stop' || name === 'job_wait') {
     detail = typeof input.id === 'string' ? input.id : name;
   } else if (typeof input.question === 'string') detail = input.question;
   else if (name === 'propose_plan' || name === 'summarize') detail = '';

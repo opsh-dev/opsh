@@ -74,6 +74,7 @@ describe('turn counts', () => {
       'list_jobs',
       'job_output',
       'job_stop',
+      'job_wait',
       'propose_plan',
       'ask_user',
       'update_todo',
@@ -86,7 +87,7 @@ describe('turn counts', () => {
       edits: 6,
       reads: 3,
       searches: 2,
-      other: 10,
+      other: 11,
       failed: 0,
       running: 0,
     });

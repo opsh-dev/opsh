@@ -107,6 +107,35 @@ describe('toolResultForModel', () => {
     expect(text).toContain('reload nginx');
   });
 
+  it('points truncated output with an output id to read_output', () => {
+    const longOutput = 'log line\n'.repeat(500);
+    const text = toolResultForModel(
+      result([host({ stdout: longOutput, outputId: 'out_test_12345678', truncated: true })]),
+      redactor,
+      4_000,
+    );
+    expect(text).toContain('use read_output with output_id=out_test_12345678');
+    expect(text).not.toContain('full output is in the task history');
+    expect(text.length).toBeLessThanOrEqual(4_000);
+  });
+
+  it('does not claim an unpersisted truncated output is in task history', () => {
+    const longOutput = 'log line\n'.repeat(500);
+    const text = toolResultForModel(
+      result([host({ stdout: longOutput, truncated: true })]),
+      redactor,
+      4_000,
+    );
+    expect(text).toContain('full output was not retained');
+    expect(text).not.toContain('full output is in the task history');
+  });
+
+  it('keeps the task-history note when only the rendered result is clipped', () => {
+    const longOutput = 'log line\n'.repeat(500);
+    const text = toolResultForModel(result([host({ stdout: longOutput })]), redactor, 4_000);
+    expect(text).toContain('full output is in the task history');
+  });
+
   it('does not add a truncation note to a small result', () => {
     const text = toolResultForModel(result([host({ stdout: 'ok' })]), redactor);
     expect(text).not.toContain('characters omitted');

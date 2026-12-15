@@ -133,7 +133,7 @@ WORKFLOW:
 ${focus}${commandStyle}
 ${workflow}
 - Run independent read-only calls (glob, grep, read_file, list_files) together; they run at the same time, so they cannot depend on each other.
-- Use run_command with background true for long-running remote work, then list_jobs and job_output. Do not poll in a loop; the job keeps running between turns.
+- Use run_command with background true for long-running remote work, then job_wait when you need its result. Do not poll job_output in a loop; the job keeps running between turns.
 - Use glob to find files and grep to find code before reading whole files. Do not read every file in a tree just to review it. Prefer glob over list_files; list a directory only when the selection is genuinely directory-shaped.
 - For a large file, read successive line ranges with read_file line_offset and line_limit instead of retrying the same call with a larger limit. Line output is numbered. Byte offset and max_bytes remain available for byte-oriented ranges. A range past the response budget is truncated, not rejected.
 - When done, ${finish}. Keep it concise and operational.

@@ -49,7 +49,8 @@ prunes sets older than 7 days or beyond 200 retained sets.
 
 `run_command` accepts `background: true` for remote commands. The call returns
 a run id immediately; the command keeps running while the task continues. Use
-`list_jobs` to find active runs (or `all: true` for finished ones), `job_output`
+`list_jobs` to find active runs (or `all: true` for finished ones), `job_wait`
+to block until a job finishes (with an optional timeout in seconds), `job_output`
 to read retained output, and `job_stop` to cancel a job started by the current
 task. Local background commands are not supported; run a foreground local
 command or start the process outside opsh. Jobs started by another task are

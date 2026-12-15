@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { RunRecord } from '../../../src/core/types.js';
 import { Redactor } from '../../../src/safety/redaction.js';
-import { jobOutput, jobStop, listJobs } from '../../../src/tools/executor/jobs.js';
+import { jobOutput, jobStop, jobWait, listJobs } from '../../../src/tools/executor/jobs.js';
 import type { ToolRuntime } from '../../../src/tools/executor/runtime.js';
 import type { ToolContext, ToolResult } from '../../../src/tools/executor/types.js';
 
@@ -20,7 +20,10 @@ function record(overrides: Partial<RunRecord> = {}): RunRecord {
   };
 }
 
-function runtime(recordValue: RunRecord): {
+function runtime(
+  recordValue: RunRecord,
+  wait: () => Promise<RunRecord | undefined> = async () => recordValue,
+): {
   runtime: ToolRuntime;
   stop: ReturnType<typeof vi.fn>;
   audit: ReturnType<typeof vi.fn>;
@@ -34,6 +37,7 @@ function runtime(recordValue: RunRecord): {
         get: (id: string) => (id === recordValue.id ? recordValue : undefined),
         getOutput: () => ({ stdout: 'line one\nline two\n', stderr: 'error', truncated: false }),
         stop,
+        wait: vi.fn(async (_id: string) => wait()),
       },
       options: {
         redactor: new Redactor(),
@@ -61,9 +65,57 @@ function runtime(recordValue: RunRecord): {
   };
 }
 
-const context = (taskId = 'task-a'): ToolContext => ({ taskId, prompt: 'follow logs' }) as ToolContext;
+const context = (taskId = 'task-a'): ToolContext =>
+  ({ taskId, prompt: 'follow logs', signal: new AbortController().signal }) as ToolContext;
 
 describe('job tools', () => {
+  it('waits for a job and returns its final status and output', async () => {
+    const done = record({ status: 'exited', exitCode: 0, durationMs: 150 });
+    const { runtime: tool, audit } = runtime(done);
+    const result = await jobWait(tool, { id: 'run_test_job' }, context());
+    expect(result.ok).toBe(true);
+    expect(result.summary).toContain('exited');
+    expect(result.results[0]?.stdout).toContain('line one');
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ rule: 'job.wait' }));
+  });
+
+  it('reports a failed job as a failed wait', async () => {
+    const done = record({ status: 'failed', exitCode: 2, durationMs: 50 });
+    const { runtime: tool } = runtime(done);
+    const result = await jobWait(tool, { id: 'run_test_job' }, context());
+    expect(result.ok).toBe(false);
+    expect(result.summary).toContain('failed');
+    expect(result.results[0]?.status).toBe('failed');
+  });
+
+  it('returns while the job is still running when the wait times out', async () => {
+    vi.useFakeTimers();
+    try {
+      const stillRunning = runtime(record(), () => new Promise<RunRecord | undefined>(() => {}));
+      const pending = jobWait(stillRunning.runtime, { id: 'run_test_job', timeout: 1 }, context());
+      await vi.advanceTimersByTimeAsync(1_000);
+      const result = await pending;
+      expect(result.ok).toBe(true);
+      expect(result.summary).toContain('still running after 1s');
+      expect(result.data).toMatchObject({ timedOut: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('cancels a wait when the task signal aborts', async () => {
+    const { runtime: tool } = runtime(record(), () => new Promise<RunRecord | undefined>(() => {}));
+    const controller = new AbortController();
+    controller.abort();
+    const result = await jobWait(
+      tool,
+      { id: 'run_test_job' },
+      { ...context(), signal: controller.signal } as ToolContext,
+    );
+    expect(result.ok).toBe(false);
+    expect(result.summary).toContain('Cancelled');
+  });
+
   it('lists active jobs', () => {
     const { runtime: tool } = runtime(record());
     const result = listJobs(tool, {}, context());

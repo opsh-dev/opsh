@@ -53,7 +53,7 @@ describe('tool registry', () => {
 
   it('defines every tool once with a consistent model schema', () => {
     const names = toolsForMode(false, true, true).map((tool) => tool.name);
-    expect(names).toHaveLength(22);
+    expect(names).toHaveLength(23);
     for (const name of names) {
       expect(toolCatalogEntry(name), `missing transcript metadata for ${name}`).toBeDefined();
     }

@@ -3,7 +3,7 @@ import type { AuditEntry, CommandResult } from '../core/types.js';
 import type { Redactor } from '../safety/redaction.js';
 import { truncateMiddle } from '../util/text.js';
 import { askUser, proposePlan, summarize, updateTodo } from './executor/agentTools.js';
-import { jobOutput, jobStop, listJobs } from './executor/jobs.js';
+import { jobOutput, jobStop, jobWait, listJobs } from './executor/jobs.js';
 import { persistOutput, readOutput as readOutputTool } from './executor/outputs.js';
 import { webFetch } from './executor/webfetch.js';
 import {
@@ -345,6 +345,10 @@ export class ToolExecutor implements ToolRuntime {
     return jobStop(this.scoped(context), input, context);
   }
 
+  jobWait(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    return jobWait(this.scoped(context), input, context);
+  }
+
   webFetch(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
     return webFetch(this.scoped(context), input, context);
   }
@@ -354,10 +358,14 @@ export class ToolExecutor implements ToolRuntime {
 export const DEFAULT_MAX_TOOL_RESULT_CHARS = 12_000;
 
 /** Clip the middle of output so the start and the end (often the error) both survive. */
-function clipText(text: string, maxChars: number): string {
+function clipText(
+  text: string,
+  maxChars: number,
+  noteFor: (omitted: number) => string = (omitted) => `\n[... ${omitted} characters omitted]\n`,
+): string {
   const chars = Array.from(text);
   if (chars.length <= maxChars) return text;
-  const note = `\n[... ${chars.length - maxChars} characters omitted; full output is in the task history]\n`;
+  const note = noteFor(chars.length - maxChars);
   const budget = Math.max(0, maxChars - note.length);
   if (budget === 0) return note.trim();
   const head = Math.floor(budget * 0.7);
@@ -422,8 +430,17 @@ export function toolResultForModel(
 
   const sections = hosts.map((host, index) => {
     const lines = [headers[index]!];
-    if (host.stdout) lines.push(`stdout:\n${clipText(host.stdout, share)}`);
-    if (host.stderr) lines.push(`stderr:\n${clipText(host.stderr, share)}`);
+    const noteFor = (omitted: number): string => {
+      if (host.outputId) {
+        return `\n[... ${omitted} characters omitted; use read_output with output_id=${host.outputId}]\n`;
+      }
+      if (host.truncated) {
+        return `\n[... ${omitted} characters omitted; full output was not retained]\n`;
+      }
+      return `\n[... ${omitted} characters omitted; full output is in the task history]\n`;
+    };
+    if (host.stdout) lines.push(`stdout:\n${clipText(host.stdout, share, noteFor)}`);
+    if (host.stderr) lines.push(`stderr:\n${clipText(host.stderr, share, noteFor)}`);
     return lines.join('\n');
   });
 

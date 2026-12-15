@@ -263,7 +263,7 @@ export async function runCommand(
           runId: started.runId,
           background: true,
           exitCode: 0,
-          stdout: `Started background run ${started.runId}. Follow it with job_output.`,
+          stdout: `Started background run ${started.runId}. Use job_wait to wait for it or job_output to read output.`,
           stderr: '',
           durationMs: 0,
           timedOut: false,
@@ -412,7 +412,7 @@ export async function runCommand(
   );
   const startedBackground = ordered.filter((item) => item.background === true).length;
   const summary = startedBackground > 0
-    ? `Started ${startedBackground} background job(s); use job_output with the run_id to follow them`
+    ? `Started ${startedBackground} background job(s); use job_wait with the run_id to wait for them, or job_output to read output`
     : `${ordered.length} host(s): ${toolResults.filter((item) => item.status === 'ok').length} ok, ${
         toolResults.filter((item) => item.status === 'failed' || item.status === 'timeout').length
       } failed, ${toolResults.filter((item) => item.status === 'skipped').length} skipped${
