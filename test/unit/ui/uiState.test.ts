@@ -445,6 +445,37 @@ describe('agent turn state', () => {
     expect(outputB?.stdout).toBe('B');
   });
 
+  it('shows failure reasons for settled tools without host output', () => {
+    const store = new UIStore();
+    const stream = makeStream(store);
+    stream.handleAgentEvent({
+      type: 'task-start',
+      task: { id: 'failed-1', startedAt: new Date().toISOString() },
+    } as never);
+    const emit = (event: Record<string, unknown>): void =>
+      stream.handleAgentEvent({ type: 'tool-event', event } as never);
+
+    emit({ type: 'tool-start', callId: 'call-a', name: 'run_command', summary: 'modifying: uptime', hosts: [] });
+    emit({
+      type: 'tool-result',
+      callId: 'call-a',
+      name: 'run_command',
+      result: {
+        tool: 'run_command',
+        ok: false,
+        summary: 'Invalid arguments for tool "run_command"\n- path: missing',
+        results: [],
+      },
+    });
+
+    const transcript = store.getSnapshot().transcript;
+    expect(transcript.find((item) => item.kind === 'tool')).toMatchObject({ ok: false });
+    expect(transcript.find((item) => item.kind === 'notice')).toMatchObject({
+      tone: 'warn',
+      text: expect.stringContaining('Invalid arguments for tool "run_command"'),
+    });
+  });
+
   it('toggles the active turn from the controller', () => {
     const controller = new AppController();
     const state = controller.getSnapshot();

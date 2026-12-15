@@ -37,7 +37,7 @@ function ok(name: string, extra: Partial<ToolResult> = {}): ToolResult {
 }
 
 function runtime(
-  execute: (toolUse: LLMToolUseBlock) => ToolResult | Promise<ToolResult>,
+  execute: (toolUse: LLMToolUseBlock, planApproved?: boolean) => ToolResult | Promise<ToolResult>,
   options: { planFirst?: boolean } = {},
 ): { runtime: AgentRuntime; events: AgentEvent[] } {
   const events: AgentEvent[] = [];
@@ -49,17 +49,29 @@ function runtime(
       executor: { options: { config: { concurrency: 4 } } },
     },
     emit: (event: AgentEvent) => events.push(event),
-    executeTool: (toolUse: LLMToolUseBlock) => execute(toolUse),
+    executeTool: (
+      toolUse: LLMToolUseBlock,
+      _task: TaskRecord,
+      _targetSet: Set<string>,
+      _run: RunTaskOptions,
+      _signal: AbortSignal,
+      planApproved?: boolean,
+    ) => execute(toolUse, planApproved),
   } as unknown as AgentRuntime;
   return { runtime: value, events };
 }
 
 describe('runToolTurn', () => {
-  it('blocks a remote mutation on a multi-host target until a plan is approved', async () => {
-    const executed: string[] = [];
-    const { runtime: agentRuntime } = runtime((toolUse) => {
-      executed.push(toolUse.name);
-      return ok(toolUse.name);
+  it('forwards plan approval and records blocked results', async () => {
+    const seen: Array<boolean | undefined> = [];
+    const { runtime: agentRuntime } = runtime((toolUse, planApproved) => {
+      seen.push(planApproved);
+      return {
+        tool: toolUse.name,
+        ok: false,
+        summary: 'BLOCKED: a plan is required before running or writing on a multi-host target. Call propose_plan first.',
+        results: [],
+      };
     });
     const current = task();
 
@@ -74,7 +86,8 @@ describe('runToolTurn', () => {
       activity: new ActivityRecorder(),
     });
 
-    expect(executed).toEqual([]);
+    expect(seen).toEqual([false]);
+    expect(current.toolCalls.map((call) => call.id)).toEqual(['call-1']);
     expect(result.stop).toBe(false);
     expect(result.toolResults[0]).toMatchObject({
       type: 'tool_result',

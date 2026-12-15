@@ -477,13 +477,18 @@ export class TranscriptStream {
         const toolId = this.toolIdFor(event.callId);
         const hadGroup = Boolean(toolId);
         this.reconcileToolResults(event.result, toolId);
-        // Results with a tool block are self-explanatory. Keep a compact
-        // notice for tools that never emitted a tool-start event.
+        // Results with host output are self-explanatory. Keep a compact notice
+        // for tools that never emitted a tool-start event, and for failures
+        // with no host sections so validation and plan-gate reasons stay visible.
         if (!hadGroup) {
           this.deps.notice(
             `${event.result.tool}: ${event.result.summary}`,
             event.result.ok ? 'info' : 'warn',
           );
+        } else if (!event.result.ok && event.result.results.length === 0) {
+          const firstLine = event.result.summary.split('\n')[0]?.trim() ?? '';
+          const detail = firstLine.length > 240 ? `${firstLine.slice(0, 239)}…` : firstLine;
+          this.addTurnNotice(`${event.result.tool}: ${detail}`, 'warn');
         }
         if (toolId) {
           const transcript = [...this.deps.getState().transcript];

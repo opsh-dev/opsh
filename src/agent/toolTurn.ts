@@ -6,18 +6,11 @@ import {
   type ToolResult,
 } from '../tools/executor.js';
 import type { TaskPlan, TaskRecord } from '../core/types.js';
-import { isParallelTool, isPlanGatedTool } from '../tools/registry.js';
+import { isParallelTool } from '../tools/registry.js';
 import { mapLimit } from '../util/mapLimit.js';
 import type { ActivityRecorder } from './activity.js';
 import type { AgentRuntime } from './runtime.js';
 import type { RunTaskOptions } from './types.js';
-
-/** A multi-host plan gate applies to remote mutations, not local workspace work. */
-function isRemoteMutation(name: string, input: Record<string, unknown>): boolean {
-  if (!isPlanGatedTool(name)) return false;
-  if (input.scope === 'local') return false;
-  return input.scope === 'remote' || Array.isArray(input.hosts);
-}
 
 export interface ToolTurnOptions {
   runtime: AgentRuntime;
@@ -56,16 +49,8 @@ export async function runToolTurn(options: ToolTurnOptions): Promise<ToolTurnRes
   for (const toolUse of toolUses) activity.tool(toolUse.id);
 
   const runOne = async (toolUse: LLMToolUseBlock): Promise<ToolResult> => {
-    if (signal.aborted) {
-      return {
-        tool: toolUse.name,
-        ok: false,
-        summary: 'Cancelled by operator before execution.',
-        results: [],
-      };
-    }
     try {
-      return await runtime.executeTool(toolUse, task, targetSet, run, signal);
+      return await runtime.executeTool(toolUse, task, targetSet, run, signal, planApproved);
     } catch (error) {
       const message = engine.redactor.redact(
         error instanceof Error ? error.message : String(error),
@@ -103,23 +88,6 @@ export async function runToolTurn(options: ToolTurnOptions): Promise<ToolTurnRes
       break;
     }
     const toolUse = toolUses[index]!;
-    if (
-      engine.planFirst &&
-      run.targetHosts.length > 1 &&
-      !planApproved &&
-      isRemoteMutation(toolUse.name, toolUse.input)
-    ) {
-      toolResults.push({
-        type: 'tool_result',
-        tool_use_id: toolUse.id,
-        tool_name: toolUse.name,
-        content:
-          'BLOCKED: a plan is required before running or writing on a multi-host target. Call propose_plan first.',
-        is_error: true,
-      });
-      index++;
-      continue;
-    }
 
     if (isParallelTool(toolUse.name)) {
       const group: LLMToolUseBlock[] = [];

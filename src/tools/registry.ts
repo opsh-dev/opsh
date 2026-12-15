@@ -654,29 +654,47 @@ const TOOLS: ToolSpec[] = [
 ];
 
 
-/** Tools whose handler emits its own tool-start/tool-result pair. */
-const EVENT_TOOLS = new Set([
-  'run_command',
-  'list_files',
-  'glob',
-  'grep',
-  'read_file',
-  'write_file',
-  'edit_file',
-  'multi_edit',
-  'delete_file',
-  'move_file',
-  'mkdir',
-  'upload_file',
-  'download_file',
-]);
-
-export function toolEmitsEvents(name: string): boolean {
-  return EVENT_TOOLS.has(name);
-}
-
 /** Short, redaction-safe label for a tool call before its handler runs. */
-export function toolStartSummary(name: string, input: Record<string, unknown>): string {
+export function toolStartSummary(
+  name: string,
+  input: Record<string, unknown>,
+  commandRisk?: 'read-only' | 'modifying' | 'destructive',
+): string {
+  const text = (key: string): string =>
+    typeof input[key] === 'string' ? input[key].trim() : '';
+  const path = text('path');
+  switch (name) {
+    case 'run_command':
+      return `${commandRisk ?? 'modifying'}: ${text('command') || name}`;
+    case 'read_file':
+      return `read-only: read ${path || '.'}`;
+    case 'list_files':
+      return `read-only: ${path || '.'}`;
+    case 'glob':
+    case 'grep': {
+      const pattern = text('pattern');
+      const scope = path ? ` in ${path}` : '';
+      return `read-only: ${pattern || name}${scope}`;
+    }
+    case 'write_file':
+      return `modifying: write ${path || '.'}`;
+    case 'edit_file':
+      return `modifying: edit ${path || '.'}`;
+    case 'multi_edit':
+      return `modifying: multi-edit ${path || '.'}`;
+    case 'delete_file':
+      return `destructive: ${path || '.'}`;
+    case 'move_file':
+      return `modifying: ${text('from') || '.'} -> ${text('to') || '.'}`;
+    case 'mkdir':
+      return `modifying: ${path || '.'}`;
+    case 'upload_file':
+      return `modifying: upload ${text('local_path') || '.'} -> ${text('remote_path') || '.'}`;
+    case 'download_file':
+      return `modifying: download ${text('remote_path') || '.'} -> ${text('local_path') || '.'}`;
+    default:
+      break;
+  }
   if (typeof input.url === 'string') return input.url;
   if (name === 'read_output' || name === 'job_output' || name === 'job_stop') {
     return typeof input.id === 'string' ? input.id : name;

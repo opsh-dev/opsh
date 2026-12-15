@@ -208,40 +208,12 @@ describe('unified scope operations', () => {
     expect(remote.summary).toMatch(/no remote hosts are selected/i);
   });
 
-  it('emits live tool events for local file tools', async () => {
+  it('leaves tool lifecycle events to the agent layer', async () => {
     const { executor, context, events } = await setup();
 
     const read = await executor.readFile({ scope: 'local', path: 'a.txt' }, context);
     expect(read.ok).toBe(true);
-    expect(events.map((event) => event.type)).toEqual(['tool-start', 'tool-result']);
-    expect(events[0]).toMatchObject({
-      type: 'tool-start',
-      name: 'read_file',
-      summary: 'read-only: read a.txt',
-      hosts: ['local'],
-    });
-    expect(events[1]).toMatchObject({ type: 'tool-result', name: 'read_file' });
-  });
-
-  it('emits one start/result pair for remote tools', async () => {
-    const { executor, context, events } = await setup();
-
-    await executor.readFile(
-      { scope: 'remote', hosts: ['web-01'], path: '/etc/app.conf' },
-      context,
-    );
-    expect(events.filter((event) => event.type === 'tool-start')).toHaveLength(1);
-    expect(events.filter((event) => event.type === 'tool-result')).toHaveLength(1);
-    expect(events[0]).toMatchObject({
-      type: 'tool-start',
-      name: 'read_file',
-      summary: 'read-only: read /etc/app.conf',
-      hosts: ['web-01'],
-    });
-    expect(events.find((event) => event.type === 'tool-result')).toMatchObject({
-      type: 'tool-result',
-      name: 'read_file',
-    });
+    expect(events.filter((event) => event.type === 'tool-start' || event.type === 'tool-result')).toEqual([]);
   });
 
   it('truncates a large local file and supports reading from an offset', async () => {

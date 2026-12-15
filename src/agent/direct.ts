@@ -3,6 +3,7 @@ import { detectionFailureMessage } from '../core/targetRuntime.js';
 import type { TaskRecord } from '../core/types.js';
 import type { AgentRuntime } from './runtime.js';
 import type { DirectCommandOptions } from './types.js';
+import { settleToolCall, toolCallDescriptor } from './tools.js';
 
 /**
  * Run one operator-supplied command without invoking the LLM.
@@ -86,31 +87,31 @@ export async function runDirectCommand(
       }
     }
 
-    const result = await options.executor.runCommand(
-      {
-        hosts: run.targetHosts,
-        command,
-        ...(run.sudo ? { sudo: true } : {}),
-        ...(run.timeout ? { timeout: run.timeout } : {}),
-      },
-      {
-        taskId: task.id,
-        prompt,
-        targetExpression: run.targetExpression,
-        targetHosts: run.targetHosts,
-        targetSet,
-        signal,
-      },
+    const input: Record<string, unknown> = {
+      hosts: run.targetHosts,
+      command,
+      ...(run.sudo ? { sudo: true } : {}),
+      ...(run.timeout ? { timeout: run.timeout } : {}),
+    };
+    const context = {
+      taskId: task.id,
+      prompt,
+      targetExpression: run.targetExpression,
+      targetHosts: run.targetHosts,
+      targetSet,
+      signal,
+    };
+    const result = await settleToolCall(
+      options.executor,
+      options.redactor,
+      toolCallDescriptor(options.executor, 'run_command', input, context),
+      () => options.executor.runCommand(input, context),
+      { rethrow: true },
     );
     task.toolCalls.push({
       id: `direct-${Date.now()}`,
       name: 'run_command',
-      input: options.redactor.redactObject({
-        hosts: run.targetHosts,
-        command,
-        ...(run.sudo ? { sudo: true } : {}),
-        ...(run.timeout ? { timeout: run.timeout } : {}),
-      }),
+      input: options.redactor.redactObject(input),
       result,
     });
     task.summary = options.redactor.redact(result.summary);
