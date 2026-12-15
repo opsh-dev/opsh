@@ -496,10 +496,14 @@ export class TranscriptStream {
           const transcript = [...this.deps.getState().transcript];
           const index = transcript.findIndex((item) => item.kind === 'tool' && item.id === toolId);
           if (index >= 0) {
+            const tool = transcript[index] as Extract<TranscriptItem, { kind: 'tool' }>;
+            const resultHosts = [...new Set(event.result.results.map((result) => result.host))];
+            const hosts = tool.hosts && tool.hosts.length > 0 ? tool.hosts : resultHosts;
             transcript[index] = {
-              ...(transcript[index] as Extract<TranscriptItem, { kind: 'tool' }>),
+              ...tool,
               ok: event.result.ok,
               state: event.result.ok ? 'ok' : 'failed',
+              ...(hosts.length > 0 ? { hosts } : {}),
             };
             this.deps.update({ transcript });
           }

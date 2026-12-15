@@ -93,8 +93,8 @@ function actionItems(
   const hostNames = results.length > 0
     ? results.map((entry) => entry.host)
     : outcomes.map((entry) => entry.host);
-  const hosts = [...new Set(hostNames)];
-  const command = action.command ?? action.label ?? action.summary;
+  const hosts = [...new Set([...(action.hosts ?? []), ...hostNames])];
+  const command = action.command ?? action.tool;
   const state = toolState(action);
   const tool: ToolItem = {
     id: nextId(),

@@ -31,6 +31,7 @@ interface ToolResultLike {
   summary?: string;
   risk?: string;
   detail?: string;
+  hosts?: string[];
   results?: Array<{
     host: string;
     status: string;
@@ -76,6 +77,8 @@ export interface ContextAction {
   /** Structured risk and detail for rendering without parsing the summary. */
   risk?: RiskLevel;
   detail?: string;
+  /** Target/local hosts from the call even when no per-host result exists. */
+  hosts?: string[];
   /** Tool result status when the tool has no per-host result. */
   ok?: boolean;
   /** Actual shell command, when the action is a command. */
@@ -260,6 +263,9 @@ function actionFromToolCall(call: TaskRecord['toolCalls'][number]): ContextActio
       ? result.risk
       : undefined;
   const detail = typeof result.detail === 'string' && result.detail.length > 0 ? result.detail : undefined;
+  const hosts = Array.isArray(result.hosts)
+    ? result.hosts.filter((host): host is string => typeof host === 'string' && host.length > 0)
+    : undefined;
   return {
     ...(call.id ? { id: call.id } : {}),
     tool: result.tool ?? call.name,
@@ -268,6 +274,7 @@ function actionFromToolCall(call: TaskRecord['toolCalls'][number]): ContextActio
     ...(label ? { label } : {}),
     ...(risk ? { risk } : {}),
     ...(detail ? { detail } : {}),
+    ...(hosts && hosts.length > 0 ? { hosts } : {}),
     ...(command ? { command } : {}),
     outcomes: (result.results ?? []).map(outcomeOf),
     ...(resultOutput(result) ? { output: resultOutput(result) } : {}),

@@ -13,26 +13,36 @@ export function toolParts(tool: ToolItem): {
   summary: string;
   isCommand: boolean;
 } {
-  const match = /^(read-only|modifying|destructive):\s*([\s\S]*)$/.exec(tool.text);
   const name = tool.tool ?? 'tool';
+  const label = toolLabel(name);
+  const isCommand = name === 'run_command';
+  if (tool.detail !== undefined) {
+    return {
+      name,
+      label,
+      ...(tool.risk ? { risk: tool.risk } : {}),
+      summary: tool.detail,
+      isCommand,
+    };
+  }
+  // Legacy transcripts stored only the rendered summary string.
+  const match = /^(read-only|modifying|destructive):\s*([\s\S]*)$/.exec(tool.text);
   const risk =
     tool.risk ??
     match?.[1] ??
     (name === 'write_file' || name === 'edit_file' || name === 'multi_edit'
       ? 'modifying'
       : undefined);
-  const legacySummary = match?.[2] ?? tool.text;
-  const rawSummary = tool.detail ?? legacySummary;
-  const summary =
-    tool.detail ?? (PATH_TOOLS.has(name)
-      ? rawSummary.replace(/^(read|write|edit|multi-edit)\s+/, '')
-      : rawSummary);
+  const rawSummary = match?.[2] ?? tool.text;
+  const summary = PATH_TOOLS.has(name)
+    ? rawSummary.replace(/^(read|write|edit|multi-edit)\s+/, '')
+    : rawSummary;
   return {
     name,
-    label: toolLabel(name),
+    label,
     ...(risk ? { risk } : {}),
     summary,
-    isCommand: name === 'run_command',
+    isCommand,
   };
 }
 

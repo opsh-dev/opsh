@@ -9,7 +9,7 @@ import {
   retrySummaryLine,
   turnSummaryLine,
 } from '../../../../src/ui/transcript/turnSummary.js';
-import { groupTone, toolStepLine } from '../../../../src/ui/transcript/toolGroup.js';
+import { groupTone, toolParts, toolStepLine } from '../../../../src/ui/transcript/toolGroup.js';
 import {
   hostLineCount,
   hostStatusLabel,
@@ -82,6 +82,22 @@ describe('tool call grouping', () => {
     expect((blocks[1] as ToolGroup).outputs.map((item) => item.id)).toEqual(['h2']);
     expect(toolStepLine(blocks[0] as ToolGroup)).toBe('✓ list · src · local');
     expect(toolStepLine(blocks[1] as ToolGroup)).toBe('✓ glob · src/**/*.ts · local');
+  });
+
+  it('prefers structured detail and risk over parsing the legacy text', () => {
+    const item = {
+      ...tool(1),
+      text: 'unstructured legacy text',
+      risk: 'modifying',
+      detail: 'src/app.ts',
+      tool: 'write_file',
+    } as ToolGroup['tool'];
+    expect(toolParts(item)).toMatchObject({
+      name: 'write_file',
+      label: 'write',
+      risk: 'modifying',
+      summary: 'src/app.ts',
+    });
   });
 
   it('renders local tool headers consistently', () => {
