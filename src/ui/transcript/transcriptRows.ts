@@ -91,6 +91,9 @@ function pushTurnRows(
     push({ key: `${turn.id}:note:${item.id}`, gap: nextGap(), kind: 'note', item });
   }
   if (turn.final) push({ key: `${turn.id}:final`, gap: nextGap(), kind: 'final', item: turn.final });
+  for (const item of turn.afterFinal) {
+    push({ key: `${turn.id}:after:${item.id}`, gap: nextGap(), kind: 'note', item });
+  }
 }
 
 /**

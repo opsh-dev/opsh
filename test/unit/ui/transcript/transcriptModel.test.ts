@@ -314,6 +314,35 @@ describe('agent turn layout', () => {
     expect(turnSummaryLine(turn, { now: 5_000 })).toContain('ctrl+o to collapse');
   });
 
+  it('keeps a partial streamed answer and adds a cancel notice after it', () => {
+    const items: TranscriptItem[] = [
+      { id: 'u1', kind: 'user', text: 'Check disk usage', at: 0, turnId: 'turn-cancel' },
+      { id: 'a1', kind: 'assistant', text: 'Disk usage is currently', at: 10, turnId: 'turn-cancel' },
+      {
+        id: 's1',
+        kind: 'summary',
+        text: 'Task cancelled by the operator.',
+        at: 20,
+        status: 'cancelled',
+        turnId: 'turn-cancel',
+      },
+    ];
+    const blocks = buildTranscriptTurns(items, {
+      'turn-cancel': {
+        id: 'turn-cancel',
+        expanded: false,
+        startedAt: 0,
+        finishedAt: 20,
+      },
+    });
+    const turn = blocks[0] as AgentTurnBlock;
+    expect(turn.final).toMatchObject({ kind: 'assistant', text: 'Disk usage is currently' });
+    expect(turn.steps).toEqual([]);
+    expect(turn.afterFinal).toMatchObject([
+      { kind: 'notice', text: 'Task cancelled by the operator.', tone: 'info' },
+    ]);
+  });
+
   it('shows a live retry countdown on the active turn', () => {
     const items: TranscriptItem[] = [
       { id: 'u3', kind: 'user', text: 'Check', at: 0, turnId: 'turn-3' },

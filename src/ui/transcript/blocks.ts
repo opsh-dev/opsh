@@ -53,6 +53,8 @@ export interface AgentTurnBlock {
   final?: AssistantItem | SummaryItem;
   /** Turn-scoped notices that must stay visible even while collapsed. */
   notes: TranscriptItem[];
+  /** Status lines shown after the final answer, such as an operator cancel. */
+  afterFinal: TranscriptItem[];
   startedAt: number;
   finishedAt?: number;
   expanded: boolean;

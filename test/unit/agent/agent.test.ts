@@ -780,6 +780,46 @@ describe('agent loop', () => {
     );
   });
 
+  it('keeps partial streamed output in task activity when canceled mid-answer', async () => {
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [],
+    });
+    let streamed!: () => void;
+    const started = new Promise<void>((resolve) => {
+      streamed = resolve;
+    });
+    const provider: LLMProvider = {
+      name: 'partial',
+      model: 'partial',
+      stream: (_request, onEvent, signal) =>
+        new Promise<LLMResponse>((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new Error('cancelled')), {
+            once: true,
+          });
+          onEvent({ type: 'text-delta', text: 'Partial answer' });
+          streamed();
+        }),
+    };
+    setupResult.agent.setProvider(provider);
+    const controller = new AbortController();
+    const running = setupResult.agent.runTask({
+      prompt: 'wait',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+      signal: controller.signal,
+    });
+    await started;
+    controller.abort();
+    const task = await running;
+
+    expect(task.status).toBe('cancelled');
+    expect(task.summary).toBe('Task cancelled by the operator.');
+    expect(task.activity).toContainEqual({ kind: 'assistant', text: 'Partial answer' });
+  });
+
   it('cancels before calling the model when a multi-host target is denied', async () => {
     const approver = new RecordingApprover((request) =>
       request.kind === 'multi-host' ? { approved: false, source: 'user' } : { approved: true, source: 'user' },

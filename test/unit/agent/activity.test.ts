@@ -23,6 +23,21 @@ describe('ActivityRecorder', () => {
     expect(recorder.steps.map((step) => step.kind)).toEqual(['thinking']);
   });
 
+  it('keeps partial streamed text when a turn is interrupted', () => {
+    const recorder = new ActivityRecorder();
+    recorder.thinking('reason');
+    recorder.text('partial answer');
+    recorder.finishInterrupted();
+
+    expect(recorder.steps).toMatchObject([
+      { kind: 'thinking', text: 'reason' },
+      { kind: 'assistant', text: 'partial answer' },
+    ]);
+
+    recorder.finishTurn(false);
+    expect(recorder.steps).toHaveLength(2);
+  });
+
   it('resets buffers between turns', () => {
     const recorder = new ActivityRecorder();
     recorder.thinking('one');
