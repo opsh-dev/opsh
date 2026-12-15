@@ -178,6 +178,70 @@ describe('RunSupervisor', () => {
     expect(supervisor.activeCount()).toBe(0);
   });
 
+  it('starts a background run, retains redacted output, and settles later', async () => {
+    const handles: FakeHandle[] = [];
+    const supervisor = new RunSupervisor(
+      {
+        status: () => 'connected',
+        exec: async () => execResult(),
+        startExec: async (_host, _command, options) => {
+          const handle = new FakeHandle();
+          handles.push(handle);
+          options.onPid?.(4242);
+          options.onStdout?.('secret output\n');
+          options.onStderr?.('secret error\n');
+          return handle;
+        },
+      },
+      { redact: (text) => text.replaceAll('secret', '[redacted]') },
+    );
+
+    const started = supervisor.start(spec());
+    await flush();
+    expect(started.runId).toMatch(/^run_/);
+    expect(supervisor.activeCount()).toBe(1);
+    expect(supervisor.getOutput(started.runId)).toMatchObject({
+      stdout: expect.stringContaining('[redacted] output'),
+      stderr: expect.stringContaining('[redacted] error'),
+    });
+
+    handles[0]!.finish(execResult({ stdout: 'fallback' }));
+    const result = await started.done;
+    expect(result.runId).toBe(started.runId);
+    expect(supervisor.get(started.runId)?.status).toBe('exited');
+  });
+
+  it('resolves wait when a background run becomes terminal', async () => {
+    const handles: FakeHandle[] = [];
+    const supervisor = new RunSupervisor(sessions(handles));
+    const started = supervisor.start(spec());
+    await flush();
+
+    let settled = false;
+    const waiting = supervisor.wait(started.runId).then((record) => {
+      settled = true;
+      return record;
+    });
+    await flush();
+    expect(settled).toBe(false);
+    handles[0]!.finish(execResult({ stdout: 'done' }));
+    const record = await waiting;
+    expect(settled).toBe(true);
+    expect(record?.status).toBe('exited');
+    await expect(supervisor.wait(started.runId)).resolves.toMatchObject({ status: 'exited' });
+  });
+
+  it('stops a background run requested before its handle exists', async () => {
+    const handles: FakeHandle[] = [];
+    const supervisor = new RunSupervisor(sessions(handles));
+    const started = supervisor.start(spec());
+    expect(supervisor.stop(started.runId, 'cancelled')).toBe(false);
+    await flush();
+    expect(handles[0]!.stopReason).toBe('cancelled');
+    await started.done;
+    expect(supervisor.get(started.runId)?.status).toBe('killed');
+  });
+
   it('falls back to exec when the session layer has no startExec', async () => {
     const supervisor = new RunSupervisor({
       status: () => 'connected',

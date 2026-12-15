@@ -65,6 +65,7 @@ function harness(options: {
         }),
       },
     },
+    emit: vi.fn(),
     runCommand: vi.fn(async (input: Record<string, unknown>, context: unknown) => {
       calls.push({ input, context });
       return responses.shift() ?? result();

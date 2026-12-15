@@ -1,60 +1,73 @@
+import { toolLabel } from '../../tools/catalog.js';
 import { GLYPHS, SPINNER_FRAMES } from '../design.js';
 import { countLabel } from '../format.js';
 import type { HostOutputItem, ToolGroup, ToolItem } from './blocks.js';
 
-const TOOL_LABELS: Record<string, string> = {
-  run_command: 'shell',
-  read_file: 'read',
-  write_file: 'write',
-  edit_file: 'edit',
-  list_files: 'list',
-  delete_file: 'delete',
-  move_file: 'move',
-  mkdir: 'mkdir',
-  grep: 'search',
-  glob: 'glob',
-};
-
-const TOOL_ICONS: Record<string, string> = {
-  run_command: GLYPHS.collapse,
-  read_file: GLYPHS.read,
-  write_file: GLYPHS.write,
-  edit_file: GLYPHS.write,
-};
+const PATH_TOOLS = new Set(['read_file', 'write_file', 'edit_file', 'multi_edit']);
 
 /** Human-facing labels and the summary parsed out of a tool-start event. */
 export function toolParts(tool: ToolItem): {
   name: string;
   label: string;
-  icon: string;
   risk?: string;
   summary: string;
   isCommand: boolean;
 } {
-  const match = /^(read-only|modifying|destructive):\s*([\s\S]*)$/.exec(tool.text);
   const name = tool.tool ?? 'tool';
+  const label = toolLabel(name);
+  const isCommand = name === 'run_command';
+  if (tool.detail !== undefined) {
+    return {
+      name,
+      label,
+      ...(tool.risk ? { risk: tool.risk } : {}),
+      summary: tool.detail,
+      isCommand,
+    };
+  }
+  // Legacy transcripts stored only the rendered summary string.
+  const match = /^(read-only|modifying|destructive):\s*([\s\S]*)$/.exec(tool.text);
   const risk =
-    tool.risk ?? match?.[1] ?? (name === 'write_file' || name === 'edit_file' ? 'modifying' : undefined);
+    tool.risk ??
+    match?.[1] ??
+    (name === 'write_file' || name === 'edit_file' || name === 'multi_edit'
+      ? 'modifying'
+      : undefined);
   const rawSummary = match?.[2] ?? tool.text;
-  const summary =
-    name === 'read_file' || name === 'write_file' || name === 'edit_file'
-      ? rawSummary.replace(/^(read|write|edit)\s+/, '')
-      : rawSummary;
+  const summary = PATH_TOOLS.has(name)
+    ? rawSummary.replace(/^(read|write|edit|multi-edit)\s+/, '')
+    : rawSummary;
   return {
     name,
-    label: TOOL_LABELS[name] ?? name,
-    icon: TOOL_ICONS[name] ?? GLYPHS.collapse,
+    label,
     ...(risk ? { risk } : {}),
     summary,
-    isCommand: name === 'run_command',
+    isCommand,
   };
+}
+
+/** One consistent host suffix for local and remote tool headers. */
+export function toolHostSuffix(
+  tool: ToolItem,
+  outputs: readonly HostOutputItem[],
+): string {
+  const hosts = new Set<string>();
+  for (const host of tool.hosts ?? []) hosts.add(host);
+  for (const output of outputs) hosts.add(output.host);
+  const list = [...hosts];
+  if (list.length === 0) return '';
+  if (list.length === 1 && list[0] === 'local') return ' · local';
+  const remote = list.filter((host) => host !== 'local');
+  if (remote.length === 0) return ' · local';
+  const prefix = list.includes('local') ? 'local + ' : '';
+  return ` · ${prefix}${countLabel(remote.length, 'host')}`;
 }
 
 export type GroupTone = 'success' | 'error' | 'warning' | 'muted';
 
 /** Overall status used for the block's left rail. */
-export function groupTone(outputs: readonly HostOutputItem[]): GroupTone {
-  if (outputs.length === 0) return 'muted';
+export function groupTone(outputs: readonly HostOutputItem[], ok?: boolean): GroupTone {
+  if (outputs.length === 0) return ok === undefined ? 'muted' : ok ? 'success' : 'error';
   if (outputs.some((item) => item.status === 'failed' || item.status === 'timeout' || item.status === 'blocked')) {
     return 'error';
   }
@@ -64,12 +77,12 @@ export function groupTone(outputs: readonly HostOutputItem[]): GroupTone {
 }
 
 /** Status glyph for a grouped tool result. */
-export function groupIcon(outputs: readonly HostOutputItem[]): string {
+export function groupIcon(outputs: readonly HostOutputItem[], ok?: boolean): string {
   if (outputs.some((item) => item.status === 'failed' || item.status === 'timeout' || item.status === 'blocked')) {
     return GLYPHS.failed;
   }
   if (outputs.some((item) => item.status === 'running')) return SPINNER_FRAMES[0];
-  if (outputs.length === 0) return '·';
+  if (outputs.length === 0) return ok === undefined ? '·' : ok ? '✓' : GLYPHS.failed;
   if (outputs.every((item) => item.status === 'skipped')) return GLYPHS.idle;
   return '✓';
 }
@@ -77,13 +90,8 @@ export function groupIcon(outputs: readonly HostOutputItem[]): string {
 /** Compact one-line description of a tool/command step. */
 export function toolStepLine(group: ToolGroup): string {
   const parts = toolParts(group.tool);
-  const icon = groupIcon(group.outputs);
-  const totalHosts = Math.max(group.tool.hosts?.length ?? 0, group.outputs.length);
-  const hosts = totalHosts > 0 ? ` · ${countLabel(totalHosts, 'host')}` : '';
-  if (parts.isCommand) return `${icon} shell · $ ${parts.summary}${hosts}`;
-  if (parts.name === 'write_file' || parts.name === 'edit_file') {
-    return `${GLYPHS.write} Edit ${parts.summary}`;
-  }
-  if (parts.name === 'read_file') return `${GLYPHS.read} Read ${parts.summary}`;
-  return `${icon} ${parts.label}${parts.summary ? ` · ${parts.summary}` : ''}${hosts}`;
+  const icon = groupIcon(group.outputs, group.tool.ok);
+  const suffix = toolHostSuffix(group.tool, group.outputs);
+  if (parts.isCommand) return `${icon} shell · $ ${parts.summary}${suffix}`;
+  return `${icon} ${parts.label}${parts.summary ? ` · ${parts.summary}` : ''}${suffix}`;
 }

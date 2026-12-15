@@ -54,6 +54,8 @@ describe('conversation context', () => {
               tool: 'run_command',
               ok: true,
               summary: 'read-only: df -h',
+              risk: 'read-only',
+              detail: 'df -h',
               results: [
                 {
                   host: 'web-01',
@@ -81,12 +83,54 @@ describe('conversation context', () => {
     expect(context.snapshot().turns[0]?.mentions).toEqual([
       { path: 'scripts/deploy.sh', type: 'file' },
     ]);
-    expect(context.snapshot().turns[0]?.actions[0]?.label).toBe('read-only: df -h');
+    expect(context.snapshot().turns[0]?.actions[0]).toMatchObject({
+      label: 'read-only: df -h',
+      risk: 'read-only',
+      detail: 'df -h',
+    });
     expect(context.snapshot().turns[0]?.steps).toEqual([
       { kind: 'thinking', text: 'Because the disk filled up.', durationMs: 1500 },
       { kind: 'thinking', text: 'Confirmed the filesystem.', durationMs: 700 },
       { kind: 'tool', action: 0 },
     ]);
+  });
+
+  it('keeps every action for transcript restoration while bounding the model summary', () => {
+    const calls = Array.from({ length: 20 }, (_, index) => ({
+      id: `call-${index}`,
+      name: 'read_file',
+      input: { path: `file-${index}.ts` },
+      result: {
+        tool: 'read_file',
+        ok: true,
+        summary: `summary-${index}`,
+        results: [],
+      },
+    }));
+    const context = new ConversationContext();
+    context.record(
+      task({
+        activity: calls.map((call, index) => ({
+          kind: 'tool' as const,
+          callId: call.id,
+          label: `label-${index}`,
+        })),
+        toolCalls: calls,
+      }),
+      new Redactor(),
+    );
+
+    const turn = context.snapshot().turns[0]!;
+    expect(turn.actions).toHaveLength(20);
+    expect(turn.actions[0]?.label).toBe('label-0');
+    expect(turn.actions[19]?.label).toBe('label-19');
+    expect(turn.steps).toHaveLength(20);
+    expect(turn.steps?.[19]).toEqual({ kind: 'tool', action: 19 });
+
+    // The model-facing fallback still uses only the most recent dozen actions.
+    const text = JSON.stringify(context.messages());
+    expect(text).toContain('summary-19');
+    expect(text).not.toContain('summary-0');
   });
 
   it('uses native turn messages instead of the clipped action projection', () => {

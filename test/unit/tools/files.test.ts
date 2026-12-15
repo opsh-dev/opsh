@@ -223,6 +223,23 @@ describe('remote file writes', () => {
     );
   });
 
+  it('reads numbered line ranges remotely', async () => {
+    const readFile = vi.fn(async () => ({
+      content: 'a\nb\nc\n',
+      truncated: false,
+      size: 6,
+      mode: 0o644,
+    }));
+    const { executor } = setup(readFile);
+
+    const result = await executor.readFile(
+      { scope: 'remote', hosts: ['web-01'], path: '/tmp/f', line_offset: 2, line_limit: 2 },
+      context(),
+    );
+    expect(result.ok).toBe(true);
+    expect(result.results[0]?.stdout).toBe('2: b\n3: c');
+  });
+
   it('edits one exact match and preserves the mode', async () => {
     const readFile = vi.fn(async () => ({
       content: 'a=1\nb=2\n',
@@ -275,5 +292,66 @@ describe('remote file writes', () => {
     expect(result.results[0]?.error).toContain('found 2 matches');
     expect(approveWrite).not.toHaveBeenCalled();
     expect(writeFileAtomic).not.toHaveBeenCalled();
+  });
+
+  it('applies several remote edits in one write', async () => {
+    const readFile = vi.fn(async () => ({
+      content: 'a=1\nb=2\n',
+      truncated: false,
+      size: 8,
+      mode: 0o640,
+    }));
+    const { executor, approveWrite, writeFileAtomic } = setup(readFile);
+
+    const result = await executor.multiEdit(
+      {
+        hosts: ['web-01'],
+        path: '/etc/app.conf',
+        edits: [
+          { old_text: 'a=1', new_text: 'a=3' },
+          { old_text: 'b=2', new_text: 'b=4' },
+        ],
+      },
+      context(),
+    );
+
+    expect(result.ok).toBe(true);
+    expect(approveWrite).toHaveBeenCalledTimes(1);
+    expect(writeFileAtomic).toHaveBeenCalledWith(
+      'web-01',
+      '/etc/app.conf',
+      'a=3\nb=4\n',
+      expect.objectContaining({ mode: 0o640, backup: true }),
+    );
+  });
+
+  it('replaces every occurrence when replace_all is true', async () => {
+    const readFile = vi.fn(async () => ({
+      content: 'a=1\na=1\n',
+      truncated: false,
+      size: 8,
+      mode: 0o640,
+    }));
+    const { executor, writeFileAtomic } = setup(readFile);
+
+    const result = await executor.editFile(
+      {
+        hosts: ['web-01'],
+        path: '/etc/app.conf',
+        old_text: 'a=1',
+        new_text: 'a=3',
+        replace_all: true,
+      },
+      context(),
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.summary).toContain('all occurrences');
+    expect(writeFileAtomic).toHaveBeenCalledWith(
+      'web-01',
+      '/etc/app.conf',
+      'a=3\na=3\n',
+      expect.objectContaining({ mode: 0o640, backup: true }),
+    );
   });
 });

@@ -10,6 +10,7 @@ import { classifyRunbookSteps, checkRunbookTargets } from './runbookPlan.js';
 import { newTaskId } from './taskId.js';
 import { detectionFailureMessage } from '../core/targetRuntime.js';
 import type { RunbookRunOptions } from './types.js';
+import { settleToolCall, toolCallDescriptor } from './tools.js';
 
 /**
  * Execute a runbook sequentially without the LLM. Every step goes through
@@ -142,33 +143,31 @@ export async function runRunbook(
     for (const [index, step] of steps.entries()) {
       if (signal.aborted) throw new Error('cancelled');
       task.iterations++;
-      const result = await options.executor.runCommand(
-        {
-          hosts: step.hosts,
-          command: step.command,
-          ...(step.sudo ? { sudo: true } : {}),
-          ...(runbook.steps[index]?.timeout ? { timeout: runbook.steps[index]!.timeout } : {}),
-        },
-        {
-          taskId: task.id,
-          prompt: `${prompt}: ${step.name}`,
-          targetExpression: run.targetExpression,
-          targetHosts: run.targetHosts,
-          targetSet,
-          signal,
-        },
+      const input: Record<string, unknown> = {
+        hosts: step.hosts,
+        command: step.command,
+        ...(step.sudo ? { sudo: true } : {}),
+        ...(runbook.steps[index]?.timeout ? { timeout: runbook.steps[index]!.timeout } : {}),
+      };
+      const context = {
+        taskId: task.id,
+        prompt: `${prompt}: ${step.name}`,
+        targetExpression: run.targetExpression,
+        targetHosts: run.targetHosts,
+        targetSet,
+        signal,
+      };
+      const result = await settleToolCall(
+        options.executor,
+        options.redactor,
+        toolCallDescriptor(options.executor, 'run_command', input, context),
+        () => options.executor.runCommand(input, context),
+        { rethrow: true },
       );
       task.toolCalls.push({
         id: `runbook-${index + 1}-${Date.now()}`,
         name: 'run_command',
-        input: options.redactor.redactObject({
-          hosts: step.hosts,
-          command: step.command,
-          ...(step.sudo ? { sudo: true } : {}),
-          ...(runbook.steps[index]?.timeout
-            ? { timeout: runbook.steps[index]!.timeout }
-            : {}),
-        }),
+        input: options.redactor.redactObject(input),
         result,
       });
       outcomes.push(`${step.name}: ${result.summary}`);

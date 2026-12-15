@@ -37,7 +37,7 @@ function ok(name: string, extra: Partial<ToolResult> = {}): ToolResult {
 }
 
 function runtime(
-  execute: (toolUse: LLMToolUseBlock) => ToolResult | Promise<ToolResult>,
+  execute: (toolUse: LLMToolUseBlock, planApproved?: boolean) => ToolResult | Promise<ToolResult>,
   options: { planFirst?: boolean } = {},
 ): { runtime: AgentRuntime; events: AgentEvent[] } {
   const events: AgentEvent[] = [];
@@ -49,17 +49,39 @@ function runtime(
       executor: { options: { config: { concurrency: 4 } } },
     },
     emit: (event: AgentEvent) => events.push(event),
-    executeTool: (toolUse: LLMToolUseBlock) => execute(toolUse),
+    executeTool: (
+      toolUse: LLMToolUseBlock,
+      _task: TaskRecord,
+      _targetSet: Set<string>,
+      _run: RunTaskOptions,
+      signal: AbortSignal,
+      planApproved?: boolean,
+    ) => {
+      if (signal.aborted) {
+        return {
+          tool: toolUse.name,
+          ok: false,
+          summary: 'Cancelled by operator before execution.',
+          results: [],
+        };
+      }
+      return execute(toolUse, planApproved);
+    },
   } as unknown as AgentRuntime;
   return { runtime: value, events };
 }
 
 describe('runToolTurn', () => {
-  it('blocks a remote mutation on a multi-host target until a plan is approved', async () => {
-    const executed: string[] = [];
-    const { runtime: agentRuntime } = runtime((toolUse) => {
-      executed.push(toolUse.name);
-      return ok(toolUse.name);
+  it('forwards plan approval and records blocked results', async () => {
+    const seen: Array<boolean | undefined> = [];
+    const { runtime: agentRuntime } = runtime((toolUse, planApproved) => {
+      seen.push(planApproved);
+      return {
+        tool: toolUse.name,
+        ok: false,
+        summary: 'BLOCKED: a plan is required before running or writing on a multi-host target. Call propose_plan first.',
+        results: [],
+      };
     });
     const current = task();
 
@@ -74,7 +96,8 @@ describe('runToolTurn', () => {
       activity: new ActivityRecorder(),
     });
 
-    expect(executed).toEqual([]);
+    expect(seen).toEqual([false]);
+    expect(current.toolCalls.map((call) => call.id)).toEqual(['call-1']);
     expect(result.stop).toBe(false);
     expect(result.toolResults[0]).toMatchObject({
       type: 'tool_result',
@@ -211,10 +234,11 @@ describe('runToolTurn', () => {
     });
     const controller = new AbortController();
     controller.abort();
+    const current = task(['web-01']);
 
     const result = await runToolTurn({
       runtime: agentRuntime,
-      task: task(['web-01']),
+      task: current,
       toolUses: [use('read_file', { scope: 'remote', hosts: ['web-01'], path: '/a' }, 'call-1')],
       targetSet: new Set(['web-01']),
       run: run(['web-01']),
@@ -224,6 +248,13 @@ describe('runToolTurn', () => {
     });
 
     expect(executed).toEqual([]);
-    expect(result).toMatchObject({ stop: true, toolResults: [] });
+    expect(result.stop).toBe(true);
+    expect(result.toolResults).toHaveLength(1);
+    expect(result.toolResults[0]).toMatchObject({
+      type: 'tool_result',
+      is_error: true,
+      content: expect.stringContaining('Cancelled'),
+    });
+    expect(current.toolCalls.map((call) => call.id)).toEqual(['call-1']);
   });
 });

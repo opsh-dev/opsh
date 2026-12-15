@@ -196,6 +196,7 @@ export async function createServices(options: ServiceOptions): Promise<Services>
   await journal.reconcile();
   await journal.prune();
   const runs = new RunSupervisor(manager, {
+    redact: (text) => redactor.redact(text),
     onStart: (record) => {
       void journal.record(record);
     },
@@ -224,6 +225,11 @@ export async function createServices(options: ServiceOptions): Promise<Services>
         failFast: config.app.failFast,
       },
       targets,
+      egress: {
+        policy: config.safety.egress,
+        allowlist: config.safety.egressAllowlist,
+        inventory: hostConfigs.flatMap((host) => [host.name, host.address]),
+      },
       cwd,
     });
   const executor = createExecutor(approvals);

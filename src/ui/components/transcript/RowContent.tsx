@@ -125,7 +125,7 @@ function Welcome({ info }: { info: WelcomeInfo }): React.ReactNode {
   );
 }
 
-/** Collapsed execution summary; the click target mirrors Ctrl+O. */
+/** Execution summary; the click target mirrors Ctrl+O. */
 function TurnSummary(props: {
   row: Extract<TranscriptRow, { kind: 'summary' }>;
   onToggleTurn?: (id: string) => void;

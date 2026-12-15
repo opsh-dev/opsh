@@ -3,6 +3,8 @@ import { createTwoFilesPatch } from 'diff';
 import { profileLabel } from '../../core/profile.js';
 import { classifyReadPath, classifyWritePath, type PathSensitivity } from '../../safety/paths.js';
 import { mapLimit } from '../../util/mapLimit.js';
+import { applyEdits, type FileEdit } from './edits.js';
+import { sliceLines } from './lines.js';
 import type { ToolRuntime } from './runtime.js';
 import type { ToolContext, ToolHostResult, ToolResult } from './types.js';
 
@@ -210,7 +212,7 @@ function countOccurrences(text: string, needle: string): number {
 async function performWrite(
   runtime: ToolRuntime,
   args: {
-    tool: 'write_file' | 'edit_file';
+    tool: 'write_file' | 'edit_file' | 'multi_edit';
     host: string;
     path: string;
     content: string;
@@ -344,6 +346,18 @@ export async function readFile(
   }
   const path = attemptedPath;
   if (!path) return runtime.blockedResult('read_file', validation.hosts, 'path must be a non-empty string');
+  const lineMode = typeof input.line_offset === 'number' || typeof input.line_limit === 'number';
+  if (lineMode && (input.offset !== undefined || input.max_bytes !== undefined)) {
+    return runtime.blockedResult('read_file', validation.hosts, 'use either line_offset/line_limit or offset/max_bytes, not both');
+  }
+  const lineOffset =
+    typeof input.line_offset === 'number' && input.line_offset > 0
+      ? Math.floor(input.line_offset)
+      : 1;
+  const lineLimit =
+    typeof input.line_limit === 'number' && input.line_limit > 0
+      ? Math.min(2_000, Math.floor(input.line_limit))
+      : 200;
   const resultLimit = Math.max(1_024, (options.config.maxToolResultChars ?? 12_000) - 1_024);
   const requestedBytes =
     typeof input.max_bytes === 'number' && input.max_bytes > 0
@@ -406,6 +420,60 @@ export async function readFile(
     runtime.emit({ type: 'host-start', name: 'read_file', host });
     const started = Date.now();
     try {
+      if (lineMode) {
+        const file = await options.sessions.readFile(
+          host,
+          path,
+          WRITE_LIMIT_BYTES,
+          options.config.commandTimeoutMs,
+          0,
+        );
+        if (file.content.includes('\u0000')) {
+          return {
+            host,
+            status: 'failed',
+            exitCode: null,
+            durationMs: Date.now() - started,
+            stdout: '',
+            stderr: '',
+            error: 'binary files are not supported by read_file line mode',
+          };
+        }
+        const slice = sliceLines(file.content, lineOffset, lineLimit);
+        const note = file.truncated ? ' (file larger than 1 MiB; only the first 1 MiB was scanned)' : '';
+        const next = slice.next ? `; next line ${slice.next}` : '';
+        const result: ToolHostResult = {
+          host,
+          status: 'ok',
+          exitCode: 0,
+          durationMs: Date.now() - started,
+          stdout: options.redactor.redact(slice.text || '(no lines in range)'),
+          stderr: '',
+          ...(file.truncated ? { truncated: true, originalBytes: file.size } : {}),
+        };
+        runtime.emit({ type: 'host-data', host, stream: 'stdout', chunk: result.stdout });
+        await runtime.writeAudit({
+          ts: new Date().toISOString(),
+          taskId: context.taskId,
+          host,
+          command: options.redactor.redact(`read_file ${path} lines ${slice.start}-${slice.end}${note}${next}`),
+          risk: 'read-only',
+          approvalSource: approval?.source ?? 'auto',
+          exitCode: 0,
+          durationMs: Date.now() - started,
+          timedOut: false,
+          userPrompt: options.redactor.redact(context.prompt),
+          cwd: options.cwd ?? process.cwd(),
+          action: 'read',
+          scope: 'remote',
+          decision: 'allow',
+          path: options.redactor.redact(path),
+          policyRule: approval?.rule ?? 'read.allow',
+          capabilities: approval?.capabilities ?? ['read'],
+          ...(context.planHash ? { planHash: context.planHash } : {}),
+        });
+        return result;
+      }
       const file = await options.sessions.readFile(
         host,
         path,
@@ -460,7 +528,9 @@ export async function readFile(
   const result: ToolResult = {
     tool: 'read_file',
     ok: results.every((entry) => entry.status === 'ok' || entry.status === 'skipped'),
-    summary: `Read ${options.redactor.redact(path)}${offset > 0 ? ` from offset ${offset}` : ''} on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts${results.some((entry) => entry.truncated) ? ', truncated' : ''}`,
+    summary: lineMode
+      ? `Read ${options.redactor.redact(path)} lines ${lineOffset}-${lineOffset + lineLimit - 1} on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts`
+      : `Read ${options.redactor.redact(path)}${offset > 0 ? ` from offset ${offset}` : ''} on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts${results.some((entry) => entry.truncated) ? ', truncated' : ''}`,
     results,
   };
   return result;
@@ -540,6 +610,119 @@ export async function writeFile(
   return result;
 }
 
+export async function multiEditFile(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolResult> {
+  const { options } = runtime;
+  const attemptedPath = typeof input.path === 'string' ? input.path.trim() : '';
+  const edits = Array.isArray(input.edits) ? (input.edits as FileEdit[]) : [];
+  const validation = runtime.validateHosts(input.hosts, context);
+  if (validation.blocked) {
+    const malformed = validation.blocked[0]?.startsWith('hosts must') === true;
+    if (!malformed) {
+      await auditContainment(runtime, context, 'write', validation.blocked, attemptedPath);
+    }
+    return runtime.blockedResult(
+      'multi_edit',
+      validation.blocked,
+      malformed
+        ? validation.blocked[0]!
+        : `BLOCKED: attempted to edit outside the current target set: ${validation.blocked.join(', ')}`,
+    );
+  }
+  const path = attemptedPath;
+  if (!path) return runtime.blockedResult('multi_edit', validation.hosts, 'path must be a non-empty string');
+  if (edits.length === 0) {
+    return runtime.blockedResult('multi_edit', validation.hosts, 'edits must be a non-empty array');
+  }
+  const unsupported = validation.hosts
+    .map((host) => options.targets.profile(host))
+    .find((profile) => !profile.supportsSftp);
+  if (unsupported) {
+    return runtime.blockedResult(
+      'multi_edit',
+      validation.hosts,
+      `Target profile ${profileLabel(unsupported)} has no SFTP file access.`,
+    );
+  }
+
+  const results = await mapLimit(validation.hosts, options.config.concurrency, async (host): Promise<ToolHostResult> => {
+    if (options.sessions.status(host) !== 'connected') return skipped(host);
+    const started = Date.now();
+    runtime.emit({ type: 'host-start', name: 'multi_edit', host, command: `edit ${options.redactor.redact(path)}` });
+    let previous: FileSnapshot;
+    try {
+      previous = await readSnapshot(runtime, host, path);
+    } catch (error) {
+      return failed(host, started, error);
+    }
+    if (!previous.exists) {
+      return {
+        host,
+        status: 'failed',
+        exitCode: null,
+        durationMs: Date.now() - started,
+        stdout: '',
+        stderr: '',
+        error: `file ${path} does not exist`,
+      };
+    }
+    const applied = applyEdits(previous.content, edits);
+    if (!applied.ok) {
+      return {
+        host,
+        status: 'failed',
+        exitCode: null,
+        durationMs: Date.now() - started,
+        stdout: '',
+        stderr: '',
+        error: applied.error,
+      };
+    }
+    if (applied.content === previous.content) {
+      return {
+        host,
+        status: 'failed',
+        exitCode: null,
+        durationMs: Date.now() - started,
+        stdout: '',
+        stderr: '',
+        error: 'the edits made no changes',
+      };
+    }
+    if (Buffer.byteLength(applied.content, 'utf8') > WRITE_LIMIT_BYTES) {
+      return {
+        host,
+        status: 'failed',
+        exitCode: null,
+        durationMs: Date.now() - started,
+        stdout: '',
+        stderr: '',
+        error: 'edited content exceeds the 1 MiB write limit',
+      };
+    }
+    return performWrite(runtime, {
+      tool: 'multi_edit',
+      host,
+      path,
+      content: applied.content,
+      mode: previous.mode,
+      previous,
+      started,
+      context,
+      sensitivity: classifyWritePath(path, options.targets.profile(host).platform),
+    });
+  });
+  return {
+    tool: 'multi_edit',
+    ok: results.every((entry) => entry.status === 'ok' || entry.status === 'skipped'),
+    summary: `Edited ${options.redactor.redact(path)} (${edits.length} edits) on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts`,
+    results,
+  };
+}
+
 export async function editFile(
   runtime: ToolRuntime,
   input: Record<string, unknown>,
@@ -564,6 +747,7 @@ export async function editFile(
   const path = attemptedPath;
   const oldText = typeof input.old_text === 'string' ? input.old_text : undefined;
   const newText = typeof input.new_text === 'string' ? input.new_text : undefined;
+  const replaceAll = input.replace_all === true;
   if (!path) return runtime.blockedResult('edit_file', validation.hosts, 'path must be a non-empty string');
   if (oldText === undefined || oldText.length === 0) {
     return runtime.blockedResult('edit_file', validation.hosts, 'old_text must be a non-empty string');
@@ -604,7 +788,7 @@ export async function editFile(
       };
     }
     const matches = countOccurrences(previous.content, oldText);
-    if (matches !== 1) {
+    if (replaceAll ? matches === 0 : matches !== 1) {
       return {
         host,
         status: 'failed',
@@ -612,11 +796,15 @@ export async function editFile(
         durationMs: Date.now() - started,
         stdout: '',
         stderr: '',
-        error: `old_text must match exactly once; found ${matches} matches`,
+        error: replaceAll
+          ? 'old_text was not found'
+          : `old_text must match exactly once; found ${matches} matches. Set replace_all true to replace every occurrence`,
       };
     }
     const index = previous.content.indexOf(oldText);
-    const nextContent = `${previous.content.slice(0, index)}${newText}${previous.content.slice(index + oldText.length)}`;
+    const nextContent = replaceAll
+      ? previous.content.split(oldText).join(newText)
+      : `${previous.content.slice(0, index)}${newText}${previous.content.slice(index + oldText.length)}`;
     if (Buffer.byteLength(nextContent, 'utf8') > WRITE_LIMIT_BYTES) {
       return {
         host,
@@ -643,7 +831,7 @@ export async function editFile(
   const result: ToolResult = {
     tool: 'edit_file',
     ok: results.every((entry) => entry.status === 'ok' || entry.status === 'skipped'),
-    summary: `Edited ${options.redactor.redact(path)} on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts`,
+    summary: `Edited ${options.redactor.redact(path)}${replaceAll ? ' (all occurrences)' : ''} on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts`,
     results,
   };
   return result;

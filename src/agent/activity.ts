@@ -2,7 +2,8 @@ import type { TaskActivity } from '../core/types.js';
 
 /** Bound reasoning/narrative kept for the restored transcript. */
 const MAX_ACTIVITY_TEXT = 2_000;
-const MAX_ACTIVITY_STEPS = 50;
+/** Matches the session schema so normal turns restore their full trace. */
+const MAX_ACTIVITY_STEPS = 200;
 
 /**
  * Collects the reasoning and narrative a task shows in its execution summary.

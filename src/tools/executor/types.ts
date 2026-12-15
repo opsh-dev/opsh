@@ -1,3 +1,4 @@
+import type { RiskLevel } from '../../config/types.js';
 import type { TargetRuntime } from '../../core/targetRuntime.js';
 import type { Workspace } from '../../core/workspace.js';
 import type {
@@ -6,11 +7,13 @@ import type {
   ExecOptions,
   ExecResult,
   RemoteDirectoryEntry,
+  RunId,
   RunningCommand,
   SudoPrompt,
   TaskPlan,
 } from '../../core/types.js';
 import type { ApprovalManager } from '../../safety/approval.js';
+import type { EgressOptions } from '../../safety/egress.js';
 import type { AuditLog } from '../../safety/audit.js';
 import type { Redactor } from '../../safety/redaction.js';
 import type { RiskClassifier } from '../../safety/risk.js';
@@ -99,7 +102,14 @@ export interface ToolContext {
 }
 
 export type ToolStreamEvent = { callId?: string } & (
-  | { type: 'tool-start'; name: string; summary: string; hosts: string[] }
+  | {
+      type: 'tool-start';
+      name: string;
+      summary: string;
+      hosts: string[];
+      risk?: RiskLevel;
+      detail?: string;
+    }
   | { type: 'host-start'; name: string; host: string; command?: string }
   | { type: 'host-data'; host: string; stream: 'stdout' | 'stderr'; chunk: string }
   | { type: 'host-complete'; result: CommandResult }
@@ -121,6 +131,12 @@ export interface ToolHostResult {
   error?: string;
   /** Unified diff shown for an approved write/edit. */
   diff?: string;
+  /** Redacted output file id, when `read_output` can retrieve more detail. */
+  outputId?: string;
+  /** Run id when the command was started in the background. */
+  runId?: RunId;
+  /** True when the result only reports that a background run started. */
+  background?: boolean;
 }
 
 export interface ToolResult {
@@ -130,6 +146,10 @@ export interface ToolResult {
   results: ToolHostResult[];
   blocked?: string[];
   data?: unknown;
+  /** Presentation metadata retained for transcript restoration, not sent to the model. */
+  risk?: RiskLevel;
+  detail?: string;
+  hosts?: string[];
 }
 
 export interface ToolExecutorOptions {
@@ -144,6 +164,8 @@ export interface ToolExecutorOptions {
   config: ToolExecutorConfig;
   /** Session target inventory and resolved profiles. */
   targets: TargetRuntime;
+  /** Egress policy used by network tools such as webfetch. */
+  egress?: EgressOptions;
   /**
    * Operator directory recorded in audit entries. Defaults to the process
    * working directory; the daemon passes the client's directory instead.

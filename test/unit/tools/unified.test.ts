@@ -10,14 +10,14 @@ import { Redactor } from '../../../src/safety/redaction.js';
 import { RiskClassifier } from '../../../src/safety/risk.js';
 import { InMemorySudo } from '../../../src/safety/sudo.js';
 import { ToolExecutor } from '../../../src/tools/executor.js';
-import { toolsForMode } from '../../../src/tools/definitions.js';
+import { toolsForMode } from '../../../src/tools/registry.js';
 import type { ToolContext, ToolStreamEvent } from '../../../src/tools/executor/types.js';
 import { host } from '../../support/fixtures.js';
 import { targetRuntime } from '../../support/targets.js';
 
 const dirs: string[] = [];
 
-async function setup(profile: 'build' | 'plan' = 'build') {
+async function setup(profile: 'build' | 'plan' = 'build', target = host('web-01')) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-unified-'));
   dirs.push(root);
   await fs.writeFile(path.join(root, 'a.txt'), 'hello\n');
@@ -48,6 +48,26 @@ async function setup(profile: 'build' | 'plan' = 'build') {
     status: () => 'connected' as ConnectionStatus,
     exec: vi.fn(async (_host: string, command: string, _options: ExecOptions): Promise<ExecResult> => {
       commands.push(command);
+      if (command.startsWith('find ')) {
+        return {
+          exitCode: 0,
+          stdout: '/srv/a.txt\n',
+          stderr: '',
+          timedOut: false,
+          remoteKilled: false,
+          durationMs: 1,
+        };
+      }
+      if (command.startsWith('grep ')) {
+        return {
+          exitCode: 0,
+          stdout: '/srv/a.txt:1:remote content\n',
+          stderr: '',
+          timedOut: false,
+          remoteKilled: false,
+          durationMs: 1,
+        };
+      }
       return {
         exitCode: 0,
         stdout: `ran ${command}`,
@@ -88,7 +108,7 @@ async function setup(profile: 'build' | 'plan' = 'build') {
       commandTimeoutMs: 5_000,
       failFast: false,
     },
-    targets: targetRuntime([host('web-01')]),
+    targets: targetRuntime([target]),
     onEvent: (event) => events.push(event),
   });
   const context: ToolContext = {
@@ -188,40 +208,12 @@ describe('unified scope operations', () => {
     expect(remote.summary).toMatch(/no remote hosts are selected/i);
   });
 
-  it('emits live tool events for local file tools', async () => {
+  it('leaves tool lifecycle events to the agent layer', async () => {
     const { executor, context, events } = await setup();
 
     const read = await executor.readFile({ scope: 'local', path: 'a.txt' }, context);
     expect(read.ok).toBe(true);
-    expect(events.map((event) => event.type)).toEqual(['tool-start', 'tool-result']);
-    expect(events[0]).toMatchObject({
-      type: 'tool-start',
-      name: 'read_file',
-      summary: 'read-only: read a.txt',
-      hosts: ['local'],
-    });
-    expect(events[1]).toMatchObject({ type: 'tool-result', name: 'read_file' });
-  });
-
-  it('emits one start/result pair for remote tools', async () => {
-    const { executor, context, events } = await setup();
-
-    await executor.readFile(
-      { scope: 'remote', hosts: ['web-01'], path: '/etc/app.conf' },
-      context,
-    );
-    expect(events.filter((event) => event.type === 'tool-start')).toHaveLength(1);
-    expect(events.filter((event) => event.type === 'tool-result')).toHaveLength(1);
-    expect(events[0]).toMatchObject({
-      type: 'tool-start',
-      name: 'read_file',
-      summary: 'read-only: read /etc/app.conf',
-      hosts: ['web-01'],
-    });
-    expect(events.find((event) => event.type === 'tool-result')).toMatchObject({
-      type: 'tool-result',
-      name: 'read_file',
-    });
+    expect(events.filter((event) => event.type === 'tool-start' || event.type === 'tool-result')).toEqual([]);
   });
 
   it('truncates a large local file and supports reading from an offset', async () => {
@@ -258,7 +250,7 @@ describe('unified scope operations', () => {
     expect(grepped.results[0]?.stdout).toContain('Line 1:');
   });
 
-  it('searches remote files over SFTP with glob and grep', async () => {
+  it('searches remote files with native glob and grep on Linux', async () => {
     const { executor, context } = await setup();
 
     const globbed = await executor.glob(
@@ -275,6 +267,17 @@ describe('unified scope operations', () => {
     expect(grepped.ok).toBe(true);
     expect(grepped.results[0]?.stdout).toContain('a.txt');
     expect(grepped.results[0]?.stdout).toContain('remote content');
+  });
+
+  it('falls back to SFTP search on non-Linux targets', async () => {
+    const { executor, context } = await setup('build', host('web-01', { platform: 'windows', shell: 'powershell' }));
+
+    const globbed = await executor.glob(
+      { scope: 'remote', hosts: ['web-01'], pattern: '*.txt' },
+      context,
+    );
+    expect(globbed.ok).toBe(true);
+    expect(globbed.results[0]?.stdout).toContain('a.txt');
   });
 
   it('deletes locally into the trash and moves or creates directories', async () => {
@@ -332,6 +335,22 @@ describe('unified scope operations', () => {
     );
     expect(blocked.ok).toBe(false);
     expect(blocked.summary).toMatch(/plan mode/i);
+  });
+
+  it('starts a remote command in the background and lists it', async () => {
+    const { executor, context } = await setup();
+    const result = await executor.runCommand(
+      { scope: 'remote', hosts: ['web-01'], command: 'sleep 1', background: true },
+      context,
+    );
+    expect(result.ok).toBe(true);
+    expect(result.summary).toContain('background');
+    expect(result.results[0]?.runId).toMatch(/^run_/);
+    expect(result.results[0]?.background).toBe(true);
+
+    const jobs = executor.listJobs({ all: true }, context);
+    expect(jobs.ok).toBe(true);
+    expect(jobs.results[0]?.stdout).toContain(result.results[0]!.runId!);
   });
 
   it('routes remote list, delete, move, and mkdir through SFTP', async () => {

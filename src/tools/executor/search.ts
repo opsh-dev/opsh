@@ -93,6 +93,22 @@ export function matchGlob(path: string, pattern: string): boolean {
   return globToRegExp(pattern).test(candidate);
 }
 
+
+/**
+ * A search root and a pattern often both name the same directory, for example
+ * a root and a pattern that repeats it. Candidates are relative to the
+ * root, so strip a matching root prefix from the pattern.
+ */
+export function normalizeSearchPattern(pattern: string, root: string): string {
+  const cleanRoot = root.replace(/^\.\/+/, '').replace(/\/+$/, '');
+  const cleanPattern = pattern.replace(/^\.\/+/, '').replace(/\/+$/, '');
+  if (!cleanRoot) return cleanPattern;
+  if (cleanPattern === cleanRoot) return '*';
+  return cleanPattern.startsWith(`${cleanRoot}/`)
+    ? cleanPattern.slice(cleanRoot.length + 1)
+    : cleanPattern;
+}
+
 export function compileSearchPattern(
   pattern: string,
   literal: boolean,
@@ -223,9 +239,155 @@ function relativeRemote(file: string, root: string): string {
   return file.startsWith(`${clean}/`) ? file.slice(clean.length + 1) : file;
 }
 
+
+/** Single-quote a POSIX shell argument. Linux-native search only. */
+function quotePosix(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+const NATIVE_EXCLUDES = [
+  '--exclude-dir=.git',
+  '--exclude-dir=.hg',
+  '--exclude-dir=.svn',
+  '--exclude-dir=.next',
+  '--exclude-dir=.cache',
+  '--exclude-dir=node_modules',
+  '--exclude-dir=dist',
+  '--exclude-dir=build',
+  '--exclude-dir=out',
+  '--exclude-dir=target',
+  '--exclude-dir=vendor',
+  '--exclude-dir=coverage',
+  '--exclude-dir=.ssh',
+  '--exclude=id_*',
+  '--exclude=*.pem',
+  '--exclude=*.key',
+  '--exclude=*.p12',
+  '--exclude=*.pfx',
+  '--exclude=.env',
+  '--exclude=.env.*',
+  '--exclude=credentials',
+  '--exclude=secrets*',
+  '--exclude=tokens*',
+  '--exclude=shadow',
+  '--exclude=gshadow',
+  '--exclude=sudoers',
+  '--exclude=authorized_keys',
+  '--exclude=master.passwd',
+  '--exclude=passwd.edit',
+  '--exclude=environ',
+  '--exclude=kcore',
+];
+
+async function nativeExec(
+  runtime: ToolRuntime,
+  host: string,
+  command: string,
+  context: ToolContext,
+) {
+  return runtime.options.sessions.exec(host, command, {
+    timeoutMs: runtime.options.config.commandTimeoutMs,
+    signal: context.signal,
+    ...(runtime.options.config.maxCaptureBytes
+      ? { maxCaptureBytes: runtime.options.config.maxCaptureBytes }
+      : {}),
+  });
+}
+
+function nativeRelative(file: string, root: string): string {
+  return relativeRemote(file, root);
+}
+
+/** Linux targets have GNU find/grep; other profiles keep the SFTP walker. */
+async function nativeSearch(
+  runtime: ToolRuntime,
+  host: string,
+  input: Record<string, unknown>,
+  context: ToolContext,
+  root: string,
+  limit: number,
+  tool: 'grep' | 'glob',
+): Promise<{ exitCode: number; stdout: string; stderr: string; durationMs: number; timedOut: boolean; remoteKilled: boolean } | undefined> {
+  const profile = runtime.options.targets.profile(host);
+  if (!profile.resolved || profile.platform !== 'linux' || !profile.supportsExec) return undefined;
+  const started = Date.now();
+  const pattern = normalizeSearchPattern(
+    typeof input.pattern === 'string' ? input.pattern.trim() : '',
+    root,
+  );
+  const include = normalizeSearchPattern(
+    typeof input.include === 'string' ? input.include.trim() : '',
+    root,
+  );
+
+  if (tool === 'glob') {
+    const command = `find ${quotePosix(root)} -maxdepth ${MAX_SEARCH_DEPTH} -type f 2>/dev/null | head -n ${MAX_SEARCH_FILES + 1}`;
+    const exec = await nativeExec(runtime, host, command, context);
+    if (exec.exitCode !== 0 && exec.exitCode !== null) return undefined;
+    const lines = exec.stdout.split(/\r?\n/).filter(Boolean);
+    const paths: string[] = [];
+    let truncated = lines.length > MAX_SEARCH_FILES;
+    const glob = globToRegExp(pattern);
+    for (const file of lines.slice(0, MAX_SEARCH_FILES)) {
+      const relative = nativeRelative(file, root);
+      if (relative.split('/').some((part) => part === '..' || isIgnoredDirectory(part))) continue;
+      if (include && !matchGlob(relative, include)) continue;
+      const candidate = pattern.includes('/') ? relative : (relative.split('/').pop() ?? relative);
+      if (!glob.test(candidate)) continue;
+      paths.push(relative);
+      if (paths.length >= limit) {
+        truncated = true;
+        break;
+      }
+    }
+    return {
+      exitCode: 0,
+      stdout: formatGlob(paths, truncated),
+      stderr: '',
+      durationMs: Date.now() - started,
+      timedOut: exec.timedOut,
+      remoteKilled: exec.remoteKilled,
+    };
+  }
+
+  const literal = input.literal === true;
+  const caseSensitive = input.caseSensitive !== false;
+  const args = [
+    'grep',
+    '-r',
+    '-n',
+    '-I',
+    '-m',
+    String(limit),
+    ...(literal ? ['-F'] : []),
+    ...(caseSensitive ? [] : ['-i']),
+    ...(include ? [`--include=${include}`] : []),
+    ...NATIVE_EXCLUDES,
+    '-e',
+    quotePosix(pattern),
+    quotePosix(root),
+  ];
+  const command = `${args.join(' ')} 2>/dev/null | head -n ${limit + 1}`;
+  const exec = await nativeExec(runtime, host, command, context);
+  if (exec.exitCode === 127) return undefined;
+  if (exec.exitCode !== 0 && exec.exitCode !== 1) return undefined;
+  const lines = exec.stdout.split(/\r?\n/).filter(Boolean);
+  const truncated = lines.length > limit;
+  const body = lines.slice(0, limit).join('\n');
+  return {
+    exitCode: exec.exitCode,
+    stdout: truncated ? `${body}\n\n(Results are truncated; narrow the path, include, or pattern.)` : body || 'No matches found',
+    stderr: '',
+    durationMs: Date.now() - started,
+    timedOut: exec.timedOut,
+    remoteKilled: exec.remoteKilled,
+  };
+}
+
 /**
- * Run a read-only grep or glob over one target host. Recursion and file reads
- * use SFTP, so the search does not depend on the target's shell dialect.
+ * Run a read-only grep or glob over one target host. Linux targets use GNU
+ * find/grep; other profiles use the SFTP walker so the search stays independent
+ * of the target shell dialect.
  */
 export async function remoteSearch(
   runtime: ToolRuntime,
@@ -242,12 +404,14 @@ export async function remoteSearch(
   const caseSensitive = input.caseSensitive !== false;
   const limit = searchLimit(input.limit);
   const root = path || '.';
+  const effectivePattern = normalizeSearchPattern(pattern, root);
+  const effectiveInclude = normalizeSearchPattern(include, root);
   const timeoutMs = runtime.options.config.commandTimeoutMs;
   let regex: RegExp | undefined;
   let glob: RegExp | undefined;
   try {
     regex = tool === 'grep' ? compileSearchPattern(pattern, literal, caseSensitive) : undefined;
-    glob = tool === 'glob' ? globToRegExp(pattern) : undefined;
+    glob = tool === 'glob' ? globToRegExp(effectivePattern) : undefined;
   } catch (error) {
     return runtime.blockedResult(tool, hosts, (error as Error).message);
   }
@@ -263,6 +427,8 @@ export async function remoteSearch(
         : 'Searches file paths over SFTP.',
     execute: async (host) => {
       const started = Date.now();
+      const native = await nativeSearch(runtime, host, input, context, root, limit, tool);
+      if (native) return native;
       const walked = await collectRemoteFiles(runtime, host, root, timeoutMs);
       const profile = runtime.options.targets.profile(host);
 
@@ -270,8 +436,8 @@ export async function remoteSearch(
         const paths: string[] = [];
         for (const file of walked.files) {
           const relative = relativeRemote(file, root);
-          if (include && !matchGlob(relative, include)) continue;
-          const candidate = pattern.includes('/')
+          if (effectiveInclude && !matchGlob(relative, effectiveInclude)) continue;
+          const candidate = effectivePattern.includes('/')
             ? relative
             : (relative.split('/').pop() ?? relative);
           if (!glob!.test(candidate)) continue;
@@ -295,7 +461,7 @@ export async function remoteSearch(
       for (const file of walked.files) {
         if (matches.length >= limit) break;
         const relative = relativeRemote(file, root);
-        if (include && !matchGlob(relative, include)) continue;
+        if (effectiveInclude && !matchGlob(relative, effectiveInclude)) continue;
         if (classifyReadPath(file, profile.platform) === 'sensitive') {
           skippedSensitive++;
           continue;

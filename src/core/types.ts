@@ -68,6 +68,8 @@ export interface CommandResult {
   risk: RiskLevel;
   /** Registry id for this host's exec, when the run supervisor is in use. */
   runId?: RunId;
+  /** True when this result only reports a command started in the background. */
+  background?: boolean;
   exitCode: number | null;
   signal?: string;
   stdout: string;
@@ -254,13 +256,24 @@ export interface TaskRetryRecord {
 export type TaskActivity =
   | { kind: 'thinking'; text: string; durationMs?: number }
   | { kind: 'assistant'; text: string }
-  | { kind: 'tool'; callId: string; label?: string };
+  | {
+      kind: 'tool';
+      callId: string;
+      label?: string;
+      risk?: RiskLevel;
+      detail?: string;
+    };
 
 /** A workspace file or folder referenced with `@` in a prompt. */
 export interface PromptMention {
   /** Workspace-relative path, using `/` separators. */
   path: string;
   type: 'file' | 'directory';
+}
+
+export interface TodoItem {
+  content: string;
+  status: 'pending' | 'in_progress' | 'completed' | 'cancelled';
 }
 
 export interface TaskRecord {
@@ -277,6 +290,8 @@ export interface TaskRecord {
   plan?: TaskPlan;
   /** SHA-256 of the approved plan text, recorded with every subsequent action. */
   planHash?: string;
+  /** Operator-visible step list maintained by the model. */
+  todos?: TodoItem[];
   commandResults: CommandResult[];
   toolCalls: ToolCallRecord[];
   /** Visible retry attempts, persisted in the task history. */

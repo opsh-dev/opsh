@@ -92,7 +92,7 @@ export function hostStatusLabel(item: HostOutputItem): string {
     case 'running':
       return 'running';
     case 'ok':
-      return 'exit 0';
+      return 'ok';
     case 'failed':
       return `exit ${item.exitCode ?? '?'}`;
     case 'timeout':

@@ -17,12 +17,13 @@ approval, and audit rules.
 
 | Tool | `scope: "local"` | `scope: "remote"` |
 | --- | --- | --- |
-| `list_files` | Lists a workspace directory. | Runs a read-only `ls -la` on each target host. |
-| `glob` | Finds workspace paths matching a glob such as `**/*.ts`. | Finds paths on each target host over SFTP. |
-| `grep` | Searches workspace file contents by regex or literal text; sensitive files are skipped. | Searches target files over SFTP; sensitive files are skipped. |
-| `read_file` | Reads a workspace-relative file; sensitive paths ask first. `offset` and `max_bytes` select a range. | Reads an absolute path on each target host; sensitive paths ask first. `offset` and `max_bytes` select a range. |
+| `list_files` | Lists a workspace directory. | Lists a directory over SFTP on each target host. |
+| `glob` | Finds workspace paths matching a glob such as `**/*.ts`. | Uses `find` on resolved Linux targets and SFTP elsewhere. |
+| `grep` | Searches workspace file contents by regex or literal text; sensitive files are skipped. | Uses native `grep` on resolved Linux targets and SFTP elsewhere; sensitive files are skipped. |
+| `read_file` | Reads a workspace-relative file; `line_offset`/`line_limit` select numbered lines, or `offset`/`max_bytes` select bytes. Sensitive paths ask first. | Reads an absolute path on each target host; line or byte ranges apply per host. Sensitive paths ask first. |
 | `write_file` | Atomic write inside the workspace, with a diff and approval. | Atomic write on each target host, with a diff and approval. |
-| `edit_file` | Replaces one exact, unique text block in a workspace file. | Replaces one exact, unique text block on each target host. |
+| `edit_file` | Replaces one exact text block in a workspace file; `replace_all` replaces every occurrence. | Replaces one exact text block on each target host; `replace_all` replaces every occurrence. |
+| `multi_edit` | Applies several ordered edits to one workspace file in one approval and one diff. | Applies several ordered edits to one target file in one approval and one diff. |
 | `delete_file` | Moves the entry to `.opsh/trash` after a destructive approval. | Runs `rm -f` or `rm -rf` on each target host. |
 | `move_file` | Renames inside the workspace; an existing destination is refused. | Runs `mv` on each target host. |
 | `mkdir` | Creates a directory, including parents, in the workspace. | Runs `mkdir -p` on each target host. |
@@ -37,6 +38,36 @@ Two transfer tools remain deliberately cross-scope:
 Transfers are limited to text up to 1 MiB. Use `read_file` with scope `local`
 to inspect downloaded content.
 
+### Output and background jobs
+
+A large or truncated command result includes an `output_id`. `read_output`
+reads more of that redacted output by byte offset, for stdout or stderr. This
+covers the output retained by `app.maxCaptureBytes`; it is not an unbounded
+stream. Local commands and remote commands both produce output ids. Retained
+output lives under `~/.local/share/opsh/outputs/` with mode `0600`; the daemon
+prunes sets older than 7 days or beyond 200 retained sets.
+
+`run_command` accepts `background: true` for remote commands. The call returns
+a run id immediately; the command keeps running while the task continues. Use
+`list_jobs` to find active runs (or `all: true` for finished ones), `job_wait`
+to block until a job finishes (with an optional timeout in seconds), `job_output`
+to read retained output, and `job_stop` to cancel a job started by the current
+task. Local background commands are not supported; run a foreground local
+command or start the process outside opsh. Jobs started by another task are
+operator-controlled through `opsh runs`.
+
+`update_todo` maintains a small task-local step list. The model sends the full
+list on each update; the task record keeps the latest one. It is progress
+reporting, not an approval or a target mutation.
+
+`webfetch` fetches an HTTP or HTTPS URL and reduces HTML to text. It is build
+mode only. The destination follows `safety.egress`: inventory and loopback are
+allowed, the egress allowlist can add hosts, and any other destination asks for
+approval. Redirects are checked against the same policy before they are
+followed. Responses are limited to 1 MiB and 120 seconds; URLs with embedded
+credentials are refused. Every fetch is audited with the URL and approval
+source.
+
 ## Scope rules
 
 - `scope: "local"` never takes `hosts`.
@@ -49,6 +80,9 @@ to inspect downloaded content.
 - A target host outside the current target set is rejected before any I/O.
 - A local path that uses `..`, a symlink, or a path outside the launch directory
   is rejected. The workspace root is fixed at launch.
+- `glob` accepts a workspace-relative pattern (`src/**/*`) or a root plus a
+  root-relative pattern (`**/*` with `path: "src"`). When the pattern repeats
+  the search path, opsh normalizes it before matching.
 
 Examples:
 
@@ -56,10 +90,11 @@ Examples:
 { "tool": "read_file", "scope": "local", "path": "src/main.ts" }
 ```
 
-`read_file` returns at most `max_bytes` starting at `offset` (bytes). A file
-larger than the requested range is truncated, not rejected; the result says so.
-Read later sections with a larger `offset`. Read ranges are capped to leave room
-for `app.maxToolResultChars`, so prefer ranges that fit that budget.
+`read_file` returns numbered lines with `line_offset` and `line_limit`, or at
+most `max_bytes` starting at `offset` when using the byte form. A file larger
+than the requested range is truncated, not rejected; the result says so. Read
+later sections with the next line or offset. Ranges are capped to leave room for
+`app.maxToolResultChars`, so prefer ranges that fit that budget.
 
 Prefer `glob` to find files and `grep` to find code before reading whole files.
 Both search tools are read-only and remain available in plan mode. Local
@@ -158,6 +193,9 @@ Remote operations keep the existing safety model:
   (`readdir`, `unlink`/`rmdir`, `rename`, `mkdir`) on every profile. The target
   needs no `ls`, `rm`, `mv`, or `mkdir`; vendor profiles have no SFTP and these
   tools fail closed.
+- `grep` and `glob` use native `grep`/`find` on resolved Linux targets, with
+  exclusions for sensitive files and common build directories. Other profiles,
+  and unresolved targets, use the bounded SFTP walker.
 - Remote recursive delete walks the tree with `lstat`, removes symlinks instead
   of following them, and refuses more than 10,000 entries or 32 levels below the
   requested path.
@@ -201,13 +239,24 @@ and runbook runs fail closed for local mutations, transfers, and local commands.
   deletes, moves, mkdir, and local command execution.
 - `src/tools/executor/files.ts` and `src/tools/executor/commands.ts` implement
   the remote file and command paths.
+- `src/tools/executor/edits.ts` applies ordered exact edits for `edit_file` and
+  `multi_edit`.
+- `src/tools/executor/outputs.ts` persists redacted output for `read_output`.
+- `src/tools/executor/jobs.ts` lists, reads, and stops background runs.
+- `src/tools/executor/webfetch.ts` applies the egress policy and bounded HTTP
+  fetch for `webfetch`.
+- `src/tools/runs/supervisor.ts` owns remote run handles, retained live output,
+  and background start/stop.
 - `src/core/workspace.ts` owns local path resolution, containment, atomic
   writes, the trash directory, and local process execution.
 - `src/safety/approval.ts` and `src/safety/policy.ts` map capabilities, scope,
   and risk to `allow`, `ask`, or `deny`.
-- `src/tools/definitions.ts` exposes one model-facing catalog with the `scope`
-  parameter. `toolsForMode` hides mutations in plan mode and transfers when a
-  workspace or target set is unavailable.
+- `src/tools/registry.ts` is the single model-facing catalog. Each tool
+  declares a zod input schema, plan/parallel/plan-gate metadata, and one
+  handler. `toolsForMode` hides mutations in plan mode and transfers when a
+  workspace or target set is unavailable, and every model call is validated
+  before it reaches the executor. Invalid arguments return a repair message
+  with the failing paths instead of an opaque tool failure.
 
 The transcript, audit log, and approval dialogs use the same tool result shape
 for a local operation (one `local` result) and a remote operation (one result

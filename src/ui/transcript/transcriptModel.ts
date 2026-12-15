@@ -13,7 +13,7 @@ import type {
   UserItem,
 } from './blocks.js';
 import { toolParts } from './toolGroup.js';
-import { countTurnSteps } from './turnSummary.js';
+import { countTurnSteps, emptyTurnCounts } from './turnSummary.js';
 import type { AgentTurnState, TranscriptItem } from './types.js';
 
 /**
@@ -26,27 +26,58 @@ export function groupTranscript(
   reuse: (group: ToolGroup) => ToolGroup = (group) => group,
 ): TranscriptBlock[] {
   const blocks: TranscriptBlock[] = [];
+  // Parallel tools emit both tool-start events before their host results, so
+  // grouping only the immediately following results leaves the headers empty
+  // and the results stranded. Index explicit results by tool id first.
+  const byTool = new Map<string, number[]>();
+  items.forEach((item, index) => {
+    if (item.kind !== 'host-output' || !item.toolId) return;
+    const indexes = byTool.get(item.toolId) ?? [];
+    indexes.push(index);
+    byTool.set(item.toolId, indexes);
+  });
+  const consumed = new Set<number>();
+
   for (let index = 0; index < items.length; index++) {
     const item = items[index]!;
+    if (item.kind === 'host-output') {
+      // Explicit results were already claimed by their tool header above.
+      if (!consumed.has(index)) blocks.push(item);
+      continue;
+    }
     if (item.kind !== 'tool') {
       blocks.push(item);
       continue;
     }
-    const outputs: HostOutputItem[] = [];
-    let cursor = index + 1;
-    while (cursor < items.length) {
+
+    const selected = new Set<number>();
+    for (const resultIndex of byTool.get(item.id) ?? []) {
+      if (resultIndex > index) selected.add(resultIndex);
+    }
+    // Older streams and synthetic results omit toolId. Keep the historical
+    // immediate-sibling fallback for those, but never steal another tool's
+    // explicit result.
+    for (let cursor = index + 1; cursor < items.length; cursor++) {
       const next = items[cursor]!;
       if (next.kind !== 'host-output') break;
-      if (next.toolId && next.toolId !== item.id) break;
-      outputs.push(next);
-      cursor++;
+      if (next.toolId) {
+        if (next.toolId !== item.id) break;
+        continue;
+      }
+      selected.add(cursor);
     }
+
+    const outputs: HostOutputItem[] = [...selected]
+      .sort((left, right) => left - right)
+      .map((resultIndex) => {
+        consumed.add(resultIndex);
+        return items[resultIndex] as HostOutputItem;
+      });
     if (outputs.length === 0 && !(item.hosts && item.hosts.length > 0)) {
       blocks.push(item);
       continue;
     }
     blocks.push(reuse({ kind: 'tool-group', id: `group-${item.id}`, tool: item, outputs }));
-    index = cursor - 1;
   }
   return blocks;
 }
@@ -310,12 +341,12 @@ export function buildTranscriptTurns(
       }
     }
 
-    const counts = countTurnSteps(steps);
     const first = turn.items[0];
     const state = turns[turn.id];
     const startedAt = state?.startedAt ?? turn.user?.at ?? first?.at ?? Date.now();
     const finishedAt =
       state?.finishedAt ?? (final?.kind === 'summary' ? final.at : undefined);
+    const counts = countTurnSteps(steps, { active: finishedAt === undefined });
     const agentTurn: AgentTurnBlock = {
       kind: 'agent-turn',
       id: turn.id,
@@ -398,7 +429,7 @@ export function buildTranscriptTurns(
       notes: [],
       startedAt: item.at,
       expanded: false,
-      counts: { thoughts: 0, commands: 0, edits: 0, reads: 0, searches: 0 },
+      counts: emptyTurnCounts(),
     });
   }
   return output;

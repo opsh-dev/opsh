@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { CappedText } from '../../ssh/capture.js';
 import type { RiskLevel, TargetPlatform } from '../../config/types.js';
 import type {
   ConnectionStatus,
@@ -41,6 +42,8 @@ export interface RunSupervisorOptions {
   /** Terminal records kept for inspection. Active runs are never pruned. */
   maxRetained?: number;
   now?: () => number;
+  /** Redact streamed output before it is retained for job_output. */
+  redact?: (text: string) => string;
   onStart?: (record: RunRecord) => void;
   /** Fired when a running record gains its remote pid. */
   onUpdate?: (record: RunRecord) => void;
@@ -76,6 +79,8 @@ function newRunId(): RunId {
 export class RunSupervisor {
   private readonly records = new Map<RunId, RunRecord>();
   private readonly handles = new Map<RunId, RunningCommand>();
+  private readonly outputs = new Map<RunId, { stdout: CappedText; stderr: CappedText }>();
+  private readonly waiters = new Map<RunId, Array<() => void>>();
   private readonly maxRetained: number;
   private readonly now: () => number;
 
@@ -87,7 +92,17 @@ export class RunSupervisor {
     this.now = options.now ?? Date.now;
   }
 
-  async run(spec: RunSpec): Promise<RunExecResult> {
+  /** Run one command and wait for it to finish. */
+  run(spec: RunSpec): Promise<RunExecResult> {
+    return this.start(spec).done;
+  }
+
+  /**
+   * Start one command and return immediately. The supervisor owns the handle;
+   * `done` resolves with the final result while `getOutput` keeps the streamed
+   * output available for job_output.
+   */
+  start(spec: RunSpec): { runId: RunId; done: Promise<RunExecResult> } {
     const id = newRunId();
     const record: RunRecord = {
       id,
@@ -102,8 +117,22 @@ export class RunSupervisor {
       status: 'starting',
     };
     this.records.set(id, record);
+    const output = { stdout: new CappedText(spec.maxCaptureBytes), stderr: new CappedText(spec.maxCaptureBytes) };
+    this.outputs.set(id, output);
     this.emitStart(record);
+    const done = this.execute(id, spec, record, output);
+    // A background caller may never await this; keep a failed exec from
+    // becoming an unhandled rejection while still rejecting for awaited runs.
+    void done.catch(() => {});
+    return { runId: id, done };
+  }
 
+  private async execute(
+    id: RunId,
+    spec: RunSpec,
+    record: RunRecord,
+    output: { stdout: CappedText; stderr: CappedText },
+  ): Promise<RunExecResult> {
     const execOptions: ExecOptions = {
       timeoutMs: spec.timeoutMs,
       signal: spec.signal,
@@ -114,8 +143,14 @@ export class RunSupervisor {
         if (record.status === 'starting') record.status = 'running';
         this.emitUpdate(record);
       },
-      ...(spec.onStdout ? { onStdout: spec.onStdout } : {}),
-      ...(spec.onStderr ? { onStderr: spec.onStderr } : {}),
+      onStdout: (chunk) => {
+        output.stdout.append(this.options.redact?.(chunk) ?? chunk);
+        spec.onStdout?.(chunk);
+      },
+      onStderr: (chunk) => {
+        output.stderr.append(this.options.redact?.(chunk) ?? chunk);
+        spec.onStderr?.(chunk);
+      },
     };
 
     let abortRequested = false;
@@ -137,10 +172,17 @@ export class RunSupervisor {
         record.pid = handle.pid;
         if (record.status === 'starting') record.status = 'running';
         if (abortRequested) handle.stop('cancelled');
+        else if (record.status === 'stopping') handle.stop(record.stopReason ?? 'killed');
         result = await handle.result;
       } else {
         record.status = 'running';
         result = await this.sessions.exec(spec.host, spec.command, execOptions);
+      }
+      if (output.stdout.totalBytes === 0 && result.stdout) {
+        output.stdout.append(this.options.redact?.(result.stdout) ?? result.stdout);
+      }
+      if (output.stderr.totalBytes === 0 && result.stderr) {
+        output.stderr.append(this.options.redact?.(result.stderr) ?? result.stderr);
       }
       this.complete(record, result);
       return { ...result, runId: id };
@@ -152,12 +194,36 @@ export class RunSupervisor {
       spec.signal.removeEventListener('abort', onAbort);
       this.handles.delete(id);
       this.emitEnd(record);
+      this.settleWaiters(id);
       this.prune();
     }
   }
 
   get(id: RunId): RunRecord | undefined {
     return this.records.get(id);
+  }
+
+  /** Resolve with the terminal record, or immediately when the run already ended. */
+  wait(id: RunId): Promise<RunRecord | undefined> {
+    const record = this.records.get(id);
+    if (!record) return Promise.resolve(undefined);
+    if (isTerminalStatus(record.status)) return Promise.resolve(record);
+    return new Promise((resolve) => {
+      const pending = this.waiters.get(id) ?? [];
+      pending.push(() => resolve(record));
+      this.waiters.set(id, pending);
+    });
+  }
+
+  /** Retained streamed output for one run. */
+  getOutput(id: RunId): { stdout: string; stderr: string; truncated: boolean } | undefined {
+    const output = this.outputs.get(id);
+    if (!output) return undefined;
+    return {
+      stdout: output.stdout.text,
+      stderr: output.stderr.text,
+      truncated: output.stdout.truncated || output.stderr.truncated,
+    };
   }
 
   list(): RunRecord[] {
@@ -229,6 +295,13 @@ export class RunSupervisor {
     }
   }
 
+  private settleWaiters(id: RunId): void {
+    const pending = this.waiters.get(id);
+    if (!pending) return;
+    this.waiters.delete(id);
+    for (const resolve of pending) resolve();
+  }
+
   private emitEnd(record: RunRecord): void {
     try {
       this.options.onEnd?.(record);
@@ -251,7 +324,10 @@ export class RunSupervisor {
       .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
     while (terminal.length > this.maxRetained) {
       const oldest = terminal.shift();
-      if (oldest) this.records.delete(oldest.id);
+      if (oldest) {
+        this.records.delete(oldest.id);
+        this.outputs.delete(oldest.id);
+      }
     }
   }
 

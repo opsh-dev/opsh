@@ -19,7 +19,7 @@ export interface ToolRuntime {
   writeAudit(entry: AuditEntry): Promise<void>;
   validateHosts(input: unknown, context: ToolContext): { hosts: string[]; blocked?: string[] };
   blockedResult(tool: string, blocked: string[], reason: string): ToolResult;
-  toToolHostResult(result: CommandResult): ToolHostResult;
+  toToolHostResult(result: CommandResult, context?: ToolContext): Promise<ToolHostResult>;
   skippedResults(hosts: string[], reason: string): ToolHostResult[];
   makeSkipped(host: string, command: string, risk: RiskLevel, reason: string): CommandResult;
   makeErrorResult(host: string, command: string, risk: RiskLevel, startedAt: string, error: string): CommandResult;

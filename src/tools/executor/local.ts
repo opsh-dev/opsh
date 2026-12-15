@@ -8,6 +8,9 @@ import { profileLabel } from '../../core/profile.js';
 import type { OperationScope } from '../../core/types.js';
 import type { Workspace } from '../../core/workspace.js';
 import { mapLimit } from '../../util/mapLimit.js';
+import { applyEdits, type FileEdit } from './edits.js';
+import { sliceLines } from './lines.js';
+import { persistOutput } from './outputs.js';
 import type { ToolRuntime } from './runtime.js';
 import {
   compileSearchPattern,
@@ -17,6 +20,7 @@ import {
   globToRegExp,
   matchGlob,
   MAX_SEARCH_BYTES,
+  normalizeSearchPattern,
   MAX_SEARCH_FILES,
   searchLimit,
   type GrepMatch,
@@ -173,8 +177,9 @@ function localSearchEntries(
   for (const entry of workspace.listTreeSync()) {
     if (entry.type !== 'file') continue;
     if (prefix && entry.path !== prefix && !entry.path.startsWith(`${prefix}/`)) continue;
-    const relative =
-      !prefix || entry.path === prefix
+    const relative = !prefix
+      ? entry.path
+      : entry.path === prefix
         ? (entry.path.split('/').pop() ?? entry.path)
         : entry.path.slice(prefix.length + 1);
     entries.push({ path: entry.path, relative });
@@ -195,11 +200,12 @@ export async function localGlob(
   const limit = searchLimit(input.limit);
   const started = Date.now();
   try {
-    const matcher = globToRegExp(pattern);
+    const effective = normalizeSearchPattern(pattern, path);
+    const matcher = globToRegExp(effective);
     const entries = localSearchEntries(workspace, path);
     const paths: string[] = [];
     for (const entry of entries) {
-      const candidate = pattern.includes('/')
+      const candidate = effective.includes('/')
         ? entry.relative
         : (entry.relative.split('/').pop() ?? entry.relative);
       if (!matcher.test(candidate)) continue;
@@ -244,7 +250,7 @@ export async function localGrep(
     const platform = process.platform === 'win32' ? 'windows' : 'linux';
     for (const entry of entries) {
       if (matches.length >= limit) break;
-      if (include && !matchGlob(entry.relative, include)) continue;
+      if (include && !matchGlob(entry.relative, normalizeSearchPattern(include, path))) continue;
       const absolute = workspace.resolve(entry.path);
       if (classifyReadPath(absolute, platform) === 'sensitive') {
         skippedSensitive++;
@@ -287,6 +293,18 @@ export async function localRead(
   if (!workspace) return blocked('read_file', 'No local workspace is active.');
   const path = typeof input.path === 'string' ? input.path.trim() : '';
   if (!path) return blocked('read_file', 'path must be a non-empty string');
+  const lineMode = typeof input.line_offset === 'number' || typeof input.line_limit === 'number';
+  if (lineMode && (input.offset !== undefined || input.max_bytes !== undefined)) {
+    return blocked('read_file', 'use either line_offset/line_limit or offset/max_bytes, not both');
+  }
+  const lineOffset =
+    typeof input.line_offset === 'number' && input.line_offset > 0
+      ? Math.floor(input.line_offset)
+      : 1;
+  const lineLimit =
+    typeof input.line_limit === 'number' && input.line_limit > 0
+      ? Math.min(2_000, Math.floor(input.line_limit))
+      : 200;
   const resultLimit = Math.max(
     1_024,
     (runtime.options.config.maxToolResultChars ?? 12_000) - 1_024,
@@ -308,6 +326,22 @@ export async function localRead(
         await auditLocal(runtime, context, 'read', `read_file ${path}`, 'deny', path, approval);
         return blocked('read_file', approval.reason ?? 'Local read denied');
       }
+    }
+    if (lineMode) {
+      const file = await workspace.read(path, MAX_LOCAL_BYTES);
+      if (file.content.includes('\u0000')) {
+        return blocked('read_file', `binary files are not supported for local text tools: ${path}`);
+      }
+      const slice = sliceLines(file.content, lineOffset, lineLimit);
+      await auditLocal(runtime, context, 'read', `read_file ${path} lines ${slice.start}-${slice.end}`, 'allow', path, approval);
+      const note = file.truncated ? ' (file larger than 1 MiB; only the first 1 MiB was scanned)' : '';
+      const next = slice.next ? `; next line ${slice.next}` : '';
+      return localResult(
+        'read_file',
+        `Read ${path} lines ${slice.start}-${slice.end} of ${slice.totalLines}${next}${note}`,
+        slice.text || '(no lines in range)',
+        started,
+      );
     }
     const file = await workspace.read(path, maxBytes, offset);
     if (file.content.includes('\u0000')) {
@@ -410,6 +444,7 @@ export async function localEdit(
   const path = typeof input.path === 'string' ? input.path.trim() : '';
   const oldText = typeof input.old_text === 'string' ? input.old_text : undefined;
   const newText = typeof input.new_text === 'string' ? input.new_text : undefined;
+  const replaceAll = input.replace_all === true;
   if (!path) return blocked('edit_file', 'path must be a non-empty string');
   if (!oldText) return blocked('edit_file', 'old_text must be a non-empty string');
   if (newText === undefined) return blocked('edit_file', 'new_text must be a string');
@@ -417,10 +452,13 @@ export async function localEdit(
   try {
     const previous = await workspace.readText(path, MAX_LOCAL_BYTES);
     const first = previous.content.indexOf(oldText);
-    if (first < 0 || previous.content.indexOf(oldText, first + oldText.length) >= 0) {
-      return blocked('edit_file', 'old_text must match exactly once');
+    if (first < 0) return blocked('edit_file', 'old_text was not found');
+    if (!replaceAll && previous.content.indexOf(oldText, first + oldText.length) >= 0) {
+      return blocked('edit_file', 'old_text must match exactly once; set replace_all true to replace every occurrence');
     }
-    const next = `${previous.content.slice(0, first)}${newText}${previous.content.slice(first + oldText.length)}`;
+    const next = replaceAll
+      ? previous.content.split(oldText).join(newText)
+      : `${previous.content.slice(0, first)}${newText}${previous.content.slice(first + oldText.length)}`;
     const approval = await runtime.options.approvals.approveLocalWrite(
       workspace.resolve(path),
       diffText(path, previous.content, next),
@@ -443,9 +481,54 @@ export async function localEdit(
       path,
       approval,
     );
-    return localResult('edit_file', `Edited ${path}`, '', started);
+    return localResult('edit_file', `Edited ${path}${replaceAll ? ' (all occurrences)' : ''}`, '', started);
   } catch (error) {
     return blocked('edit_file', runtime.options.redactor.redact((error as Error).message));
+  }
+}
+
+export async function localMultiEdit(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolResult> {
+  const workspace = workspaceOf(context);
+  if (!workspace) return blocked('multi_edit', 'No local workspace is active.');
+  const path = typeof input.path === 'string' ? input.path.trim() : '';
+  const edits = Array.isArray(input.edits) ? (input.edits as FileEdit[]) : [];
+  if (!path) return blocked('multi_edit', 'path must be a non-empty string');
+  if (edits.length === 0) return blocked('multi_edit', 'edits must be a non-empty array');
+  const started = Date.now();
+  try {
+    const previous = await workspace.readText(path, MAX_LOCAL_BYTES);
+    const applied = applyEdits(previous.content, edits);
+    if (!applied.ok) return blocked('multi_edit', applied.error);
+    if (applied.content === previous.content) return blocked('multi_edit', 'the edits made no changes');
+    const approval = await runtime.options.approvals.approveLocalWrite(
+      workspace.resolve(path),
+      diffText(path, previous.content, applied.content),
+      context.signal,
+    );
+    if (!approval.approved) {
+      await auditLocal(runtime, context, 'write', `multi_edit ${path}`, 'deny', path, approval);
+      return blocked('multi_edit', approval.reason ?? 'Local edit denied');
+    }
+    const written = await workspace.writeAtomic(path, applied.content, {
+      mode: previous.mode,
+      expected: { exists: true, hash: previous.hash },
+    });
+    await auditLocal(
+      runtime,
+      context,
+      'write',
+      `multi_edit ${path} (${edits.length} edits, ${written.size} bytes)`,
+      'allow',
+      path,
+      approval,
+    );
+    return localResult('multi_edit', `Edited ${path} (${edits.length} edits)`, '', started);
+  } catch (error) {
+    return blocked('multi_edit', runtime.options.redactor.redact((error as Error).message));
   }
 }
 
@@ -1053,6 +1136,16 @@ export async function runLocalCommand(
         : ok
           ? `Local command exited 0 in ${outcome.durationMs} ms`
           : `Local command exited ${outcome.exitCode ?? 'without a status'}`;
+    const redactedStdout = runtime.options.redactor.redact(outcome.stdout);
+    const redactedStderr = runtime.options.redactor.redact(outcome.stderr);
+    const outputId = await persistOutput(runtime, {
+      taskId: context.taskId,
+      host: 'local',
+      command,
+      stdout: redactedStdout,
+      stderr: redactedStderr,
+      truncated: outcome.truncated,
+    });
     const result: ToolHostResult = {
       host: 'local',
       status: outcome.timedOut
@@ -1062,9 +1155,10 @@ export async function runLocalCommand(
           : 'failed',
       exitCode: outcome.exitCode,
       durationMs: outcome.durationMs,
-      stdout: runtime.options.redactor.redact(outcome.stdout),
-      stderr: runtime.options.redactor.redact(outcome.stderr),
+      stdout: redactedStdout,
+      stderr: redactedStderr,
       truncated: outcome.truncated,
+      ...(outputId ? { outputId } : {}),
       ...(outcome.timedOut ? { error: 'timed out' } : {}),
     };
     return {

@@ -54,11 +54,6 @@ export class TranscriptStream {
       id: turnId,
       expanded: false,
       startedAt: Date.now(),
-      thoughts: 0,
-      commands: 0,
-      edits: 0,
-      reads: 0,
-      searches: 0,
     };
     this.deps.update({ turns, activeTurnId: turnId });
     return turnId;
@@ -74,17 +69,6 @@ export class TranscriptStream {
     this.deps.update({
       turns: { ...state.turns, [id]: { ...turn, finishedAt } },
       activeTurnId: id,
-    });
-  }
-
-  private bumpTurn(field: 'thoughts' | 'commands' | 'edits' | 'reads' | 'searches'): void {
-    const id = this.turnId();
-    if (!id) return;
-    const state = this.deps.getState();
-    const turn = state.turns[id];
-    if (!turn) return;
-    this.deps.update({
-      turns: { ...state.turns, [id]: { ...turn, [field]: turn[field] + 1 } },
     });
   }
 
@@ -291,7 +275,6 @@ export class TranscriptStream {
           ...(turnId ? { turnId } : {}),
         };
         this.streamingThinkingId = itemId;
-        this.bumpTurn('thoughts');
       }
       transcript.push(item);
     } else {
@@ -349,7 +332,7 @@ export class TranscriptStream {
   private handleToolEvent(event: ToolStreamEvent): void {
     switch (event.type) {
       case 'tool-start': {
-        const risk = /^(read-only|modifying|destructive):/.exec(event.summary)?.[1];
+        const risk = event.risk ?? /^(read-only|modifying|destructive):/.exec(event.summary)?.[1];
         const id = this.deps.nextTranscriptId();
         this.activeToolId = id;
         if (event.callId) this.activeToolIds.set(event.callId, id);
@@ -370,24 +353,15 @@ export class TranscriptStream {
           text: event.summary,
           at: Date.now(),
           ...(risk ? { risk } : {}),
+          ...(event.detail !== undefined ? { detail: event.detail } : {}),
           tool: event.name,
           hosts: event.hosts,
+          state: 'running',
           ...(directId ? { byUser: true } : {}),
           ...(userCommand ? { userCommand } : {}),
           ...(userMode ? { userMode } : {}),
           ...(turnId ? { turnId } : {}),
         });
-        const count =
-          event.name === 'run_command'
-            ? 'commands'
-            : event.name === 'write_file' || event.name === 'edit_file'
-              ? 'edits'
-              : event.name === 'read_file'
-                ? 'reads'
-                : event.name === 'grep' || event.name === 'glob'
-                  ? 'searches'
-                  : undefined;
-        if (count) this.bumpTurn(count);
         this.deps.update({ transcript });
         break;
       }
@@ -505,13 +479,34 @@ export class TranscriptStream {
         const toolId = this.toolIdFor(event.callId);
         const hadGroup = Boolean(toolId);
         this.reconcileToolResults(event.result, toolId);
-        // Results with a tool block are self-explanatory. Keep a compact
-        // notice for tools that never emitted a tool-start event.
+        // Results with host output are self-explanatory. Keep a compact notice
+        // for tools that never emitted a tool-start event, and for failures
+        // with no host sections so validation and plan-gate reasons stay visible.
         if (!hadGroup) {
           this.deps.notice(
             `${event.result.tool}: ${event.result.summary}`,
             event.result.ok ? 'info' : 'warn',
           );
+        } else if (!event.result.ok && event.result.results.length === 0) {
+          const firstLine = event.result.summary.split('\n')[0]?.trim() ?? '';
+          const detail = firstLine.length > 240 ? `${firstLine.slice(0, 239)}…` : firstLine;
+          this.addTurnNotice(`${event.result.tool}: ${detail}`, 'warn');
+        }
+        if (toolId) {
+          const transcript = [...this.deps.getState().transcript];
+          const index = transcript.findIndex((item) => item.kind === 'tool' && item.id === toolId);
+          if (index >= 0) {
+            const tool = transcript[index] as Extract<TranscriptItem, { kind: 'tool' }>;
+            const resultHosts = [...new Set(event.result.results.map((result) => result.host))];
+            const hosts = tool.hosts && tool.hosts.length > 0 ? tool.hosts : resultHosts;
+            transcript[index] = {
+              ...tool,
+              ok: event.result.ok,
+              state: event.result.ok ? 'ok' : 'failed',
+              ...(hosts.length > 0 ? { hosts } : {}),
+            };
+            this.deps.update({ transcript });
+          }
         }
         if (event.callId) this.activeToolIds.delete(event.callId);
         if (!event.callId || this.activeToolId === toolId) this.activeToolId = undefined;

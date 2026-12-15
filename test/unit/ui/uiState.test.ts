@@ -386,11 +386,6 @@ describe('agent turn state', () => {
     const state = store.getSnapshot();
     expect(state.turns[turnId]).toMatchObject({
       expanded: false,
-      thoughts: 1,
-      commands: 1,
-      edits: 0,
-      reads: 0,
-      searches: 0,
     });
     expect(state.turns[turnId]?.finishedAt).toBeTypeOf('number');
     expect(state.activeTurnId).toBe(turnId);
@@ -448,6 +443,50 @@ describe('agent turn state', () => {
     const outputB = transcript.find((item) => item.kind === 'host-output' && item.toolId === toolB?.id);
     expect(outputA?.stdout).toBe('A');
     expect(outputB?.stdout).toBe('B');
+  });
+
+  it('shows failure reasons for settled tools without host output', () => {
+    const store = new UIStore();
+    const stream = makeStream(store);
+    stream.handleAgentEvent({
+      type: 'task-start',
+      task: { id: 'failed-1', startedAt: new Date().toISOString() },
+    } as never);
+    const emit = (event: Record<string, unknown>): void =>
+      stream.handleAgentEvent({ type: 'tool-event', event } as never);
+
+    emit({
+      type: 'tool-start',
+      callId: 'call-a',
+      name: 'run_command',
+      summary: 'modifying: uptime',
+      hosts: [],
+      risk: 'modifying',
+      detail: 'uptime',
+    });
+    emit({
+      type: 'tool-result',
+      callId: 'call-a',
+      name: 'run_command',
+      result: {
+        tool: 'run_command',
+        ok: false,
+        summary: 'Invalid arguments for tool "run_command"\n- path: missing',
+        results: [],
+      },
+    });
+
+    const transcript = store.getSnapshot().transcript;
+    expect(transcript.find((item) => item.kind === 'tool')).toMatchObject({
+      ok: false,
+      state: 'failed',
+      risk: 'modifying',
+      detail: 'uptime',
+    });
+    expect(transcript.find((item) => item.kind === 'notice')).toMatchObject({
+      tone: 'warn',
+      text: expect.stringContaining('Invalid arguments for tool "run_command"'),
+    });
   });
 
   it('toggles the active turn from the controller', () => {

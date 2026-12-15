@@ -9,7 +9,7 @@ import {
   retrySummaryLine,
   turnSummaryLine,
 } from '../../../../src/ui/transcript/turnSummary.js';
-import { groupTone } from '../../../../src/ui/transcript/toolGroup.js';
+import { groupTone, toolParts, toolStepLine } from '../../../../src/ui/transcript/toolGroup.js';
 import {
   hostLineCount,
   hostStatusLabel,
@@ -66,6 +66,49 @@ describe('tool call grouping', () => {
 
     const foreign = groupTranscript([tool(1), host(1, 'other')]);
     expect(foreign.map((block) => block.kind)).toEqual(['tool', 'host-output']);
+  });
+
+  it('groups interleaved parallel results by tool id', () => {
+    const first = { ...tool(1), tool: 'list_files', text: 'read-only: src', hosts: ['local'] };
+    const second = { ...tool(2), tool: 'glob', text: 'read-only: src/**/*.ts', hosts: ['local'] };
+    const blocks = groupTranscript([
+      first,
+      second,
+      host(1, 't1', { host: 'local' }),
+      host(2, 't2', { host: 'local' }),
+    ]);
+    expect(blocks.map((block) => block.kind)).toEqual(['tool-group', 'tool-group']);
+    expect((blocks[0] as ToolGroup).outputs.map((item) => item.id)).toEqual(['h1']);
+    expect((blocks[1] as ToolGroup).outputs.map((item) => item.id)).toEqual(['h2']);
+    expect(toolStepLine(blocks[0] as ToolGroup)).toBe('✓ list · src · local');
+    expect(toolStepLine(blocks[1] as ToolGroup)).toBe('✓ glob · src/**/*.ts · local');
+  });
+
+  it('prefers structured detail and risk over parsing the legacy text', () => {
+    const item = {
+      ...tool(1),
+      text: 'unstructured legacy text',
+      risk: 'modifying',
+      detail: 'src/app.ts',
+      tool: 'write_file',
+    } as ToolGroup['tool'];
+    expect(toolParts(item)).toMatchObject({
+      name: 'write_file',
+      label: 'write',
+      risk: 'modifying',
+      summary: 'src/app.ts',
+    });
+  });
+
+  it('renders local tool headers consistently', () => {
+    const toolItem = { ...tool(1), tool: 'list_files', text: 'read-only: src', hosts: ['local'] };
+    const group: ToolGroup = {
+      kind: 'tool-group',
+      id: 'group-t1',
+      tool: toolItem as ToolGroup['tool'],
+      outputs: [host(1, 't1', { host: 'local' }) as ToolGroup['outputs'][number]],
+    };
+    expect(toolStepLine(group)).toBe('✓ list · src · local');
   });
 
   it('marks blocked results as errors in the block rail', () => {
@@ -129,11 +172,6 @@ describe('agent turn layout', () => {
         expanded: false,
         startedAt: 0,
         finishedAt: 18_400,
-        thoughts: 1,
-        commands: 1,
-        edits: 0,
-        reads: 0,
-        searches: 0,
       },
     });
 
@@ -150,25 +188,40 @@ describe('agent turn layout', () => {
     // The duplicate streamed answer wins over the task summary.
     expect(turn.final?.kind).toBe('assistant');
     expect(turn.final?.text).toBe('Disk usage is healthy.');
-    expect(turn.counts).toEqual({ thoughts: 1, commands: 1, edits: 0, reads: 0, searches: 0 });
-    expect(turnSummaryLine(turn)).toContain('1 thought, 1 tool call');
+    expect(turn.counts).toEqual({
+      thoughts: 1,
+      commands: 1,
+      edits: 0,
+      reads: 0,
+      searches: 0,
+      other: 0,
+      failed: 0,
+      running: 0,
+    });
+    expect(turnSummaryLine(turn)).toContain('1 command, 1 thought');
     expect(turnSummaryLine(turn)).toContain('18.4s');
     expect(turnSummaryLine(turn)).toContain('ctrl+o to expand');
     expect(turnSummaryLine(turn, { showHint: false })).not.toContain('ctrl+o');
-    expect(turnSummaryLine(turn, { showHint: false })).toContain('1 thought, 1 tool call');
+    expect(turnSummaryLine(turn, { showHint: false })).toContain('1 command, 1 thought');
   });
 
-  it('shows thoughts and one total tool-call count', () => {
+  it('counts all tool categories as commands and keeps thoughts separate', () => {
     const line = turnSummaryLine({
-      counts: { thoughts: 9, commands: 2, edits: 1, reads: 3, searches: 4 },
+      counts: {
+        thoughts: 2,
+        commands: 2,
+        edits: 1,
+        reads: 3,
+        searches: 4,
+        other: 1,
+        failed: 0,
+        running: 0,
+      },
       startedAt: 0,
       finishedAt: 5_000,
-      expanded: false,
+      expanded: true,
     });
-    expect(line).toContain('9 thoughts, 10 tool calls');
-    expect(line).not.toContain('command');
-    expect(line).not.toContain('read');
-    expect(line).not.toContain('search');
+    expect(line).toContain('11 commands, 2 thoughts');
   });
 
   it('keeps queued prompts out of the running turn grouping', () => {
@@ -199,11 +252,6 @@ describe('agent turn layout', () => {
         id: 'turn-1',
         expanded: false,
         startedAt: 0,
-        thoughts: 0,
-        commands: 1,
-        edits: 0,
-        reads: 0,
-        searches: 0,
       },
     });
 
@@ -226,11 +274,6 @@ describe('agent turn layout', () => {
         id: 'turn-2',
         expanded: true,
         startedAt: 1_000,
-        thoughts: 0,
-        commands: 0,
-        edits: 0,
-        reads: 0,
-        searches: 0,
       },
     });
     const turn = blocks[0] as AgentTurnBlock;
@@ -251,11 +294,6 @@ describe('agent turn layout', () => {
         id: 'turn-3',
         expanded: false,
         startedAt: 1_000,
-        thoughts: 0,
-        commands: 0,
-        edits: 0,
-        reads: 0,
-        searches: 0,
         retry: {
           attempt: 2,
           maxAttempts: 3,

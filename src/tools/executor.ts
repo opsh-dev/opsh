@@ -2,7 +2,10 @@ import type { RiskLevel } from '../config/types.js';
 import type { AuditEntry, CommandResult } from '../core/types.js';
 import type { Redactor } from '../safety/redaction.js';
 import { truncateMiddle } from '../util/text.js';
-import { askUser, proposePlan, summarize } from './executor/agentTools.js';
+import { askUser, proposePlan, summarize, updateTodo } from './executor/agentTools.js';
+import { jobOutput, jobStop, jobWait, listJobs } from './executor/jobs.js';
+import { persistOutput, readOutput as readOutputTool } from './executor/outputs.js';
+import { webFetch } from './executor/webfetch.js';
 import {
   deleteFile as deleteFileTool,
   editFile as editFileTool,
@@ -11,6 +14,7 @@ import {
   listFiles as listFilesTool,
   mkdir as mkdirTool,
   moveFile as moveFileTool,
+  multiEdit as multiEditTool,
   readFile as readFileTool,
   runCommand as runCommandTool,
   writeFile as writeFileTool,
@@ -56,7 +60,9 @@ export class ToolExecutor implements ToolRuntime {
 
   constructor(options: ToolExecutorOptions) {
     this.options = options;
-    this.runs = options.runs ?? new RunSupervisor(options.sessions);
+    this.runs =
+      options.runs ??
+      new RunSupervisor(options.sessions, { redact: (text) => options.redactor.redact(text) });
   }
 
   setEventHandlers(handlers: {
@@ -146,7 +152,7 @@ export class ToolExecutor implements ToolRuntime {
     return truncateMiddle(value, this.options.config.maxOutputBytes);
   }
 
-  toToolHostResult(result: CommandResult): ToolHostResult {
+  async toToolHostResult(result: CommandResult, context?: ToolContext): Promise<ToolHostResult> {
     if (result.skipped) {
       return {
         host: result.host,
@@ -161,6 +167,14 @@ export class ToolExecutor implements ToolRuntime {
     const stdout = this.outputForModel(this.options.redactor.redact(result.stdout));
     const stderr = this.outputForModel(this.options.redactor.redact(result.stderr));
     const captureTruncated = result.stdoutTruncated === true || result.stderrTruncated === true;
+    const outputId = await persistOutput(this, {
+      taskId: context?.taskId ?? 'unknown',
+      host: result.host,
+      command: result.command,
+      stdout: this.options.redactor.redact(result.stdout),
+      stderr: this.options.redactor.redact(result.stderr),
+      truncated: captureTruncated || stdout.truncated || stderr.truncated,
+    });
     return {
       host: result.host,
       status: result.timedOut ? 'timeout' : result.exitCode === 0 ? 'ok' : 'failed',
@@ -168,6 +182,8 @@ export class ToolExecutor implements ToolRuntime {
       durationMs: result.durationMs,
       stdout: stdout.text,
       stderr: stderr.text,
+      ...(outputId ? { outputId } : {}),
+      ...(result.background && result.runId ? { runId: result.runId, background: true } : {}),
       ...(stdout.truncated || stderr.truncated || captureTruncated
         ? {
             truncated: true,
@@ -245,6 +261,10 @@ export class ToolExecutor implements ToolRuntime {
     return editFileTool(this.scoped(context), input, context);
   }
 
+  multiEdit(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    return multiEditTool(this.scoped(context), input, context);
+  }
+
   listFiles(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
     return listFilesTool(this.scoped(context), input, context);
   }
@@ -304,16 +324,48 @@ export class ToolExecutor implements ToolRuntime {
   summarize(input: Record<string, unknown>, context: ToolContext): ToolResult {
     return summarize(this.scoped(context), input, context);
   }
+
+  updateTodo(input: Record<string, unknown>, context: ToolContext): ToolResult {
+    return updateTodo(this.scoped(context), input, context);
+  }
+
+  readOutput(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    return readOutputTool(this.scoped(context), input, context);
+  }
+
+  listJobs(input: Record<string, unknown>, context: ToolContext): ToolResult {
+    return listJobs(this.scoped(context), input, context);
+  }
+
+  jobOutput(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    return jobOutput(this.scoped(context), input, context);
+  }
+
+  jobStop(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    return jobStop(this.scoped(context), input, context);
+  }
+
+  jobWait(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    return jobWait(this.scoped(context), input, context);
+  }
+
+  webFetch(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    return webFetch(this.scoped(context), input, context);
+  }
 }
 
 /** Aggregate characters of one tool result sent back to the model. */
 export const DEFAULT_MAX_TOOL_RESULT_CHARS = 12_000;
 
 /** Clip the middle of output so the start and the end (often the error) both survive. */
-function clipText(text: string, maxChars: number): string {
+function clipText(
+  text: string,
+  maxChars: number,
+  noteFor: (omitted: number) => string = (omitted) => `\n[... ${omitted} characters omitted]\n`,
+): string {
   const chars = Array.from(text);
   if (chars.length <= maxChars) return text;
-  const note = `\n[... ${chars.length - maxChars} characters omitted; full output is in the task history]\n`;
+  const note = noteFor(chars.length - maxChars);
   const budget = Math.max(0, maxChars - note.length);
   if (budget === 0) return note.trim();
   const head = Math.floor(budget * 0.7);
@@ -336,6 +388,8 @@ function hostHeader(host: ToolHostResult): string {
   if (host.exitCode !== null) parts.push(`exit=${host.exitCode}`);
   if (host.durationMs > 0) parts.push(`${host.durationMs}ms`);
   if (host.truncated) parts.push(`truncated=${host.originalBytes ?? '?'}B`);
+  if (host.outputId) parts.push(`output_id=${host.outputId}`);
+  if (host.background && host.runId) parts.push(`run_id=${host.runId}`);
   return parts.join(' | ');
 }
 
@@ -376,8 +430,17 @@ export function toolResultForModel(
 
   const sections = hosts.map((host, index) => {
     const lines = [headers[index]!];
-    if (host.stdout) lines.push(`stdout:\n${clipText(host.stdout, share)}`);
-    if (host.stderr) lines.push(`stderr:\n${clipText(host.stderr, share)}`);
+    const noteFor = (omitted: number): string => {
+      if (host.outputId) {
+        return `\n[... ${omitted} characters omitted; use read_output with output_id=${host.outputId}]\n`;
+      }
+      if (host.truncated) {
+        return `\n[... ${omitted} characters omitted; full output was not retained]\n`;
+      }
+      return `\n[... ${omitted} characters omitted; full output is in the task history]\n`;
+    };
+    if (host.stdout) lines.push(`stdout:\n${clipText(host.stdout, share, noteFor)}`);
+    if (host.stderr) lines.push(`stderr:\n${clipText(host.stderr, share, noteFor)}`);
     return lines.join('\n');
   });
 
