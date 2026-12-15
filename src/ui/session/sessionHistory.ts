@@ -63,6 +63,22 @@ function outputByHost(output: string | undefined): Map<string, string> {
   return result;
 }
 
+function toolState(action: ContextAction): ToolItem['state'] {
+  if (action.ok !== undefined) return action.ok ? 'ok' : 'failed';
+  const results = action.results ?? [];
+  if (results.length === 0) return undefined;
+  if (results.some((entry) => hostStatus(entry.status) === 'running')) return 'running';
+  if (
+    results.some((entry) => {
+      const status = hostStatus(entry.status);
+      return status === 'failed' || status === 'timeout' || status === 'blocked';
+    })
+  ) {
+    return 'failed';
+  }
+  return 'ok';
+}
+
 function actionItems(
   action: ContextAction,
   turnId: string,
@@ -79,17 +95,33 @@ function actionItems(
     : outcomes.map((entry) => entry.host);
   const hosts = [...new Set(hostNames)];
   const command = action.command ?? action.label ?? action.summary;
+  const state = toolState(action);
   const tool: ToolItem = {
     id: nextId(),
     kind: 'tool',
     text: action.label ?? action.command ?? action.summary,
     at,
     tool: action.tool,
+    ...(action.risk ? { risk: action.risk } : {}),
+    ...(action.detail ? { detail: action.detail } : {}),
+    ...(state ? { state } : {}),
     ...(action.ok !== undefined ? { ok: action.ok } : {}),
     ...(hosts.length > 0 ? { hosts } : {}),
     turnId,
   };
   items.push(tool);
+  if (state === 'failed' && results.length === 0) {
+    const firstLine = action.summary.split('\n')[0]?.trim() ?? '';
+    const detail = firstLine.length > 240 ? `${firstLine.slice(0, 239)}…` : firstLine;
+    items.push({
+      id: nextId(),
+      kind: 'notice',
+      text: `${action.tool}: ${detail}`,
+      at,
+      tone: 'warn',
+      turnId,
+    });
+  }
 
   if (results.length > 0) {
     for (const result of results) {

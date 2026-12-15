@@ -1,3 +1,4 @@
+import type { RiskLevel } from '../../config/types.js';
 import type { TargetRuntime } from '../../core/targetRuntime.js';
 import type { Workspace } from '../../core/workspace.js';
 import type {
@@ -101,7 +102,14 @@ export interface ToolContext {
 }
 
 export type ToolStreamEvent = { callId?: string } & (
-  | { type: 'tool-start'; name: string; summary: string; hosts: string[] }
+  | {
+      type: 'tool-start';
+      name: string;
+      summary: string;
+      hosts: string[];
+      risk?: RiskLevel;
+      detail?: string;
+    }
   | { type: 'host-start'; name: string; host: string; command?: string }
   | { type: 'host-data'; host: string; stream: 'stdout' | 'stderr'; chunk: string }
   | { type: 'host-complete'; result: CommandResult }
@@ -138,6 +146,10 @@ export interface ToolResult {
   results: ToolHostResult[];
   blocked?: string[];
   data?: unknown;
+  /** Presentation metadata retained for transcript restoration, not sent to the model. */
+  risk?: RiskLevel;
+  detail?: string;
+  hosts?: string[];
 }
 
 export interface ToolExecutorOptions {

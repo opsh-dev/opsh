@@ -85,8 +85,12 @@ export type TranscriptItem =
       text: string;
       at: number;
       risk?: string;
+      /** Structured display detail, e.g. the command or path without risk prefix. */
+      detail?: string;
       tool?: string;
       hosts?: string[];
+      /** Canonical lifecycle state; older transcripts may omit it. */
+      state?: 'running' | 'ok' | 'failed';
       /** Result status when a tool has no per-host output. */
       ok?: boolean;
       byUser?: boolean;

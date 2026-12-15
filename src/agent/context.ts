@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { LLMContentBlock, LLMMessage } from '../llm/types.js';
 import type { Redactor } from '../safety/redaction.js';
 import type { CommandResult, PromptMention, TaskRecord } from '../core/types.js';
-import type { ApprovalMode } from '../config/types.js';
+import type { ApprovalMode, RiskLevel } from '../config/types.js';
 import { compactMessages, estimateMessagesChars } from './compaction.js';
 
 /** Approximately 12k tokens, leaving room for the new prompt and the response. */
@@ -29,6 +29,8 @@ interface ToolResultLike {
   tool?: string;
   ok?: boolean;
   summary?: string;
+  risk?: string;
+  detail?: string;
   results?: Array<{
     host: string;
     status: string;
@@ -71,6 +73,9 @@ export interface ContextAction {
   summary: string;
   /** Tool-start summary from the live transcript, for exact restoration. */
   label?: string;
+  /** Structured risk and detail for rendering without parsing the summary. */
+  risk?: RiskLevel;
+  detail?: string;
   /** Tool result status when the tool has no per-host result. */
   ok?: boolean;
   /** Actual shell command, when the action is a command. */
@@ -250,12 +255,19 @@ function actionFromToolCall(call: TaskRecord['toolCalls'][number]): ContextActio
     ...(entry.truncated ? { truncated: true } : {}),
     ...(entry.originalBytes !== undefined ? { originalBytes: entry.originalBytes } : {}),
   }));
+  const risk =
+    result.risk === 'read-only' || result.risk === 'modifying' || result.risk === 'destructive'
+      ? result.risk
+      : undefined;
+  const detail = typeof result.detail === 'string' && result.detail.length > 0 ? result.detail : undefined;
   return {
     ...(call.id ? { id: call.id } : {}),
     tool: result.tool ?? call.name,
     ok: result.ok,
     summary: result.summary ?? (result.ok === false ? 'Tool failed.' : 'Tool completed.'),
     ...(label ? { label } : {}),
+    ...(risk ? { risk } : {}),
+    ...(detail ? { detail } : {}),
     ...(command ? { command } : {}),
     outcomes: (result.results ?? []).map(outcomeOf),
     ...(resultOutput(result) ? { output: resultOutput(result) } : {}),
@@ -422,6 +434,7 @@ export function contextTurnFromTask(
     ...(action.id && labels.has(action.id) ? { label: labels.get(action.id) } : {}),
     summary: redactor.redact(action.summary),
     outcomes: action.outcomes.map((outcome) => redactor.redact(outcome)),
+    ...(action.detail ? { detail: redactor.redact(action.detail) } : {}),
     ...(action.output ? { output: redactor.redact(action.output) } : {}),
   }));
   const used = new Set<number>();

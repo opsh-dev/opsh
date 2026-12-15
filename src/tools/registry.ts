@@ -654,56 +654,90 @@ const TOOLS: ToolSpec[] = [
 ];
 
 
-/** Short, redaction-safe label for a tool call before its handler runs. */
-export function toolStartSummary(
+export type ToolRisk = 'read-only' | 'modifying' | 'destructive';
+
+export interface ToolStartInfo {
+  /** Full human-readable label, kept for activity history and legacy consumers. */
+  summary: string;
+  risk?: ToolRisk;
+  /** Clean detail without the risk prefix or path-tool verb. */
+  detail?: string;
+}
+
+/** Short, redaction-safe presentation metadata for a tool call before its handler runs. */
+export function toolStartInfo(
   name: string,
   input: Record<string, unknown>,
-  commandRisk?: 'read-only' | 'modifying' | 'destructive',
-): string {
+  commandRisk?: ToolRisk,
+): ToolStartInfo {
   const text = (key: string): string =>
     typeof input[key] === 'string' ? input[key].trim() : '';
   const path = text('path');
+  const prefixed = (risk: ToolRisk, detail: string, verb?: string): ToolStartInfo => ({
+    summary: `${risk}: ${verb ? `${verb} ` : ''}${detail}`,
+    risk,
+    detail,
+  });
   switch (name) {
-    case 'run_command':
-      return `${commandRisk ?? 'modifying'}: ${text('command') || name}`;
-    case 'read_file':
-      return `read-only: read ${path || '.'}`;
+    case 'run_command': {
+      const detail = text('command') || name;
+      return prefixed(commandRisk ?? 'modifying', detail);
+    }
+    case 'read_file': {
+      const detail = path || '.';
+      return prefixed('read-only', detail, 'read');
+    }
     case 'list_files':
-      return `read-only: ${path || '.'}`;
+      return { ...prefixed('read-only', path || '.'), summary: `read-only: ${path || '.'}` };
     case 'glob':
     case 'grep': {
       const pattern = text('pattern');
-      const scope = path ? ` in ${path}` : '';
-      return `read-only: ${pattern || name}${scope}`;
+      const detail = `${pattern || name}${path ? ` in ${path}` : ''}`;
+      return { summary: `read-only: ${detail}`, risk: 'read-only', detail };
     }
     case 'write_file':
-      return `modifying: write ${path || '.'}`;
+      return prefixed('modifying', path || '.', 'write');
     case 'edit_file':
-      return `modifying: edit ${path || '.'}`;
+      return prefixed('modifying', path || '.', 'edit');
     case 'multi_edit':
-      return `modifying: multi-edit ${path || '.'}`;
+      return prefixed('modifying', path || '.', 'multi-edit');
     case 'delete_file':
-      return `destructive: ${path || '.'}`;
-    case 'move_file':
-      return `modifying: ${text('from') || '.'} -> ${text('to') || '.'}`;
+      return { summary: `destructive: ${path || '.'}`, risk: 'destructive', detail: path || '.' };
+    case 'move_file': {
+      const detail = `${text('from') || '.'} -> ${text('to') || '.'}`;
+      return { summary: `modifying: ${detail}`, risk: 'modifying', detail };
+    }
     case 'mkdir':
-      return `modifying: ${path || '.'}`;
-    case 'upload_file':
-      return `modifying: upload ${text('local_path') || '.'} -> ${text('remote_path') || '.'}`;
-    case 'download_file':
-      return `modifying: download ${text('remote_path') || '.'} -> ${text('local_path') || '.'}`;
+      return { summary: `modifying: ${path || '.'}`, risk: 'modifying', detail: path || '.' };
+    case 'upload_file': {
+      const detail = `${text('local_path') || '.'} -> ${text('remote_path') || '.'}`;
+      return { summary: `modifying: upload ${detail}`, risk: 'modifying', detail };
+    }
+    case 'download_file': {
+      const detail = `${text('remote_path') || '.'} -> ${text('local_path') || '.'}`;
+      return { summary: `modifying: download ${detail}`, risk: 'modifying', detail };
+    }
     default:
       break;
   }
-  if (typeof input.url === 'string') return input.url;
-  if (name === 'read_output' || name === 'job_output' || name === 'job_stop') {
-    return typeof input.id === 'string' ? input.id : name;
-  }
-  if (typeof input.question === 'string') return input.question;
-  if (name === 'propose_plan' || name === 'summarize') return '';
-  if (Array.isArray(input.todos)) return `${input.todos.length} step(s)`;
-  if (name === 'list_jobs') return input.all === true ? 'all' : 'active';
-  return name;
+  let detail = name;
+  if (typeof input.url === 'string') detail = input.url;
+  else if (name === 'read_output' || name === 'job_output' || name === 'job_stop') {
+    detail = typeof input.id === 'string' ? input.id : name;
+  } else if (typeof input.question === 'string') detail = input.question;
+  else if (name === 'propose_plan' || name === 'summarize') detail = '';
+  else if (Array.isArray(input.todos)) detail = `${input.todos.length} step(s)`;
+  else if (name === 'list_jobs') detail = input.all === true ? 'all' : 'active';
+  return { summary: detail, detail };
+}
+
+/** Short label for callers that only need the rendered summary. */
+export function toolStartSummary(
+  name: string,
+  input: Record<string, unknown>,
+  commandRisk?: ToolRisk,
+): string {
+  return toolStartInfo(name, input, commandRisk).summary;
 }
 
 const BY_NAME = new Map(TOOLS.map((tool) => [tool.name, tool]));

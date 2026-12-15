@@ -246,9 +246,9 @@ describe('executeTool lifecycle', () => {
     });
   });
 
-  it('describes calls with risk, path summaries, and local/remote hosts', async () => {
+  it('carries structured risk and detail through the event and result', async () => {
     const { runtime: agentRuntime, events } = runtime();
-    await executeTool(
+    const result = await executeTool(
       agentRuntime,
       call('read_file', { scope: 'local', path: 'a.txt' }),
       task(),
@@ -260,6 +260,13 @@ describe('executeTool lifecycle', () => {
       type: 'tool-start',
       summary: 'read-only: read a.txt',
       hosts: ['local'],
+      risk: 'read-only',
+      detail: 'a.txt',
+    });
+    expect(result).toMatchObject({ risk: 'read-only', detail: 'a.txt', hosts: ['local'] });
+    expect(events[1]).toMatchObject({
+      type: 'tool-result',
+      result: { risk: 'read-only', detail: 'a.txt', hosts: ['local'] },
     });
   });
 });

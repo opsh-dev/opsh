@@ -256,7 +256,13 @@ export interface TaskRetryRecord {
 export type TaskActivity =
   | { kind: 'thinking'; text: string; durationMs?: number }
   | { kind: 'assistant'; text: string }
-  | { kind: 'tool'; callId: string; label?: string };
+  | {
+      kind: 'tool';
+      callId: string;
+      label?: string;
+      risk?: RiskLevel;
+      detail?: string;
+    };
 
 /** A workspace file or folder referenced with `@` in a prompt. */
 export interface PromptMention {

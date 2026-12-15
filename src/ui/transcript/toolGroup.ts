@@ -21,10 +21,12 @@ export function toolParts(tool: ToolItem): {
     (name === 'write_file' || name === 'edit_file' || name === 'multi_edit'
       ? 'modifying'
       : undefined);
-  const rawSummary = match?.[2] ?? tool.text;
-  const summary = PATH_TOOLS.has(name)
-    ? rawSummary.replace(/^(read|write|edit|multi-edit)\s+/, '')
-    : rawSummary;
+  const legacySummary = match?.[2] ?? tool.text;
+  const rawSummary = tool.detail ?? legacySummary;
+  const summary =
+    tool.detail ?? (PATH_TOOLS.has(name)
+      ? rawSummary.replace(/^(read|write|edit|multi-edit)\s+/, '')
+      : rawSummary);
   return {
     name,
     label: toolLabel(name),

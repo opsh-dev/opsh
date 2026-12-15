@@ -54,9 +54,19 @@ function runtime(
       _task: TaskRecord,
       _targetSet: Set<string>,
       _run: RunTaskOptions,
-      _signal: AbortSignal,
+      signal: AbortSignal,
       planApproved?: boolean,
-    ) => execute(toolUse, planApproved),
+    ) => {
+      if (signal.aborted) {
+        return {
+          tool: toolUse.name,
+          ok: false,
+          summary: 'Cancelled by operator before execution.',
+          results: [],
+        };
+      }
+      return execute(toolUse, planApproved);
+    },
   } as unknown as AgentRuntime;
   return { runtime: value, events };
 }
@@ -224,10 +234,11 @@ describe('runToolTurn', () => {
     });
     const controller = new AbortController();
     controller.abort();
+    const current = task(['web-01']);
 
     const result = await runToolTurn({
       runtime: agentRuntime,
-      task: task(['web-01']),
+      task: current,
       toolUses: [use('read_file', { scope: 'remote', hosts: ['web-01'], path: '/a' }, 'call-1')],
       targetSet: new Set(['web-01']),
       run: run(['web-01']),
@@ -237,6 +248,13 @@ describe('runToolTurn', () => {
     });
 
     expect(executed).toEqual([]);
-    expect(result).toMatchObject({ stop: true, toolResults: [] });
+    expect(result.stop).toBe(true);
+    expect(result.toolResults).toHaveLength(1);
+    expect(result.toolResults[0]).toMatchObject({
+      type: 'tool_result',
+      is_error: true,
+      content: expect.stringContaining('Cancelled'),
+    });
+    expect(current.toolCalls.map((call) => call.id)).toEqual(['call-1']);
   });
 });

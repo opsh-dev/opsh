@@ -251,9 +251,72 @@ describe('session history', () => {
     );
     const tool = items.find((item) => item.kind === 'tool');
     const host = items.find((item) => item.kind === 'host-output');
-    expect(tool).toMatchObject({ kind: 'tool', ok: false, text: 'read /var/log/app.log' });
+    expect(tool).toMatchObject({
+      kind: 'tool',
+      ok: false,
+      state: 'failed',
+      text: 'read /var/log/app.log',
+    });
     expect(host).toMatchObject({ kind: 'host-output', status: 'failed', exitCode: 1 });
     expect(host?.kind === 'host-output' ? host.stdout : '').toBe(output);
+  });
+
+  it('restores structured risk/detail and failed no-output notices', () => {
+    const { items } = buildSessionHistory(
+      {
+        summary: '',
+        turns: [
+          {
+            prompt: 'edit',
+            steps: [{ kind: 'tool', action: 0 }, { kind: 'tool', action: 1 }],
+            summary: 'Done.',
+            status: 'completed',
+            actions: [
+              {
+                tool: 'write_file',
+                ok: true,
+                risk: 'modifying',
+                detail: '/etc/app.conf',
+                label: 'modifying: write /etc/app.conf',
+                summary: 'Wrote /etc/app.conf',
+                outcomes: ['web-01: ok exit 0'],
+                results: [
+                  { host: 'web-01', status: 'ok', exitCode: 0, durationMs: 5, diff: '--- a\n+++ b' },
+                ],
+              },
+              {
+                tool: 'run_command',
+                ok: false,
+                risk: 'modifying',
+                detail: 'uptime',
+                label: 'modifying: uptime',
+                summary: 'Invalid arguments for tool "run_command"\n- path: missing',
+                outcomes: [],
+              },
+            ],
+            at: '2026-11-26T09:00:02.000Z',
+          },
+        ],
+      },
+      nextIds(),
+    );
+    const tools = items.filter((item) => item.kind === 'tool');
+    expect(tools[0]).toMatchObject({
+      tool: 'write_file',
+      state: 'ok',
+      risk: 'modifying',
+      detail: '/etc/app.conf',
+    });
+    expect(tools[1]).toMatchObject({
+      tool: 'run_command',
+      state: 'failed',
+      risk: 'modifying',
+      detail: 'uptime',
+    });
+    expect(items.find((item) => item.kind === 'notice')).toMatchObject({
+      tone: 'warn',
+      text: expect.stringContaining('Invalid arguments for tool "run_command"'),
+    });
   });
 
   it('returns an empty transcript for an empty context', () => {

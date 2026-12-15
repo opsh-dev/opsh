@@ -119,6 +119,8 @@ const turnSchema = z.object({
         ok: z.boolean().optional(),
         summary: z.string().max(200_000),
         label: z.string().max(2_000).optional(),
+        risk: z.enum(['read-only', 'modifying', 'destructive']).optional(),
+        detail: z.string().max(2_000).optional(),
         command: z.string().max(2_000).optional(),
         outcomes: z.array(z.string().max(20_000)).max(200),
         output: z.string().max(200_000).optional(),

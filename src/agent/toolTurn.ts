@@ -85,6 +85,13 @@ export async function runToolTurn(options: ToolTurnOptions): Promise<ToolTurnRes
   for (let index = 0; index < toolUses.length; ) {
     if (signal.aborted) {
       stop = true;
+      // Settle every requested call, including those that never reach a
+      // handler, so the transcript and task history stay paired.
+      for (; index < toolUses.length; index++) {
+        const pending = toolUses[index]!;
+        const result = await runOne(pending);
+        record(pending, result);
+      }
       break;
     }
     const toolUse = toolUses[index]!;

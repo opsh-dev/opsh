@@ -116,6 +116,15 @@ describe('turn counts', () => {
     const counts = countTurnSteps([group('read_file', undefined)], { active: false });
     expect(counts).toMatchObject({ reads: 1, running: 0 });
   });
+
+  it('uses canonical call state instead of host sections', () => {
+    const failedTool: ToolGroup = {
+      ...group('run_command', true, [output('ok')]),
+      tool: { ...tool('run_command', true), state: 'failed' },
+    };
+    const counts = countTurnSteps([failedTool]);
+    expect(counts).toMatchObject({ commands: 1, failed: 1, running: 0 });
+  });
 });
 
 describe('turn summary line', () => {

@@ -332,7 +332,7 @@ export class TranscriptStream {
   private handleToolEvent(event: ToolStreamEvent): void {
     switch (event.type) {
       case 'tool-start': {
-        const risk = /^(read-only|modifying|destructive):/.exec(event.summary)?.[1];
+        const risk = event.risk ?? /^(read-only|modifying|destructive):/.exec(event.summary)?.[1];
         const id = this.deps.nextTranscriptId();
         this.activeToolId = id;
         if (event.callId) this.activeToolIds.set(event.callId, id);
@@ -353,8 +353,10 @@ export class TranscriptStream {
           text: event.summary,
           at: Date.now(),
           ...(risk ? { risk } : {}),
+          ...(event.detail !== undefined ? { detail: event.detail } : {}),
           tool: event.name,
           hosts: event.hosts,
+          state: 'running',
           ...(directId ? { byUser: true } : {}),
           ...(userCommand ? { userCommand } : {}),
           ...(userMode ? { userMode } : {}),
@@ -494,7 +496,11 @@ export class TranscriptStream {
           const transcript = [...this.deps.getState().transcript];
           const index = transcript.findIndex((item) => item.kind === 'tool' && item.id === toolId);
           if (index >= 0) {
-            transcript[index] = { ...(transcript[index] as Extract<TranscriptItem, { kind: 'tool' }>), ok: event.result.ok };
+            transcript[index] = {
+              ...(transcript[index] as Extract<TranscriptItem, { kind: 'tool' }>),
+              ok: event.result.ok,
+              state: event.result.ok ? 'ok' : 'failed',
+            };
             this.deps.update({ transcript });
           }
         }

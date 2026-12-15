@@ -455,7 +455,15 @@ describe('agent turn state', () => {
     const emit = (event: Record<string, unknown>): void =>
       stream.handleAgentEvent({ type: 'tool-event', event } as never);
 
-    emit({ type: 'tool-start', callId: 'call-a', name: 'run_command', summary: 'modifying: uptime', hosts: [] });
+    emit({
+      type: 'tool-start',
+      callId: 'call-a',
+      name: 'run_command',
+      summary: 'modifying: uptime',
+      hosts: [],
+      risk: 'modifying',
+      detail: 'uptime',
+    });
     emit({
       type: 'tool-result',
       callId: 'call-a',
@@ -469,7 +477,12 @@ describe('agent turn state', () => {
     });
 
     const transcript = store.getSnapshot().transcript;
-    expect(transcript.find((item) => item.kind === 'tool')).toMatchObject({ ok: false });
+    expect(transcript.find((item) => item.kind === 'tool')).toMatchObject({
+      ok: false,
+      state: 'failed',
+      risk: 'modifying',
+      detail: 'uptime',
+    });
     expect(transcript.find((item) => item.kind === 'notice')).toMatchObject({
       tone: 'warn',
       text: expect.stringContaining('Invalid arguments for tool "run_command"'),

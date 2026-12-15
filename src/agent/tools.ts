@@ -3,7 +3,7 @@ import type { TaskRecord, TodoItem } from '../core/types.js';
 import type { Redactor } from '../safety/redaction.js';
 import type { ToolExecutor, ToolResult } from '../tools/executor.js';
 import type { ToolContext } from '../tools/executor/types.js';
-import { isPlanGatedTool, toolSpec, toolStartSummary } from '../tools/registry.js';
+import { isPlanGatedTool, toolSpec, toolStartInfo, type ToolRisk } from '../tools/registry.js';
 import type { AgentRuntime } from './runtime.js';
 import type { RunTaskOptions } from './types.js';
 
@@ -37,6 +37,8 @@ export interface ToolCallDescriptor {
   summary: string;
   hosts: string[];
   callId?: string;
+  risk?: ToolRisk;
+  detail?: string;
 }
 
 /** Build the live presentation metadata for one tool call. */
@@ -47,12 +49,14 @@ export function toolCallDescriptor(
   context: ToolContext,
   callId?: string,
 ): ToolCallDescriptor {
-  const summary = toolStartSummary(name, input, name === 'run_command' ? commandRisk(executor, input) : undefined);
+  const info = toolStartInfo(name, input, name === 'run_command' ? commandRisk(executor, input) : undefined);
   return {
     name,
-    summary,
+    summary: info.summary,
     hosts: startHosts(input, context),
     ...(callId ? { callId } : {}),
+    ...(info.risk ? { risk: info.risk } : {}),
+    ...(info.detail !== undefined ? { detail: info.detail } : {}),
   };
 }
 
@@ -68,12 +72,15 @@ export async function settleToolCall(
   work: () => Promise<ToolResult> | ToolResult,
   options: { rethrow?: boolean } = {},
 ): Promise<ToolResult> {
+  const detail = call.detail !== undefined ? redactor.redact(call.detail) : undefined;
   executor.emit({
     type: 'tool-start',
     name: call.name,
     summary: redactor.redact(call.summary),
     hosts: call.hosts,
     ...(call.callId ? { callId: call.callId } : {}),
+    ...(call.risk ? { risk: call.risk } : {}),
+    ...(detail !== undefined ? { detail } : {}),
   });
   let result: ToolResult;
   try {
@@ -82,6 +89,12 @@ export async function settleToolCall(
     const message = redactor.redact(error instanceof Error ? error.message : String(error));
     result = { tool: call.name, ok: false, summary: message, results: [] };
     if (options.rethrow) {
+      result = {
+        ...result,
+        ...(call.risk ? { risk: call.risk } : {}),
+        ...(detail !== undefined ? { detail } : {}),
+        ...(call.hosts.length > 0 ? { hosts: call.hosts } : {}),
+      };
       executor.emit({
         type: 'tool-result',
         name: call.name,
@@ -91,6 +104,12 @@ export async function settleToolCall(
       throw error;
     }
   }
+  result = {
+    ...result,
+    ...(call.risk ? { risk: call.risk } : {}),
+    ...(detail !== undefined ? { detail } : {}),
+    ...(call.hosts.length > 0 ? { hosts: call.hosts } : {}),
+  };
   executor.emit({
     type: 'tool-result',
     name: call.name,

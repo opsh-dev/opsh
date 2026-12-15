@@ -43,6 +43,12 @@ function callState(
   outputs: readonly HostOutputItem[],
   active: boolean,
 ): CallState {
+  // Canonical per-call state wins over host sections, which can span several
+  // hosts and are presentation data rather than the call outcome.
+  if (tool.state) {
+    if (tool.state === 'running') return active ? 'running' : 'done';
+    return tool.state === 'ok' ? 'done' : 'failed';
+  }
   if (outputs.length > 0) return outputState(outputs);
   if (tool.ok !== undefined) return tool.ok ? 'done' : 'failed';
   // A finished turn cannot still be waiting for a tool, even when an older
