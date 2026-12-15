@@ -117,28 +117,18 @@ export function retrySummaryLine(retry: AgentTurnRetryState, now = Date.now()): 
   return `${wait} (${retry.attempt}/${retry.maxAttempts}) · ${retry.message}`;
 }
 
-function statusBreakdown(counts: TurnCounts): string[] {
-  // Running calls change on every tool transition. Showing that count on the
-  // summary makes the line flicker, so only failures get a status suffix.
-  return counts.failed > 0 ? [`${counts.failed} failed`] : [];
-}
-
 function thoughtLabel(counts: TurnCounts): string {
   return counts.thoughts > 0 ? countLabel(counts.thoughts, 'thought') : '';
 }
 
-function toolBreakdown(counts: TurnCounts, active: boolean): string {
+function summaryBreakdown(counts: TurnCounts, active: boolean): string {
+  const total = turnToolCount(counts);
   const parts = [
-    counts.commands > 0 ? countLabel(counts.commands, 'command') : '',
-    counts.edits > 0 ? countLabel(counts.edits, 'edit') : '',
-    counts.reads > 0 ? countLabel(counts.reads, 'read') : '',
-    counts.searches > 0 ? countLabel(counts.searches, 'search', 'searches') : '',
-    counts.other > 0 ? countLabel(counts.other, 'tool') : '',
+    total > 0 ? countLabel(total, 'command') : '',
     thoughtLabel(counts),
-    ...statusBreakdown(counts),
   ].filter((part) => part.length > 0);
   if (parts.length > 0) return parts.join(', ');
-  return active ? 'Thinking…' : 'no tools';
+  return active ? 'Thinking…' : 'no commands';
 }
 
 /** Full summary line for the collapsed execution block. */
@@ -155,7 +145,7 @@ export function turnSummaryLine(
         ]!
       : GLYPHS.ready);
   const duration = formatTurnDuration(turnDurationMs(turn, options.now));
-  const label = toolBreakdown(turn.counts, active);
+  const label = summaryBreakdown(turn.counts, active);
   // Only the turn Ctrl+O actually targets advertises the shortcut; older
   // summaries remain clickable but would otherwise show a dead hint.
   const hint =

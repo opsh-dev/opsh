@@ -130,7 +130,7 @@ describe('turn summary line', () => {
     running: 0,
   };
 
-  it('always shows the full category breakdown', () => {
+  it('counts every tool call as a command and keeps thoughts separate', () => {
     for (const expanded of [false, true]) {
       const line = turnSummaryLine({
         counts,
@@ -138,9 +138,10 @@ describe('turn summary line', () => {
         finishedAt: 5_000,
         expanded,
       });
-      expect(line).toContain(
-        '2 commands, 1 edit, 3 reads, 4 searches, 1 tool, 2 thoughts, 1 failed',
-      );
+      expect(line).toContain('11 commands, 2 thoughts');
+      expect(line).not.toContain('reads');
+      expect(line).not.toContain('searches');
+      expect(line).not.toContain('failed');
     }
   });
 
@@ -160,7 +161,7 @@ describe('turn summary line', () => {
       startedAt: 0,
       expanded: false,
     });
-    expect(line).toContain('2 reads');
+    expect(line).toContain('2 commands');
     expect(line).not.toContain('running');
   });
 });

@@ -189,7 +189,7 @@ describe('agent turn layout', () => {
     expect(turnSummaryLine(turn, { showHint: false })).toContain('1 command, 1 thought');
   });
 
-  it('breaks down tool categories plus thoughts when expanded', () => {
+  it('counts all tool categories as commands and keeps thoughts separate', () => {
     const line = turnSummaryLine({
       counts: {
         thoughts: 2,
@@ -205,7 +205,7 @@ describe('agent turn layout', () => {
       finishedAt: 5_000,
       expanded: true,
     });
-    expect(line).toContain('2 commands, 1 edit, 3 reads, 4 searches, 1 tool, 2 thoughts');
+    expect(line).toContain('11 commands, 2 thoughts');
   });
 
   it('keeps queued prompts out of the running turn grouping', () => {
