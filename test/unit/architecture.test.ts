@@ -90,6 +90,7 @@ const ENGINE_LAYERS: readonly (readonly string[])[] = [
   ['agent'],
   ['protocol'],
   ['server', 'client'],
+  ['update'],
   ['cli'],
 ];
 
@@ -186,6 +187,15 @@ describe('architecture boundaries', () => {
       (source, target) => isUi(source.id) && folderOf(target) === 'server',
     );
     expect(found, 'the TUI talks to the daemon through src/client only').toEqual([]);
+  });
+
+  it('keeps the CLI layer out of the UI', async () => {
+    const sources = await scanSources();
+    const found = violations(
+      sources,
+      (source, target) => isUi(source.id) && folderOf(target) === 'cli',
+    );
+    expect(found, 'shared TUI/CLI modules belong above client, not in src/cli').toEqual([]);
   });
 
   it('keeps the controller facade at the top of the UI', async () => {

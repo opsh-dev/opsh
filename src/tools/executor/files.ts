@@ -1,9 +1,10 @@
-import { createHash } from 'node:crypto';
-import { createTwoFilesPatch } from 'diff';
 import { profileLabel } from '../../core/profile.js';
 import { classifyReadPath, classifyWritePath, type PathSensitivity } from '../../safety/paths.js';
 import { mapLimit } from '../../util/mapLimit.js';
+import { toolAuditEntry } from './audit.js';
+import { hashContent, unifiedDiff } from './diff.js';
 import { applyEdits, type FileEdit } from './edits.js';
+import { failedHostResult, skippedHostResult } from './results.js';
 import { sliceLines } from './lines.js';
 import type { ToolRuntime } from './runtime.js';
 import type { ToolContext, ToolHostResult, ToolResult } from './types.js';
@@ -43,10 +44,6 @@ function previewText(text: string): string {
   return `${text.slice(0, headSize)}\n… [preview truncated: ${text.length - LARGE_WRITE_PREVIEW_CHARS} characters not shown] …\n${text.slice(-tailSize)}`;
 }
 
-function contentHash(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex');
-}
-
 function isMissingFileError(error: unknown): boolean {
   const code = (error as { code?: unknown } | undefined)?.code;
   if (code === 2 || code === 'ENOENT' || code === 'NO_SUCH_FILE') return true;
@@ -66,15 +63,14 @@ export function buildWritePreview(
   path: string,
 ): { diff: string; abbreviated: boolean } {
   if (oldText.length <= MAX_DIFF_INPUT_CHARS && newText.length <= MAX_DIFF_INPUT_CHARS) {
-    const diff = createTwoFilesPatch(
-      `/remote/${host}${path} (current)`,
-      `/remote/${host}${path} (new)`,
+    const diff = unifiedDiff({
+      oldLabel: `/remote/${host}${path} (current)`,
+      newLabel: `/remote/${host}${path} (new)`,
       oldText,
       newText,
-      oldText ? '' : 'new file',
-      '',
-      { context: 3, timeout: DIFF_TIMEOUT_MS, maxEditLength: MAX_DIFF_EDIT_LENGTH },
-    );
+      timeoutMs: DIFF_TIMEOUT_MS,
+      maxEditLength: MAX_DIFF_EDIT_LENGTH,
+    });
     if (diff !== undefined) return { diff, abbreviated: false };
   }
 
@@ -125,7 +121,7 @@ async function readSnapshot(
       ...(file.uid !== undefined ? { uid: file.uid } : {}),
       ...(file.gid !== undefined ? { gid: file.gid } : {}),
       ...(file.mtimeMs !== undefined ? { mtimeMs: file.mtimeMs } : {}),
-      hash: contentHash(file.content),
+      hash: hashContent(file.content),
     };
   } catch (error) {
     if (isMissingFileError(error)) {
@@ -135,35 +131,11 @@ async function readSnapshot(
         content: empty,
         size: 0,
         mode: 0o644,
-        hash: contentHash(empty),
+        hash: hashContent(empty),
       };
     }
     throw error;
   }
-}
-
-function skipped(host: string): ToolHostResult {
-  return {
-    host,
-    status: 'skipped',
-    exitCode: null,
-    durationMs: 0,
-    stdout: '',
-    stderr: '',
-    skippedReason: 'Host is not connected',
-  };
-}
-
-function failed(host: string, started: number, error: unknown): ToolHostResult {
-  return {
-    host,
-    status: 'failed',
-    exitCode: null,
-    durationMs: Date.now() - started,
-    stdout: '',
-    stderr: '',
-    error: (error as Error).message,
-  };
 }
 
 /** Record a file action rejected by target containment, before any I/O. */
@@ -175,26 +147,20 @@ async function auditContainment(
   path: string,
 ): Promise<void> {
   for (const host of hosts) {
-    await runtime.writeAudit({
-      ts: new Date().toISOString(),
-      taskId: context.taskId,
-      host,
-      command: runtime.options.redactor.redact(`${action === 'read' ? 'read_file' : 'write_file'} ${path} (target denied)`),
-      risk: action === 'read' ? 'read-only' : 'modifying',
-      approvalSource: 'policy',
-      exitCode: null,
-      durationMs: 0,
-      timedOut: false,
-      userPrompt: runtime.options.redactor.redact(context.prompt),
-      cwd: runtime.options.cwd ?? process.cwd(),
-      action,
-      scope: 'remote',
-      decision: 'deny',
-      rule: 'target.containment',
-      path: runtime.options.redactor.redact(path),
-      capabilities: action === 'read' ? ['read'] : ['write'],
-      ...(context.planHash ? { planHash: context.planHash } : {}),
-    });
+    await runtime.writeAudit(
+      toolAuditEntry(context, runtime.options.redactor, runtime.options.cwd, {
+        host,
+        command: `${action === 'read' ? 'read_file' : 'write_file'} ${path} (target denied)`,
+        risk: action === 'read' ? 'read-only' : 'modifying',
+        approvalSource: 'policy',
+        action,
+        scope: 'remote',
+        decision: 'deny',
+        rule: 'target.containment',
+        path,
+        capabilities: action === 'read' ? ['read'] : ['write'],
+      }),
+    );
   }
 }
 
@@ -234,26 +200,22 @@ async function performWrite(
     sensitivity,
   );
   if (!approval.approved) {
-    await runtime.writeAudit({
-      ts: new Date().toISOString(),
-      taskId: context.taskId,
-      host,
-      command: options.redactor.redact(`${tool} ${path} (denied)`),
-      risk: sensitivity === 'critical' ? 'destructive' : 'modifying',
-      approvalSource: approval.source,
-      exitCode: null,
-      durationMs: Date.now() - started,
-      timedOut: false,
-      userPrompt: options.redactor.redact(context.prompt),
-      cwd: options.cwd ?? process.cwd(),
-      action: 'write',
-      scope: 'remote',
-      decision: 'deny',
-      path: options.redactor.redact(path),
-      ...(approval.rule ? { policyRule: approval.rule } : {}),
-      ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
-      ...(context.planHash ? { planHash: context.planHash } : {}),
-    });
+    await runtime.writeAudit(
+      toolAuditEntry(context, options.redactor, options.cwd, {
+        host,
+        command: `${tool} ${path} (denied)`,
+        risk: sensitivity === 'critical' ? 'destructive' : 'modifying',
+        approvalSource: approval.source,
+        exitCode: null,
+        durationMs: Date.now() - started,
+        action: 'write',
+        scope: 'remote',
+        decision: 'deny',
+        path,
+        ...(approval.rule ? { policyRule: approval.rule } : {}),
+        ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
+      }),
+    );
     runtime.emit({ type: 'blocked', name: tool, reason: approval.reason ?? 'Write denied', hosts: [host] });
     return {
       host,
@@ -282,28 +244,22 @@ async function performWrite(
       timeoutMs: options.config.commandTimeoutMs,
     });
     const backup = written.backupPath ? `, backup ${written.backupPath}` : '';
-    await runtime.writeAudit({
-      ts: new Date().toISOString(),
-      taskId: context.taskId,
-      host,
-      command: options.redactor.redact(
-        `${tool} ${path} (${bytes} bytes, mode ${mode.toString(8)}${backup})`,
-      ),
-      risk: sensitivity === 'critical' ? 'destructive' : 'modifying',
-      approvalSource: approval.source,
-      exitCode: 0,
-      durationMs: Date.now() - started,
-      timedOut: false,
-      userPrompt: options.redactor.redact(context.prompt),
-      cwd: options.cwd ?? process.cwd(),
-      action: 'write',
-      scope: 'remote',
-      decision: 'allow',
-      path: options.redactor.redact(path),
-      ...(approval.rule ? { policyRule: approval.rule } : {}),
-      ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
-      ...(context.planHash ? { planHash: context.planHash } : {}),
-    });
+    await runtime.writeAudit(
+      toolAuditEntry(context, options.redactor, options.cwd, {
+        host,
+        command: `${tool} ${path} (${bytes} bytes, mode ${mode.toString(8)}${backup})`,
+        risk: sensitivity === 'critical' ? 'destructive' : 'modifying',
+        approvalSource: approval.source,
+        exitCode: 0,
+        durationMs: Date.now() - started,
+        action: 'write',
+        scope: 'remote',
+        decision: 'allow',
+        path,
+        ...(approval.rule ? { policyRule: approval.rule } : {}),
+        ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
+      }),
+    );
     return {
       host,
       status: 'ok',
@@ -319,7 +275,7 @@ async function performWrite(
         : {}),
     };
   } catch (error) {
-    return failed(host, started, error);
+    return failedHostResult(host, started, error);
   }
 }
 
@@ -387,26 +343,21 @@ export async function readFile(
       : undefined;
   if (approval && !approval.approved) {
     for (const host of validation.hosts) {
-      await runtime.writeAudit({
-        ts: new Date().toISOString(),
-        taskId: context.taskId,
-        host,
-        command: options.redactor.redact(`read_file ${path} (denied)`),
-        risk: 'read-only',
-        approvalSource: approval.source,
-        exitCode: null,
-        durationMs: 0,
-        timedOut: false,
-        userPrompt: options.redactor.redact(context.prompt),
-        cwd: options.cwd ?? process.cwd(),
-        action: 'read',
-        scope: 'remote',
-        decision: 'deny',
-        path: options.redactor.redact(path),
-        ...(approval.rule ? { policyRule: approval.rule } : {}),
-        ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
-        ...(context.planHash ? { planHash: context.planHash } : {}),
-      });
+      await runtime.writeAudit(
+        toolAuditEntry(context, options.redactor, options.cwd, {
+          host,
+          command: `read_file ${path} (denied)`,
+          risk: 'read-only',
+          approvalSource: approval.source,
+          exitCode: null,
+          action: 'read',
+          scope: 'remote',
+          decision: 'deny',
+          path,
+          ...(approval.rule ? { policyRule: approval.rule } : {}),
+          ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
+        }),
+      );
     }
     return runtime.blockedResult(
       'read_file',
@@ -416,7 +367,7 @@ export async function readFile(
   }
 
   const results = await mapLimit(validation.hosts, options.config.concurrency, async (host): Promise<ToolHostResult> => {
-    if (options.sessions.status(host) !== 'connected') return skipped(host);
+    if (options.sessions.status(host) !== 'connected') return skippedHostResult(host, 'Host is not connected');
     runtime.emit({ type: 'host-start', name: 'read_file', host });
     const started = Date.now();
     try {
@@ -452,26 +403,22 @@ export async function readFile(
           ...(file.truncated ? { truncated: true, originalBytes: file.size } : {}),
         };
         runtime.emit({ type: 'host-data', host, stream: 'stdout', chunk: result.stdout });
-        await runtime.writeAudit({
-          ts: new Date().toISOString(),
-          taskId: context.taskId,
-          host,
-          command: options.redactor.redact(`read_file ${path} lines ${slice.start}-${slice.end}${note}${next}`),
-          risk: 'read-only',
-          approvalSource: approval?.source ?? 'auto',
-          exitCode: 0,
-          durationMs: Date.now() - started,
-          timedOut: false,
-          userPrompt: options.redactor.redact(context.prompt),
-          cwd: options.cwd ?? process.cwd(),
-          action: 'read',
-          scope: 'remote',
-          decision: 'allow',
-          path: options.redactor.redact(path),
-          policyRule: approval?.rule ?? 'read.allow',
-          capabilities: approval?.capabilities ?? ['read'],
-          ...(context.planHash ? { planHash: context.planHash } : {}),
-        });
+        await runtime.writeAudit(
+          toolAuditEntry(context, options.redactor, options.cwd, {
+            host,
+            command: `read_file ${path} lines ${slice.start}-${slice.end}${note}${next}`,
+            risk: 'read-only',
+            approvalSource: approval?.source ?? 'auto',
+            exitCode: 0,
+            durationMs: Date.now() - started,
+            action: 'read',
+            scope: 'remote',
+            decision: 'allow',
+            path,
+            policyRule: approval?.rule ?? 'read.allow',
+            capabilities: approval?.capabilities ?? ['read'],
+          }),
+        );
         return result;
       }
       const file = await options.sessions.readFile(
@@ -492,26 +439,22 @@ export async function readFile(
         ...(file.truncated ? { truncated: true, originalBytes: file.size } : {}),
       };
       runtime.emit({ type: 'host-data', host, stream: 'stdout', chunk: content });
-      await runtime.writeAudit({
-        ts: new Date().toISOString(),
-        taskId: context.taskId,
-        host,
-        command: options.redactor.redact(`read_file ${path}`),
-        risk: 'read-only',
-        approvalSource: approval?.source ?? 'auto',
-        exitCode: 0,
-        durationMs: Date.now() - started,
-        timedOut: false,
-        userPrompt: options.redactor.redact(context.prompt),
-        cwd: options.cwd ?? process.cwd(),
-        action: 'read',
-        scope: 'remote',
-        decision: 'allow',
-        path: options.redactor.redact(path),
-        policyRule: approval?.rule ?? 'read.allow',
-        capabilities: approval?.capabilities ?? ['read'],
-        ...(context.planHash ? { planHash: context.planHash } : {}),
-      });
+      await runtime.writeAudit(
+        toolAuditEntry(context, options.redactor, options.cwd, {
+          host,
+          command: `read_file ${path}`,
+          risk: 'read-only',
+          approvalSource: approval?.source ?? 'auto',
+          exitCode: 0,
+          durationMs: Date.now() - started,
+          action: 'read',
+          scope: 'remote',
+          decision: 'allow',
+          path,
+          policyRule: approval?.rule ?? 'read.allow',
+          capabilities: approval?.capabilities ?? ['read'],
+        }),
+      );
       return result;
     } catch (error) {
       return {
@@ -580,14 +523,14 @@ export async function writeFile(
   }
 
   const results = await mapLimit(validation.hosts, options.config.concurrency, async (host): Promise<ToolHostResult> => {
-    if (options.sessions.status(host) !== 'connected') return skipped(host);
+    if (options.sessions.status(host) !== 'connected') return skippedHostResult(host, 'Host is not connected');
     const started = Date.now();
     runtime.emit({ type: 'host-start', name: 'write_file', host, command: `write ${options.redactor.redact(path)}` });
     let previous: FileSnapshot;
     try {
       previous = await readSnapshot(runtime, host, path);
     } catch (error) {
-      return failed(host, started, error);
+      return failedHostResult(host, started, error);
     }
     return performWrite(runtime, {
       tool: 'write_file',
@@ -649,14 +592,14 @@ export async function multiEditFile(
   }
 
   const results = await mapLimit(validation.hosts, options.config.concurrency, async (host): Promise<ToolHostResult> => {
-    if (options.sessions.status(host) !== 'connected') return skipped(host);
+    if (options.sessions.status(host) !== 'connected') return skippedHostResult(host, 'Host is not connected');
     const started = Date.now();
     runtime.emit({ type: 'host-start', name: 'multi_edit', host, command: `edit ${options.redactor.redact(path)}` });
     let previous: FileSnapshot;
     try {
       previous = await readSnapshot(runtime, host, path);
     } catch (error) {
-      return failed(host, started, error);
+      return failedHostResult(host, started, error);
     }
     if (!previous.exists) {
       return {
@@ -767,14 +710,14 @@ export async function editFile(
   }
 
   const results = await mapLimit(validation.hosts, options.config.concurrency, async (host): Promise<ToolHostResult> => {
-    if (options.sessions.status(host) !== 'connected') return skipped(host);
+    if (options.sessions.status(host) !== 'connected') return skippedHostResult(host, 'Host is not connected');
     const started = Date.now();
     runtime.emit({ type: 'host-start', name: 'edit_file', host, command: `edit ${options.redactor.redact(path)}` });
     let previous: FileSnapshot;
     try {
       previous = await readSnapshot(runtime, host, path);
     } catch (error) {
-      return failed(host, started, error);
+      return failedHostResult(host, started, error);
     }
     if (!previous.exists) {
       return {

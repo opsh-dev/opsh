@@ -28,6 +28,7 @@ import {
   uploadFile as uploadFileTool,
 } from './executor/local.js';
 import { isStringArray, type ToolRuntime } from './executor/runtime.js';
+import { blockedHostResult, skippedHostResult } from './executor/results.js';
 import { RunSupervisor } from './runs/supervisor.js';
 import type {
   ToolContext,
@@ -135,15 +136,7 @@ export class ToolExecutor implements ToolRuntime {
       tool,
       ok: false,
       summary: reason,
-      results: blocked.map((host) => ({
-        host,
-        status: 'blocked',
-        exitCode: null,
-        durationMs: 0,
-        stdout: '',
-        stderr: '',
-        skippedReason: reason,
-      })),
+      results: blocked.map((host) => blockedHostResult(host, reason)),
       blocked,
     };
   }
@@ -197,15 +190,7 @@ export class ToolExecutor implements ToolRuntime {
   }
 
   skippedResults(hosts: string[], reason: string): ToolHostResult[] {
-    return hosts.map((host) => ({
-      host,
-      status: 'skipped',
-      exitCode: null,
-      durationMs: 0,
-      stdout: '',
-      stderr: '',
-      skippedReason: reason,
-    }));
+    return hosts.map((host) => skippedHostResult(host, reason));
   }
 
   makeSkipped(host: string, command: string, risk: RiskLevel, reason: string): CommandResult {

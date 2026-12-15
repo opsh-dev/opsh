@@ -20,7 +20,7 @@ import {
   upgrade,
   type UpgradeOptions,
   type UpgradeProgress,
-} from '../../../src/cli/upgrade.js';
+} from '../../../src/update/upgrade.js';
 
 const created: string[] = [];
 

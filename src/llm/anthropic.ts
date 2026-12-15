@@ -2,7 +2,7 @@ import type { Anthropic } from '@anthropic-ai/sdk';
 import type { LlmModelConfig } from './config.js';
 import { anthropicEffortParams } from './effort.js';
 import { LLMError, classifyFailure } from './errors.js';
-import { debugLog } from './http.js';
+import { debugLog, requestTimeoutMs, streamIdleTimeoutMs } from './http.js';
 import { credentialFor } from './credentials.js';
 import { resolveModel } from './presets.js';
 import type {
@@ -99,14 +99,6 @@ function baseURLForSdk(baseURL: string): string {
   return baseURL.replace(/\/+$/, '').replace(/\/v1$/, '');
 }
 
-function timeoutOf(config: LlmModelConfig): number {
-  return config.requestTimeoutMs ?? 120_000;
-}
-
-function idleTimeoutOf(config: LlmModelConfig): number {
-  return config.streamIdleTimeoutMs ?? 60_000;
-}
-
 export class AnthropicProvider implements LLMProvider {
   readonly name: string;
   readonly model: string;
@@ -142,7 +134,7 @@ export class AnthropicProvider implements LLMProvider {
         // Retries are owned by runModelCall so they are bounded, visible, and
         // consistent with every other provider.
         maxRetries: 0,
-        timeout: this.config.requestTimeoutMs ?? 120_000,
+        timeout: requestTimeoutMs(this.config),
       });
     }
     return this.client;
@@ -174,8 +166,8 @@ export class AnthropicProvider implements LLMProvider {
     if (signal?.aborted) controller.abort();
     else signal?.addEventListener('abort', onCallerAbort, { once: true });
 
-    const totalMs = timeoutOf(this.config);
-    const idleMs = idleTimeoutOf(this.config);
+    const totalMs = requestTimeoutMs(this.config);
+    const idleMs = streamIdleTimeoutMs(this.config);
     let timedOut = false;
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
     let totalTimer: ReturnType<typeof setTimeout> | undefined;

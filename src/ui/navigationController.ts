@@ -1,11 +1,7 @@
 import { targetCountLabel } from '../core/target.js';
-import type { Tone } from './format.js';
-import type { UIState } from './state.js';
+import type { UiNoticeDeps, UiStateDeps } from './controllerDeps.js';
 
-export interface NavigationDeps {
-  getState: () => UIState;
-  update: (patch: Partial<UIState>) => void;
-  notice: (text: string, tone?: Tone) => void;
+export interface NavigationDeps extends UiStateDeps, UiNoticeDeps {
   runPrompt: (input: string) => void;
   hostCount: () => number;
   persistSidebarWidth: (width: number) => void;

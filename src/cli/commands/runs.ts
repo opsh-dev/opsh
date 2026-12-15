@@ -1,7 +1,7 @@
 import process from 'node:process';
 import { runsDir } from '../../util/paths.js';
 import { fail } from '../../startup.js';
-import { parseFlags } from '../args.js';
+import { parseArgs } from '../args.js';
 import { loadCliHostContext, nonInteractivePrompts } from '../services.js';
 
 export async function cmdRuns(args: string[]): Promise<void> {
@@ -37,7 +37,7 @@ export async function cmdRuns(args: string[]): Promise<void> {
   if (sub === 'kill') {
     const id = args[1];
     if (!id) fail('opsh: usage: opsh runs kill <id> --yes');
-    const flags = parseFlags(args.slice(2));
+    const { flags } = parseArgs(args.slice(2));
     const record = (await journal.list()).find((entry) => entry.id === id);
     if (!record) fail(`opsh: run "${id}" was not found.`);
     if (

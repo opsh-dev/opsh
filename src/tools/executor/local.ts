@@ -1,6 +1,4 @@
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { createTwoFilesPatch } from 'diff';
 import type { RiskLevel } from '../../config/types.js';
 import type { CommandApprovalResult } from '../../safety/approval.js';
 import { classifyReadPath, classifyWritePath } from '../../safety/paths.js';
@@ -8,7 +6,10 @@ import { profileLabel } from '../../core/profile.js';
 import type { OperationScope } from '../../core/types.js';
 import type { Workspace } from '../../core/workspace.js';
 import { mapLimit } from '../../util/mapLimit.js';
+import { toolAuditEntry } from './audit.js';
+import { hashContent, unifiedDiff } from './diff.js';
 import { applyEdits, type FileEdit } from './edits.js';
+import { localBlockedResult, localToolResult } from './results.js';
 import { sliceLines } from './lines.js';
 import { persistOutput } from './outputs.js';
 import type { ToolRuntime } from './runtime.js';
@@ -34,63 +35,15 @@ function workspaceOf(context: ToolContext): Workspace | undefined {
   return context.workspace;
 }
 
-function blocked(tool: string, reason: string): ToolResult {
-  return {
-    tool,
-    ok: false,
-    summary: reason,
-    results: [
-      {
-        host: 'local',
-        status: 'blocked',
-        exitCode: null,
-        durationMs: 0,
-        stdout: '',
-        stderr: '',
-        skippedReason: reason,
-      },
-    ],
-  };
-}
-
-function localResult(
-  tool: string,
-  summary: string,
-  text: string,
-  started: number,
-  ok = true,
-): ToolResult {
-  return {
-    tool,
-    ok,
-    summary,
-    results: [
-      {
-        host: 'local',
-        status: ok ? 'ok' : 'failed',
-        exitCode: ok ? 0 : 1,
-        durationMs: Date.now() - started,
-        stdout: text,
-        stderr: '',
-      },
-    ],
-  };
-}
-
-function hash(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex');
-}
-
 function diffText(path: string, previous: string, next: string): string {
-  const diff = createTwoFilesPatch(
-    `/${path} (current)`,
-    `/${path} (new)`,
-    previous,
-    next,
-    previous ? '' : 'new file',
-    '',
-    { context: 3, timeout: 500, maxEditLength: MAX_DIFF_CHARS },
-  );
+  const diff = unifiedDiff({
+    oldLabel: `/${path} (current)`,
+    newLabel: `/${path} (new)`,
+    oldText: previous,
+    newText: next,
+    timeoutMs: 500,
+    maxEditLength: MAX_DIFF_CHARS,
+  });
   const text = diff ?? 'No inline diff available; review the new content before approving.';
   return text.length > MAX_DIFF_CHARS
     ? `${text.slice(0, MAX_DIFF_CHARS)}\n… diff truncated`
@@ -109,32 +62,27 @@ async function auditLocal(
   host = 'local',
   risk?: RiskLevel,
 ): Promise<void> {
-  await runtime.writeAudit({
-    ts: new Date().toISOString(),
-    taskId: context.taskId,
-    host,
-    command: runtime.options.redactor.redact(command),
-    risk:
-      risk ??
-      (action === 'read' || action === 'download'
-        ? 'read-only'
-        : action === 'delete'
-          ? 'destructive'
-          : 'modifying'),
-    approvalSource: approval?.source ?? 'auto',
-    exitCode: decision === 'allow' ? 0 : null,
-    durationMs: 0,
-    timedOut: false,
-    userPrompt: runtime.options.redactor.redact(context.prompt),
-    cwd: runtime.options.cwd ?? process.cwd(),
-    action,
-    scope,
-    decision,
-    path: runtime.options.redactor.redact(path),
-    ...(approval?.rule ? { policyRule: approval.rule } : {}),
-    ...(approval?.capabilities ? { capabilities: approval.capabilities } : {}),
-    ...(context.planHash ? { planHash: context.planHash } : {}),
-  });
+  await runtime.writeAudit(
+    toolAuditEntry(context, runtime.options.redactor, runtime.options.cwd, {
+      host,
+      command,
+      risk:
+        risk ??
+        (action === 'read' || action === 'download'
+          ? 'read-only'
+          : action === 'delete'
+            ? 'destructive'
+            : 'modifying'),
+      approvalSource: approval?.source ?? 'auto',
+      exitCode: decision === 'allow' ? 0 : null,
+      action,
+      scope,
+      decision,
+      path,
+      ...(approval?.rule ? { policyRule: approval.rule } : {}),
+      ...(approval?.capabilities ? { capabilities: approval.capabilities } : {}),
+    }),
+  );
 }
 
 export async function localList(
@@ -143,7 +91,7 @@ export async function localList(
   context: ToolContext,
 ): Promise<ToolResult> {
   const workspace = workspaceOf(context);
-  if (!workspace) return blocked('list_files', 'No local workspace is active.');
+  if (!workspace) return localBlockedResult('list_files', 'No local workspace is active.');
   const path = typeof input.path === 'string' ? input.path.trim() : '';
   const started = Date.now();
   try {
@@ -157,9 +105,9 @@ export async function localList(
                 `${entry.type === 'directory' ? 'd' : '-'} ${entry.path}${entry.size !== undefined ? ` (${entry.size} bytes)` : ''}`,
             )
             .join('\n');
-    return localResult('list_files', `Listed ${entries.length} local entries`, text, started);
+    return localToolResult('list_files', `Listed ${entries.length} local entries`, text, started);
   } catch (error) {
-    return blocked('list_files', runtime.options.redactor.redact((error as Error).message));
+    return localBlockedResult('list_files', runtime.options.redactor.redact((error as Error).message));
   }
 }
 
@@ -193,9 +141,9 @@ export async function localGlob(
   context: ToolContext,
 ): Promise<ToolResult> {
   const workspace = workspaceOf(context);
-  if (!workspace) return blocked('glob', 'No local workspace is active.');
+  if (!workspace) return localBlockedResult('glob', 'No local workspace is active.');
   const pattern = typeof input.pattern === 'string' ? input.pattern.trim() : '';
-  if (!pattern) return blocked('glob', 'pattern must be a non-empty string');
+  if (!pattern) return localBlockedResult('glob', 'pattern must be a non-empty string');
   const path = typeof input.path === 'string' ? input.path.trim() : '';
   const limit = searchLimit(input.limit);
   const started = Date.now();
@@ -215,14 +163,14 @@ export async function localGlob(
     const truncated = entries.length > MAX_SEARCH_FILES || paths.length >= limit;
     const text = runtime.options.redactor.redact(formatGlob(paths.slice(0, limit), truncated));
     await auditLocal(runtime, context, 'read', `glob ${pattern} ${path}`.trim(), 'allow', path || '.');
-    return localResult(
+    return localToolResult(
       'glob',
       paths.length > 0 ? `Found ${paths.length} files` : 'No files found',
       text,
       started,
     );
   } catch (error) {
-    return blocked('glob', runtime.options.redactor.redact((error as Error).message));
+    return localBlockedResult('glob', runtime.options.redactor.redact((error as Error).message));
   }
 }
 
@@ -232,9 +180,9 @@ export async function localGrep(
   context: ToolContext,
 ): Promise<ToolResult> {
   const workspace = workspaceOf(context);
-  if (!workspace) return blocked('grep', 'No local workspace is active.');
+  if (!workspace) return localBlockedResult('grep', 'No local workspace is active.');
   const pattern = typeof input.pattern === 'string' ? input.pattern.trim() : '';
-  if (!pattern) return blocked('grep', 'pattern must be a non-empty string');
+  if (!pattern) return localBlockedResult('grep', 'pattern must be a non-empty string');
   const path = typeof input.path === 'string' ? input.path.trim() : '';
   const include = typeof input.include === 'string' ? input.include.trim() : '';
   const literal = input.literal === true;
@@ -273,14 +221,14 @@ export async function localGrep(
       'allow',
       path || '.',
     );
-    return localResult(
+    return localToolResult(
       'grep',
       matches.length > 0 ? `Found ${matches.length} matches` : 'No matches found',
       text,
       started,
     );
   } catch (error) {
-    return blocked('grep', runtime.options.redactor.redact((error as Error).message));
+    return localBlockedResult('grep', runtime.options.redactor.redact((error as Error).message));
   }
 }
 
@@ -290,12 +238,12 @@ export async function localRead(
   context: ToolContext,
 ): Promise<ToolResult> {
   const workspace = workspaceOf(context);
-  if (!workspace) return blocked('read_file', 'No local workspace is active.');
+  if (!workspace) return localBlockedResult('read_file', 'No local workspace is active.');
   const path = typeof input.path === 'string' ? input.path.trim() : '';
-  if (!path) return blocked('read_file', 'path must be a non-empty string');
+  if (!path) return localBlockedResult('read_file', 'path must be a non-empty string');
   const lineMode = typeof input.line_offset === 'number' || typeof input.line_limit === 'number';
   if (lineMode && (input.offset !== undefined || input.max_bytes !== undefined)) {
-    return blocked('read_file', 'use either line_offset/line_limit or offset/max_bytes, not both');
+    return localBlockedResult('read_file', 'use either line_offset/line_limit or offset/max_bytes, not both');
   }
   const lineOffset =
     typeof input.line_offset === 'number' && input.line_offset > 0
@@ -324,19 +272,19 @@ export async function localRead(
       approval = await runtime.options.approvals.approveLocalRead(absolute, context.signal);
       if (!approval.approved) {
         await auditLocal(runtime, context, 'read', `read_file ${path}`, 'deny', path, approval);
-        return blocked('read_file', approval.reason ?? 'Local read denied');
+        return localBlockedResult('read_file', approval.reason ?? 'Local read denied');
       }
     }
     if (lineMode) {
       const file = await workspace.read(path, MAX_LOCAL_BYTES);
       if (file.content.includes('\u0000')) {
-        return blocked('read_file', `binary files are not supported for local text tools: ${path}`);
+        return localBlockedResult('read_file', `binary files are not supported for local text tools: ${path}`);
       }
       const slice = sliceLines(file.content, lineOffset, lineLimit);
       await auditLocal(runtime, context, 'read', `read_file ${path} lines ${slice.start}-${slice.end}`, 'allow', path, approval);
       const note = file.truncated ? ' (file larger than 1 MiB; only the first 1 MiB was scanned)' : '';
       const next = slice.next ? `; next line ${slice.next}` : '';
-      return localResult(
+      return localToolResult(
         'read_file',
         `Read ${path} lines ${slice.start}-${slice.end} of ${slice.totalLines}${next}${note}`,
         slice.text || '(no lines in range)',
@@ -345,7 +293,7 @@ export async function localRead(
     }
     const file = await workspace.read(path, maxBytes, offset);
     if (file.content.includes('\u0000')) {
-      return blocked('read_file', `binary files are not supported for local text tools: ${path}`);
+      return localBlockedResult('read_file', `binary files are not supported for local text tools: ${path}`);
     }
     const content = runtime.options.redactor.redact(file.content);
     await auditLocal(
@@ -358,7 +306,7 @@ export async function localRead(
       approval,
     );
     const nextOffset = offset + Buffer.byteLength(file.content, 'utf8');
-    return localResult(
+    return localToolResult(
       'read_file',
       `Read ${path} (${file.size} bytes${offset > 0 ? `, offset ${offset}` : ''}${
         file.truncated ? `, truncated; next offset ${nextOffset}` : ''
@@ -367,7 +315,7 @@ export async function localRead(
       started,
     );
   } catch (error) {
-    return blocked('read_file', runtime.options.redactor.redact((error as Error).message));
+    return localBlockedResult('read_file', runtime.options.redactor.redact((error as Error).message));
   }
 }
 
@@ -377,7 +325,7 @@ export async function localWrite(
   context: ToolContext,
 ): Promise<ToolResult> {
   const workspace = workspaceOf(context);
-  if (!workspace) return blocked('write_file', 'No local workspace is active.');
+  if (!workspace) return localBlockedResult('write_file', 'No local workspace is active.');
   const path = typeof input.path === 'string' ? input.path.trim() : '';
   const content = typeof input.content === 'string' ? input.content : undefined;
   const mode =
@@ -387,10 +335,10 @@ export async function localWrite(
     input.mode <= 0o777
       ? input.mode
       : undefined;
-  if (!path) return blocked('write_file', 'path must be a non-empty string');
-  if (content === undefined) return blocked('write_file', 'content must be a string');
+  if (!path) return localBlockedResult('write_file', 'path must be a non-empty string');
+  if (content === undefined) return localBlockedResult('write_file', 'content must be a string');
   if (Buffer.byteLength(content, 'utf8') > MAX_LOCAL_BYTES) {
-    return blocked('write_file', 'content exceeds the 1 MiB local write limit');
+    return localBlockedResult('write_file', 'content exceeds the 1 MiB local write limit');
   }
   const started = Date.now();
   let previous = '';
@@ -410,11 +358,11 @@ export async function localWrite(
     );
     if (!approval.approved) {
       await auditLocal(runtime, context, 'write', `write_file ${path}`, 'deny', path, approval);
-      return blocked('write_file', approval.reason ?? 'Local write denied');
+      return localBlockedResult('write_file', approval.reason ?? 'Local write denied');
     }
     const written = await workspace.writeAtomic(path, content, {
       ...(mode !== undefined ? { mode } : {}),
-      expected: { exists: previousExists, hash: hash(previous) },
+      expected: { exists: previousExists, hash: hashContent(previous) },
     });
     await auditLocal(
       runtime,
@@ -426,11 +374,11 @@ export async function localWrite(
       approval,
     );
     return {
-      ...localResult('write_file', `Wrote ${written.size} bytes to ${path}`, '', started),
+      ...localToolResult('write_file', `Wrote ${written.size} bytes to ${path}`, '', started),
       data: written,
     };
   } catch (error) {
-    return blocked('write_file', runtime.options.redactor.redact((error as Error).message));
+    return localBlockedResult('write_file', runtime.options.redactor.redact((error as Error).message));
   }
 }
 
@@ -440,21 +388,21 @@ export async function localEdit(
   context: ToolContext,
 ): Promise<ToolResult> {
   const workspace = workspaceOf(context);
-  if (!workspace) return blocked('edit_file', 'No local workspace is active.');
+  if (!workspace) return localBlockedResult('edit_file', 'No local workspace is active.');
   const path = typeof input.path === 'string' ? input.path.trim() : '';
   const oldText = typeof input.old_text === 'string' ? input.old_text : undefined;
   const newText = typeof input.new_text === 'string' ? input.new_text : undefined;
   const replaceAll = input.replace_all === true;
-  if (!path) return blocked('edit_file', 'path must be a non-empty string');
-  if (!oldText) return blocked('edit_file', 'old_text must be a non-empty string');
-  if (newText === undefined) return blocked('edit_file', 'new_text must be a string');
+  if (!path) return localBlockedResult('edit_file', 'path must be a non-empty string');
+  if (!oldText) return localBlockedResult('edit_file', 'old_text must be a non-empty string');
+  if (newText === undefined) return localBlockedResult('edit_file', 'new_text must be a string');
   const started = Date.now();
   try {
     const previous = await workspace.readText(path, MAX_LOCAL_BYTES);
     const first = previous.content.indexOf(oldText);
-    if (first < 0) return blocked('edit_file', 'old_text was not found');
+    if (first < 0) return localBlockedResult('edit_file', 'old_text was not found');
     if (!replaceAll && previous.content.indexOf(oldText, first + oldText.length) >= 0) {
-      return blocked('edit_file', 'old_text must match exactly once; set replace_all true to replace every occurrence');
+      return localBlockedResult('edit_file', 'old_text must match exactly once; set replace_all true to replace every occurrence');
     }
     const next = replaceAll
       ? previous.content.split(oldText).join(newText)
@@ -466,7 +414,7 @@ export async function localEdit(
     );
     if (!approval.approved) {
       await auditLocal(runtime, context, 'write', `edit_file ${path}`, 'deny', path, approval);
-      return blocked('edit_file', approval.reason ?? 'Local edit denied');
+      return localBlockedResult('edit_file', approval.reason ?? 'Local edit denied');
     }
     const written = await workspace.writeAtomic(path, next, {
       mode: previous.mode,
@@ -481,9 +429,9 @@ export async function localEdit(
       path,
       approval,
     );
-    return localResult('edit_file', `Edited ${path}${replaceAll ? ' (all occurrences)' : ''}`, '', started);
+    return localToolResult('edit_file', `Edited ${path}${replaceAll ? ' (all occurrences)' : ''}`, '', started);
   } catch (error) {
-    return blocked('edit_file', runtime.options.redactor.redact((error as Error).message));
+    return localBlockedResult('edit_file', runtime.options.redactor.redact((error as Error).message));
   }
 }
 
@@ -493,17 +441,17 @@ export async function localMultiEdit(
   context: ToolContext,
 ): Promise<ToolResult> {
   const workspace = workspaceOf(context);
-  if (!workspace) return blocked('multi_edit', 'No local workspace is active.');
+  if (!workspace) return localBlockedResult('multi_edit', 'No local workspace is active.');
   const path = typeof input.path === 'string' ? input.path.trim() : '';
   const edits = Array.isArray(input.edits) ? (input.edits as FileEdit[]) : [];
-  if (!path) return blocked('multi_edit', 'path must be a non-empty string');
-  if (edits.length === 0) return blocked('multi_edit', 'edits must be a non-empty array');
+  if (!path) return localBlockedResult('multi_edit', 'path must be a non-empty string');
+  if (edits.length === 0) return localBlockedResult('multi_edit', 'edits must be a non-empty array');
   const started = Date.now();
   try {
     const previous = await workspace.readText(path, MAX_LOCAL_BYTES);
     const applied = applyEdits(previous.content, edits);
-    if (!applied.ok) return blocked('multi_edit', applied.error);
-    if (applied.content === previous.content) return blocked('multi_edit', 'the edits made no changes');
+    if (!applied.ok) return localBlockedResult('multi_edit', applied.error);
+    if (applied.content === previous.content) return localBlockedResult('multi_edit', 'the edits made no changes');
     const approval = await runtime.options.approvals.approveLocalWrite(
       workspace.resolve(path),
       diffText(path, previous.content, applied.content),
@@ -511,7 +459,7 @@ export async function localMultiEdit(
     );
     if (!approval.approved) {
       await auditLocal(runtime, context, 'write', `multi_edit ${path}`, 'deny', path, approval);
-      return blocked('multi_edit', approval.reason ?? 'Local edit denied');
+      return localBlockedResult('multi_edit', approval.reason ?? 'Local edit denied');
     }
     const written = await workspace.writeAtomic(path, applied.content, {
       mode: previous.mode,
@@ -526,9 +474,9 @@ export async function localMultiEdit(
       path,
       approval,
     );
-    return localResult('multi_edit', `Edited ${path} (${edits.length} edits)`, '', started);
+    return localToolResult('multi_edit', `Edited ${path} (${edits.length} edits)`, '', started);
   } catch (error) {
-    return blocked('multi_edit', runtime.options.redactor.redact((error as Error).message));
+    return localBlockedResult('multi_edit', runtime.options.redactor.redact((error as Error).message));
   }
 }
 
@@ -552,10 +500,10 @@ async function remoteSnapshot(
       runtime.options.config.commandTimeoutMs,
     );
     if (file.truncated) throw new Error(`remote file is larger than ${MAX_LOCAL_BYTES} bytes`);
-    return { exists: true, size: file.size, mode: file.mode ?? 0o644, hash: hash(file.content) };
+    return { exists: true, size: file.size, mode: file.mode ?? 0o644, hash: hashContent(file.content) };
   } catch (error) {
     if (/no such file|not found/i.test((error as Error).message)) {
-      return { exists: false, size: 0, mode: 0o644, hash: hash('') };
+      return { exists: false, size: 0, mode: 0o644, hash: hashContent('') };
     }
     throw error;
   }
@@ -567,15 +515,15 @@ export async function uploadFile(
   context: ToolContext,
 ): Promise<ToolResult> {
   const workspace = workspaceOf(context);
-  if (!workspace) return blocked('upload_file', 'No local workspace is active.');
+  if (!workspace) return localBlockedResult('upload_file', 'No local workspace is active.');
   const validation = runtime.validateHosts(input.hosts, context);
   if (validation.blocked) {
     return runtime.blockedResult('upload_file', validation.blocked, `BLOCKED: target outside the task: ${validation.blocked.join(', ')}`);
   }
   const localPath = typeof input.local_path === 'string' ? input.local_path.trim() : '';
   const remotePath = typeof input.remote_path === 'string' ? input.remote_path.trim() : '';
-  if (!localPath) return blocked('upload_file', 'local_path must be a non-empty string');
-  if (!remotePath) return blocked('upload_file', 'remote_path must be a non-empty string');
+  if (!localPath) return localBlockedResult('upload_file', 'local_path must be a non-empty string');
+  if (!remotePath) return localBlockedResult('upload_file', 'remote_path must be a non-empty string');
   const started = Date.now();
   try {
     const file = await workspace.readText(localPath, MAX_LOCAL_BYTES);
@@ -595,7 +543,7 @@ export async function uploadFile(
         `Target profile ${profileLabel(unsupported)} has no SFTP file access.`,
       );
     }
-    const localHash = hash(file.content);
+    const localHash = hashContent(file.content);
     const platforms = connected.map((host) => runtime.options.targets.profile(host));
     const critical = platforms.find(
       (profile) => classifyWritePath(remotePath, profile.platform) === 'critical',
@@ -632,26 +580,22 @@ export async function uploadFile(
             backup: snapshot.exists,
             timeoutMs: runtime.options.config.commandTimeoutMs,
           });
-          await runtime.writeAudit({
-            ts: new Date().toISOString(),
-            taskId: context.taskId,
-            host,
-            command: runtime.options.redactor.redact(`upload_file ${localPath} -> ${remotePath}`),
-            risk: 'modifying',
-            approvalSource: approval.source,
-            exitCode: 0,
-            durationMs: Date.now() - started,
-            timedOut: false,
-            userPrompt: runtime.options.redactor.redact(context.prompt),
-            cwd: runtime.options.cwd ?? process.cwd(),
-            action: 'upload',
-            scope: 'transfer',
-            decision: 'allow',
-            path: runtime.options.redactor.redact(remotePath),
-            ...(approval.rule ? { policyRule: approval.rule } : {}),
-            ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
-            ...(context.planHash ? { planHash: context.planHash } : {}),
-          });
+          await runtime.writeAudit(
+            toolAuditEntry(context, runtime.options.redactor, runtime.options.cwd, {
+              host,
+              command: `upload_file ${localPath} -> ${remotePath}`,
+              risk: 'modifying',
+              approvalSource: approval.source,
+              exitCode: 0,
+              durationMs: Date.now() - started,
+              action: 'upload',
+              scope: 'transfer',
+              decision: 'allow',
+              path: remotePath,
+              ...(approval.rule ? { policyRule: approval.rule } : {}),
+              ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
+            }),
+          );
           return {
             host,
             status: 'ok' as const,
@@ -681,7 +625,7 @@ export async function uploadFile(
       data: { localPath, remotePath, size: file.size, hash: localHash },
     };
   } catch (error) {
-    return blocked('upload_file', runtime.options.redactor.redact((error as Error).message));
+    return localBlockedResult('upload_file', runtime.options.redactor.redact((error as Error).message));
   }
 }
 
@@ -691,15 +635,15 @@ export async function downloadFile(
   context: ToolContext,
 ): Promise<ToolResult> {
   const workspace = workspaceOf(context);
-  if (!workspace) return blocked('download_file', 'No local workspace is active.');
+  if (!workspace) return localBlockedResult('download_file', 'No local workspace is active.');
   const validation = runtime.validateHosts(input.hosts, context);
   if (validation.blocked) {
     return runtime.blockedResult('download_file', validation.blocked, `BLOCKED: target outside the task: ${validation.blocked.join(', ')}`);
   }
   const remotePath = typeof input.remote_path === 'string' ? input.remote_path.trim() : '';
   const localPath = typeof input.local_path === 'string' ? input.local_path.trim() : '';
-  if (!remotePath) return blocked('download_file', 'remote_path must be a non-empty string');
-  if (!localPath) return blocked('download_file', 'local_path must be a non-empty string');
+  if (!remotePath) return localBlockedResult('download_file', 'remote_path must be a non-empty string');
+  if (!localPath) return localBlockedResult('download_file', 'local_path must be a non-empty string');
   const started = Date.now();
   try {
     const connected = validation.hosts.filter(
@@ -729,12 +673,12 @@ export async function downloadFile(
       runtime.options.config.commandTimeoutMs,
     );
     if (file.truncated) {
-      return blocked('download_file', `remote file is larger than ${MAX_LOCAL_BYTES} bytes`);
+      return localBlockedResult('download_file', `remote file is larger than ${MAX_LOCAL_BYTES} bytes`);
     }
     if (file.content.includes('\u0000')) {
-      return blocked('download_file', 'binary downloads are not supported yet');
+      return localBlockedResult('download_file', 'binary downloads are not supported yet');
     }
-    const contentHash = hash(file.content);
+    const contentHash = hashContent(file.content);
     let previous: { exists: boolean; hash: string };
     try {
       const existing = await workspace.readText(localPath, MAX_LOCAL_BYTES);
@@ -742,12 +686,12 @@ export async function downloadFile(
     } catch (error) {
       const message = (error as Error).message;
       if (!/no such file|not found|ENOENT/i.test(message)) {
-        return blocked(
+        return localBlockedResult(
           'download_file',
           runtime.options.redactor.redact(`local destination cannot be replaced safely: ${message}`),
         );
       }
-      previous = { exists: false, hash: hash('') };
+      previous = { exists: false, hash: hashContent('') };
     }
     const approval = await runtime.options.approvals.approveTransfer(
       'download',
@@ -765,28 +709,24 @@ export async function downloadFile(
       return runtime.blockedResult('download_file', validation.hosts, approval.reason ?? 'Download denied');
     }
     const written = await workspace.writeAtomic(localPath, file.content, { expected: previous });
-    await runtime.writeAudit({
-      ts: new Date().toISOString(),
-      taskId: context.taskId,
-      host,
-      command: runtime.options.redactor.redact(`download_file ${remotePath} -> ${localPath}`),
-      risk: 'read-only',
-      approvalSource: approval.source,
-      exitCode: 0,
-      durationMs: Date.now() - started,
-      timedOut: false,
-      userPrompt: runtime.options.redactor.redact(context.prompt),
-      cwd: runtime.options.cwd ?? process.cwd(),
-      action: 'download',
-      scope: 'transfer',
-      decision: 'allow',
-      path: runtime.options.redactor.redact(localPath),
-      ...(approval.rule ? { policyRule: approval.rule } : {}),
-      ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
-      ...(context.planHash ? { planHash: context.planHash } : {}),
-    });
+    await runtime.writeAudit(
+      toolAuditEntry(context, runtime.options.redactor, runtime.options.cwd, {
+        host,
+        command: `download_file ${remotePath} -> ${localPath}`,
+        risk: 'read-only',
+        approvalSource: approval.source,
+        exitCode: 0,
+        durationMs: Date.now() - started,
+        action: 'download',
+        scope: 'transfer',
+        decision: 'allow',
+        path: localPath,
+        ...(approval.rule ? { policyRule: approval.rule } : {}),
+        ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
+      }),
+    );
     return {
-      ...localResult(
+      ...localToolResult(
         'download_file',
         `Downloaded ${remotePath} from ${host} to ${localPath} (${written.size} bytes)`,
         `path: ${written.path}\nsize: ${written.size} bytes\nsha256: ${contentHash}`,
@@ -795,7 +735,7 @@ export async function downloadFile(
       data: { localPath, remotePath, host, size: written.size, hash: contentHash },
     };
   } catch (error) {
-    return blocked('download_file', runtime.options.redactor.redact((error as Error).message));
+    return localBlockedResult('download_file', runtime.options.redactor.redact((error as Error).message));
   }
 }
 
@@ -951,10 +891,10 @@ export async function deleteLocal(
   context: ToolContext,
 ): Promise<ToolResult> {
   const workspace = workspaceOf(context);
-  if (!workspace) return blocked('delete_file', 'No local workspace is active.');
+  if (!workspace) return localBlockedResult('delete_file', 'No local workspace is active.');
   const path = typeof input.path === 'string' ? input.path.trim() : '';
   const recursive = input.recursive === true;
-  if (!path) return blocked('delete_file', 'path must be a non-empty string');
+  if (!path) return localBlockedResult('delete_file', 'path must be a non-empty string');
   const started = Date.now();
   try {
     const absolute = workspace.resolve(path);
@@ -965,7 +905,7 @@ export async function deleteLocal(
     );
     if (!approval.approved) {
       await auditLocal(runtime, context, 'delete', `delete_file ${path}`, 'deny', path, approval);
-      return blocked('delete_file', approval.reason ?? 'Delete denied');
+      return localBlockedResult('delete_file', approval.reason ?? 'Delete denied');
     }
     const removed = await workspace.remove(path, { recursive });
     await auditLocal(
@@ -978,7 +918,7 @@ export async function deleteLocal(
       approval,
     );
     return {
-      ...localResult(
+      ...localToolResult(
         'delete_file',
         `Deleted ${path} (${removed.type}); moved to ${removed.trashPath}`,
         '',
@@ -987,7 +927,7 @@ export async function deleteLocal(
       data: removed,
     };
   } catch (error) {
-    return blocked('delete_file', runtime.options.redactor.redact((error as Error).message));
+    return localBlockedResult('delete_file', runtime.options.redactor.redact((error as Error).message));
   }
 }
 
@@ -998,11 +938,11 @@ export async function moveLocal(
   context: ToolContext,
 ): Promise<ToolResult> {
   const workspace = workspaceOf(context);
-  if (!workspace) return blocked('move_file', 'No local workspace is active.');
+  if (!workspace) return localBlockedResult('move_file', 'No local workspace is active.');
   const from = typeof input.from === 'string' ? input.from.trim() : '';
   const to = typeof input.to === 'string' ? input.to.trim() : '';
-  if (!from) return blocked('move_file', 'from must be a non-empty string');
-  if (!to) return blocked('move_file', 'to must be a non-empty string');
+  if (!from) return localBlockedResult('move_file', 'from must be a non-empty string');
+  if (!to) return localBlockedResult('move_file', 'to must be a non-empty string');
   const started = Date.now();
   try {
     const approval = await runtime.options.approvals.approveLocalMove(
@@ -1012,7 +952,7 @@ export async function moveLocal(
     );
     if (!approval.approved) {
       await auditLocal(runtime, context, 'move', `move_file ${from} -> ${to}`, 'deny', from, approval);
-      return blocked('move_file', approval.reason ?? 'Move denied');
+      return localBlockedResult('move_file', approval.reason ?? 'Move denied');
     }
     const moved = await workspace.move(from, to);
     await auditLocal(
@@ -1025,11 +965,11 @@ export async function moveLocal(
       approval,
     );
     return {
-      ...localResult('move_file', `Moved ${from} to ${to}`, '', started),
+      ...localToolResult('move_file', `Moved ${from} to ${to}`, '', started),
       data: moved,
     };
   } catch (error) {
-    return blocked('move_file', runtime.options.redactor.redact((error as Error).message));
+    return localBlockedResult('move_file', runtime.options.redactor.redact((error as Error).message));
   }
 }
 
@@ -1040,10 +980,10 @@ export async function mkdirLocal(
   context: ToolContext,
 ): Promise<ToolResult> {
   const workspace = workspaceOf(context);
-  if (!workspace) return blocked('mkdir', 'No local workspace is active.');
+  if (!workspace) return localBlockedResult('mkdir', 'No local workspace is active.');
   const path = typeof input.path === 'string' ? input.path.trim() : '';
   const recursive = input.recursive !== false;
-  if (!path) return blocked('mkdir', 'path must be a non-empty string');
+  if (!path) return localBlockedResult('mkdir', 'path must be a non-empty string');
   const started = Date.now();
   try {
     const approval = await runtime.options.approvals.approveLocalMkdir(
@@ -1052,16 +992,16 @@ export async function mkdirLocal(
     );
     if (!approval.approved) {
       await auditLocal(runtime, context, 'mkdir', `mkdir ${path}`, 'deny', path, approval);
-      return blocked('mkdir', approval.reason ?? 'mkdir denied');
+      return localBlockedResult('mkdir', approval.reason ?? 'mkdir denied');
     }
     const created = await workspace.mkdir(path, { recursive });
     await auditLocal(runtime, context, 'mkdir', `mkdir ${path}`, 'allow', path, approval);
     return {
-      ...localResult('mkdir', `Created directory ${created.path}`, '', started),
+      ...localToolResult('mkdir', `Created directory ${created.path}`, '', started),
       data: created,
     };
   } catch (error) {
-    return blocked('mkdir', runtime.options.redactor.redact((error as Error).message));
+    return localBlockedResult('mkdir', runtime.options.redactor.redact((error as Error).message));
   }
 }
 
@@ -1072,11 +1012,11 @@ export async function runLocalCommand(
   context: ToolContext,
 ): Promise<ToolResult> {
   const workspace = workspaceOf(context);
-  if (!workspace) return blocked('run_command', 'No local workspace is active.');
+  if (!workspace) return localBlockedResult('run_command', 'No local workspace is active.');
   const command = typeof input.command === 'string' ? input.command.trim() : '';
-  if (!command) return blocked('run_command', 'command must be a non-empty string');
+  if (!command) return localBlockedResult('run_command', 'command must be a non-empty string');
   if (input.sudo === true) {
-    return blocked('run_command', 'sudo is only supported for remote hosts.');
+    return localBlockedResult('run_command', 'sudo is only supported for remote hosts.');
   }
   const requestedTimeout =
     typeof input.timeout === 'number' && input.timeout > 0
@@ -1107,7 +1047,7 @@ export async function runLocalCommand(
         'local',
         risk.level,
       );
-      return blocked('run_command', approval.reason ?? 'Local command denied');
+      return localBlockedResult('run_command', approval.reason ?? 'Local command denied');
     }
     const outcome = await runLocalProcess(
       command,
@@ -1168,6 +1108,6 @@ export async function runLocalCommand(
       results: [result],
     };
   } catch (error) {
-    return blocked('run_command', runtime.options.redactor.redact((error as Error).message));
+    return localBlockedResult('run_command', runtime.options.redactor.redact((error as Error).message));
   }
 }

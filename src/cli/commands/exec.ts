@@ -1,7 +1,6 @@
-import process from 'node:process';
 import { isApprovalMode } from '../../safety/modes.js';
 import { fail } from '../../startup.js';
-import { splitArgs } from '../args.js';
+import { parseArgs } from '../args.js';
 
 /**
  * Run one agent task without a TUI, in the shared daemon or a private server.
@@ -10,7 +9,7 @@ import { splitArgs } from '../args.js';
  * Sudo and encrypted keys fail rather than prompt.
  */
 export async function cmdExec(args: string[]): Promise<void> {
-  const { flags, positional } = splitArgs(args);
+  const { flags, positional } = parseArgs(args);
   const prompt = positional.join(' ').trim();
   if (!prompt) fail('opsh: usage: opsh exec --target <expr> [options] "<prompt>"');
   const targetFlag = flags.get('target');
@@ -30,10 +29,9 @@ export async function cmdExec(args: string[]): Promise<void> {
   const modelFlag = flags.get('model');
   if (modelFlag !== undefined && typeof modelFlag !== 'string') fail('opsh: --model requires a model id.');
 
-  const [{ runExec }, { connectTaskServer }, { loadConfig }] = await Promise.all([
+  const [{ runExec }, { connectExecServer }] = await Promise.all([
     import('./execRun.js'),
     import('../taskServer.js'),
-    import('../../config/loader.js'),
   ]);
   await runExec(
     {
@@ -52,11 +50,6 @@ export async function cmdExec(args: string[]): Promise<void> {
       json: flags.has('json'),
       detach: flags.has('detach'),
     },
-    async () =>
-      connectTaskServer('exec', {
-        use: flags.has('no-daemon') ? 'never' : (await loadConfig()).config.daemon.use,
-        start: flags.has('daemon') || flags.has('detach'),
-        warn: (message) => process.stderr.write(`${message}\n`),
-      }),
+    () => connectExecServer(flags),
   );
 }

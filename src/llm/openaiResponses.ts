@@ -1,6 +1,13 @@
 import type { LlmModelConfig } from './config.js';
 import { LLMError, classifyFailure, numericStatus } from './errors.js';
-import { debugLog, fetchOnce, readWithIdleTimeout } from './http.js';
+import {
+  debugLog,
+  fetchOnce,
+  readWithIdleTimeout,
+  requestTimeoutMs,
+  streamIdleTimeoutMs,
+} from './http.js';
+import { parseSseLine, parseToolArguments } from './stream.js';
 import { credentialFor } from './credentials.js';
 import { resolveModel } from './presets.js';
 import type {
@@ -52,17 +59,6 @@ interface ResponsesStreamEvent {
     error?: ResponsesError;
   };
   error?: ResponsesError;
-}
-
-function parseArguments(raw: unknown): Record<string, unknown> {
-  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw as Record<string, unknown>;
-  if (typeof raw !== 'string' || !raw.trim()) return {};
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
-  } catch {
-    return { _raw_arguments: raw };
-  }
 }
 
 function toResponsesInput(messages: LLMMessage[]): unknown[] {
@@ -126,14 +122,6 @@ function endpointFor(model: LlmModelConfig): string {
   const [pathname, query] = trimmed.split('?');
   const path = pathname!.endsWith('/responses') ? pathname! : `${pathname}/responses`;
   return query ? `${path}?${query}` : path;
-}
-
-function timeoutOf(model: LlmModelConfig): number {
-  return model.requestTimeoutMs ?? 120_000;
-}
-
-function idleTimeoutOf(model: LlmModelConfig): number {
-  return model.streamIdleTimeoutMs ?? 60_000;
 }
 
 export class OpenAIResponsesProvider implements LLMProvider {
@@ -213,7 +201,7 @@ export class OpenAIResponsesProvider implements LLMProvider {
       {
         provider: this.name,
         model: this.model,
-        timeoutMs: timeoutOf(this.config),
+        timeoutMs: requestTimeoutMs(this.config),
         ...(signal ? { signal } : {}),
       },
     );
@@ -244,7 +232,7 @@ export class OpenAIResponsesProvider implements LLMProvider {
           });
         }
         if (requestSignal.aborted) {
-          throw new LLMError(`opsh: ${this.name} request timed out (${timeoutOf(this.config)}ms)`, {
+          throw new LLMError(`opsh: ${this.name} request timed out (${requestTimeoutMs(this.config)}ms)`, {
             provider: this.name,
             model: this.model,
             kind: 'timeout',
@@ -319,14 +307,12 @@ export class OpenAIResponsesProvider implements LLMProvider {
     let completed = false;
 
     const processLine = (line: string): boolean => {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith(':') || trimmed.startsWith('event:')) return false;
-      const data = trimmed.startsWith('data:') ? trimmed.slice(5).trim() : trimmed;
-      if (data === '[DONE]') return true;
-      if (!data.startsWith('{')) return false;
+      const parsed = parseSseLine(line, { allowBareJson: true });
+      if (!parsed) return false;
+      if (parsed.kind === 'done') return true;
       let event: ResponsesStreamEvent;
       try {
-        event = JSON.parse(data) as ResponsesStreamEvent;
+        event = JSON.parse(parsed.data) as ResponsesStreamEvent;
       } catch {
         return false;
       }
@@ -360,7 +346,7 @@ export class OpenAIResponsesProvider implements LLMProvider {
         case 'error':
           throw this.failureForError(
             event.error ?? event.response?.error ?? { message: event.type },
-            data,
+            parsed.data,
           );
         default:
           break;
@@ -374,7 +360,7 @@ export class OpenAIResponsesProvider implements LLMProvider {
         const { done, value } = await readWithIdleTimeout(() => reader.read(), {
           provider: this.name,
           model: this.model,
-          idleMs: idleTimeoutOf(this.config),
+          idleMs: streamIdleTimeoutMs(this.config),
           requestSignal: signal,
           ...(callerSignal ? { callerSignal } : {}),
           abort,
@@ -424,7 +410,7 @@ export class OpenAIResponsesProvider implements LLMProvider {
         type: 'tool_use',
         id,
         name: item.name,
-        input: parseArguments(item.arguments),
+        input: parseToolArguments(item.arguments),
       });
     };
 

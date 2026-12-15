@@ -1,3 +1,4 @@
+import type { LlmModelConfig } from './config.js';
 import {
   LLMError,
   classifyFailure,
@@ -7,6 +8,17 @@ import {
 } from './errors.js';
 
 export { LLMError, isRetryableStatus, parseRetryAfter, retryAfterFromHeaders };
+
+export const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
+export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 60_000;
+
+export function requestTimeoutMs(model: Pick<LlmModelConfig, 'requestTimeoutMs'>): number {
+  return model.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+}
+
+export function streamIdleTimeoutMs(model: Pick<LlmModelConfig, 'streamIdleTimeoutMs'>): number {
+  return model.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS;
+}
 
 /** Exponential delay with jitter, capped so a single wait cannot stall a task. */
 export function backoffDelay(attempt: number, baseMs: number, maxMs = 10_000): number {

@@ -48,23 +48,30 @@ applies if you installed a newer npm separately.
 src/
   cli.ts          CLI entry point and TUI launcher
   cli/            non-interactive subcommands, loaded on demand
-    args.ts       flag parsing
+    args.ts       command-line argument parsing
     services.ts   one-shot config and host assembly
-    commands/     hosts, models, audit, config, sessions, runs, runbook (list/show/validate/run), exec, attach, upgrade, uninstall
-  util/           XDG paths, errors, small shared helpers
-  llm/            provider interface, model config, registry, catalog
+    taskServer.ts picks the shared daemon or starts a private task server
+    daemonRun.ts  terminal rendering and approval prompts for daemon runs
+    commands/     hosts, models, audit, config, sessions, runs, runbook (list/show/validate/run),
+                  exec, attach, daemon, audit, upgrade, uninstall
+  util/           XDG paths, errors, tones, small shared helpers
+  llm/            provider interface, model config, registry, catalog, transport helpers
   config/         config/hosts validation, SSH import, rules
   core/           target resolution, groups, local workspace, shared task and approval types
   safety/         risk classifier, capability policy, path rules, approvals, redaction, hash-chained audit, sudo
   ssh/            ssh2 connection manager, jump hosts, known hosts, operator PTY
   tools/          tool facade, target enforcement
-    executor/     run_command, read/write file, ask/plan/summarize handlers
+    executor/     run_command, read/write file, ask/plan/summarize handlers, shared result/audit/diff helpers
     runs/         run supervisor (ids, lifecycle, stop) and durable run journal
   agent/          agent facade, task loop, direct commands, runbooks, system prompt, context, sessions
     services.ts   config/SSH/tool assembly shared by the TUI and headless runs
-    headless.ts   one non-interactive task with flag-based approvals
+    headless.ts   flag-based HeadlessApprover for non-interactive runs
     runbooks.ts   runbook schema, loader, variables, target containment, preview
     runbookRunner.ts  sequential runbook execution through the normal executor
+  protocol/       HTTP/SSE wire types, validation schemas, registration, and health
+  server/         task server: HTTP API, client registry, runs, interactions, services
+  client/         task-server client, run streams, discovery
+  update/         release checking, download, verification, and installation shared by CLI and TUI
   ui/             OpenTUI components and controller facade
     theme.ts      facade for the v2 theme engine
     theme/        schema, resolver, registry, system palettes, JSON assets
@@ -86,7 +93,7 @@ scripts/          release, packaging, and version helpers
 docs/             user and developer documentation
 ```
 
-The engine must not import from `src/ui`, and its folders are layered: `util` → `llm` → `config` → `core` → `safety`, `ssh` → `tools` → `agent`. Each folder may import only lower layers. Tests exercise the engine without a terminal.
+The engine must not import from `src/ui`, and its folders are layered: `util` → `llm` → `config` → `core` → `safety`, `ssh` → `tools` → `agent` → `protocol` → `server`, `client` → `update` → `cli`. Each folder may import only lower layers. The UI may import `client`, `protocol`, `update`, and lower engine folders, but never `server` or `cli`. Tests exercise the engine without a terminal.
 
 In `src/ui`, keep the dependency direction one-way: `state.ts` and each feature's `types.ts` → pure rendering and controllers → `AppController.ts` → `App.tsx`. Render modules must import types from `state.ts` or a feature's `types.ts`, not from the controller. When a controller file grows a new reason to change, split that reason into its own module and delegate from the facade rather than adding another block to `AppController`.
 

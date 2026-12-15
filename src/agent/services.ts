@@ -11,6 +11,7 @@ import {
 } from '../config/loader.js';
 import { importSshConfig } from '../config/sshConfig.js';
 import { configDir } from '../util/paths.js';
+import type { Tone } from '../util/tone.js';
 import { loadState, type OpshState } from '../config/state.js';
 import { loadCredentials } from '../llm/credentials.js';
 import { loadModelCatalog, type CatalogLoadResult } from '../llm/catalogSource.js';
@@ -28,17 +29,11 @@ import { RunJournal } from '../tools/runs/journal.js';
 import { RunSupervisor } from '../tools/runs/supervisor.js';
 import { TargetRuntime } from '../core/targetRuntime.js';
 
-/**
- * Tone vocabulary shared by the engine assembly, the TUI, and headless output.
- * It mirrors `ui/format`'s `Tone` without importing the UI from the engine.
- */
-export type HostNoticeTone = 'info' | 'warn' | 'error' | 'success';
-
 export interface ServiceOptions {
   approver: Approver;
   prompts: SshSecretPrompts;
   promptSecret: (title: string, label: string, host: string, signal?: AbortSignal) => Promise<string>;
-  notice: (text: string, tone?: HostNoticeTone) => void;
+  notice: (text: string, tone?: Tone) => void;
   /**
    * Operator directory for project config (`opsh.yaml`) and audit entries.
    * Defaults to the process working directory.
@@ -68,7 +63,7 @@ export interface Services extends LoadedWorkspace {
 async function autoImportHosts(
   existing: HostConfig[],
   groups: string[],
-  notice: (text: string, tone?: HostNoticeTone) => void,
+  notice: (text: string, tone?: Tone) => void,
 ): Promise<void> {
   if (existing.length > 0) return;
   const marker = path.join(configDir(), '.hosts-imported');

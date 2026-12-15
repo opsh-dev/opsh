@@ -57,6 +57,7 @@ src/
   protocol/           HTTP/SSE wire types, schemas, registration, and health
   server/             task server: HTTP API, client registry, runs, interactions, services
   client/             task-server client, run streams, discovery
+  update/             release check, download, verification, and installation shared by CLI and TUI
   ui/
     App.tsx  AppController.ts  state.ts  store.ts  shell and shared state
     theme.ts          facade for the v2 theme engine
@@ -79,8 +80,8 @@ docs/                 user and developer documentation
 
 ## Architecture rules
 
-- The engine must not import from `src/ui`. Its folders are layered, and each may import only lower ones: `util` → `llm` → `config` → `core` → `safety`, `ssh` → `tools` → `agent` → `protocol` → `server`, `client`.
-- Every task, `/run`, and runbook runs in a task server, never in the TUI or CLI process directly: the shared daemon or a private server from `src/cli/taskServer.ts`. The UI may import `client` and `protocol`, never `server`. Do not add a second execution path.
+- The engine must not import from `src/ui`. Its folders are layered, and each may import only lower ones: `util` → `llm` → `config` → `core` → `safety`, `ssh` → `tools` → `agent` → `protocol` → `server`, `client` → `update` → `cli`.
+- Every task, `/run`, and runbook runs in a task server, never in the TUI or CLI process directly: the shared daemon or a private server from `src/cli/taskServer.ts`. The UI may import `client`, `protocol`, and `update`, never `server` or `cli`. Do not add a second execution path.
 - In `src/ui`, dependencies flow one way: `state.ts` and each feature's `types.ts` → pure rendering and controllers → `AppController.ts` → `App.tsx`.
 - Render modules and components must not import `AppController.ts`; pass state and callbacks.
 - Only `App.tsx`, `keys.ts`, `clipboard.ts`, and `src/ui/components/` may import React or OpenTUI.

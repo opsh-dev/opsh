@@ -1,6 +1,13 @@
 import type { LlmModelConfig } from './config.js';
 import { LLMError, classifyFailure, numericStatus } from './errors.js';
-import { debugLog, fetchOnce, readWithIdleTimeout } from './http.js';
+import {
+  debugLog,
+  fetchOnce,
+  readWithIdleTimeout,
+  requestTimeoutMs,
+  streamIdleTimeoutMs,
+} from './http.js';
+import { parseSseLine } from './stream.js';
 import { credentialFor } from './credentials.js';
 import { resolveModel } from './presets.js';
 import type {
@@ -141,14 +148,6 @@ function endpointFor(model: LlmModelConfig): string {
   return `${base}/models/${encodeURIComponent(id)}:streamGenerateContent?alt=sse`;
 }
 
-function timeoutOf(model: LlmModelConfig): number {
-  return model.requestTimeoutMs ?? 120_000;
-}
-
-function idleTimeoutOf(model: LlmModelConfig): number {
-  return model.streamIdleTimeoutMs ?? 60_000;
-}
-
 export class GeminiProvider implements LLMProvider {
   readonly name: string;
   readonly model: string;
@@ -231,7 +230,7 @@ export class GeminiProvider implements LLMProvider {
       {
         provider: this.name,
         model: this.model,
-        timeoutMs: timeoutOf(this.config),
+        timeoutMs: requestTimeoutMs(this.config),
         ...(signal ? { signal } : {}),
       },
     );
@@ -262,7 +261,7 @@ export class GeminiProvider implements LLMProvider {
           });
         }
         if (requestSignal.aborted) {
-          throw new LLMError(`opsh: ${this.name} request timed out (${timeoutOf(this.config)}ms)`, {
+          throw new LLMError(`opsh: ${this.name} request timed out (${requestTimeoutMs(this.config)}ms)`, {
             provider: this.name,
             model: this.model,
             kind: 'timeout',
@@ -334,7 +333,7 @@ export class GeminiProvider implements LLMProvider {
         const { done, value } = await readWithIdleTimeout(() => reader.read(), {
           provider: this.name,
           model: this.model,
-          idleMs: idleTimeoutOf(this.config),
+          idleMs: streamIdleTimeoutMs(this.config),
           requestSignal: signal,
           ...(callerSignal ? { callerSignal } : {}),
           abort,
@@ -345,40 +344,31 @@ export class GeminiProvider implements LLMProvider {
         while (newline >= 0) {
           const line = buffer.slice(0, newline).replace(/\r$/, '');
           buffer = buffer.slice(newline + 1);
-          const trimmed = line.trim();
-          if (trimmed.startsWith('data:')) {
-            const data = trimmed.slice(5).trim();
-            if (data && data !== '[DONE]') {
-              let chunk: GeminiChunk | undefined;
-              try {
-                chunk = JSON.parse(data) as GeminiChunk;
-              } catch {
-                // Ignore malformed chunks; the next valid chunk can still complete the response.
-              }
-              if (chunk) this.processChunk(accumulator, chunk, data);
-            }
-          }
+          this.processStreamLine(accumulator, line);
           newline = buffer.indexOf('\n');
         }
       }
-      const tail = buffer.trim();
-      if (tail.startsWith('data:')) {
-        const data = tail.slice(5).trim();
-        if (data && data !== '[DONE]') {
-          let chunk: GeminiChunk | undefined;
-          try {
-            chunk = JSON.parse(data) as GeminiChunk;
-          } catch {
-            // Ignore a truncated final chunk.
-          }
-          if (chunk) this.processChunk(accumulator, chunk, data);
-        }
-      }
+      this.processStreamLine(accumulator, buffer);
       return accumulator.finish();
     } finally {
       await reader.cancel().catch(() => undefined);
       reader.releaseLock();
     }
+  }
+
+  private processStreamLine(
+    accumulator: ReturnType<GeminiProvider['newAccumulator']>,
+    line: string,
+  ): void {
+    const parsed = parseSseLine(line, { requireJsonObject: false });
+    if (!parsed || parsed.kind === 'done') return;
+    let chunk: GeminiChunk | undefined;
+    try {
+      chunk = JSON.parse(parsed.data) as GeminiChunk;
+    } catch {
+      // Ignore malformed chunks; the next valid chunk can still complete the response.
+    }
+    if (chunk) this.processChunk(accumulator, chunk, parsed.data);
   }
 
   private newAccumulator(onEvent: (event: LLMStreamEvent) => void): {

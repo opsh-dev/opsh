@@ -2,7 +2,7 @@ import process from 'node:process';
 import { OPSH_VERSION } from '../../config/defaults.js';
 import { fail } from '../../startup.js';
 import { createUpgradeProgress } from '../progress.js';
-import { upgrade } from '../upgrade.js';
+import { upgrade } from '../../update/upgrade.js';
 
 const HELP = `Usage: opsh upgrade [options]
 

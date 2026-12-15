@@ -16,7 +16,7 @@ Non-goals: a shell sandbox, full shell-language semantic analysis, or protection
 - **TypeScript on Node.js 26.4+.** One language for the SSH engine, provider clients, CLI, and tests.
 - **`ssh2`.** Explicit host-key verification, concurrent channels, jump-host forwarding, keepalives, keyboard-interactive prompts, and programmatic timeouts. No parsing of OpenSSH stderr or terminal prompts.
 - **OpenTUI.** React components over OpenTUI's native cell renderer for the transcript, sidebar, approvals, host forms, and inline plan editor. The TUI runs in the terminal's alternate screen. Rendering lives in `src/ui/`; the engine imports no UI modules.
-- **Provider interface.** Anthropic and OpenAI-compatible implementations cover hosted and local endpoints. A registry resolves model ids, key environment variables, base URLs, pricing, and the active selection. Tests use `MockLLMProvider`.
+- **Provider interface.** Anthropic, OpenAI-compatible, OpenAI Responses, and Gemini implementations cover hosted and local endpoints. A registry resolves model ids, key environment variables, base URLs, pricing, and the active selection. Tests use `MockLLMProvider`.
 
 ## Layers
 
@@ -29,16 +29,17 @@ CLI (src/cli.ts → src/cli/commands/)
   ├─ protocol/  HTTP API types, SSE framing, schemas, registration and health
   ├─ server/    task server: HTTP API, client registry, runs, interactions, services
   ├─ client/    daemon client, ordered run streams, discovery and spawn
+  ├─ update/    release checking and installation shared by the CLI and TUI
   └─ TUI (src/ui/App.tsx → AppController.ts)
         ├─ ui/remote/           task server client: runs, approvals, host status, inventory
         │
         ├─ agent/services.ts    config/SSH/tool assembly shared by TUI and CLI
-        ├─ agent/headless.ts    one non-interactive task, flag-based approvals
+        ├─ agent/headless.ts    flag-based HeadlessApprover for non-interactive runs
         ├─ agent/runbooks.ts    runbook schema, loading, variables, step target narrowing
         ├─ agent/runbookPlan.ts shared target checks and step classification for runbooks
         ├─ agent/runbookRunner.ts  sequential runbook execution through ToolExecutor
-        ├─ core/agent.ts        agent facade: provider, context, persistence
-        │    └─ core/agent/     task loop, direct path, tool dispatch, system prompt
+        ├─ agent/engine.ts      agent facade: provider, context, persistence
+        │    └─ agent/          task loop, direct path, tool dispatch, system prompt
         ├─ core/target.ts       target expression parser/resolver
         ├─ core/profile.ts      per-host platform/shell capability profile
         ├─ core/targetRuntime.ts session target state, detection, and resolved profiles
@@ -64,6 +65,7 @@ CLI (src/cli.ts → src/cli/commands/)
 ```text
 src/ui/
   state.ts                 UIState snapshot
+  controllerDeps.ts        shared controller dependency contracts
   store.ts                 external store, transcript append, toasts, command folding
   navigationController.ts  focus, sidebar, prompt editing, scrolling
   preferences.ts           persisted theme, sidebar layout, model, and effort
@@ -209,7 +211,7 @@ Runbooks are a coordinator, not a second executor. `AgentEngine.runRunbook` reso
 
 ## Daemon
 
-Every task runs in a task server (`src/server/`); frontends only send requests and render events. There is one execution path. The server comes in two scopes started by the same `startDaemon`: `shared`, the user's background daemon found through its registration file, and `private`, started inside one TUI or `opsh exec` process on an ephemeral loopback port with no registration, no idle stop, and no log file. `src/cli/taskServer.ts` picks one; the UI receives it through `TaskServerSource`, because `protocol` sits above `agent`, `server` and `client` sit above `protocol` and below `cli`, and the UI may use `client` and `protocol` but never `server`. `test/unit/architecture.test.ts` enforces this.
+Every task runs in a task server (`src/server/`); frontends only send requests and render events. There is one execution path. The server comes in two scopes started by the same `startDaemon`: `shared`, the user's background daemon found through its registration file, and `private`, started inside one TUI or `opsh exec` process on an ephemeral loopback port with no registration, no idle stop, and no log file. `src/cli/taskServer.ts` picks one; the UI receives it through `TaskServerSource`, because `protocol` sits above `agent`, `server` and `client` sit above `protocol`, `update` sits above those, and `cli` sits above `update`; the UI may use `client`, `protocol`, and `update` but never `server` or `cli`. `test/unit/architecture.test.ts` enforces this.
 
 The TUI keeps only what needs no execution: configuration and inventory (`loadWorkspace`, `LocalHostInventory`), each tab's conversation (`AgentRuntime` holds a `ConversationContext`, sends it with each run, and takes the updated one back with `task-end`), and model-only helpers (`/btw`, session titles, and context-window discovery). If the shared daemon goes away, the TUI starts a private server for new tasks.
 

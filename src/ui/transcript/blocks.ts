@@ -1,4 +1,5 @@
-import type { AgentTurnRetryState, CommandOutputSection, CommandTone, TranscriptItem } from './types.js';
+import type { Tone } from '../../util/tone.js';
+import type { AgentTurnRetryState, CommandOutputSection, TranscriptItem } from './types.js';
 
 export type ToolItem = Extract<TranscriptItem, { kind: 'tool' }>;
 
@@ -74,7 +75,7 @@ export interface CommandTurnBlock {
   id: string;
   prompt: string;
   sections: CommandResultSection[];
-  tone?: CommandTone;
+  tone?: Tone;
   footer?: string;
 }
 

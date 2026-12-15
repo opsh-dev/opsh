@@ -4,20 +4,17 @@ import {
   type UpdateCheck,
   type UpgradeOptions,
   type UpgradeProgress,
-} from '../cli/upgrade.js';
+} from '../update/upgrade.js';
 import { OPSH_VERSION } from '../config/defaults.js';
+import type { UiErrorDeps, UiStateDeps } from './controllerDeps.js';
 import type {
-  UIState,
   UpdateState,
   UpgradeDialogState,
   UpgradeProgressStage,
   UpgradeProgressState,
 } from './state.js';
 
-export interface UpdateControllerDeps {
-  getState: () => UIState;
-  update: (patch: Partial<UIState>) => void;
-  error: (text: string) => void;
+export interface UpdateControllerDeps extends UiStateDeps, UiErrorDeps {
   /** Injectable for tests. */
   check?: (version: string, options?: { signal?: AbortSignal }) => Promise<UpdateCheck>;
   install?: (options: UpgradeOptions) => Promise<{ latest: string; updated: boolean; current: string }>;

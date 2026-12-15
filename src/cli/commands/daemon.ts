@@ -10,7 +10,7 @@ import { requestHttp } from '../../protocol/transport.js';
 import { PROTOCOL_VERSION, type DaemonRegistration, type RunInfo } from '../../protocol/types.js';
 import { isProcessAlive } from '../../util/process.js';
 import { fail } from '../../startup.js';
-import { splitArgs } from '../args.js';
+import { parseArgs } from '../args.js';
 import { exitCodeFor, followRun } from '../daemonRun.js';
 
 const USAGE = `Usage:
@@ -113,7 +113,7 @@ async function start(): Promise<void> {
 const STOP_TIMEOUT_MS = 20_000;
 
 async function stop(args: string[]): Promise<void> {
-  const { flags } = splitArgs(args);
+  const { flags } = parseArgs(args);
   const force = flags.has('force');
   const registration = await liveRegistration();
   if (!registration) {
@@ -208,7 +208,7 @@ function age(since: string): string {
 }
 
 async function status(args: string[]): Promise<void> {
-  const { flags } = splitArgs(args);
+  const { flags } = parseArgs(args);
   const json = flags.has('json');
   let client: DaemonClient | undefined;
   try {
@@ -246,7 +246,7 @@ function runLine(run: RunInfo): string {
 }
 
 async function list(args: string[]): Promise<void> {
-  const { flags } = splitArgs(args);
+  const { flags } = parseArgs(args);
   const client = await connected();
   const runs = await client.request('run.list', flags.has('all') ? {} : { active: true });
   client.close();
@@ -262,7 +262,7 @@ async function list(args: string[]): Promise<void> {
 }
 
 function runIdArg(args: string[], command: string): { runId: string; flags: Map<string, string | true> } {
-  const { flags, positional } = splitArgs(args);
+  const { flags, positional } = parseArgs(args);
   const runId = positional[0];
   if (!runId) fail(`opsh: usage: opsh daemon ${command} <run-id>. Find ids with "opsh daemon list".`);
   return { runId, flags };

@@ -12,6 +12,7 @@ import { type Tone } from './format.js';
 import type { MenuArgs, MenuKind } from './menu/types.js';
 import type { UIState } from './state.js';
 import { UIStore } from './store.js';
+import type { UiTranscriptDeps } from './controllerDeps.js';
 import { InteractionController } from './interaction/interactionController.js';
 import { dispatchSlash } from './input/commands.js';
 import { PromptHistoryStore } from './input/promptHistory.js';
@@ -64,15 +65,21 @@ export class AppController implements Approver {
   private store = new UIStore();
   private preferences = new UiPreferences();
   private clipboard?: (text: string) => Promise<void>;
+  private readonly uiDeps: UiTranscriptDeps = {
+    getState: () => this.state,
+    update: (patch) => this.update(patch),
+    notice: (text, tone) => this.notice(text, tone),
+    error: (text) => this.error(text),
+    addTranscript: (item) => this.addTranscript(item),
+    nextTranscriptId: () => this.nextTranscriptId(),
+  };
   /** Session row armed by the first Ctrl+D; a second press removes it. */
   private sessionDeleteArmed?: { id: string; at: number };
   private sessionDeleteArmTimer?: ReturnType<typeof setTimeout>;
   private promptHistory = new PromptHistoryStore((message) => this.notice(message, 'warn'));
   private pendingPromptCursor?: 'start' | 'end';
   private nav = new NavigationController({
-    getState: () => this.state,
-    update: (patch) => this.update(patch),
-    notice: (text, tone) => this.notice(text, tone),
+    ...this.uiDeps,
     runPrompt: (input) => {
       void this.runPrompt(input);
     },
@@ -92,10 +99,7 @@ export class AppController implements Approver {
     },
   });
   private hostsUi = new HostController({
-    getState: () => this.state,
-    update: (patch) => this.update(patch),
-    notice: (text, tone) => this.notice(text, tone),
-    error: (text) => this.error(text),
+    ...this.uiDeps,
     hosts: () => this.hostConfigs,
     groups: () => this.groups,
     setGroups: (groups) => this.setGroups(groups),
@@ -109,14 +113,11 @@ export class AppController implements Approver {
     enqueueInteraction: (interaction) => this.dialogs.enqueueInteraction(interaction),
   });
   private dialogs = new InteractionController({
-    getState: () => this.state,
-    update: (patch: Partial<UIState>) => this.update(patch),
+    ...this.uiDeps,
     setSessionAttention: (id, attention) => {
       this.sessions.setSessionAttention(id, attention);
     },
     sessionTitle: (id) => this.sessions.titleFor(id),
-    notice: (text, tone) => this.notice(text, tone),
-    error: (text) => this.error(text),
     deleteHost: (name) => this.hostsUi.deleteHost(name),
     deleteSession: (id, title) => this.sessions.remove(id, title),
     createGroup: (name) => this.hostsUi.createGroup(name),
@@ -130,37 +131,23 @@ export class AppController implements Approver {
     isInitialized: () => Boolean(this.config),
   });
   private reporter = new Reporter({
-    getState: () => this.state,
+    ...this.uiDeps,
     hostCount: () => this.hostConfigs.length,
     openReport: (title, body, subtitle) => this.openReport(title, body, subtitle),
-    notice: (text, tone) => this.notice(text, tone),
-    error: (text) => this.error(text),
     contextMessages: () => this.runtime.contextMessages(),
     contextView: () => this.runtime.contextView(),
     activeModel: () => this.runtime.model,
     config: () => this.config,
   });
   private updates = new UpdateController({
-    getState: () => this.state,
-    update: (patch) => this.update(patch),
-    error: (text) => this.error(text),
+    ...this.uiDeps,
   });
   private stream = new TranscriptStream({
-    getState: () => this.state,
-    update: (patch) => this.update(patch),
-    addTranscript: (item) => this.addTranscript(item),
-    nextTranscriptId: () => this.nextTranscriptId(),
-    notice: (text, tone) => this.notice(text, tone),
-    error: (text) => this.error(text),
+    ...this.uiDeps,
   });
   /** Placeholder until the first tab is created; replaced by the active tab. */
   private runtime = new AgentRuntime({
-    getState: () => this.state,
-    update: (patch) => this.update(patch),
-    addTranscript: (item) => this.addTranscript(item),
-    nextTranscriptId: () => this.nextTranscriptId(),
-    notice: (text, tone) => this.notice(text, tone),
-    error: (text) => this.error(text),
+    ...this.uiDeps,
     config: () => this.config,
     redactor: () => this.redactor,
     stream: () => this.stream,
@@ -169,12 +156,7 @@ export class AppController implements Approver {
     backend: () => undefined,
   });
   private sessions = new SessionController({
-    getState: () => this.state,
-    update: (patch) => this.update(patch),
-    addTranscript: (item) => this.addTranscript(item),
-    notice: (text, tone) => this.notice(text, tone),
-    error: (text) => this.error(text),
-    nextTranscriptId: () => this.nextTranscriptId(),
+    ...this.uiDeps,
     resetStreaming: () => this.stream?.resetStreaming(),
     redactor: () => this.redactor,
     runtime: () => this.runtime,
@@ -192,9 +174,7 @@ export class AppController implements Approver {
     setOpenSessionIds: (ids) => this.preferences.setOpenSessionIds(ids),
   });
   private models = new ModelController({
-    getState: () => this.state,
-    notice: (text, tone) => this.notice(text, tone),
-    error: (text) => this.error(text),
+    ...this.uiDeps,
     config: () => this.config,
     activeModel: () => this.runtime.model,
     selectModel: (id) => this.runtime.selectModel(id),
@@ -202,10 +182,7 @@ export class AppController implements Approver {
       this.dialogs.requestSecret(title, label, host, signal, footer),
   });
   private menu = new MenuController({
-    getState: () => this.state,
-    update: (patch) => this.update(patch),
-    notice: (text, tone) => this.notice(text, tone),
-    error: (text) => this.error(text),
+    ...this.uiDeps,
     models: () => this.models.choices(),
     removableModels: () => this.models.removable(),
     runbooks: () => this.runbookChoices(),
@@ -308,21 +285,17 @@ export class AppController implements Approver {
 
   /** Build one tab's conversation, task queue, and transcript stream. Its tasks run in the server. */
   private createTabRuntime(id: string, view: TabViewStore, file: SessionFile): TabRuntimeBundle {
-    const stream = new TranscriptStream({
+    const viewDeps = {
       getState: () => view.runtimeState(),
-      update: (patch) => view.update(patch),
-      addTranscript: (item) => view.addTranscript(item),
+      update: (patch: Partial<UIState>) => view.update(patch),
+      addTranscript: (item: TranscriptItem) => view.addTranscript(item),
       nextTranscriptId: () => this.nextTranscriptId(),
-      notice: (text, tone) => view.notice(text, tone),
-      error: (text) => view.error(text),
-    });
+      notice: (text: string, tone?: Tone) => view.notice(text, tone),
+      error: (text: string) => view.error(text),
+    };
+    const stream = new TranscriptStream(viewDeps);
     const runtime = new AgentRuntime({
-      getState: () => view.runtimeState(),
-      update: (patch) => view.update(patch),
-      addTranscript: (item) => view.addTranscript(item),
-      nextTranscriptId: () => this.nextTranscriptId(),
-      notice: (text, tone) => view.notice(text, tone),
-      error: (text) => view.error(text),
+      ...viewDeps,
       config: () => this.config,
       redactor: () => this.redactor,
       stream: () => stream,

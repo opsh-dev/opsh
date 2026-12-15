@@ -17,13 +17,12 @@ import { resolveTarget, targetCountLabel } from '../../core/target.js';
 import type { TaskRecord } from '../../core/types.js';
 import { modelDisplay } from '../../llm/registry.js';
 import type { Redactor } from '../../safety/redaction.js';
-import type { Tone } from '../format.js';
+import type { UiTranscriptDeps } from '../controllerDeps.js';
 import { buildSessionHistory } from './sessionHistory.js';
 import { restoreTruncatedTaskHistory } from './taskBackfill.js';
 import { TabViewStore, type TabViewBridge, type TabViewState } from './tabView.js';
 import type { SessionTabState, SessionTabTransition, UIState } from '../state.js';
 import type { TranscriptStream } from '../transcript/transcriptStream.js';
-import type { TranscriptItem } from '../transcript/types.js';
 
 export interface SessionRuntime {
   readonly model?: LlmModelConfig;
@@ -64,13 +63,7 @@ function activeContext(context: ConversationContextSnapshot): ConversationContex
   };
 }
 
-export interface SessionControllerDeps {
-  getState: () => UIState;
-  update: (patch: Partial<UIState>) => void;
-  addTranscript: (item: TranscriptItem) => void;
-  nextTranscriptId: () => string;
-  notice: (text: string, tone?: Tone) => void;
-  error: (text: string) => void;
+export interface SessionControllerDeps extends UiTranscriptDeps {
   resetStreaming: () => void;
   redactor: () => Redactor;
   runtime: () => SessionRuntime;

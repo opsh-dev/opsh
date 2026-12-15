@@ -1,5 +1,5 @@
 import { UNGROUPED } from '../../core/group.js';
-import type { Tone } from '../format.js';
+import type { UiErrorDeps, UiNoticeDeps, UiStateDeps } from '../controllerDeps.js';
 import type { GroupActionId, HostActionId, PickAction } from '../hosts/hostActions.js';
 import {
   buildDisconnectProviderMenu,
@@ -40,15 +40,10 @@ import {
   type RunbookChoice,
 } from './menu.js';
 import type { MenuArgs, MenuItem, MenuKind, MenuState } from './types.js';
-import type { UIState } from '../state.js';
 import type { SessionSummary } from '../../agent/session.js';
 import type { ContextTurn } from '../../agent/context.js';
 
-export interface MenuDeps {
-  getState: () => UIState;
-  update: (patch: Partial<UIState>) => void;
-  notice: (text: string, tone?: Tone) => void;
-  error: (text: string) => void;
+export interface MenuDeps extends UiStateDeps, UiNoticeDeps, UiErrorDeps {
   models: () => ModelChoice[];
   removableModels: () => ModelChoice[];
   runbooks: () => readonly RunbookChoice[];

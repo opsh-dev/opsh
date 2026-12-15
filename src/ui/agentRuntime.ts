@@ -13,22 +13,14 @@ import { createProvider, findAnyModel, modelDisplay, pickInitialModel } from '..
 import type { LLMMessage, LLMProvider } from '../llm/types.js';
 import { APPROVAL_MODE_ORDER, isApprovalMode, type ApprovalMode } from '../safety/modes.js';
 import type { Redactor } from '../safety/redaction.js';
-import type { Tone } from './format.js';
+import type { UiTranscriptDeps } from './controllerDeps.js';
 import type { UiPreferences } from './preferences.js';
-import type { UIState } from './state.js';
 import type { TranscriptStream } from './transcript/transcriptStream.js';
 import type { Interaction } from './interaction/types.js';
-import type { TranscriptItem } from './transcript/types.js';
 import type { RunInfo, RunRequest, RunRequestBase } from '../protocol/types.js';
 import type { RemoteRunHandlers, RemoteRuns } from './remote/types.js';
 
-export interface AgentRuntimeDeps {
-  getState: () => UIState;
-  update: (patch: Partial<UIState>) => void;
-  addTranscript: (item: TranscriptItem) => void;
-  nextTranscriptId: () => string;
-  notice: (text: string, tone?: Tone) => void;
-  error: (text: string) => void;
+export interface AgentRuntimeDeps extends UiTranscriptDeps {
   config: () => OpshConfig;
   redactor: () => Redactor;
   stream: () => TranscriptStream;
