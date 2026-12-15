@@ -23,6 +23,8 @@ import { AgentRuntime } from './agentRuntime.js';
 import { NavigationController } from './navigationController.js';
 import { MenuController } from './menu/menuController.js';
 import { ModelController } from './models/modelController.js';
+import { DialogViewController } from './dialogViewController.js';
+import { SessionShortcuts } from './session/sessionShortcuts.js';
 import { UpdateController } from './updateController.js';
 import { UiPreferences } from './preferences.js';
 import { loadCustomThemes } from './theme.js';
@@ -73,9 +75,6 @@ export class AppController implements Approver {
     addTranscript: (item) => this.addTranscript(item),
     nextTranscriptId: () => this.nextTranscriptId(),
   };
-  /** Session row armed by the first Ctrl+D; a second press removes it. */
-  private sessionDeleteArmed?: { id: string; at: number };
-  private sessionDeleteArmTimer?: ReturnType<typeof setTimeout>;
   private promptHistory = new PromptHistoryStore((message) => this.notice(message, 'warn'));
   private pendingPromptCursor?: 'start' | 'end';
   private nav = new NavigationController({
@@ -228,6 +227,19 @@ export class AppController implements Approver {
     closeSessionTab: (id) => this.hideSessionTab(id),
     moveHostToGroup: (hostName, groupName) => this.moveHostToGroup(hostName, groupName),
     shiftGroup: (source, delta) => this.shiftGroup(source, delta),
+  });
+
+  private views = new DialogViewController({
+    getState: () => this.state,
+    update: (patch) => this.update(patch),
+    copySelection: (text) => this.copySelection(text),
+    cancelBtw: () => this.runtime.cancelBtw(),
+  });
+  private sessionShortcuts = new SessionShortcuts({
+    ...this.uiDeps,
+    sessions: () => this.sessions,
+    menu: () => this.menu,
+    showToast: (text, tone, durationMs) => this.showToast(text, tone, durationMs),
   });
 
   private get state(): UIState {
@@ -605,26 +617,19 @@ export class AppController implements Approver {
   }
 
   closeBtw(): void {
-    this.runtime.cancelBtw();
+    this.views.closeBtw();
   }
 
   copyBtw(): void {
-    const answer = this.state.btw?.answer;
-    if (answer?.trim()) this.copySelection(answer);
+    this.views.copyBtw();
   }
 
   setBtwScroll(offset: number): void {
-    const btw = this.state.btw;
-    if (!btw) return;
-    const scroll = Math.max(0, Math.trunc(offset));
-    if ((btw.scroll ?? 0) === scroll) return;
-    this.update({ btw: { ...btw, scroll } });
+    this.views.setBtwScroll(offset);
   }
 
   scrollBtw(delta: number): void {
-    const btw = this.state.btw;
-    if (!btw) return;
-    this.setBtwScroll((btw.scroll ?? 0) + delta);
+    this.views.scrollBtw(delta);
   }
 
   showContext(): void {
@@ -632,37 +637,23 @@ export class AppController implements Approver {
   }
 
   openReport(title: string, body: string, subtitle?: string): void {
-    this.update({
-      report: {
-        title,
-        body,
-        ...(subtitle ? { subtitle } : {}),
-        scroll: 0,
-      },
-    });
+    this.views.openReport(title, body, subtitle);
   }
 
   closeReport(): void {
-    this.update({ report: undefined });
+    this.views.closeReport();
   }
 
   copyReport(): void {
-    const body = this.state.report?.body;
-    if (body?.trim()) this.copySelection(body);
+    this.views.copyReport();
   }
 
   setReportScroll(offset: number): void {
-    const report = this.state.report;
-    if (!report) return;
-    const scroll = Math.max(0, Math.trunc(offset));
-    if ((report.scroll ?? 0) === scroll) return;
-    this.update({ report: { ...report, scroll } });
+    this.views.setReportScroll(offset);
   }
 
   scrollReport(delta: number): void {
-    const report = this.state.report;
-    if (!report) return;
-    this.setReportScroll((report.scroll ?? 0) + delta);
+    this.views.scrollReport(delta);
   }
 
   clearSession(): boolean {
@@ -705,78 +696,16 @@ export class AppController implements Approver {
     if (tab) this.selectSessionTab(tab.id);
   }
 
-  private async openSessionsMenu(): Promise<void> {
-    this.clearSessionDeleteArm();
-    const choices = await this.sessions.refreshChoices();
-    if (!choices) return;
-    this.menu.open('sessions');
-  }
-
-  /** Drop a pending delete arm and remove its red row highlight. */
-  private clearSessionDeleteArm(): void {
-    if (this.sessionDeleteArmTimer) {
-      clearTimeout(this.sessionDeleteArmTimer);
-      this.sessionDeleteArmTimer = undefined;
-    }
-    this.sessionDeleteArmed = undefined;
-    const menu = this.state.menu;
-    if (menu?.danger) this.update({ menu: { ...menu, danger: undefined } });
+  private openSessionsMenu(): Promise<void> {
+    return this.sessionShortcuts.openSessionsMenu();
   }
 
   sessionDeleteShortcut(): void {
-    const menu = this.state.menu;
-    if (!menu || menu.kind !== 'sessions') return;
-    const item = menu.items[menu.index];
-    if (!item || !item.id.startsWith('session:')) {
-      this.clearSessionDeleteArm();
-      this.showToast('Select a saved session to delete.', 'warn', 2000);
-      return;
-    }
-    const id = item.id.slice('session:'.length);
-    const now = Date.now();
-    if (
-      this.sessionDeleteArmed?.id === id &&
-      menu.danger === item.id &&
-      now - this.sessionDeleteArmed.at <= 2000
-    ) {
-      this.clearSessionDeleteArm();
-      void this.sessions.remove(id, item.label).then((removed) => {
-        // Keep the picker open so several sessions can be deleted in a row.
-        if (removed) this.menu.refresh();
-        else this.showToast('Could not delete the session.', 'error', 3000);
-      });
-      return;
-    }
-    if (this.sessionDeleteArmTimer) clearTimeout(this.sessionDeleteArmTimer);
-    this.sessionDeleteArmed = { id, at: now };
-    // SearchableList matches item ids, which include the `session:` prefix.
-    this.update({ menu: { ...menu, danger: item.id } });
-    this.sessionDeleteArmTimer = setTimeout(() => {
-      this.sessionDeleteArmTimer = undefined;
-      this.sessionDeleteArmed = undefined;
-      const current = this.state.menu;
-      if (current?.kind === 'sessions' && current.danger === item.id) {
-        this.update({ menu: { ...current, danger: undefined } });
-      }
-    }, 2000);
-    this.sessionDeleteArmTimer.unref?.();
+    this.sessionShortcuts.sessionDeleteShortcut();
   }
 
   sessionRenameShortcut(): void {
-    const menu = this.state.menu;
-    if (!menu || menu.kind !== 'sessions') return;
-    const item = menu.items[menu.index];
-    if (!item || !item.id.startsWith('session:')) {
-      this.clearSessionDeleteArm();
-      this.showToast('Select a saved session to rename.', 'warn', 2000);
-      return;
-    }
-    this.clearSessionDeleteArm();
-    this.menu.push('rename-session', {
-      sessionId: item.id.slice('session:'.length),
-      sessionTitle: item.label,
-      returnToParent: true,
-    });
+    this.sessionShortcuts.sessionRenameShortcut();
   }
 
   showStatus(): void {
@@ -796,17 +725,11 @@ export class AppController implements Approver {
   }
 
   setUpgradeScroll(offset: number): void {
-    const dialog = this.state.upgradeDialog;
-    if (!dialog) return;
-    const scroll = Math.max(0, Math.trunc(offset));
-    if (scroll === dialog.scroll) return;
-    this.update({ upgradeDialog: { ...dialog, scroll } });
+    this.views.setUpgradeScroll(offset);
   }
 
   scrollUpgrade(delta: number): void {
-    const dialog = this.state.upgradeDialog;
-    if (!dialog) return;
-    this.setUpgradeScroll((dialog.scroll ?? 0) + delta);
+    this.views.scrollUpgrade(delta);
   }
 
   setEffort(value: string): void {
@@ -825,7 +748,7 @@ export class AppController implements Approver {
   }
 
   openMenu(kind: MenuKind, args?: MenuArgs, anchor?: { x: number; y: number }): void {
-    if (this.state.menu?.kind === 'sessions') this.clearSessionDeleteArm();
+    if (this.state.menu?.kind === 'sessions') this.sessionShortcuts.clearDeleteArm();
     if (kind === 'sessions') {
       void this.openSessionsMenu();
       return;
@@ -897,12 +820,12 @@ export class AppController implements Approver {
   }
 
   backMenu(): void {
-    this.clearSessionDeleteArm();
+    this.sessionShortcuts.clearDeleteArm();
     this.menu.back();
   }
 
   closeMenu(): void {
-    this.clearSessionDeleteArm();
+    this.sessionShortcuts.clearDeleteArm();
     this.menu.close();
   }
 
@@ -923,7 +846,7 @@ export class AppController implements Approver {
   }
 
   chooseMenuItem(): void {
-    if (this.state.menu?.kind === 'sessions') this.clearSessionDeleteArm();
+    if (this.state.menu?.kind === 'sessions') this.sessionShortcuts.clearDeleteArm();
     this.menu.choose();
   }
 

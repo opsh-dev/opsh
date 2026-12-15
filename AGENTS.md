@@ -8,6 +8,7 @@ Guidance for coding agents working in this repository.
 
 - Node.js **26.4+** (OpenTUI uses Node FFI) and npm.
 - TUI changes must be checked in a real interactive terminal; unit tests cannot validate ANSI layout or focus behavior.
+- Fixture TUI stories live in `src/ui/stories.ts`; the native component harness runs on Node 26.4+ or Bun and skips on older Node runtimes.
 
 ## Commands and verification
 
@@ -55,6 +56,8 @@ src/
   startup.ts          code cache and lazy native bindings
   util/ schema/ llm/ config/ core/ safety/ ssh/ tools/ agent/   engine, lowest layer first
     agent/runbooks.ts, agent/runbookRunner.ts           schema, variables, target narrowing, execution
+    agent/context.ts / conversation.ts / turnProjection.ts  context facade, projection, and budgets
+    core/hooks.ts                                        observer-only internal hook registry
   protocol/           HTTP/SSE wire types, schemas, registration, and health
   server/             task server: HTTP API, client registry, runs, interactions, services
   client/             task-server client, run streams, discovery

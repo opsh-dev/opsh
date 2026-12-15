@@ -1,0 +1,320 @@
+import type { LLMMessage } from '../llm/types.js';
+import type { Redactor } from '../safety/redaction.js';
+import type { CommandResult, TaskRecord } from '../core/types.js';
+import type { ApprovalMode } from '../config/types.js';
+import type { PersistedMessage, PersistedMessageBlock } from '../schema/llm.js';
+import {
+  DISPLAY_OUTPUT_CHARS,
+  MAX_STORED_ACTIONS,
+  MAX_STORED_STEPS,
+  type ContextAction,
+  type ContextStep,
+  type ContextTurn,
+} from '../schema/session.js';
+import { compactMessages, estimateMessagesChars } from './compaction.js';
+import { ACTION_OUTPUT_CHARS, clipText, TURN_MESSAGE_BUDGET } from './contextBudget.js';
+
+interface ToolResultLike {
+  tool?: string;
+  ok?: boolean;
+  summary?: string;
+  risk?: string;
+  detail?: string;
+  hosts?: string[];
+  results?: Array<{
+    host: string;
+    status: string;
+    exitCode: number | null;
+    durationMs?: number;
+    stdout?: string;
+    stderr?: string;
+    skippedReason?: string;
+    error?: string;
+    diff?: string;
+    outputId?: string;
+    runId?: string;
+    background?: boolean;
+    truncated?: boolean;
+    originalBytes?: number;
+  }>;
+}
+
+function outcomeOf(result: NonNullable<ToolResultLike['results']>[number]): string {
+  const exit = result.exitCode === null ? '' : ` exit ${result.exitCode}`;
+  const note = result.skippedReason ?? result.error;
+  return `${result.host}: ${result.status}${exit}${note ? ` (${note})` : ''}`;
+}
+
+function resultOutput(result: ToolResultLike): string | undefined {
+  const parts: string[] = [];
+  for (const host of result.results ?? []) {
+    const output = [host.stdout, host.stderr ? `stderr:\n${host.stderr}` : '']
+      .filter(Boolean)
+      .join('\n');
+    if (output.trim()) parts.push(`[${host.host}]\n${output}`);
+  }
+  return parts.length > 0 ? clipText(parts.join('\n\n'), ACTION_OUTPUT_CHARS) : undefined;
+}
+
+/** Best-effort tool-start label for task files saved before labels were kept. */
+function startLabel(name: string, input: Record<string, unknown> | undefined): string | undefined {
+  const text = (key: string): string =>
+    typeof input?.[key] === 'string' ? (input[key] as string).trim() : '';
+  switch (name) {
+    case 'read_file':
+      return text('path') ? `read ${text('path')}` : undefined;
+    case 'list_files':
+      return text('path') || '.';
+    case 'glob':
+    case 'grep': {
+      const pattern = text('pattern');
+      if (!pattern) return undefined;
+      const path = text('path');
+      return `${pattern}${path ? ` in ${path}` : ''}`;
+    }
+    case 'run_command':
+      return text('command') || undefined;
+    case 'write_file':
+      return text('path') ? `write ${text('path')}` : undefined;
+    case 'edit_file':
+      return text('path') ? `edit ${text('path')}` : undefined;
+    case 'multi_edit':
+      return text('path') ? `multi-edit ${text('path')}` : undefined;
+    case 'delete_file':
+    case 'mkdir':
+      return text('path') || undefined;
+    case 'move_file':
+      return text('from') && text('to') ? `${text('from')} -> ${text('to')}` : undefined;
+    case 'webfetch':
+      return text('url') || undefined;
+    default:
+      return undefined;
+  }
+}
+
+function actionFromToolCall(call: TaskRecord['toolCalls'][number]): ContextAction {
+  const result = call.result as ToolResultLike | undefined;
+  const input = call.input as Record<string, unknown> | undefined;
+  const command =
+    call.name === 'run_command' && typeof input?.command === 'string'
+      ? clipText(input.command.trim(), 500)
+      : undefined;
+  const label = startLabel(call.name, input);
+  if (!result || typeof result !== 'object') {
+    const fallback = call.error ? clipText(call.error, ACTION_OUTPUT_CHARS) : 'No result recorded.';
+    return {
+      tool: call.name,
+      summary: fallback,
+      outcomes: [],
+      ...(label ? { label } : {}),
+    };
+  }
+  const results = (result.results ?? []).map((entry) => ({
+    host: entry.host,
+    status: entry.status,
+    exitCode: entry.exitCode,
+    durationMs: entry.durationMs ?? 0,
+    ...(entry.stdout ? { stdout: clipText(entry.stdout, DISPLAY_OUTPUT_CHARS) } : {}),
+    ...(entry.stderr ? { stderr: clipText(entry.stderr, DISPLAY_OUTPUT_CHARS) } : {}),
+    ...(entry.skippedReason ? { skippedReason: entry.skippedReason } : {}),
+    ...(entry.error ? { error: entry.error } : {}),
+    ...(entry.diff ? { diff: clipText(entry.diff, 20_000) } : {}),
+    ...(entry.outputId ? { outputId: entry.outputId } : {}),
+    ...(entry.runId ? { runId: entry.runId } : {}),
+    ...(entry.background ? { background: true } : {}),
+    ...(entry.truncated ? { truncated: true } : {}),
+    ...(entry.originalBytes !== undefined ? { originalBytes: entry.originalBytes } : {}),
+  }));
+  const risk =
+    result.risk === 'read-only' || result.risk === 'modifying' || result.risk === 'destructive'
+      ? result.risk
+      : undefined;
+  const detail = typeof result.detail === 'string' && result.detail.length > 0 ? result.detail : undefined;
+  const hosts = Array.isArray(result.hosts)
+    ? result.hosts.filter((host): host is string => typeof host === 'string' && host.length > 0)
+    : undefined;
+  return {
+    ...(call.id ? { id: call.id } : {}),
+    tool: result.tool ?? call.name,
+    ok: result.ok,
+    summary: result.summary ?? (result.ok === false ? 'Tool failed.' : 'Tool completed.'),
+    ...(label ? { label } : {}),
+    ...(risk ? { risk } : {}),
+    ...(detail ? { detail } : {}),
+    ...(hosts && hosts.length > 0 ? { hosts } : {}),
+    ...(command ? { command } : {}),
+    outcomes: (result.results ?? []).map(outcomeOf),
+    ...(resultOutput(result) ? { output: resultOutput(result) } : {}),
+    ...(results.length > 0 ? { results } : {}),
+  };
+}
+
+function actionFromCommand(result: CommandResult): ContextAction {
+  const outcome = result.skipped
+    ? `${result.host}: skipped${result.skipReason ? ` (${result.skipReason})` : ''}`
+    : `${result.host}: ${result.timedOut ? 'timeout' : result.exitCode === 0 ? 'ok' : 'failed'}${
+        result.exitCode === null ? '' : ` exit ${result.exitCode}`
+      }${result.error ? ` (${result.error})` : ''}`;
+  const output = [result.stdout, result.stderr ? `stderr:\n${result.stderr}` : '']
+    .filter(Boolean)
+    .join('\n');
+  return {
+    tool: 'run_command',
+    summary: result.command,
+    command: clipText(result.command, 500),
+    outcomes: [outcome],
+    ...(output.trim() ? { output: clipText(`[${result.host}]\n${output}`, ACTION_OUTPUT_CHARS) } : {}),
+    results: [
+      {
+        host: result.host,
+        status: result.skipped
+          ? 'skipped'
+          : result.timedOut
+            ? 'timeout'
+            : result.exitCode === 0
+              ? 'ok'
+              : 'failed',
+        exitCode: result.exitCode,
+        durationMs: result.durationMs,
+        ...(result.stdout ? { stdout: clipText(result.stdout, DISPLAY_OUTPUT_CHARS) } : {}),
+        ...(result.stderr ? { stderr: clipText(result.stderr, DISPLAY_OUTPUT_CHARS) } : {}),
+        ...(result.skipReason ? { skippedReason: result.skipReason } : {}),
+        ...(result.error ? { error: result.error } : {}),
+      },
+    ],
+  };
+}
+
+function buildActions(task: TaskRecord): ContextAction[] {
+  // The plan and final summary are already carried separately. Keep every
+  // operational call for transcript restoration; the model-facing summary
+  // below trims its own list to MAX_ACTIONS.
+  const actions =
+    task.toolCalls.length > 0
+      ? task.toolCalls.map(actionFromToolCall)
+      : task.commandResults.map(actionFromCommand);
+  return actions.slice(-MAX_STORED_ACTIONS);
+}
+
+/**
+ * Strip provider-signed thinking, redact everything, and bound one turn's
+ * history before it is written to a session. Thinking is only needed while the
+ * assistant turn that produced it is still live; persisting it would store
+ * secrets and invalidate its signature.
+ */
+export function prepareTurnMessages(
+  messages: readonly LLMMessage[],
+  redactor: Redactor,
+): PersistedMessage[] {
+  const out: PersistedMessage[] = [];
+  for (const message of messages) {
+    const content: PersistedMessageBlock[] = [];
+    for (const block of message.content) {
+      if (block.type === 'text') {
+        const text = redactor.redact(block.text).trim();
+        if (text) content.push({ type: 'text', text });
+      } else if (block.type === 'tool_use') {
+        content.push({ ...block, input: redactor.redactObject(block.input) });
+      } else if (block.type === 'tool_result') {
+        content.push({ ...block, content: redactor.redact(block.content) });
+      }
+    }
+    if (content.length > 0) out.push({ role: message.role, content });
+  }
+  // A crash or a task-ending summarize can leave a tool call without its
+  // result. A future provider request must never see an orphaned pair.
+  const toolUses = new Set<string>();
+  const toolResults = new Set<string>();
+  for (const message of out) {
+    for (const block of message.content) {
+      if (block.type === 'tool_use') toolUses.add(block.id);
+      else if (block.type === 'tool_result') toolResults.add(block.tool_use_id);
+    }
+  }
+  const paired = out
+    .map((message) => ({
+      ...message,
+      content: message.content.filter((block) => {
+        if (block.type === 'tool_use') return toolResults.has(block.id);
+        if (block.type === 'tool_result') return toolUses.has(block.tool_use_id);
+        return true;
+      }),
+    }))
+    .filter((message) => message.content.length > 0);
+  if (paired.length === 0) return [];
+  if (estimateMessagesChars(paired) <= TURN_MESSAGE_BUDGET) return paired;
+  return compactMessages(paired, {
+    maxChars: TURN_MESSAGE_BUDGET,
+    keepRecentToolResults: 2,
+  }) as PersistedMessage[];
+}
+
+/** Convert a task (complete or in progress) into a durable context turn. */
+export function contextTurnFromTask(
+  task: TaskRecord,
+  redactor: Redactor,
+  mode?: ApprovalMode,
+  messages?: readonly LLMMessage[],
+): ContextTurn {
+  const labels = new Map<string, string>();
+  for (const step of task.activity ?? []) {
+    if (step.kind === 'tool' && step.label !== undefined) labels.set(step.callId, step.label);
+  }
+  const actions = buildActions(task).map((action) => ({
+    ...action,
+    ...(action.id && labels.has(action.id) ? { label: labels.get(action.id) } : {}),
+    summary: redactor.redact(action.summary),
+    outcomes: action.outcomes.map((outcome) => redactor.redact(outcome)),
+    ...(action.detail ? { detail: redactor.redact(action.detail) } : {}),
+    ...(action.output ? { output: redactor.redact(action.output) } : {}),
+  }));
+  const used = new Set<number>();
+  const steps: ContextStep[] = [];
+  for (const step of task.activity ?? []) {
+    if (step.kind === 'thinking' || step.kind === 'assistant') {
+      const text = redactor.redact(step.text).trim();
+      if (text) {
+        steps.push({
+          kind: step.kind,
+          text: clipText(text, 2_000),
+          ...(step.kind === 'thinking' && step.durationMs !== undefined
+            ? { durationMs: step.durationMs }
+            : {}),
+        });
+      }
+      continue;
+    }
+    const index = actions.findIndex((action) => action.id === step.callId);
+    if (index >= 0 && !used.has(index)) {
+      steps.push({ kind: 'tool', action: index });
+      used.add(index);
+    }
+  }
+  for (let index = 0; index < actions.length; index++) {
+    if (!used.has(index)) steps.push({ kind: 'tool', action: index });
+  }
+  const turnMode = task.mode ?? mode;
+  const storedMessages = messages ? prepareTurnMessages(messages, redactor) : [];
+  return {
+    id: task.id,
+    prompt: redactor.redact(task.prompt),
+    ...(task.mentions && task.mentions.length > 0 ? { mentions: task.mentions } : {}),
+    ...(turnMode ? { mode: turnMode } : {}),
+    targetExpression: task.targetExpression,
+    targetHosts: [...task.targetHosts],
+    ...(steps.length > 0 ? { steps: steps.slice(0, MAX_STORED_STEPS) } : {}),
+    ...(task.plan
+      ? {
+          plan: redactor.redact(task.plan.text),
+          planStatus: task.plan.status,
+        }
+      : {}),
+    summary: redactor.redact(task.summary ?? ''),
+    status: task.status,
+    actions,
+    ...(storedMessages.length > 0 ? { messages: storedMessages } : {}),
+    startedAt: task.startedAt,
+    at: task.endedAt ?? new Date().toISOString(),
+  };
+}
+

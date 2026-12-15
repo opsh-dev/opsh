@@ -111,8 +111,10 @@ const STATEFUL_MODULES = [
   'ui/agentRuntime',
   'ui/input/commands',
   'ui/menu/menuDefinitions',
+  'ui/modelSession',
   'ui/preferences',
   'ui/reports',
+  'ui/session/sessionShortcuts',
   'ui/store',
   'ui/transcript/transcriptStream',
 ];

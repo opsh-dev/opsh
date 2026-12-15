@@ -1,0 +1,29 @@
+{
+  "provider": "openai-compatible",
+  "model": {
+    "id": "recorded-malformed",
+    "provider": "openai-compatible",
+    "model": "recorded-model",
+    "apiKeyEnv": "OPSH_TEST_RECORDED_KEY"
+  },
+  "request": {
+    "system": "You are an operator assistant.",
+    "messages": [
+      { "role": "user", "content": [{ "type": "text", "text": "say hello" }] }
+    ],
+    "tools": [],
+    "maxTokens": 64,
+    "temperature": 0
+  },
+  "sse": [
+    "{not json",
+    { "choices": [{ "delta": { "content": "Hel" } }] },
+    { "choices": [{ "delta": { "content": "lo." }, "finish_reason": "stop" }] },
+    { "usage": { "prompt_tokens": 5, "completion_tokens": 2 } }
+  ],
+  "expected": {
+    "content": [{ "type": "text", "text": "Hello." }],
+    "stopReason": "stop",
+    "usage": { "inputTokens": 5, "outputTokens": 2 }
+  }
+}

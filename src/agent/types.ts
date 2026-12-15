@@ -1,3 +1,4 @@
+import type { HookRegistry } from '../core/hooks.js';
 import type { Workspace } from '../core/workspace.js';
 import type { PromptMention, TaskPlan, TaskRecord } from '../core/types.js';
 import type { RunbookDocument } from './runbooks.js';
@@ -75,6 +76,8 @@ export interface AgentEngineOptions {
   planFirst: boolean;
   tasksDir: string;
   onEvent?: (event: AgentEvent) => void;
+  /** Internal observer hooks; they never alter task execution. */
+  hooks?: HookRegistry;
 }
 
 export interface RunTaskOptions {

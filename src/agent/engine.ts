@@ -129,6 +129,11 @@ export class AgentEngine implements AgentRuntime {
   }
 
   emit(event: AgentEvent): void {
+    if (event.type === 'task-start') {
+      this.options.hooks?.emit('task.started', { task: event.task });
+    } else if (event.type === 'task-end') {
+      this.options.hooks?.emit('task.ended', { task: event.task });
+    }
     if (this.currentOnEvent) this.currentOnEvent(event);
     else this.options.onEvent?.(event);
   }

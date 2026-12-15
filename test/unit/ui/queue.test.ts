@@ -78,7 +78,7 @@ function setup() {
   } as unknown as AgentRuntimeDeps;
 
   const runtime = new AgentRuntime(deps);
-  (runtime as unknown as { activeModel: LlmModelConfig }).activeModel = {
+  (runtime as unknown as { modelSession: { activeModel: LlmModelConfig } }).modelSession.activeModel = {
     id: 'mock',
     provider: 'anthropic',
     model: 'test',
@@ -236,12 +236,12 @@ describe('prompt queue', () => {
         usage: { inputTokens: 1, outputTokens: 1 },
       };
     });
-    (harness.runtime as unknown as { provider: LLMProvider }).provider = {
+    (harness.runtime as unknown as { modelSession: { provider: LLMProvider } }).modelSession.provider = {
       name: 'test',
       model: 'test',
       stream,
     };
-    (harness.runtime as unknown as { activeModel: LlmModelConfig }).activeModel = {
+    (harness.runtime as unknown as { modelSession: { activeModel: LlmModelConfig } }).modelSession.activeModel = {
       id: 'mock',
       provider: 'anthropic',
       model: 'test',

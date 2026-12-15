@@ -2,19 +2,16 @@ import type { OpshConfig } from '../config/types.js';
 import type { LlmModelConfig } from '../llm/config.js';
 import type { AgentEvent } from '../agent/engine.js';
 import type { RunbookDocument } from '../agent/runbooks.js';
-import { BTW_SYSTEM_PROMPT, btwMessages } from '../agent/btw.js';
 import { Workspace } from '../core/workspace.js';
 import type { PromptMention } from '../core/types.js';
-import { generateSessionTitle } from '../agent/title.js';
-import { discoverContextWindow } from '../llm/contextWindow.js';
 import { ConversationContext } from '../agent/context.js';
 import type { ConversationContextSnapshot } from '../schema/session.js';
-import { isEffortSetting, toReasoningEffort, type EffortSetting } from '../llm/effort.js';
-import { createProvider, findAnyModel, modelDisplay, pickInitialModel } from '../llm/registry.js';
-import type { LLMMessage, LLMProvider } from '../llm/types.js';
+import type { EffortSetting } from '../llm/effort.js';
+import type { LLMMessage } from '../llm/types.js';
 import { APPROVAL_MODE_ORDER, isApprovalMode, type ApprovalMode } from '../safety/modes.js';
 import type { Redactor } from '../safety/redaction.js';
 import type { UiTranscriptDeps } from './controllerDeps.js';
+import { ModelSession } from './modelSession.js';
 import type { UiPreferences } from './preferences.js';
 import type { TranscriptStream } from './transcript/transcriptStream.js';
 import type { Interaction } from './interaction/types.js';
@@ -80,30 +77,33 @@ type QueuedRun = QueuedPromptRun | QueuedDirectRun | QueuedRunbookRun;
  * window discovery) call the provider from this process.
  */
 export class AgentRuntime {
-  /** Provider for `/btw` and titles; tasks use the server's. */
-  private provider?: LLMProvider;
-  private activeModel?: LlmModelConfig;
-  /** Context window learned from an OpenAI-compatible /models endpoint. */
-  private contextWindowOverride?: number;
-  /** Last context window persisted with a restored session. */
-  private contextWindowHint?: number;
-  private effortByModel: Record<string, EffortSetting> = {};
+  private readonly modelSession: ModelSession;
   private abortController?: AbortController;
-  private btwAbort?: AbortController;
   private readonly context = new ConversationContext();
   /** Transcript user item for the task currently running, if any. */
   private activePromptItem?: string;
   private readonly queue: QueuedRun[] = [];
   private draining = false;
 
-  constructor(private readonly deps: AgentRuntimeDeps) {}
+  constructor(private readonly deps: AgentRuntimeDeps) {
+    this.modelSession = new ModelSession({
+      getState: deps.getState,
+      update: deps.update,
+      notice: deps.notice,
+      error: deps.error,
+      config: deps.config,
+      redactor: deps.redactor,
+      preferences: deps.preferences,
+      contextMessages: () => this.context.messages(),
+    });
+  }
 
   get model(): LlmModelConfig | undefined {
-    return this.activeModel;
+    return this.modelSession.model;
   }
 
   get modelEffort(): EffortSetting {
-    return this.activeModel ? this.effortByModel[this.activeModel.id] ?? 'default' : 'default';
+    return this.modelSession.modelEffort;
   }
 
   contextMessages(): LLMMessage[] {
@@ -127,60 +127,15 @@ export class AgentRuntime {
   }
 
   restore(): void {
-    const preferences = this.deps.preferences();
-    this.effortByModel = preferences.effortByModel;
-    this.activeModel = pickInitialModel(this.deps.config().llm, preferences.activeModel);
-    this.contextWindowOverride = undefined;
-    this.contextWindowHint = undefined;
-    // Let the tab's view and persisted values land before discovery updates it.
-    queueMicrotask(() => this.startContextDiscovery());
+    this.modelSession.restore();
   }
 
-  private effectiveContextWindow(): number | undefined {
-    const configured = this.activeModel?.contextWindow;
-    if (configured && configured > 0) return configured;
-    return this.contextWindowOverride ?? this.contextWindowHint;
-  }
-
-  /** Restore the session's saved window while discovery runs again. */
   setContextWindowHint(window: number | undefined): void {
-    if (!window || window <= 0) return;
-    if (this.activeModel?.contextWindow && this.activeModel.contextWindow > 0) return;
-    this.contextWindowHint = window;
-    this.deps.update({ contextWindow: window });
+    this.modelSession.setContextWindowHint(window);
   }
 
-  /** Discover a missing context window from an OpenAI-compatible endpoint. */
-  private startContextDiscovery(): void {
-    const model = this.activeModel;
-    if (!model || (model.contextWindow && model.contextWindow > 0)) return;
-    if (this.contextWindowOverride) return;
-    const config = this.deps.config();
-    void discoverContextWindow(model, config.llm).then((window) => {
-      if (!window || this.activeModel !== model) return;
-      if (model.contextWindow && model.contextWindow > 0) return;
-      this.contextWindowOverride = window;
-      this.deps.update({ contextWindow: window });
-    });
-  }
-
-  /**
-   * Name a new session from its first message. The title request is separate
-   * from the task, uses no tools, and is intentionally cheap: the active model
-   * with low reasoning effort.
-   */
-  async suggestTitle(prompt: string, signal?: AbortSignal): Promise<string | undefined> {
-    const model = this.activeModel;
-    if (!model || signal?.aborted) return undefined;
-    const config = this.deps.config();
-    const provider = this.localProvider();
-    if (!provider) return undefined;
-    return generateSessionTitle(provider, {
-      prompt,
-      ...(signal ? { signal } : {}),
-      ...(model.supportsThinking ? { reasoningEffort: 'low' as const } : {}),
-      maxTokens: Math.min(config.llm.maxTokens, 128),
-    });
+  suggestTitle(prompt: string, signal?: AbortSignal): Promise<string | undefined> {
+    return this.modelSession.suggestTitle(prompt, signal);
   }
 
   async runPrompt(raw: string): Promise<void> {
@@ -290,104 +245,13 @@ export class AgentRuntime {
     await this.drain();
   }
 
-  /**
-   * Answer a side question with the current model and session context. The
-   * exchange is intentionally not recorded in the conversation, transcript,
-   * task history, or audit log.
-   */
-  async runBtw(question: string): Promise<void> {
-    const text = question.trim();
-    if (!text) return;
-    const active = this.deps.getState().btw;
-    if (active?.status === 'loading' || active?.status === 'streaming') {
-      this.deps.notice('A /btw answer is already in progress.', 'warn');
-      return;
-    }
-
-    const config = this.deps.config();
-    const redactor = this.deps.redactor();
-    const safeQuestion = redactor.redact(text);
-    const controller = new AbortController();
-    this.btwAbort?.abort();
-    this.btwAbort = controller;
-    // Open the panel before any provider/model setup so the operator sees the
-    // request immediately, then stream into it.
-    this.deps.update({
-      btw: { question: safeQuestion, answer: '', status: 'loading', scroll: 0 },
-    });
-
-    let raw = '';
-    const effort = toReasoningEffort(this.modelEffort);
-    try {
-      const provider = this.localProvider();
-      if (!provider) {
-        throw new Error('No AI model is configured. Add one with /models, then try /btw again.');
-      }
-      const response = await provider.stream(
-        {
-          system: BTW_SYSTEM_PROMPT,
-          messages: btwMessages(this.contextMessages(), safeQuestion),
-          tools: [],
-          maxTokens: Math.min(config.llm.maxTokens, 2_048),
-          temperature: config.llm.temperature,
-          ...(effort ? { reasoningEffort: effort } : {}),
-        },
-        (event) => {
-          if (event.type !== 'text-delta') return;
-          raw += event.text;
-          const state = this.deps.getState().btw;
-          if (!state) return;
-          this.deps.update({
-            btw: { ...state, answer: redactor.redact(raw), status: 'streaming' },
-          });
-        },
-        controller.signal,
-      );
-
-      const state = this.deps.getState().btw;
-      if (!state) return;
-      const responseText = response.content
-        .flatMap((block) => (block.type === 'text' ? [block.text] : []))
-        .join('\n');
-      this.deps.update({
-        btw: {
-          ...state,
-          answer: redactor.redact(raw || responseText || '(The model returned no text.)'),
-          status: 'done',
-        },
-      });
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      const state = this.deps.getState().btw;
-      if (!state) return;
-      this.deps.update({
-        btw: {
-          ...state,
-          status: 'error',
-          error: redactor.redact(error instanceof Error ? error.message : String(error)),
-        },
-      });
-    } finally {
-      if (this.btwAbort === controller) this.btwAbort = undefined;
-    }
-  }
-
-  /** The active model's provider for model-only requests, or `undefined` without a usable key. */
-  private localProvider(): LLMProvider | undefined {
-    if (this.provider) return this.provider;
-    if (!this.activeModel) return undefined;
-    try {
-      this.provider = createProvider(this.activeModel, this.deps.config().llm);
-    } catch {
-      return undefined;
-    }
-    return this.provider;
+  /** Answer a side question using the local model session. */
+  runBtw(question: string): Promise<void> {
+    return this.modelSession.runBtw(question);
   }
 
   cancelBtw(): void {
-    this.btwAbort?.abort();
-    this.btwAbort = undefined;
-    this.deps.update({ btw: undefined });
+    this.modelSession.cancelBtw();
   }
 
   private addRunItem(
@@ -442,7 +306,7 @@ export class AgentRuntime {
 
   /** Send a queued task to the server and render it as it runs. */
   private async startRemote(run: QueuedRun, remote: RemoteRuns): Promise<void> {
-    if (run.kind === 'prompt' && !this.activeModel) {
+    if (run.kind === 'prompt' && !this.modelSession.activeModel) {
       this.removeRunItem(run.id);
       this.deps.error('opsh: no AI model is selected. Add llm.models entries in config.yaml, then choose one with /models.');
       return;
@@ -490,14 +354,14 @@ export class AgentRuntime {
   private remoteRequestBase(run: QueuedRun): RunRequestBase {
     const state = this.deps.getState();
     const sessionId = this.deps.sessionId?.();
-    const window = this.effectiveContextWindow();
+    const window = this.modelSession.effectiveContextWindow();
     return {
       ...(sessionId ? { sessionId, persistSession: true } : {}),
       cwd: state.workspaceRoot || process.cwd(),
       targetExpression: run.targetExpression,
       targetHosts: run.targetHosts,
       mode: run.mode,
-      ...(this.activeModel ? { modelId: this.activeModel.id } : {}),
+      ...(this.modelSession.activeModel ? { modelId: this.modelSession.activeModel.id } : {}),
       effort: state.effort,
       ...(window ? { contextWindow: window } : {}),
       context: this.contextSnapshot(),
@@ -655,64 +519,12 @@ export class AgentRuntime {
     if (next) this.requestApprovalMode(next);
   }
 
-  async selectModel(id: string): Promise<void> {
-    const state = this.deps.getState();
-    const config = this.deps.config();
-    if (state.taskRunning) {
-      this.deps.error('Cannot switch models while a task is running.');
-      return;
-    }
-    const model = findAnyModel(config.llm, id);
-    if (!model) {
-      this.deps.error(`Unknown model "${id}". Use /models to choose a configured or preset model.`);
-      return;
-    }
-    let provider: LLMProvider | undefined;
-    let providerWarning: string | undefined;
-    try {
-      provider = createProvider(model, config.llm);
-    } catch (error) {
-      const message = (error as Error).message;
-      if (/API key/i.test(message)) {
-        providerWarning = message;
-      } else {
-        this.deps.error(message);
-        return;
-      }
-    }
-    this.activeModel = model;
-    this.contextWindowOverride = undefined;
-    this.contextWindowHint = undefined;
-    this.provider = provider;
-    const effort = this.effortByModel[model.id] ?? 'default';
-    this.deps.update({
-      modelId: model.id,
-      modelLabel: modelDisplay(model),
-      effort,
-      contextWindow: model.contextWindow ?? 0,
-    });
-    this.deps.preferences().setSession(this.activeModel?.id, this.effortByModel);
-    this.startContextDiscovery();
-    if (providerWarning) {
-      this.deps.notice(`Active model: ${modelDisplay(model)}. ${providerWarning}`, 'warn');
-    }
+  selectModel(id: string): Promise<void> {
+    return this.modelSession.selectModel(id);
   }
 
   setEffort(value: string): void {
-    const effort = value.toLowerCase();
-    if (!isEffortSetting(effort)) {
-      this.deps.error(`Unknown effort "${value}". Use /effort to choose default, low, medium, or high.`);
-      return;
-    }
-    if (this.deps.getState().taskRunning) {
-      this.deps.error('Cannot change reasoning effort while a task is running. Stop it with /stop or Esc twice.');
-      return;
-    }
-    this.deps.update({ effort });
-    if (this.activeModel) {
-      this.effortByModel[this.activeModel.id] = effort;
-      this.deps.preferences().setSession(this.activeModel.id, this.effortByModel);
-    }
+    this.modelSession.setEffort(value);
   }
 
   /** Abort a running task and discard everything waiting behind it. */

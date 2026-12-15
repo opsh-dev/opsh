@@ -39,8 +39,10 @@ CLI (src/cli.ts → src/cli/commands/)
         ├─ agent/runbookPlan.ts shared target checks and step classification for runbooks
         ├─ agent/runbookRunner.ts  sequential runbook execution through ToolExecutor
         ├─ agent/engine.ts      agent facade: provider, context, persistence
-        │    └─ agent/          task loop, direct path, tool dispatch, system prompt
+        │    └─ agent/          task loop, direct path, tool dispatch, system prompt,
+        │                       turn projection, conversation context, session store
         ├─ schema/              canonical Zod schemas and inferred shared types
+        ├─ core/hooks.ts        observer-only hook registry for internal extensions
         ├─ core/target.ts       target expression parser/resolver
         ├─ core/profile.ts      per-host platform/shell capability profile
         ├─ core/targetRuntime.ts session target state, detection, and resolved profiles
@@ -71,8 +73,12 @@ src/ui/
   navigationController.ts  focus, sidebar, prompt editing, scrolling
   preferences.ts           persisted theme, sidebar layout, model, and effort
   session/                 durable session load/save/new/resume, tab labels and
-                           windowing, per-tab view state, and history restore
-  agentRuntime.ts          provider, active model, effort, prompt/direct runs
+                           windowing, per-tab view state, pure view building,
+                           session picker shortcuts, and history restore
+  agentRuntime.ts          run queue, remote run requests, transcript events
+  modelSession.ts          provider, active model, effort, context window, /btw, titles
+  dialogViewController.ts  scroll, copy, and close state for floating dialogs
+  stories.ts               fixture-driven UI stories for pure and native harnesses
   reports.ts               /status, /context, /audit
   layout.ts                pure frame geometry
   transcript/
@@ -170,6 +176,18 @@ The target set may be empty. A prompt then runs local-only: the engine skips hos
 `ApprovalManager` is the central policy gate. Auto-approved read-only commands still pass through it. It evaluates `PolicyEngine` with the capabilities attached by the tool handler, applies the mode preset as a hard ceiling, and returns `allow`, `deny`, or `ask` plus obligations. Multi-host confirmation is cached per task and target set. Denied commands are stored in a session-wide set of parsed, whitespace-normalized keys, so a cosmetic retry cannot slip through later in the same process.
 
 `PolicyEngine` (`safety/policy.ts`) composes capabilities instead of treating risk as a single scalar: `read`, `write`, `delete`, `exec`, `fs.read.sensitive`, `fs.write.critical`, `net.egress`, `priv.escalate`, and the transfer capabilities. Scope (`local`, `remote`, `transfer`) and risk are policy inputs; `exec` is allowed for proven read-only remote commands, always asks for local commands, and asks for modifying or destructive remote commands. `safety/paths.ts` classifies read and write paths independently: `/etc/nginx/nginx.conf` is an ordinary read but a critical write, while `/etc/shadow` is a sensitive read. `safety/capabilities.ts` derives the set from the classifier and caller context. Obligations drive the UI: `diff` and `snapshot` for writes and `audit` for sensitive reads, deletes, and execution. Destructive commands and critical writes use the same `y`/`n` approval dialog as other actions, with a destructive danger badge and the policy rule that made the action critical.
+
+### Internal hooks
+
+`core/hooks.ts` is a small in-process `HookRegistry` for observer-only internal
+extensions. It emits approval requested/decided, task started/ended, tool
+started/finished/blocked, and audit appended events. Hooks cannot change
+decisions, tool results, or audit records, and listener failures are isolated so
+they never block execution. They are the seam for future integrations before any
+external plugin runtime is considered; they are not a second execution path and
+must not weaken safety controls.
+
+### Policy switching
 
 The operator can switch the session between `plan` and `build` with `/policy`. The mode is the single source of truth for approval risk, writes, target confirmation, and plan-first behavior; configuration does not carry separate switches. Mode selection is operator-only and saved with the session.
 

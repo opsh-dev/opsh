@@ -317,6 +317,7 @@ export class RunManager {
       ...(provider ? { provider } : {}),
       ...(request.effort ? { effort: request.effort } : {}),
       ...(request.contextWindow ? { contextWindow: request.contextWindow } : {}),
+      hooks: services.hooks,
     });
     if (request.context) engine.restoreContext(request.context);
 
@@ -541,6 +542,7 @@ export class RunManager {
         config: context.services.config.approval,
         redactor: context.services.redactor,
         approver,
+        hooks: context.services.hooks,
       });
       return {
         approvals,

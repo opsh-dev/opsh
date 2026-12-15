@@ -6,6 +6,7 @@
 npm install
 npm run dev       # tsx src/cli.ts
 npm run typecheck
+npm run lint
 npm test
 npm run build     # tsc to dist/
 ```
@@ -37,6 +38,7 @@ applies if you installed a newer npm separately.
 | `npm run build` | Compile to `dist/` and mark the CLI executable. |
 | `npm run build:binary` | Build a standalone binary with Bun (requires Bun 1.4+). |
 | `npm run typecheck` | Type-check without emitting files. |
+| `npm run lint` | Strict TypeScript check with unused-local and unused-parameter errors. |
 | `npm test` | Run unit and integration tests. |
 | `npm run test:unit` | Run only `test/unit`. |
 | `npm run test:integration` | Run only `test/integration`. |
@@ -59,13 +61,18 @@ src/
   schema/         canonical Zod schemas and inferred types for sessions, messages, approvals, targets
   llm/            provider interface, metadata registry, model config, catalog, transport helpers
   config/         config/hosts validation, SSH import, rules
-  core/           target resolution, groups, local workspace, shared task and approval types
+  core/           target resolution, groups, local workspace, shared task and approval types,
+                  and the observer-only hook registry (core/hooks.ts)
   safety/         risk classifier, capability policy, path rules, approvals, redaction, hash-chained audit, sudo
   ssh/            ssh2 connection manager, jump hosts, known hosts, operator PTY
   tools/          tool facade, target enforcement
     executor/     run_command, file backend/operations, ask/plan/summarize handlers, shared result/audit/diff helpers
     runs/         run supervisor (ids, lifecycle, stop) and durable run journal
   agent/          agent facade, task loop, direct commands, runbooks, system prompt, context, session store
+    context.ts    facade for turn projection, conversation context, and budget helpers
+    turnProjection.ts  task/tool results → durable ContextTurn projection
+    conversation.ts    cross-task ConversationContext and prompt-context assembly
+    contextBudget.ts   shared clipping and summary budget helpers
     session.ts    JSONL session store; session schemas live in schema/session.ts
     services.ts   config/SSH/tool assembly shared by the TUI and headless runs
     headless.ts   flag-based HeadlessApprover for non-interactive runs
@@ -85,10 +92,15 @@ src/
     models/       model and provider choices, stored keys
     hosts/        host and group actions, forms, sidebar model
     interaction/  approvals, secrets, confirmations, and form queue
-    session/      session load/save/new/resume, tab labels, per-tab view state
+    session/      session load/save/new/resume, tab labels, per-tab view state,
+                  pure view building, and session picker shortcuts
+    modelSession.ts  provider, active model, effort, context window, /btw, titles
+    dialogViewController.ts  floating dialog scroll/copy state
+    stories.ts    fixture states for pure and native TUI story tests
     input/        keys, slash commands, prompt text, mouse, clipboard
 test/
-  support/        shared fixtures and the mock LLM provider
+  support/        shared fixtures, mock LLM provider, recorded-LLM replay, and TUI story harness
+  fixtures/       recorded provider SSE exchanges
   unit/           mirrors src/
   integration/    real OpenSSH fixtures and Docker fixture
 scripts/          release, packaging, and version helpers
@@ -117,7 +129,11 @@ Unit tests cover:
 - model registry, provider presets, OpenAI-compatible/Responses/Gemini providers, retry and usage accounting, native Markdown rendering, prompt and modal editor state, and transcript grouping;
 - the agent loop with a scripted provider, including target escapes, plan gating, denials, skipped hosts, and secret leakage;
 - durable sessions: append-only turn logs, v1 migration, turn identity/parent chains, native turn messages, crash checkpoints, branch selection, labels, fork, the session-tree picker, and the prompt turn context menu;
-- runbook parsing, variables, target containment, previews, and stop-on-failure behavior.
+- runbook parsing, variables, target containment, previews, and stop-on-failure behavior;
+- internal observer hooks for approvals, tools, tasks, and audit;
+- recorded provider SSE exchanges for OpenAI-compatible, OpenAI Responses, Gemini, and malformed streams;
+- fixture-driven TUI stories, layout/view-model checks at `80x24` and wide sizes, and native OpenTUI
+  component rendering when the runtime supports Node FFI (Node 26.4+ or Bun).
 
 Integration tests start real `sshd` processes with generated keys. They verify key auth, concurrent channels, multiple hosts, jump hosts, host-key refusal, auth failure, SFTP read/write, and remote timeout kills.
 

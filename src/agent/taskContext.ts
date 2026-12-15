@@ -10,6 +10,7 @@ import {
   hasSummarizableContent,
   splitForSummaryByChars,
 } from './compaction.js';
+import { clipSummary } from './contextBudget.js';
 import { summarizeHistory } from './summarize.js';
 import {
   calibrateCharsPerToken,
@@ -149,10 +150,7 @@ export class TaskContext {
     targetTokens: number,
   ): LLMMessage[] {
     const limit = this.summaryLimitFor(targetTokens);
-    const text =
-      summary.text.length > limit
-        ? `${summary.text.slice(0, limit)}\n[summary truncated]`
-        : summary.text;
+    const text = clipSummary(summary.text, limit);
     return [
       { role: 'user', content: [{ type: 'text', text: checkpointText(text) }] },
       ...tail,

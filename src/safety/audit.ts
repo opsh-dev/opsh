@@ -4,6 +4,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { createReadStream } from 'node:fs';
 import type { AuditConfig } from '../config/types.js';
+import type { HookRegistry } from '../core/hooks.js';
 import type { AuditEntry } from '../core/types.js';
 import { Redactor } from './redaction.js';
 
@@ -41,6 +42,7 @@ export class AuditLog {
   constructor(
     private readonly config: AuditConfig,
     private readonly redactor: Redactor,
+    private readonly hooks?: HookRegistry,
   ) {}
 
   get file(): string {
@@ -74,6 +76,7 @@ export class AuditLog {
     await fs.appendFile(this.config.path, line, { mode: 0o600 });
     this.lastHash = hash;
     this.lastSize = size + Buffer.byteLength(line, 'utf8');
+    this.hooks?.emit('audit.appended', { entry: { ...record, hash } });
   }
 }
 

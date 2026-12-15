@@ -8,7 +8,7 @@ export function BtwDialog(props: {
   btw: BtwState;
   width: number;
   height: number;
-  syntaxStyle: SyntaxStyle;
+  syntaxStyle?: SyntaxStyle;
   onScroll?: (offset: number) => void;
   onClose?: () => void;
   onCopy?: () => void;

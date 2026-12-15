@@ -1,37 +1,9 @@
-import type { ApprovalMode } from '../../config/types.js';
-import type { EffortSetting } from '../../llm/effort.js';
 import type { Tone } from '../format.js';
 import type { UIState } from '../state.js';
-import type { AgentTurnState, TranscriptItem } from '../transcript/types.js';
+import type { TranscriptItem } from '../transcript/types.js';
 
-/**
- * State that belongs to one session tab. Everything else in `UIState` is
- * application-wide and stays in the single global store.
- */
-export interface TabViewState {
-  transcript: TranscriptItem[];
-  turns: Record<string, AgentTurnState>;
-  activeTurnId?: string;
-  taskRunning: boolean;
-  cancelArmed: boolean;
-  usage: UIState['usage'];
-  contextTokens: number;
-  contextWindow: number;
-  targetExpression: string;
-  targetHosts: string[];
-  targetLabel: string;
-  branchLabel?: string;
-  approvalMode: ApprovalMode;
-  showWelcome: boolean;
-  scrollBack: number;
-  modelId: string;
-  modelLabel: string;
-  effort: EffortSetting;
-  btw?: UIState['btw'];
-  report?: UIState['report'];
-}
-
-const TAB_KEYS = [
+/** The single list of UIState fields owned by one session tab. */
+export const TAB_VIEW_KEYS = [
   'transcript',
   'turns',
   'activeTurnId',
@@ -52,12 +24,18 @@ const TAB_KEYS = [
   'effort',
   'btw',
   'report',
-] as const satisfies readonly (keyof UIState & keyof TabViewState)[];
+] as const satisfies readonly (keyof UIState)[];
 
-type TabKey = (typeof TAB_KEYS)[number];
+export type TabViewKey = (typeof TAB_VIEW_KEYS)[number];
 
-function isTabKey(key: string): key is TabKey {
-  return (TAB_KEYS as readonly string[]).includes(key);
+/**
+ * State that belongs to one session tab. Everything else in `UIState` is
+ * application-wide and stays in the single global store.
+ */
+export type TabViewState = Pick<UIState, TabViewKey>;
+
+function isTabKey(key: string): key is TabViewKey {
+  return (TAB_VIEW_KEYS as readonly string[]).includes(key);
 }
 
 export interface TabViewBridge {
@@ -103,8 +81,8 @@ export class TabViewStore {
   /** Copy the tab fields out of the active global state before switching away. */
   captureFrom(state: UIState): void {
     const next = { ...this.state };
-    for (const key of TAB_KEYS) {
-      (next as Record<TabKey, unknown>)[key] = state[key];
+    for (const key of TAB_VIEW_KEYS) {
+      (next as Record<TabViewKey, unknown>)[key] = state[key];
     }
     this.state = next;
   }
@@ -113,9 +91,9 @@ export class TabViewStore {
   capturePatch(patch: Partial<UIState>): void {
     const next = { ...this.state };
     let changed = false;
-    for (const key of TAB_KEYS) {
+    for (const key of TAB_VIEW_KEYS) {
       if (!(key in patch)) continue;
-      (next as Record<TabKey, unknown>)[key] = patch[key];
+      (next as Record<TabViewKey, unknown>)[key] = patch[key];
       changed = true;
     }
     if (changed) this.state = next;

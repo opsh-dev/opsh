@@ -100,6 +100,29 @@ export class ToolExecutor implements ToolRuntime {
   }
 
   emit(event: ToolStreamEvent): void {
+    if (event.type === 'tool-start') {
+      this.options.hooks?.emit('tool.started', {
+        tool: event.name,
+        summary: event.summary,
+        hosts: event.hosts,
+        ...(event.risk ? { risk: event.risk } : {}),
+        ...(event.detail !== undefined ? { detail: event.detail } : {}),
+      });
+    } else if (event.type === 'tool-result') {
+      this.options.hooks?.emit('tool.finished', {
+        tool: event.name,
+        ok: event.result.ok,
+        summary: event.result.summary,
+        ...(event.result.hosts ? { hosts: event.result.hosts } : {}),
+        ...(event.result.blocked && event.result.blocked.length > 0 ? { blocked: true } : {}),
+      });
+    } else if (event.type === 'blocked') {
+      this.options.hooks?.emit('tool.blocked', {
+        tool: event.name,
+        reason: event.reason,
+        hosts: event.hosts,
+      });
+    }
     this.eventHandler?.(event);
     this.options.onEvent?.(event);
   }

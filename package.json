@@ -21,6 +21,7 @@
     "test:unit": "vitest run test/unit",
     "test:integration": "vitest run test/integration",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "tsc -p tsconfig.json --noEmit --noUnusedLocals --noUnusedParameters",
     "version": "node scripts/sync-version.mjs && git add src/config/defaults.ts",
     "prepack": "npm run build"
   },

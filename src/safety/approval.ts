@@ -1,5 +1,6 @@
 import type { ApprovalConfig, ApprovalMode, RiskLevel } from '../config/types.js';
 import { UserError } from '../util/errors.js';
+import type { HookRegistry } from '../core/hooks.js';
 import type { ApprovalDecision, ApprovalRequest, Approver, Capability } from '../core/types.js';
 import { Redactor } from './redaction.js';
 import { APPROVAL_MODES, type ApprovalModePreset } from './modes.js';
@@ -27,6 +28,8 @@ export interface ApprovalManagerOptions {
   approver?: Approver;
   /** Capability policy; a default engine is used when omitted. */
   policy?: PolicyEngine;
+  /** Internal observer hooks; decisions are never changed by hooks. */
+  hooks?: HookRegistry;
 }
 
 export interface CommandApprovalResult {
@@ -48,6 +51,7 @@ export class ApprovalManager {
   private preset: ApprovalModePreset;
   private readonly deniedCommands = new Set<string>();
   private readonly confirmedTargets = new Map<string, boolean>();
+  private readonly hooks?: HookRegistry;
   private requestCounter = 0;
 
   constructor(options: ApprovalManagerOptions) {
@@ -56,6 +60,21 @@ export class ApprovalManager {
     this.redactor = options.redactor;
     this.approver = options.approver;
     this.policy = options.policy ?? new PolicyEngine();
+    this.hooks = options.hooks;
+  }
+
+  private async requestApproval(
+    request: ApprovalRequest,
+    signal?: AbortSignal,
+  ): Promise<ApprovalDecision> {
+    const approver = this.approver;
+    if (!approver) {
+      throw new UserError('opsh: approval is required, but no interactive approver is available.');
+    }
+    this.hooks?.emit('approval.requested', { request });
+    const decision = await approver.requestApproval(request, signal);
+    this.hooks?.emit('approval.decided', { request, decision });
+    return decision;
   }
 
   setApprover(approver: Approver): void {
@@ -114,7 +133,7 @@ export class ApprovalManager {
       if (hosts.length <= 1) return { approved: true, source: 'auto' };
       throw new UserError('opsh: approval is required for multi-host execution, but no interactive approver is available.');
     }
-    const decision = await this.approver.requestApproval(
+    const decision = await this.requestApproval(
       {
         id: `approval-${++this.requestCounter}`,
         kind: 'multi-host',
@@ -194,7 +213,7 @@ export class ApprovalManager {
       '',
       `$ ${safeCommand}`,
     ].join('\n');
-    const approval = await this.approver.requestApproval(
+    const approval = await this.requestApproval(
       {
         id: `approval-${++this.requestCounter}`,
         kind: 'command',
@@ -253,7 +272,7 @@ export class ApprovalManager {
 
   async approvePlan(plan: string, signal?: AbortSignal): Promise<ApprovalDecision> {
     if (!this.approver) throw new UserError('opsh: plan approval requires an interactive approver.');
-    return this.approver.requestApproval(
+    return this.requestApproval(
       {
         id: `approval-${++this.requestCounter}`,
         kind: 'plan',
@@ -273,7 +292,7 @@ export class ApprovalManager {
     signal?: AbortSignal,
   ): Promise<ApprovalDecision> {
     if (!this.approver) throw new UserError('opsh: runbook approval requires an interactive approver.');
-    return this.approver.requestApproval(
+    return this.requestApproval(
       {
         id: `approval-${++this.requestCounter}`,
         kind: 'runbook',
@@ -335,7 +354,7 @@ export class ApprovalManager {
       '',
       safeDiff,
     ].join('\n');
-    const decision = await this.approver.requestApproval(
+    const decision = await this.requestApproval(
       {
         id: `approval-${++this.requestCounter}`,
         kind: 'write-file',
@@ -384,7 +403,7 @@ export class ApprovalManager {
         capabilities,
       };
     }
-    const decision = await this.approver.requestApproval(
+    const decision = await this.requestApproval(
       {
         id: `approval-${++this.requestCounter}`,
         kind: 'local-read',
@@ -439,7 +458,7 @@ export class ApprovalManager {
       };
     }
     const safeDiff = this.redactor.redact(diff);
-    const decision = await this.approver.requestApproval(
+    const decision = await this.requestApproval(
       {
         id: `approval-${++this.requestCounter}`,
         kind: 'local-write',
@@ -493,7 +512,7 @@ export class ApprovalManager {
         capabilities,
       };
     }
-    const decision = await this.approver.requestApproval(
+    const decision = await this.requestApproval(
       {
         id: `approval-${++this.requestCounter}`,
         kind: 'local-delete',
@@ -546,7 +565,7 @@ export class ApprovalManager {
         capabilities,
       };
     }
-    const decision = await this.approver.requestApproval(
+    const decision = await this.requestApproval(
       {
         id: `approval-${++this.requestCounter}`,
         kind: 'local-move',
@@ -594,7 +613,7 @@ export class ApprovalManager {
         capabilities,
       };
     }
-    const decision = await this.approver.requestApproval(
+    const decision = await this.requestApproval(
       {
         id: `approval-${++this.requestCounter}`,
         kind: 'local-mkdir',
@@ -651,7 +670,7 @@ export class ApprovalManager {
       };
     }
     const safeCommand = this.redactor.redact(command);
-    const decision = await this.approver.requestApproval(
+    const decision = await this.requestApproval(
       {
         id: `approval-${++this.requestCounter}`,
         kind: 'local-exec',
@@ -719,7 +738,7 @@ export class ApprovalManager {
       };
     }
     const safeDiff = diff ? this.redactor.redact(diff) : undefined;
-    const decision = await this.approver.requestApproval(
+    const decision = await this.requestApproval(
       {
         id: `approval-${++this.requestCounter}`,
         kind: 'transfer',
@@ -785,7 +804,7 @@ export class ApprovalManager {
         capabilities,
       };
     }
-    const decision = await this.approver.requestApproval(
+    const decision = await this.requestApproval(
       {
         id: `approval-${++this.requestCounter}`,
         kind: 'read-file',
@@ -817,7 +836,7 @@ export class ApprovalManager {
     if (!this.approver) {
       return { approved: true, source: 'auto', answer: options?.[0] ?? 'No interactive user is available.' };
     }
-    return this.approver.requestApproval(
+    return this.requestApproval(
       {
         id: `approval-${++this.requestCounter}`,
         kind: 'question',
