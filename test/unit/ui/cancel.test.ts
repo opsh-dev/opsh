@@ -8,7 +8,7 @@ afterEach(() => {
 describe('prompt clearing and cancellation', () => {
   it('clears a non-empty prompt with Ctrl+C', () => {
     const controller = new AppController();
-    controller.setInput('ls -la');
+    controller.nav.setInput('ls -la');
     controller.ctrlC();
     expect(controller.getSnapshot().input).toBe('');
   });
@@ -48,7 +48,7 @@ describe('prompt clearing and cancellation', () => {
     const controller = new AppController();
     controller.update({ taskRunning: true });
     controller.requestCancelWithEscape();
-    controller.setInput('clear me');
+    controller.nav.setInput('clear me');
     controller.ctrlC();
     expect(controller.getSnapshot().input).toBe('');
     expect(controller.getSnapshot().cancelArmed).toBe(true);

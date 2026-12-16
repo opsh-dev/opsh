@@ -17,7 +17,7 @@ import {
 } from '../design.js';
 import { dialogActionsWidth } from '../dialogActions.js';
 import { formatStatus } from '../format.js';
-import { KEY_BINDINGS } from '../input/help.js';
+import { KEY_BINDINGS } from '../input/bindings.js';
 import {
   PICK_LABELS,
   groupActions,

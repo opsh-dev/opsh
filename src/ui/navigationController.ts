@@ -170,11 +170,6 @@ export class NavigationController {
     });
   }
 
-  /** Backwards-compatible alias for the old Ctrl+O action. */
-  toggleLastOutput(): void {
-    this.toggleTurn();
-  }
-
   /** Collapse or expand the newest standalone host result (legacy fallback). */
   private toggleLastHostOutput(): void {
     const transcript = [...this.deps.getState().transcript];

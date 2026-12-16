@@ -63,7 +63,7 @@ CLI (src/cli.ts → src/cli/commands/)
 
 ### UI module layout
 
-`AppController` is a facade. It wires collaborators and exposes the small API the React components and tests call; the behavior lives in focused modules:
+`AppController` wires the focused controllers and exposes them (`nav`, `menu`, `dialogs`, `hostsUi`, `sessions`, `views`, `updates`). `App.tsx`, `keys.ts`, and tests call those directly. `AppController` has a method only when one action must coordinate several controllers, such as saving the session after a mode change:
 
 ```text
 src/ui/
@@ -103,6 +103,7 @@ src/ui/
   interaction/
     interactionController.ts approval/plan/secret/host-form queue
   input/
+    bindings.ts            every shortcut and its help text, and key dispatch
     keys.ts                keyboard routing hook
     commands.ts            slash-command router
     clipboard.ts           OpenTUI native clipboard service adapter

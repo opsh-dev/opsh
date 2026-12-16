@@ -95,14 +95,17 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Ctrl+R` | In `/sessions`, rename the highlighted saved session |
 | `Ctrl+B` | Show or hide the hosts sidebar |
 | `PgUp` / `PgDn` | Scroll the transcript or a long approval/plan by a page; move several rows in any menu; page a tall answer chooser |
+| `Ctrl+PgUp` / `Ctrl+PgDn` | Scroll the question above an answer chooser |
 | `Ctrl+Home` / `Ctrl+End` | Transcript top / follow new output |
 | `Ctrl+C` | Clear the prompt |
 | `/exit`, `/quit` | Exit opsh |
-| `y` / `n` | Approve / deny a pending request (destructive and critical-write dialogs require typing the phrase first) |
+| `y` / `n` | Approve / deny a pending request |
 | `c` | Copy the open `/btw` answer or report dialog |
-| `e` | Edit a proposed plan |
+| `e` | Edit a proposed plan, or a text field in a menu |
 | `Ctrl+S` | Approve an inline-edited plan |
 | `Esc` | Cancel a modal/menu, clear a selection, leave the sidebar, or press twice to cancel a running task |
+
+Single-letter shortcuts work only without `Ctrl` or `Alt`, so `Ctrl+Y` never approves a request.
 
 Use `Ctrl+J` to insert a newline. `Shift+Enter` only works when the terminal reports a distinct modified Enter sequence (for example Kitty, WezTerm, foot, or Ghostty via the Kitty keyboard protocol). If the terminal sends the same byte for Enter and Shift+Enter, Shift+Enter behaves like Enter; use Ctrl+J instead. `Alt+Enter` works in terminals that send `ESC` + Enter.
 

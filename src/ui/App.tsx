@@ -223,8 +223,8 @@ export function App(props: { controller: AppController; onExit: () => void }): R
 
   const chooseSuggestion = (entry: Suggestion, submit: boolean): void => {
     if (entry.kind === 'command') {
-      controller.setInput(entry.insert);
-      if (submit) controller.submitInput();
+      controller.nav.setInput(entry.insert);
+      if (submit) controller.nav.submitInput();
       return;
     }
     const editor = inputEditor.current;
@@ -248,7 +248,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       return;
     }
     pendingCursor.current = inserted.cursor;
-    controller.setInput(inserted.input);
+    controller.nav.setInput(inserted.input);
   };
 
   const deleteMention = (direction: 'backward' | 'forward'): boolean => {
@@ -270,7 +270,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     setInputCursor(range.removeStart);
     setMentionTokens((tokens) => tokens.filter((token) => token !== range.token));
     const next = editor.plainText;
-    if (next !== controller.getSnapshot().input) controller.setInput(next);
+    if (next !== controller.getSnapshot().input) controller.nav.setInput(next);
     return true;
   };
 
@@ -485,7 +485,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     const box = transcriptScroll.current;
     const top = box?.scrollTop;
     const following = state.scrollBack === 0;
-    controller.toggleTurn(id);
+    controller.nav.toggleTurn(id);
     // Expanding above the viewport must not move what the operator is reading.
     if (box && !following && top !== undefined) {
       box.afterLayout(() => {
@@ -513,7 +513,6 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     transcriptWidth,
     contentHeight,
     rows,
-    promptWidth,
     suggestions,
     ...(selectedSuggestion ? { selectedSuggestion } : {}),
     setSlashIndex,
@@ -525,23 +524,23 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       return true;
     },
     openGroupPicker: () => {
-      controller.setFocus('sidebar');
+      controller.nav.setFocus('sidebar');
       controller.openMenu('groups', {}, SIDEBAR_MENU_ANCHOR);
     },
     openMoveHostMenu: () => {
-      const host = controller.selectedHostName();
+      const host = controller.nav.selectedHostName();
       if (!host) return;
-      controller.setFocus('sidebar');
+      controller.nav.setFocus('sidebar');
       controller.openMenu('group-target', { host }, SIDEBAR_MENU_ANCHOR);
     },
     createGroupPrompt: () => {
       if (overlayOpen) return;
-      controller.openGroupPrompt('create');
+      controller.dialogs.openGroupPrompt('create');
     },
     resizeSidebar: (delta) => {
       if (state.sidebarHidden) return;
       const base = controller.getSnapshot().sidebarWidth ?? sidebarWidth;
-      controller.setSidebarWidth(
+      controller.nav.setSidebarWidth(
         Math.max(18, Math.min(base + delta, maxSidebar)),
       );
     },
@@ -573,12 +572,12 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   // returns the keyboard to the prompt.
   const handlePaneMouseDown = (event: OpenTuiMouseEvent): void => {
     if (event.button !== 0 || overlayOpen) return;
-    controller.setFocus('input');
+    controller.nav.setFocus('input');
   };
   const handleSidebarMouseDown = useStableCallback((event: OpenTuiMouseEvent): void => {
     if (event.button !== 0 || overlayOpen) return;
     controller.closeMenu();
-    controller.setFocus('sidebar');
+    controller.nav.setFocus('sidebar');
   });
   const handleAppMouseDown = (event: OpenTuiMouseEvent): void => {
     // A floating menu has no backdrop, so either press dismisses it. Do this
@@ -588,49 +587,49 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     if (event.button !== 0) return;
     if (renderer.hasSelection) return;
     if (interaction) {
-      controller.cancelInteraction();
+      controller.dialogs.cancelInteraction();
       return;
     }
     if (state.upgradeDialog) {
-      controller.respondUpgrade(false);
+      controller.updates.respond(false);
       return;
     }
     if (state.btw) {
-      controller.closeBtw();
+      controller.views.close('btw');
       return;
     }
     if (state.report) {
-      controller.closeReport();
+      controller.views.close('report');
       return;
     }
     if (menu && !menu.anchor) controller.closeMenu();
   };
   const handleSidebarResize = useStableCallback((width: number): void => {
     if (overlayOpen) return;
-    controller.setSidebarWidth(
+    controller.nav.setSidebarWidth(
       Math.max(18, Math.min(width, maxSidebar)),
     );
   });
   const handleSelectHost = useStableCallback((index: number): void => {
     if (overlayOpen) return;
     controller.closeMenu();
-    controller.selectSidebarHost(index);
+    controller.nav.selectSidebarHost(index);
   });
   const handleHostMenu = useStableCallback((index: number, x: number, y: number): void => {
     if (overlayOpen) return;
     const host = state.hosts[index];
     if (!host) return;
-    controller.selectSidebarHost(index);
+    controller.nav.selectSidebarHost(index);
     controller.openMenu('host-actions', { host: host.host.name }, { x, y });
   });
   const handleGroupMenu = useStableCallback((group: string, x: number, y: number): void => {
     if (overlayOpen) return;
-    controller.setFocus('sidebar');
+    controller.nav.setFocus('sidebar');
     controller.openMenu('group-actions', { group }, { x, y });
   });
   const handleCollectionMenu = useStableCallback((x: number, y: number): void => {
     if (overlayOpen) return;
-    controller.setFocus('sidebar');
+    controller.nav.setFocus('sidebar');
     controller.openMenu('sidebar-actions', {}, { x, y });
   });
   const handleSessionTabMenu = useStableCallback((id: string, x: number, y: number): void => {
@@ -645,22 +644,22 @@ export function App(props: { controller: AppController; onExit: () => void }): R
   });
   const handleMoveHost = useStableCallback((host: string, group: string | null): void => {
     if (overlayOpen) return;
-    controller.moveHostToGroup(host, group);
+    controller.hostsUi.moveHostToGroup(host, group);
   });
   const handleMoveGroup = useStableCallback((group: string, target: string | null): void => {
     if (overlayOpen) return;
-    controller.moveGroup(group, target);
+    controller.hostsUi.moveGroup(group, target);
   });
   const menuHandlers: MenuHandlers = {
-    onHover: (index) => controller.setMenuIndex(index),
-    onToggle: () => controller.toggleMenuItem(),
+    onHover: (index) => controller.menu.setIndex(index),
+    onToggle: () => controller.menu.toggle(),
     onChoose: () => controller.chooseMenuItem(),
-    onInputChange: (value) => controller.setMenuInput(value),
-    onFocusInput: (focused) => controller.focusMenuInput(focused),
-    onTab: (tab) => controller.switchMenuTab(tab),
+    onInputChange: (value) => controller.menu.setInput(value),
+    onFocusInput: (focused) => controller.menu.focusInput(focused),
+    onTab: (tab) => controller.menu.switchTab(tab),
     onBack: () => controller.backMenu(),
-    onRename: () => controller.sessionRenameShortcut(),
-    onDelete: () => controller.sessionDeleteShortcut(),
+    onRename: () => controller.sessionShortcuts.sessionRenameShortcut(),
+    onDelete: () => controller.sessionShortcuts.sessionDeleteShortcut(),
   };
   const hostsForm =
     hostsInteraction && interaction && interaction.type !== 'approval'
@@ -668,30 +667,30 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       : undefined;
   const hostsActions = hostsForm
     ? formActions(hostsForm, {
-        onCancel: () => controller.cancelInteraction(),
+        onCancel: () => controller.dialogs.cancelInteraction(),
         onSubmit:
           hostsForm.type === 'host-form'
-            ? () => controller.submitHostForm()
+            ? () => controller.dialogs.submitHostForm()
             : hostsForm.type === 'group-form'
-              ? () => controller.submitGroupPrompt()
+              ? () => controller.dialogs.submitGroupPrompt()
               : hostsForm.type === 'text-prompt'
-                ? () => controller.submitTextPrompt()
+                ? () => controller.dialogs.submitTextPrompt()
                 : hostsForm.type === 'secret'
-                  ? () => controller.submitSecret()
+                  ? () => controller.dialogs.submitSecret()
                   : undefined,
-        onConfirm: (approved) => controller.respondConfirm(approved),
+        onConfirm: (approved) => controller.dialogs.respondConfirm(approved),
       })
     : hostMenu
       ? menuActionGroups(hostMenu, menuHandlers)
       : undefined;
   const hostsClose = hostsForm
-    ? () => controller.cancelInteraction()
+    ? () => controller.dialogs.cancelInteraction()
     : () => controller.backMenu();
   const handleInputChange = (): void => {
     const editor = inputEditor.current;
     if (!editor) return;
     syncInputCursor();
-    if (editor.plainText !== state.input) controller.setInput(editor.plainText);
+    if (editor.plainText !== state.input) controller.nav.setInput(editor.plainText);
   };
 
   const connected = state.hosts.filter((host) => host.status === 'connected').length;
@@ -747,8 +746,8 @@ export function App(props: { controller: AppController; onExit: () => void }): R
           opacity={dimOpacity}
           transition={state.sessionTabTransition}
           onSelect={(id) => controller.selectSessionTab(id)}
-          onNew={() => void controller.newSession()}
-          onHide={(id) => controller.hideSessionTab(id)}
+          onNew={() => void controller.sessions.newSession()}
+          onHide={(id) => void controller.sessions.hide(id)}
           onMenu={handleSessionTabMenu}
           onPress={() => controller.closeMenu()}
         />
@@ -796,36 +795,36 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 interaction={interaction}
                 width={transcriptWidth}
                 height={contentHeight}
-                onDetailScroll={(offset) => controller.setApprovalDetailScroll(offset)}
-                onDraftChange={(text) => controller.setApprovalDraft(text)}
-                onAnswerIndexChange={(index) => controller.setAnswerIndex(index)}
+                onDetailScroll={(offset) => controller.dialogs.setApprovalDetailScroll(offset)}
+                onDraftChange={(text) => controller.dialogs.setApprovalDraft(text)}
+                onAnswerIndexChange={(index) => controller.dialogs.setAnswerIndex(index)}
                 onChooseAnswer={(index) => {
-                  controller.setAnswerIndex(index);
-                  controller.chooseAnswer();
+                  controller.dialogs.setAnswerIndex(index);
+                  controller.dialogs.chooseAnswer();
                 }}
-                onAnswerChange={(value) => controller.setApprovalAnswer(value)}
-                onSubmitAnswer={() => controller.submitApprovalAnswer()}
+                onAnswerChange={(value) => controller.dialogs.setApprovalAnswer(value)}
+                onSubmitAnswer={() => controller.dialogs.submitApprovalAnswer()}
                 answerScrollRef={answerScroll}
-                onHostValueChange={(value) => controller.hostFormSetValue(value)}
-                onHostChooseChoice={(value) => controller.hostFormChooseChoice(value)}
-                onHostFocusField={(index) => controller.hostFormFocus(index)}
-                onGroupValueChange={(value) => controller.setGroupValue(value)}
-                onSubmitGroup={() => controller.submitGroupPrompt()}
-                onTextValueChange={(value) => controller.setTextPromptValue(value)}
-                onSubmitText={() => controller.submitTextPrompt()}
-                onSubmitSecret={() => controller.submitSecret()}
-                onApprove={() => controller.respondApproval(true)}
-                onDeny={() => controller.respondApproval(false)}
-                onEditPlan={() => controller.setApprovalMode('edit-plan')}
+                onHostValueChange={(value) => controller.dialogs.hostFormSetValue(value)}
+                onHostChooseChoice={(value) => controller.dialogs.hostFormChooseChoice(value)}
+                onHostFocusField={(index) => controller.dialogs.hostFormFocus(index)}
+                onGroupValueChange={(value) => controller.dialogs.setGroupValue(value)}
+                onSubmitGroup={() => controller.dialogs.submitGroupPrompt()}
+                onTextValueChange={(value) => controller.dialogs.setTextPromptValue(value)}
+                onSubmitText={() => controller.dialogs.submitTextPrompt()}
+                onSubmitSecret={() => controller.dialogs.submitSecret()}
+                onApprove={() => controller.dialogs.respondApproval(true)}
+                onDeny={() => controller.dialogs.respondApproval(false)}
+                onEditPlan={() => controller.dialogs.setApprovalMode('edit-plan')}
                 onBack={() => {
                   if (interaction.type !== 'approval') return;
-                  if (interaction.mode === 'answer') controller.backToAnswerChoices();
-                  else controller.setApprovalMode('decide');
+                  if (interaction.mode === 'answer') controller.dialogs.backToAnswerChoices();
+                  else controller.dialogs.setApprovalMode('decide');
                 }}
-                onSavePlan={() => controller.submitApprovalAnswer()}
-                onConfirm={(approved) => controller.respondConfirm(approved)}
-                onCancelInteraction={() => controller.cancelInteraction()}
-                onSaveHostForm={() => controller.submitHostForm()}
+                onSavePlan={() => controller.dialogs.submitApprovalAnswer()}
+                onConfirm={(approved) => controller.dialogs.respondConfirm(approved)}
+                onCancelInteraction={() => controller.dialogs.cancelInteraction()}
+                onSaveHostForm={() => controller.dialogs.submitHostForm()}
               />
             ) : (
               <scrollbox
@@ -896,7 +895,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                     {...caret}
                     onContentChange={handleInputChange}
                     onCursorChange={syncInputCursor}
-                    onSubmit={() => controller.submitInput()}
+                    onSubmit={() => controller.nav.submitInput()}
                   />
                 }
                 focused={state.focus === 'input' && !overlayOpen}
@@ -975,10 +974,10 @@ export function App(props: { controller: AppController; onExit: () => void }): R
             dialog={upgradeDialog}
             width={transcriptWidth}
             height={visibleBodyHeight}
-            onInstall={() => controller.respondUpgrade(true)}
-            onCancel={() => controller.respondUpgrade(false)}
-            onClose={() => controller.dismissUpgrade()}
-            onScroll={(offset) => controller.setUpgradeScroll(offset)}
+            onInstall={() => controller.updates.respond(true)}
+            onCancel={() => controller.updates.respond(false)}
+            onClose={() => controller.updates.dismiss()}
+            onScroll={(offset) => controller.views.setScroll('upgradeDialog', offset)}
           />
         </FloatingPanel>
       ) : null}
@@ -995,18 +994,18 @@ export function App(props: { controller: AppController; onExit: () => void }): R
               width={transcriptWidth}
               height={visibleBodyHeight}
               syntaxStyle={syntaxStyle}
-              onScroll={(offset) => controller.setBtwScroll(offset)}
-              onClose={() => controller.closeBtw()}
-              onCopy={() => controller.copyBtw()}
+              onScroll={(offset) => controller.views.setScroll('btw', offset)}
+              onClose={() => controller.views.close('btw')}
+              onCopy={() => controller.views.copy('btw')}
             />
           ) : reportDialog ? (
             <ReportDialog
               report={reportDialog}
               width={transcriptWidth}
               height={visibleBodyHeight}
-              onScroll={(offset) => controller.setReportScroll(offset)}
-              onClose={() => controller.closeReport()}
-              onCopy={() => controller.copyReport()}
+              onScroll={(offset) => controller.views.setScroll('report', offset)}
+              onClose={() => controller.views.close('report')}
+              onCopy={() => controller.views.copy('report')}
             />
           ) : null}
         </FloatingPanel>
@@ -1033,11 +1032,11 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 <FormBody
                   interaction={hostsForm}
                   width={width}
-                  onHostValueChange={(value) => controller.hostFormSetValue(value)}
-                  onHostChooseChoice={(value) => controller.hostFormChooseChoice(value)}
-                  onHostFocusField={(index) => controller.hostFormFocus(index)}
-                  onGroupValueChange={(value) => controller.setGroupValue(value)}
-                  onSubmitGroup={() => controller.submitGroupPrompt()}
+                  onHostValueChange={(value) => controller.dialogs.hostFormSetValue(value)}
+                  onHostChooseChoice={(value) => controller.dialogs.hostFormChooseChoice(value)}
+                  onHostFocusField={(index) => controller.dialogs.hostFormFocus(index)}
+                  onGroupValueChange={(value) => controller.dialogs.setGroupValue(value)}
+                  onSubmitGroup={() => controller.dialogs.submitGroupPrompt()}
                 />
               ) : hostMenu ? (
                 <MenuBody

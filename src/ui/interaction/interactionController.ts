@@ -517,6 +517,14 @@ export class InteractionController {
     this.finishInteraction({ text: interaction.value });
   }
 
+  submitHostForm(): void {
+    const { interaction } = this.deps.getState();
+    if (interaction?.type !== 'host-form') return;
+    const { mode, originalName, values } = interaction;
+    this.cancelInteraction();
+    this.deps.saveHostForm(mode, originalName, values);
+  }
+
   hostFormNext(delta: number): void {
     const interaction = this.deps.getState().interaction;
     if (!interaction || interaction.type !== 'host-form') return;

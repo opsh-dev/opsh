@@ -11,7 +11,7 @@ Guidance for coding agents. Deeper context lives in [docs/DEVELOPMENT.md](docs/D
 ## Architecture
 
 - Engine layers (`util → schema → llm → config → core → safety/ssh → tools → agent → protocol → server/client → update → cli`) may import only lower layers, and never `ui`. `test/unit/architecture.test.ts` enforces boundaries; update its named-module lists when moving or adding files it mentions.
-- In `src/ui`, render modules and components never import `AppController`; only `App.tsx`, `keys.ts`, `clipboard.ts`, and `components/` may import React or OpenTUI. Delegate from `AppController` to focused controllers.
+- In `src/ui`, render modules and components never import `AppController`; only `App.tsx`, `keys.ts`, `clipboard.ts`, and `components/` may import React or OpenTUI. `AppController` exposes its focused controllers; call those directly, and add a method to it only to coordinate several of them.
 - Every task, `/run`, and runbook runs in a task server (shared daemon or private server via `src/cli/taskServer.ts`); never add a second execution path. The UI may import `client`, `protocol`, and `update`, never `server` or `cli`.
 
 ## Safety

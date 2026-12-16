@@ -1,52 +1,46 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeKey, type KeyInput } from '../../../../src/ui/input/keymap.js';
+import { matchesChord, typedText, type KeyInput } from '../../../../src/ui/input/keymap.js';
 
-function key(overrides: Partial<KeyInput>): KeyInput {
-  return {
-    name: '',
-    ctrl: false,
-    meta: false,
-    shift: false,
-    sequence: '',
-    ...overrides,
-  };
+function key(name: string, overrides: Partial<KeyInput> = {}): KeyInput {
+  return { name, ctrl: false, meta: false, shift: false, sequence: '', ...overrides };
 }
 
-describe('OpenTUI key normalization', () => {
-  it('maps printable keys to their sequence', () => {
-    expect(normalizeKey(key({ name: 'a', sequence: 'a' })).input).toBe('a');
-    expect(normalizeKey(key({ name: 'space', sequence: ' ' })).input).toBe(' ');
-    expect(normalizeKey(key({ name: 'linefeed', sequence: '\n' })).input).toBe('\n');
+describe('typedText', () => {
+  it('returns printable text only', () => {
+    expect(typedText(key('a', { sequence: 'a' }))).toBe('a');
+    expect(typedText(key('é', { sequence: 'é' }))).toBe('é');
+    expect(typedText(key('space', { sequence: ' ' }))).toBe(' ');
+    for (const named of [
+      key('up', { sequence: '\x1b[A' }),
+      key('return', { sequence: '\r' }),
+      key('linefeed', { sequence: '\n' }),
+      key('backspace', { sequence: '\x7f' }),
+      key('c', { ctrl: true, sequence: '\x03' }),
+      key('p', { meta: true, sequence: '\x1bp' }),
+    ]) {
+      expect(typedText(named), named.name).toBe('');
+    }
+  });
+});
+
+describe('matchesChord', () => {
+  it('matches a character only without Ctrl or Alt', () => {
+    expect(matchesChord('y', key('y', { sequence: 'y' }))).toBe(true);
+    expect(matchesChord('y', key('y', { shift: true, sequence: 'Y' }))).toBe(false);
+    expect(matchesChord('y', key('y', { ctrl: true, sequence: '\x19' }))).toBe(false);
+    expect(matchesChord('y', key('y', { meta: true, sequence: '\x1by' }))).toBe(false);
   });
 
-  it('maps ctrl chords to the lower-case key name', () => {
-    const parsed = normalizeKey(key({ name: 'c', ctrl: true, sequence: '\x03' }));
-    expect(parsed.input).toBe('c');
-    expect(parsed.key.ctrl).toBe(true);
+  it('requires the modifiers that a chord names', () => {
+    expect(matchesChord('ctrl+p', key('p', { ctrl: true, sequence: '\x10' }))).toBe(true);
+    expect(matchesChord('ctrl+p', key('p', { sequence: 'p' }))).toBe(false);
+    expect(matchesChord('shift+tab', key('tab'))).toBe(false);
+    expect(matchesChord('shift+tab', key('tab', { shift: true }))).toBe(true);
+    expect(matchesChord('alt+1', key('1', { meta: true, sequence: '\x1b1' }))).toBe(true);
   });
 
-  it('maps named keys without treating their escape sequences as text', () => {
-    expect(normalizeKey(key({ name: 'up', sequence: '\x1b[A' }))).toMatchObject({
-      input: '',
-      key: { upArrow: true },
-    });
-    expect(normalizeKey(key({ name: 'pageup', sequence: '\x1b[5~' }))).toMatchObject({
-      input: '',
-      key: { pageUp: true },
-    });
-    expect(normalizeKey(key({ name: 'return', sequence: '\r' }))).toMatchObject({
-      input: '',
-      key: { return: true },
-    });
-  });
-
-  it('keeps shift and meta modifiers', () => {
-    const parsed = normalizeKey(key({ name: 'p', meta: true, sequence: '\x1bp' }));
-    expect(parsed.input).toBe('p');
-    expect(parsed.key).toMatchObject({ meta: true, shift: false });
-    expect(normalizeKey(key({ name: 'tab', shift: true, sequence: '\t' })).key).toMatchObject({
-      tab: true,
-      shift: true,
-    });
+  it('accepts a line feed as Enter', () => {
+    expect(matchesChord('return', key('return', { sequence: '\r' }))).toBe(true);
+    expect(matchesChord('return', key('linefeed', { sequence: '\n' }))).toBe(true);
   });
 });

@@ -110,7 +110,7 @@ docs/             user and developer documentation
 
 The engine must not import from `src/ui`, and its folders are layered: `util` → `schema` → `llm` → `config` → `core` → `safety`, `ssh` → `tools` → `agent` → `protocol` → `server`, `client` → `update` → `cli`. Each folder may import only lower layers. The UI may import `client`, `protocol`, `update`, and lower engine folders, but never `server` or `cli`. Tests exercise the engine without a terminal.
 
-In `src/ui`, keep the dependency direction one-way: `state.ts` and each feature's `types.ts` → pure rendering and controllers → `AppController.ts` → `App.tsx`. Render modules must import types from `state.ts` or a feature's `types.ts`, not from the controller. When a controller file grows a new reason to change, split that reason into its own module and delegate from the facade rather than adding another block to `AppController`.
+In `src/ui`, keep the dependency direction one-way: `state.ts` and each feature's `types.ts` → pure rendering and controllers → `AppController.ts` → `App.tsx`. Render modules must import types from `state.ts` or a feature's `types.ts`, not from the controller. When a controller file grows a new reason to change, split that reason into its own module and expose it from `AppController` rather than adding another block or a pass-through method there.
 
 `test/unit/architecture.test.ts` enforces these boundaries: engine folders import only lower layers, render modules and pure logic must not import stateful modules, `state.ts` and feature `types.ts` files stay at the bottom, only `App.tsx` and `keys.ts` import `AppController`, and only `App.tsx`, `keys.ts`, `clipboard.ts`, and `components/` may import React or OpenTUI. It also fails when a module it names has moved.
 

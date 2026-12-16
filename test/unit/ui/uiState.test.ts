@@ -27,7 +27,7 @@ describe('session context controls', () => {
 
   it('clears the transcript with /clear', async () => {
     const controller = new AppController();
-    controller.showNotice('first notice');
+    controller.notice('first notice');
     await controller.handleSlash('/clear');
     expect(
       controller
@@ -239,8 +239,8 @@ describe('direct commands', () => {
 describe('slash command blocks', () => {
   it('routes a submitted slash command through the dispatcher', async () => {
     const controller = new AppController();
-    controller.setInput('/status');
-    controller.submitInput();
+    controller.nav.setInput('/status');
+    controller.nav.submitInput();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(controller.getSnapshot().transcript).toHaveLength(0);
     expect(controller.getSnapshot().report).toMatchObject({ title: 'Status' });
@@ -305,7 +305,7 @@ describe('slash command blocks', () => {
 
   it('clears without leaving a /clear block behind', async () => {
     const controller = new AppController();
-    controller.showNotice('old output');
+    controller.notice('old output');
     await controller.handleSlash('/clear');
     expect(controller.getSnapshot().transcript).toHaveLength(0);
   });
@@ -327,7 +327,7 @@ describe('theme menu', () => {
     const original = controller.getSnapshot().themeId;
     await controller.handleSlash('/themes');
 
-    controller.menuMove(1);
+    controller.menu.move(1);
     expect(controller.getSnapshot().themePreview).toBe(themes()[1]?.id);
     expect(controller.getSnapshot().themeId).toBe(original);
 
@@ -340,7 +340,7 @@ describe('theme menu', () => {
   it('commits a hovered theme only when it is selected', async () => {
     const controller = new AppController();
     await controller.handleSlash('/themes');
-    controller.setMenuIndex(2);
+    controller.menu.setIndex(2);
     expect(controller.getSnapshot().themeId).not.toBe(themes()[2]?.id);
     controller.chooseMenuItem();
     expect(controller.getSnapshot().themeId).toBe(themes()[2]?.id);
@@ -353,22 +353,22 @@ describe('sidebar visibility', () => {
   it('starts visible and toggles', () => {
     const controller = new AppController();
     expect(controller.getSnapshot().sidebarHidden).toBe(false);
-    controller.toggleSidebar();
+    controller.nav.toggleSidebar();
     expect(controller.getSnapshot().sidebarHidden).toBe(true);
-    controller.toggleSidebar();
+    controller.nav.toggleSidebar();
     expect(controller.getSnapshot().sidebarHidden).toBe(false);
   });
 
   it('returns focus to the prompt when the sidebar is hidden', () => {
     const controller = new AppController();
-    controller.toggleFocus();
+    controller.nav.toggleFocus();
     expect(controller.getSnapshot().focus).toBe('sidebar');
 
-    controller.setSidebarHidden(true);
+    controller.nav.setSidebarHidden(true);
     expect(controller.getSnapshot().sidebarHidden).toBe(true);
     expect(controller.getSnapshot().focus).toBe('input');
 
-    controller.toggleFocus();
+    controller.nav.toggleFocus();
     expect(controller.getSnapshot().focus).toBe('input');
   });
 });
@@ -521,7 +521,7 @@ describe('agent turn state', () => {
     const controller = new AppController();
     const state = controller.getSnapshot();
     expect(state.turns).toEqual({});
-    controller.toggleTurn();
+    controller.nav.toggleTurn();
     // No turn yet, so the legacy host-output fallback is a no-op notice.
     expect(controller.getSnapshot().transcript.at(-1)?.kind).toBe('notice');
   });
@@ -539,11 +539,11 @@ describe('agent turn state', () => {
     });
 
     // Clicking an older summary still toggles that turn.
-    controller.toggleTurn('turn-1');
+    controller.nav.toggleTurn('turn-1');
     expect(controller.getSnapshot().turns['turn-1']?.expanded).toBe(true);
 
     // Ctrl+O ignores the click and stays on the newest turn.
-    controller.toggleTurn();
+    controller.nav.toggleTurn();
     const state = controller.getSnapshot();
     expect(state.turns['turn-2']?.expanded).toBe(true);
     expect(state.activeTurnId).toBe('turn-2');

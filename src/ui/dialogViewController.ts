@@ -1,36 +1,17 @@
 import type { UiStateDeps } from './controllerDeps.js';
+import type { UIState } from './state.js';
 
 export interface DialogViewDeps extends UiStateDeps {
   copySelection: (text: string) => void;
   cancelBtw: () => void;
 }
 
+/** Floating dialogs with one scrolled body, named by their state field. */
+export type ScrollDialog = 'btw' | 'report' | 'upgradeDialog';
+
 /** Scroll, copy, and close state for the floating btw/report/upgrade dialogs. */
 export class DialogViewController {
   constructor(private readonly deps: DialogViewDeps) {}
-
-  closeBtw(): void {
-    this.deps.cancelBtw();
-  }
-
-  copyBtw(): void {
-    const answer = this.deps.getState().btw?.answer;
-    if (answer?.trim()) this.deps.copySelection(answer);
-  }
-
-  setBtwScroll(offset: number): void {
-    const btw = this.deps.getState().btw;
-    if (!btw) return;
-    const scroll = Math.max(0, Math.trunc(offset));
-    if ((btw.scroll ?? 0) === scroll) return;
-    this.deps.update({ btw: { ...btw, scroll } });
-  }
-
-  scrollBtw(delta: number): void {
-    const btw = this.deps.getState().btw;
-    if (!btw) return;
-    this.setBtwScroll((btw.scroll ?? 0) + delta);
-  }
 
   openReport(title: string, body: string, subtitle?: string): void {
     this.deps.update({
@@ -43,40 +24,27 @@ export class DialogViewController {
     });
   }
 
-  closeReport(): void {
-    this.deps.update({ report: undefined });
+  close(dialog: 'btw' | 'report'): void {
+    if (dialog === 'btw') this.deps.cancelBtw();
+    else this.deps.update({ report: undefined });
   }
 
-  copyReport(): void {
-    const body = this.deps.getState().report?.body;
-    if (body?.trim()) this.deps.copySelection(body);
+  copy(dialog: 'btw' | 'report'): void {
+    const { btw, report } = this.deps.getState();
+    const text = dialog === 'btw' ? btw?.answer : report?.body;
+    if (text?.trim()) this.deps.copySelection(text);
   }
 
-  setReportScroll(offset: number): void {
-    const report = this.deps.getState().report;
-    if (!report) return;
+  setScroll(dialog: ScrollDialog, offset: number): void {
+    const view = this.deps.getState()[dialog];
+    if (!view) return;
     const scroll = Math.max(0, Math.trunc(offset));
-    if ((report.scroll ?? 0) === scroll) return;
-    this.deps.update({ report: { ...report, scroll } });
+    if ((view.scroll ?? 0) === scroll) return;
+    const patch: Partial<UIState> = { [dialog]: { ...view, scroll } };
+    this.deps.update(patch);
   }
 
-  scrollReport(delta: number): void {
-    const report = this.deps.getState().report;
-    if (!report) return;
-    this.setReportScroll((report.scroll ?? 0) + delta);
-  }
-
-  setUpgradeScroll(offset: number): void {
-    const dialog = this.deps.getState().upgradeDialog;
-    if (!dialog) return;
-    const scroll = Math.max(0, Math.trunc(offset));
-    if (scroll === dialog.scroll) return;
-    this.deps.update({ upgradeDialog: { ...dialog, scroll } });
-  }
-
-  scrollUpgrade(delta: number): void {
-    const dialog = this.deps.getState().upgradeDialog;
-    if (!dialog) return;
-    this.setUpgradeScroll((dialog.scroll ?? 0) + delta);
+  scrollBy(dialog: ScrollDialog, delta: number): void {
+    this.setScroll(dialog, (this.deps.getState()[dialog]?.scroll ?? 0) + delta);
   }
 }
