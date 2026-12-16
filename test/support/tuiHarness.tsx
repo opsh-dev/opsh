@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import React from 'react';
 import type { TestRendererSetup } from '@opentui/core/testing';
 import { BtwDialog } from '../../src/ui/components/BtwDialog.js';
@@ -8,13 +9,23 @@ import { Toast } from '../../src/ui/components/Toast.js';
 import { UpgradeDialog } from '../../src/ui/components/UpgradeDialog.js';
 import { storyState, type TuiStory } from '../../src/ui/stories.js';
 
+const requireModule = createRequire(import.meta.url);
+
 /** OpenTUI's native renderer needs Node 26+ FFI (or Bun) at runtime. */
 export function nativeTuiAvailable(): boolean {
   const versions = process.versions as Record<string, string | undefined>;
   if (typeof versions.bun === 'string') return true;
   const [major, minor] = (versions.node ?? '').split('.').map(Number);
   if (!Number.isInteger(major) || !Number.isInteger(minor)) return false;
-  return major! > 26 || (major === 26 && minor! >= 4);
+  if (!(major! > 26 || (major === 26 && minor! >= 4))) return false;
+  try {
+    // Node 26.4-26.8 gate node:ffi behind --experimental-ffi, and some builds
+    // omit it entirely. Probe the module instead of trusting the version alone.
+    requireModule('node:ffi');
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function storyComponent(story: TuiStory): React.ReactNode {
