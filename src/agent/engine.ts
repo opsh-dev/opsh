@@ -111,9 +111,8 @@ export class AgentEngine implements AgentRuntime {
     targetSet: Set<string>,
     run: RunTaskOptions,
     signal: AbortSignal,
-    planApproved = false,
   ): Promise<ToolResult> | ToolResult {
-    return executeTool(this, toolUse, task, targetSet, run, signal, planApproved);
+    return executeTool(this, toolUse, task, targetSet, run, signal);
   }
 
   private toolEvent(event: ToolStreamEvent): void {

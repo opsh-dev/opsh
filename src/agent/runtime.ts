@@ -31,6 +31,5 @@ export interface AgentRuntime {
     targetSet: Set<string>,
     run: RunTaskOptions,
     signal: AbortSignal,
-    planApproved?: boolean,
   ): Promise<ToolResult> | ToolResult;
 }

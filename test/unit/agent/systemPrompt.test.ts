@@ -9,7 +9,6 @@ describe('system prompt', () => {
       targetExpression: 'web1',
       targetHosts: ['web1'],
       targets: targetRuntime([]),
-      planFirst: !readOnly,
       readOnly,
     });
     const workflow = prompt.slice(prompt.indexOf('WORKFLOW:'));
@@ -22,7 +21,6 @@ describe('system prompt', () => {
       targetExpression: 'manual',
       targetHosts: [],
       targets: targetRuntime([]),
-      planFirst: true,
       readOnly: false,
       workspaceRoot: '/work/project',
     });
@@ -40,7 +38,6 @@ describe('system prompt', () => {
       targetExpression: 'all',
       targetHosts: ['win-01', 'web-01'],
       targets: targetRuntime(hosts),
-      planFirst: true,
       readOnly: false,
     });
     expect(prompt).toContain('platform=windows shell=powershell');
@@ -54,7 +51,6 @@ describe('system prompt', () => {
       targetExpression: 'win-01',
       targetHosts: ['win-01'],
       targets: targetRuntime(hosts),
-      planFirst: true,
       readOnly: false,
     });
     expect(prompt).toContain('PowerShell cmdlets');
@@ -68,7 +64,6 @@ describe('system prompt', () => {
       targetExpression: 'edge',
       targetHosts: ['edge'],
       targets: targetRuntime(hosts),
-      planFirst: true,
       readOnly: false,
     });
     expect(prompt).toContain('vendor CLI commands');
@@ -81,7 +76,6 @@ describe('system prompt', () => {
       targetExpression: 'auto-01',
       targetHosts: ['auto-01'],
       targets: targetRuntime(hosts),
-      planFirst: true,
       readOnly: false,
     });
     expect(prompt).toContain('platform=auto shell=auto');

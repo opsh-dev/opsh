@@ -225,8 +225,7 @@ The approval mode remains the single operator-facing switch:
   local command.
 - **`build`** asks before every write, edit, delete, move, mkdir, transfer, and
   local command. Remote commands ask according to risk; proven read-only
-  commands run normally. On multi-host tasks, remote mutations are refused until
-  a plan is approved.
+  commands run normally, on one host or several.
 
 Local approvals still use scope-specific request kinds (`local-read`,
 `local-write`, `local-delete`, `local-move`, `local-mkdir`, and `local-exec`),
@@ -261,7 +260,7 @@ and runbook runs fail closed for local mutations, transfers, and local commands.
 - `src/safety/approval.ts` and `src/safety/policy.ts` map capabilities, scope,
   and risk to `allow`, `ask`, or `deny`.
 - `src/tools/registry.ts` is the single model-facing catalog. Each tool
-  declares a zod input schema, plan/parallel/plan-gate metadata, its transcript
+  declares a zod input schema, plan/parallel metadata, its transcript
   label and summary, and one handler. `toolsForMode` hides mutations in plan mode and transfers when a
   workspace or target set is unavailable, and every model call is validated
   before it reaches the executor. Invalid arguments return a repair message

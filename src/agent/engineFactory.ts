@@ -67,7 +67,6 @@ export function createEngine(options: EngineFactoryOptions): AgentEngine {
     cacheWriteCostPerMTok: pricing.cacheWritePerMTok,
     confirmThreshold: config.app.confirmThreshold,
     confirmMultiHost: preset.multiHostConfirmation,
-    planFirst: preset.planFirst,
     tasksDir: tasksDir(),
     ...(options.onEvent ? { onEvent: options.onEvent } : {}),
     ...(options.hooks ? { hooks: options.hooks } : {}),

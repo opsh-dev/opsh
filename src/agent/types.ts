@@ -73,7 +73,6 @@ export interface AgentEngineOptions {
   cacheWriteCostPerMTok: number;
   confirmThreshold: number;
   confirmMultiHost: boolean;
-  planFirst: boolean;
   tasksDir: string;
   onEvent?: (event: AgentEvent) => void;
   /** Internal observer hooks; they never alter task execution. */

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   isParallelTool,
-  isPlanGatedTool,
   toolSpec,
   toolCountKey,
   toolLabel,
@@ -56,9 +55,6 @@ describe('tool registry', () => {
     expect(isParallelTool('read_file')).toBe(true);
     expect(isParallelTool('grep')).toBe(true);
     expect(isParallelTool('run_command')).toBe(false);
-    expect(isPlanGatedTool('run_command')).toBe(true);
-    expect(isPlanGatedTool('write_file')).toBe(true);
-    expect(isPlanGatedTool('upload_file')).toBe(false);
   });
 
   it('describes a call for the transcript', () => {

@@ -37,14 +37,12 @@ function ok(name: string, extra: Partial<ToolResult> = {}): ToolResult {
 }
 
 function runtime(
-  execute: (toolUse: LLMToolUseBlock, planApproved?: boolean) => ToolResult | Promise<ToolResult>,
-  options: { planFirst?: boolean } = {},
+  execute: (toolUse: LLMToolUseBlock) => ToolResult | Promise<ToolResult>,
 ): { runtime: AgentRuntime; events: AgentEvent[] } {
   const events: AgentEvent[] = [];
   const value = {
     options: {
       redactor: new Redactor(),
-      planFirst: options.planFirst ?? true,
       maxToolResultChars: 1_000,
       executor: { options: { config: { concurrency: 4 } } },
     },
@@ -55,7 +53,6 @@ function runtime(
       _targetSet: Set<string>,
       _run: RunTaskOptions,
       signal: AbortSignal,
-      planApproved?: boolean,
     ) => {
       if (signal.aborted) {
         return {
@@ -65,24 +62,20 @@ function runtime(
           results: [],
         };
       }
-      return execute(toolUse, planApproved);
+      return execute(toolUse);
     },
   } as unknown as AgentRuntime;
   return { runtime: value, events };
 }
 
 describe('runToolTurn', () => {
-  it('forwards plan approval and records blocked results', async () => {
-    const seen: Array<boolean | undefined> = [];
-    const { runtime: agentRuntime } = runtime((toolUse, planApproved) => {
-      seen.push(planApproved);
-      return {
-        tool: toolUse.name,
-        ok: false,
-        summary: 'BLOCKED: a plan is required before running or writing on a multi-host target. Call propose_plan first.',
-        results: [],
-      };
-    });
+  it('records failed results as errors', async () => {
+    const { runtime: agentRuntime } = runtime((toolUse) => ({
+      tool: toolUse.name,
+      ok: false,
+      summary: 'BLOCKED: not allowed.',
+      results: [],
+    }));
     const current = task();
 
     const result = await runToolTurn({
@@ -92,11 +85,9 @@ describe('runToolTurn', () => {
       targetSet: new Set(['web-01', 'web-02']),
       run: run(),
       signal: new AbortController().signal,
-      planApproved: false,
       activity: new ActivityRecorder(),
     });
 
-    expect(seen).toEqual([false]);
     expect(current.toolCalls.map((call) => call.id)).toEqual(['call-1']);
     expect(result.stop).toBe(false);
     expect(result.toolResults[0]).toMatchObject({
@@ -104,29 +95,6 @@ describe('runToolTurn', () => {
       is_error: true,
       content: expect.stringContaining('BLOCKED'),
     });
-  });
-
-  it('does not gate a local mutation on a multi-host task', async () => {
-    const executed: string[] = [];
-    const { runtime: agentRuntime } = runtime((toolUse) => {
-      executed.push(toolUse.name);
-      return ok(toolUse.name);
-    });
-
-    const result = await runToolTurn({
-      runtime: agentRuntime,
-      task: task(),
-      toolUses: [use('write_file', { scope: 'local', path: 'notes.txt', content: 'x' }, 'call-1')],
-      targetSet: new Set(['web-01', 'web-02']),
-      run: run(),
-      signal: new AbortController().signal,
-      planApproved: false,
-      activity: new ActivityRecorder(),
-    });
-
-    expect(executed).toEqual(['write_file']);
-    expect(result.toolResults).toHaveLength(1);
-    expect(result.toolResults[0]).not.toHaveProperty('is_error');
   });
 
   it('keeps model order when read tools run as a group', async () => {
@@ -148,7 +116,6 @@ describe('runToolTurn', () => {
       targetSet: new Set(['web-01']),
       run: run(['web-01']),
       signal: new AbortController().signal,
-      planApproved: true,
       activity: new ActivityRecorder(),
     });
 
@@ -173,7 +140,6 @@ describe('runToolTurn', () => {
       targetSet: new Set(['web-01']),
       run: run(['web-01']),
       signal: new AbortController().signal,
-      planApproved: true,
       activity: new ActivityRecorder(),
     });
 
@@ -195,7 +161,6 @@ describe('runToolTurn', () => {
       targetSet: new Set(['web-01', 'web-02']),
       run: run(),
       signal: new AbortController().signal,
-      planApproved: false,
       activity: new ActivityRecorder(),
     });
 
@@ -219,11 +184,10 @@ describe('runToolTurn', () => {
       targetSet: new Set(['web-01', 'web-02']),
       run: run(),
       signal: new AbortController().signal,
-      planApproved: false,
       activity: new ActivityRecorder(),
     });
 
-    expect(result).toMatchObject({ stop: false, planApproved: true });
+    expect(result).toMatchObject({ stop: false });
   });
 
   it('stops before executing anything when the signal is already aborted', async () => {
@@ -243,7 +207,6 @@ describe('runToolTurn', () => {
       targetSet: new Set(['web-01']),
       run: run(['web-01']),
       signal: controller.signal,
-      planApproved: true,
       activity: new ActivityRecorder(),
     });
 

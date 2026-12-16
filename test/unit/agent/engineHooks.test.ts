@@ -28,7 +28,6 @@ describe('agent task observer hooks', () => {
       cacheWriteCostPerMTok: 0,
       confirmThreshold: 1,
       confirmMultiHost: false,
-      planFirst: false,
       tasksDir: '',
       hooks,
     });

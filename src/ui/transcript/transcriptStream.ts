@@ -474,7 +474,7 @@ export class TranscriptStream {
         this.reconcileToolResults(event.result, toolId);
         // Results with host output are self-explanatory. Keep a compact notice
         // for tools that never emitted a tool-start event, and for failures
-        // with no host sections so validation and plan-gate reasons stay visible.
+        // with no host sections so validation and plan-mode reasons stay visible.
         if (!hadGroup) {
           this.deps.notice(
             `${event.result.tool}: ${event.result.summary}`,

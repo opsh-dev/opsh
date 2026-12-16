@@ -78,7 +78,6 @@ interface SetupOptions {
   /** Engine options that override the defaults below. */
   engine?: Partial<AgentEngineOptions>;
   approvalProfile?: ApprovalMode;
-  planFirst?: boolean;
   maxContextChars?: number;
   maxToolResultChars?: number;
   maxToolIterations?: number;
@@ -145,7 +144,6 @@ async function setup(options: SetupOptions) {
     cacheWriteCostPerMTok: 0,
     confirmThreshold: options.confirmThreshold ?? 1,
     confirmMultiHost: true,
-    planFirst: options.planFirst ?? true,
     tasksDir: path.join(dir, 'tasks'),
     ...options.engine,
   });
@@ -717,7 +715,7 @@ describe('agent loop', () => {
     expect(audit).toContain('"policyRule":"deny.remembered"');
   });
 
-  it('requires an approved plan before multi-host commands', async () => {
+  it('runs multi-host commands without a plan, confirming hosts once and each change', async () => {
     const approver = new RecordingApprover();
     const setupResult = await setup({
       hosts: [web, db],
@@ -725,7 +723,31 @@ describe('agent loop', () => {
       targetExpression: 'tag:prod',
       approver,
       responses: [
-        toolResponse('run_command', { hosts: ['web-01', 'db-01'], command: 'df -h' }),
+        toolResponse('run_command', { hosts: ['web-01', 'db-01'], command: 'hostname -I' }),
+        toolResponse('run_command', { hosts: ['web-01', 'db-01'], command: 'touch /tmp/a' }),
+        toolResponse('run_command', { hosts: ['web-01', 'db-01'], command: 'touch /tmp/b' }),
+        textResponse('Done.'),
+      ],
+    });
+    const task = await setupResult.agent.runTask({
+      prompt: 'check and touch',
+      targetExpression: 'tag:prod',
+      targetHosts: ['web-01', 'db-01'],
+    });
+    expect(task.status).toBe('completed');
+    expect(approver.requests.map((request) => request.kind)).toEqual(['multi-host', 'command', 'command']);
+    expect(JSON.stringify(setupResult.provider.requests)).not.toContain('BLOCKED');
+    expect(setupResult.sessions.calls).toHaveLength(6);
+  });
+
+  it('still records an optional plan in the audit trail', async () => {
+    const approver = new RecordingApprover();
+    const setupResult = await setup({
+      hosts: [web, db],
+      target: ['web-01', 'db-01'],
+      targetExpression: 'tag:prod',
+      approver,
+      responses: [
         toolResponse('propose_plan', { plan: '1. Check disk usage on both hosts.' }),
         toolResponse('run_command', { hosts: ['web-01', 'db-01'], command: 'df -h' }),
         textResponse('Both hosts checked.'),
@@ -736,9 +758,7 @@ describe('agent loop', () => {
       targetExpression: 'tag:prod',
       targetHosts: ['web-01', 'db-01'],
     });
-    expect(approver.requests.some((request) => request.kind === 'multi-host')).toBe(true);
-    expect(approver.requests.some((request) => request.kind === 'plan')).toBe(true);
-    expect(JSON.stringify(setupResult.provider.requests[1])).toContain('plan is required');
+    expect(approver.requests.map((request) => request.kind)).toEqual(['multi-host', 'plan']);
     expect(setupResult.sessions.calls).toHaveLength(2);
     const audit = await fs.readFile(path.join(setupResult.dir, 'audit.jsonl'), 'utf8');
     expect(audit).toContain('"planHash":"');
@@ -1256,7 +1276,6 @@ describe('agent loop', () => {
       target: ['web-01'],
       targetExpression: 'web-01',
       approver,
-      planFirst: false,
       responses: [
         toolResponse(
           'write_file',
@@ -1289,7 +1308,6 @@ describe('agent loop', () => {
       target: ['web-01'],
       targetExpression: 'web-01',
       approvalProfile: 'plan',
-      planFirst: false,
       responses: [textResponse('done')],
     });
 
@@ -1316,7 +1334,6 @@ describe('agent loop', () => {
       target: ['web-01'],
       targetExpression: 'web-01',
       approvalProfile: 'plan',
-      planFirst: false,
       approver,
       responses: [
         toolResponse('write_file', { hosts: ['web-01'], path: '/tmp/x', content: 'x' }, 'call-write'),
@@ -1420,7 +1437,6 @@ describe('agent loop', () => {
     const setupResult = await setup({
       hosts: [web, db],
       target: ['web-01', 'db-01'],
-      planFirst: true,
       responses: [
         toolResponse(
           'write_file',

@@ -39,8 +39,6 @@ export interface ToolSpec extends ToolPresentation {
   blockedInPlan: boolean;
   /** Safe to run beside other read-only tools in one model round. */
   parallelSafe: boolean;
-  /** A remote mutation that needs an approved plan on a multi-host target. */
-  planGate: boolean;
   requires: ToolRequires;
   /** Validate one model call. An omitted `scope` is accepted for older callers and inferred by the handler. */
   parse(value: unknown): ToolParseResult;
@@ -58,7 +56,6 @@ interface ToolConfig<Input extends Record<string, unknown>> extends ToolPresenta
   availableInPlan: boolean;
   blockedInPlan: boolean;
   parallelSafe: boolean;
-  planGate: boolean;
   requires?: ToolRequires;
   handler: (executor: ToolExecutor, input: Input, context: ToolContext) => Promise<ToolResult> | ToolResult;
 }
@@ -132,7 +129,6 @@ function defineTool<Input extends Record<string, unknown>>(config: ToolConfig<In
     availableInPlan: config.availableInPlan,
     blockedInPlan: config.blockedInPlan,
     parallelSafe: config.parallelSafe,
-    planGate: config.planGate,
     requires: config.requires ?? 'any',
     parse(value) {
       if (!isRecord(value)) {
@@ -187,7 +183,7 @@ const TOOLS: ToolSpec[] = [
     count: 'other',
     start: () => ({ detail: '' }),
     description:
-      'Propose a short numbered plan before a multi-step or multi-host task. The operator can approve, edit, or reject it before commands run. Call this before run_command when operating on more than one host or when the task needs several steps.',
+      'Propose a short numbered plan for the operator to approve, edit, or reject. Optional: use it when the operator asks for a plan or when several dependent changes are worth reviewing together, not for lookups or single commands.',
     input: z
       .object({
         plan: z
@@ -201,7 +197,6 @@ const TOOLS: ToolSpec[] = [
     availableInPlan: false,
     blockedInPlan: false,
     parallelSafe: false,
-    planGate: false,
     handler: (executor, input, context) => executor.proposePlan(input, context),
   }),
   defineTool({
@@ -238,7 +233,6 @@ const TOOLS: ToolSpec[] = [
     availableInPlan: true,
     blockedInPlan: false,
     parallelSafe: false,
-    planGate: true,
     handler: (executor, input, context) => executor.runCommand(input, context),
   }),
   defineTool({
@@ -261,7 +255,6 @@ const TOOLS: ToolSpec[] = [
     availableInPlan: true,
     blockedInPlan: false,
     parallelSafe: true,
-    planGate: false,
     handler: (executor, input, context) => executor.listFiles(input, context),
   }),
   defineTool({
@@ -297,7 +290,6 @@ const TOOLS: ToolSpec[] = [
     availableInPlan: true,
     blockedInPlan: false,
     parallelSafe: true,
-    planGate: false,
     handler: (executor, input, context) => executor.glob(input, context),
   }),
   defineTool({
@@ -336,7 +328,6 @@ const TOOLS: ToolSpec[] = [
     availableInPlan: true,
     blockedInPlan: false,
     parallelSafe: true,
-    planGate: false,
     handler: (executor, input, context) => executor.grep(input, context),
   }),
   defineTool({
@@ -380,7 +371,6 @@ const TOOLS: ToolSpec[] = [
     availableInPlan: true,
     blockedInPlan: false,
     parallelSafe: true,
-    planGate: false,
     handler: (executor, input, context) => executor.readFile(input, context),
   }),
   defineTool({
@@ -405,7 +395,6 @@ const TOOLS: ToolSpec[] = [
     availableInPlan: true,
     blockedInPlan: false,
     parallelSafe: true,
-    planGate: false,
     handler: (executor, input, context) => executor.readOutput(input, context),
   }),
   defineTool({
@@ -433,7 +422,6 @@ const TOOLS: ToolSpec[] = [
     availableInPlan: false,
     blockedInPlan: true,
     parallelSafe: false,
-    planGate: false,
     handler: (executor, input, context) => executor.webFetch(input, context),
   }),
   defineTool({
@@ -451,7 +439,6 @@ const TOOLS: ToolSpec[] = [
     availableInPlan: true,
     blockedInPlan: false,
     parallelSafe: true,
-    planGate: false,
     handler: (executor, input, context) => executor.listJobs(input, context),
   }),
   defineTool({
@@ -476,7 +463,6 @@ const TOOLS: ToolSpec[] = [
     availableInPlan: true,
     blockedInPlan: false,
     parallelSafe: true,
-    planGate: false,
     handler: (executor, input, context) => executor.jobOutput(input, context),
   }),
   defineTool({
@@ -490,7 +476,6 @@ const TOOLS: ToolSpec[] = [
     availableInPlan: false,
     blockedInPlan: true,
     parallelSafe: false,
-    planGate: false,
     handler: (executor, input, context) => executor.jobStop(input, context),
   }),
   defineTool({
@@ -514,7 +499,6 @@ const TOOLS: ToolSpec[] = [
     availableInPlan: true,
     blockedInPlan: false,
     parallelSafe: false,
-    planGate: false,
     handler: (executor, input, context) => executor.jobWait(input, context),
   }),
   defineTool({
@@ -542,7 +526,6 @@ const TOOLS: ToolSpec[] = [
     availableInPlan: false,
     blockedInPlan: true,
     parallelSafe: false,
-    planGate: true,
     handler: (executor, input, context) => executor.writeFile(input, context),
   }),
   defineTool({
@@ -571,7 +554,6 @@ const TOOLS: ToolSpec[] = [
     availableInPlan: false,
     blockedInPlan: true,
     parallelSafe: false,
-    planGate: true,
     handler: (executor, input, context) => executor.editFile(input, context),
   }),
   defineTool({
@@ -604,7 +586,6 @@ const TOOLS: ToolSpec[] = [
     availableInPlan: false,
     blockedInPlan: true,
     parallelSafe: false,
-    planGate: true,
     handler: (executor, input, context) => executor.multiEdit(input, context),
   }),
   defineTool({
@@ -625,7 +606,6 @@ const TOOLS: ToolSpec[] = [
     availableInPlan: false,
     blockedInPlan: true,
     parallelSafe: false,
-    planGate: true,
     handler: (executor, input, context) => executor.deleteFile(input, context),
   }),
   defineTool({
@@ -649,7 +629,6 @@ const TOOLS: ToolSpec[] = [
     availableInPlan: false,
     blockedInPlan: true,
     parallelSafe: false,
-    planGate: true,
     handler: (executor, input, context) => executor.moveFile(input, context),
   }),
   defineTool({
@@ -670,7 +649,6 @@ const TOOLS: ToolSpec[] = [
     availableInPlan: false,
     blockedInPlan: true,
     parallelSafe: false,
-    planGate: true,
     handler: (executor, input, context) => executor.mkdir(input, context),
   }),
   defineTool({
@@ -694,7 +672,6 @@ const TOOLS: ToolSpec[] = [
     availableInPlan: false,
     blockedInPlan: true,
     parallelSafe: false,
-    planGate: false,
     requires: 'both',
     handler: (executor, input, context) => executor.uploadFile(input, context),
   }),
@@ -719,7 +696,6 @@ const TOOLS: ToolSpec[] = [
     availableInPlan: false,
     blockedInPlan: true,
     parallelSafe: false,
-    planGate: false,
     requires: 'both',
     handler: (executor, input, context) => executor.downloadFile(input, context),
   }),
@@ -738,7 +714,6 @@ const TOOLS: ToolSpec[] = [
     availableInPlan: true,
     blockedInPlan: false,
     parallelSafe: false,
-    planGate: false,
     handler: (executor, input, context) => executor.askUser(input, context),
   }),
   defineTool({
@@ -769,7 +744,6 @@ const TOOLS: ToolSpec[] = [
     availableInPlan: true,
     blockedInPlan: false,
     parallelSafe: false,
-    planGate: false,
     handler: (executor, input, context) => executor.updateTodo(input, context),
   }),
   defineTool({
@@ -783,7 +757,6 @@ const TOOLS: ToolSpec[] = [
     availableInPlan: true,
     blockedInPlan: false,
     parallelSafe: false,
-    planGate: false,
     handler: (executor, input, context) => executor.summarize(input, context),
   }),
 ];
@@ -830,11 +803,6 @@ export function toolStartInfo(
 /** Names that may run together in one model round. */
 export function isParallelTool(name: string): boolean {
   return BY_NAME.get(name)?.parallelSafe === true;
-}
-
-/** Names that need an approved plan for a multi-host remote mutation. */
-export function isPlanGatedTool(name: string): boolean {
-  return BY_NAME.get(name)?.planGate === true;
 }
 
 /**

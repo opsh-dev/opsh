@@ -132,7 +132,6 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
       targetExpression: run.targetExpression,
       targetHosts: run.targetHosts,
       targets: options.targets,
-      planFirst: options.planFirst,
       readOnly: runtime.readOnly,
       ...(run.workspace ? { workspaceRoot: run.workspace.root } : {}),
     });
@@ -173,7 +172,6 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
     };
 
     let finalSummary: string | undefined;
-    let planApproved = false;
     let lastText = '';
     let outputContinuations = 0;
     let continuedText = '';
@@ -304,10 +302,8 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
         targetSet,
         run,
         signal,
-        planApproved,
         activity,
       });
-      planApproved = toolTurn.planApproved;
       if (toolTurn.finalSummary !== undefined) finalSummary = toolTurn.finalSummary;
       // Always keep the tool_use/tool_result pairing, even for the summarize
       // and rejected-plan paths that end the task here.

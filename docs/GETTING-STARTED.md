@@ -114,7 +114,7 @@ Known providers are `anthropic`, `openai`, and `openai-compatible`. See [Models]
 1. Start `opsh` in a terminal that can reach your servers.
 2. Press `Tab` to focus the sidebar, use `↑`/`↓` to pick a host, and press `Space` to add it to the target set. Alternatively run `/target` and choose hosts, tags, or groups from the picker. With no host selected, a prompt runs local-only against the launch directory; remote tools stay unavailable until you add a target.
 3. Type a task in the prompt, for example: `Check disk usage on the selected hosts.`
-4. Review the proposed plan and approve it. For multi-host targets, a plan is required before commands run.
+4. With more than one host selected, confirm the resolved host list; opsh asks once per task. If the agent proposes a plan, you can approve, edit, or reject it. A plan is optional.
 5. Review each modifying or destructive command before approving it. Destructive commands and critical writes show a danger badge and use the same `y`/`n` approval dialog; sensitive reads of keys and credentials ask first too.
 6. Press `Ctrl+O` to collapse or expand the newest agent turn's thinking and tool trace. Use the mouse wheel, `PgUp`/`PgDn`, or `Home`/`End` to scroll the transcript. Drag across the transcript or the prompt to select text; the selection is copied on release and stays highlighted until you click or press `Esc`.
 7. Use `/run` when you already know the exact command and do not need the model; enter the command in the picker.
