@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Approver, AuditEntry, ConnectionStatus, ExecOptions, ExecResult } from '../../../src/core/types.js';
+import type { ApprovalRequest, Approver, AuditEntry, ConnectionStatus, ExecOptions, ExecResult } from '../../../src/core/types.js';
 import { Workspace } from '../../../src/core/workspace.js';
 import { DEFAULT_RISK_RULES } from '../../../src/config/defaults.js';
 import { ApprovalManager, AutoApprover } from '../../../src/safety/approval.js';
@@ -378,6 +378,50 @@ describe('unified scope operations', () => {
     await run('systemctl restart nginx; rm -rf /srv/app');
     expect(requestApproval).toHaveBeenCalledTimes(2);
     expect(commands).toHaveLength(3);
+  });
+
+  it('runs the commands of an approved plan once and audits them as planned', async () => {
+    const requestApproval = vi.fn(async (_request: ApprovalRequest) => ({
+      approved: true,
+      source: 'user' as const,
+      forTask: true,
+    }));
+    const { executor, context, audits } = await setup('build', undefined, { requestApproval });
+    const hosts = ['web-01'];
+    const proposed = await executor.proposePlan(
+      {
+        plan: '1. Apply the change.',
+        commands: [
+          { command: 'frobnicate --apply', hosts },
+          { command: 'systemctl restart nginx', hosts, sudo: true },
+          { command: 'rm -rf /srv/app', hosts },
+        ],
+      },
+      context,
+    );
+    expect(proposed.summary).toContain('without asking: 1, 2.');
+    expect(proposed.summary).toContain('Not covered by this approval: 3.');
+    expect((proposed.data as { plan: { text: string } }).plan.text).toContain('frobnicate --apply [web-01]');
+    expect(requestApproval).toHaveBeenCalledTimes(1);
+
+    await executor.runCommand({ scope: 'remote', hosts, command: 'frobnicate --apply' }, context);
+    expect(audits.at(-1)).toMatchObject({ approvalSource: 'auto', policyRule: 'plan.approved' });
+    await executor.runCommand({ scope: 'remote', hosts, command: 'systemctl restart nginx', sudo: true }, context);
+    expect(audits.at(-1)).toMatchObject({ approvalSource: 'auto', policyRule: 'plan.approved' });
+    expect(requestApproval).toHaveBeenCalledTimes(1);
+    await executor.runCommand({ scope: 'remote', hosts, command: 'rm -rf /srv/app' }, context);
+    expect(requestApproval).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuses a plan that names a host outside the target set', async () => {
+    const requestApproval = vi.fn();
+    const { executor, context } = await setup('build', undefined, { requestApproval });
+    const result = await executor.proposePlan(
+      { plan: '1. x', commands: [{ command: 'id', hosts: ['db-99'] }] },
+      context,
+    );
+    expect(result.ok).toBe(false);
+    expect(requestApproval).not.toHaveBeenCalled();
   });
 
   it('starts a remote command in the background and lists it', async () => {

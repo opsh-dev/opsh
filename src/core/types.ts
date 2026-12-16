@@ -216,8 +216,9 @@ export interface ApprovalRequest {
   /** Capabilities the policy attached to this request. */
   capabilities?: Capability[];
   /**
-   * Set when the operator may allow the action for the rest of the task: the
-   * exact changes that would stop asking on these hosts.
+   * What the operator may allow ahead of time with `forTask`. For a command,
+   * the changes that stop asking on these hosts for the rest of the task. For
+   * a plan, the exact commands that then run once on each listed host.
    */
   taskGrant?: string[];
 }

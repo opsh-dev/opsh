@@ -213,7 +213,7 @@ function approvalKeys(
     approve: () => controller.dialogs.respondApproval(true),
     deny,
     escape: deny,
-    ...(request.taskGrant ? { approveForTask: () => controller.dialogs.approveForTask() } : {}),
+    ...(request.taskGrant && request.kind !== 'plan' ? { approveForTask: () => controller.dialogs.approveForTask() } : {}),
     ...(request.kind === 'plan' ? { editPlan: () => controller.dialogs.setApprovalMode('edit-plan') } : {}),
   };
 }

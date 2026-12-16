@@ -183,7 +183,7 @@ const TOOLS: ToolSpec[] = [
     count: 'other',
     start: () => ({ detail: '' }),
     description:
-      'Propose a short numbered plan for the operator to approve, edit, or reject. Optional: use it when the operator asks for a plan or when several dependent changes are worth reviewing together, not for lookups or single commands.',
+      'Propose a short numbered plan for the operator to approve, edit, or reject. Optional: use it when the operator asks for a plan or when several dependent changes are worth reviewing together, not for lookups or single commands. List the changing commands in commands: the operator then approves them once here, and each runs once per host without another dialog. Destructive commands, sensitive reads, and file changes still ask.',
     input: z
       .object({
         plan: z
@@ -191,6 +191,21 @@ const TOOLS: ToolSpec[] = [
           .min(1)
           .describe(
             'A concise numbered plan. Include which hosts groups are involved and how results will be verified.',
+          ),
+        commands: z
+          .array(
+            z
+              .object({
+                command: z.string().min(1).describe('Exact shell command, as it will be sent to run_command.'),
+                hosts: z.array(z.string()).min(1).describe('Host names from the current target set.'),
+                sudo: z.boolean().optional().describe('Set when run_command will be called with sudo.'),
+              })
+              .strict(),
+          )
+          .max(30)
+          .optional()
+          .describe(
+            'The remote commands the plan will run, in order. Only list a command whose exact text is already known; a different command, host, or sudo value asks again.',
           ),
       })
       .strict(),

@@ -57,7 +57,8 @@ function describe(request: ApprovalRequest): string {
   if (request.hosts.length > 0) lines.push(`hosts: ${request.hosts.join(', ')}`);
   if (request.capabilities?.length) lines.push(`capabilities: ${request.capabilities.join(', ')}`);
   if (request.detail) lines.push(request.detail);
-  if (request.command) lines.push(`$ ${request.command}`);
+  // A plan's command is its text, which the detail already shows.
+  if (request.command && request.kind !== 'plan') lines.push(`$ ${request.command}`);
   if (request.diff) {
     const diff = request.diff.split('\n');
     lines.push(...diff.slice(0, MAX_DIFF_LINES));
@@ -85,9 +86,12 @@ export async function askApprovalAtTerminal(
     const chosen = Number.isInteger(index) && index >= 1 && index <= options.length ? options[index - 1]! : answer;
     return { approved: true, answer: chosen };
   }
-  const prompt = request.taskGrant ? 'Approve? [y/N, a = allow for this task] ' : 'Approve? [y/N] ';
+  const grant = request.taskGrant !== undefined;
+  const plan = request.kind === 'plan';
+  const prompt = grant && !plan ? 'Approve? [y/N, a = allow for this task] ' : 'Approve? [y/N] ';
   const answer = await readTerminalLine(prompt, signal);
   if (answer === undefined) return undefined;
-  if (request.taskGrant && /^(a|all)$/i.test(answer.trim())) return { approved: true, forTask: true };
-  return { approved: /^(y|yes)$/i.test(answer.trim()) };
+  if (grant && !plan && /^(a|all)$/i.test(answer.trim())) return { approved: true, forTask: true };
+  const approved = /^(y|yes)$/i.test(answer.trim());
+  return { approved, ...(approved && grant && plan ? { forTask: true } : {}) };
 }

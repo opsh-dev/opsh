@@ -201,7 +201,7 @@ Each task captures its mode when it is submitted. Changing `/policy` during a ru
 1. Confirm the target set if it exceeds the configured threshold.
 2. Send the model the fixed target list, host metadata, safety rules, and conversation.
 3. Stream text and structured tool calls.
-4. In build mode, the model may call `propose_plan`; nothing requires it, and multi-host work is gated by the host-list confirmation and per-action approvals. Rejecting a plan ends the task. The operator can edit the plan inline; edits become the approved plan. In plan mode, `propose_plan` is not offered: the plan is the assistant's normal final answer, with no approval dialog, because nothing can execute.
+4. In build mode, the model may call `propose_plan`; nothing requires it, and multi-host work is gated by the host-list confirmation and per-action approvals. Rejecting a plan ends the task. The operator can edit the plan inline; edits become the approved plan. `propose_plan` may carry exact `commands`; `assessCommand` classifies them as `run_command` would, and `ApprovalManager.approvePlan` keeps one use per `command × sudo × host` for the ordinary changes, which `authorize` consumes (`plan.approved`). An edited plan keeps none. In plan mode, `propose_plan` is not offered: the plan is the assistant's normal final answer, with no approval dialog, because nothing can execute.
 5. Execute independent read-only tools in parallel; mutations, commands, plans, and approvals stay serial. A call may also fan out across hosts in parallel (`app.concurrency`, default 10).
 6. Send truncated tool results with omission notes back to the model. Full redacted results stay in `TaskRecord`.
 7. End on `summarize` or a plain final assistant message.

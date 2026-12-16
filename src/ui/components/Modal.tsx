@@ -176,7 +176,7 @@ export function Modal(props: {
               ],
               // Primary actions are never dropped, so the wider grant stays visible on narrow terminals.
               primary: [
-                ...(request.taskGrant
+                ...(request.taskGrant && request.kind !== 'plan'
                   ? [{ label: 'allow for task', key: 'a', onTrigger: props.onApproveForTask }]
                   : []),
                 { label: 'approve', key: 'y', onTrigger: props.onApprove },
