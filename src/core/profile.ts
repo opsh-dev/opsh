@@ -210,11 +210,6 @@ export function defaultShellForHost(platform: HostPlatform): TargetShell | undef
   return platform === 'auto' ? undefined : defaultShellFor(platform);
 }
 
-/** Stable key used to refuse a single command that mixes incompatible shells. */
-export function profileKey(profile: TargetProfile): string {
-  return profile.resolved ? `${profile.platform}:${profile.shell}` : 'auto:unresolved';
-}
-
 export function profileFamilies(profiles: TargetProfile[]): Set<TargetFamily> {
   return new Set(profiles.map((profile) => profile.family));
 }

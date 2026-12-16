@@ -53,11 +53,6 @@ function catalogStatus(): CatalogLoadResult {
   };
 }
 
-/** Current catalog provenance, for startup warnings and diagnostics. */
-export function getModelCatalogStatus(): CatalogLoadResult {
-  return catalogStatus();
-}
-
 function asRecord(value: unknown): JsonRecord | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as JsonRecord)

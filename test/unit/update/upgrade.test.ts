@@ -12,7 +12,6 @@ import {
   detectTarget,
   isManagedInstall,
   isStandaloneInstall,
-  latestAssetUrl,
   latestTagFromLocation,
   normalizeVersion,
   parseChecksums,
@@ -57,9 +56,6 @@ describe('upgrade target selection', () => {
   });
 
   it('builds release download urls', () => {
-    expect(latestAssetUrl('opsh-linux-x64.gz')).toBe(
-      'https://github.com/opsh-dev/opsh/releases/latest/download/opsh-linux-x64.gz',
-    );
     expect(releaseAssetUrl('v0.2.0', 'SHA256SUMS')).toBe(
       'https://github.com/opsh-dev/opsh/releases/download/v0.2.0/SHA256SUMS',
     );

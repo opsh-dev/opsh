@@ -8,7 +8,7 @@ import type { AgentEngineOptions, AgentEvent, RunTaskOptions } from './types.js'
 export interface AgentRuntime {
   readonly options: AgentEngineOptions;
   contextMessages(): LLMMessage[];
-  provider?: LLMProvider;
+  readonly provider?: LLMProvider;
   currentTask?: TaskRecord;
   currentOnEvent?: (event: AgentEvent) => void;
   readonly inputCostPerMTok: number;

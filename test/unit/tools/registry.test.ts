@@ -23,6 +23,14 @@ describe('tool registry', () => {
     if (parsed.ok) expect(parsed.input).toMatchObject({ hosts: ['web-01'], command: 'uptime' });
   });
 
+  it('advertises only the file modes write_file accepts', () => {
+    const spec = toolSpec('write_file')!;
+    const input = { scope: 'local', path: 'run.sh', content: 'x' };
+    expect(spec.definition.input_schema.properties.mode).toMatchObject({ maximum: 0o777 });
+    expect(spec.parse({ ...input, mode: 0o755 }).ok).toBe(true);
+    expect(spec.parse({ ...input, mode: 0o4755 }).ok).toBe(false);
+  });
+
   it('rejects invalid arguments with a repair message', () => {
     const missing = toolSpec('read_file')!.parse({ scope: 'local' });
     expect(missing.ok).toBe(false);

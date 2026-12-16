@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Redactor, redactText } from '../../../src/safety/redaction.js';
+import { Redactor } from '../../../src/safety/redaction.js';
 
 describe('secret redaction', () => {
   const redactor = new Redactor();
@@ -47,11 +47,5 @@ describe('secret redaction', () => {
   it('handles extra configured patterns', () => {
     const custom = new Redactor(['CUSTOMSECRET-[0-9]+']);
     expect(custom.redact('value CUSTOMSECRET-12345')).toBe('value [REDACTED]');
-  });
-
-  it('exposes containsSecret', () => {
-    expect(redactor.containsSecret('token=abc123')).toBe(true);
-    expect(redactor.containsSecret('plain command')).toBe(false);
-    expect(redactText('password=x')).toBe('[REDACTED]');
   });
 });

@@ -84,11 +84,11 @@ afterEach(async () => {
 describe('local tools', () => {
   it('lists and reads inside the workspace', async () => {
     const { executor, context } = await setup();
-    const list = await executor.localList({ path: '' }, context);
+    const list = await executor.listFiles({ scope: 'local', path: '' }, context);
     expect(list.ok).toBe(true);
     expect(list.results[0]?.stdout).toContain('deploy.sh');
 
-    const read = await executor.localRead({ path: 'deploy.sh' }, context);
+    const read = await executor.readFile({ scope: 'local', path: 'deploy.sh' }, context);
     expect(read.ok).toBe(true);
     expect(read.results[0]?.stdout).toContain('echo deploy');
   });
@@ -96,15 +96,15 @@ describe('local tools', () => {
   it('asks before writing and writes only after approval', async () => {
     const { executor, context, approveLocalWrite } = await setup();
     approveLocalWrite.mockResolvedValueOnce({ approved: false, source: 'user', reason: 'no' });
-    const denied = await executor.localWrite(
-      { path: 'deploy.sh', content: 'blocked\n' },
+    const denied = await executor.writeFile(
+      { scope: 'local', path: 'deploy.sh', content: 'blocked\n' },
       context,
     );
     expect(denied.ok).toBe(false);
     expect(approveLocalWrite).toHaveBeenCalledTimes(1);
 
-    const allowed = await executor.localWrite(
-      { path: 'deploy.sh', content: '#!/bin/sh\necho next\n' },
+    const allowed = await executor.writeFile(
+      { scope: 'local', path: 'deploy.sh', content: '#!/bin/sh\necho next\n' },
       context,
     );
     expect(allowed.ok).toBe(true);
@@ -222,8 +222,8 @@ describe('local tools', () => {
 
   it('edits one exact match after approval', async () => {
     const { executor, context, approveLocalWrite } = await setup();
-    const result = await executor.localEdit(
-      { path: 'deploy.sh', old_text: 'echo deploy', new_text: 'echo next' },
+    const result = await executor.editFile(
+      { scope: 'local', path: 'deploy.sh', old_text: 'echo deploy', new_text: 'echo next' },
       context,
     );
     expect(result.ok).toBe(true);
@@ -279,14 +279,14 @@ describe('local tools', () => {
     const { executor, context, root } = await setup();
     await fs.writeFile(path.join(root, 'deploy.sh'), 'echo deploy\necho deploy\n');
 
-    const refused = await executor.localEdit(
-      { path: 'deploy.sh', old_text: 'echo deploy', new_text: 'echo next' },
+    const refused = await executor.editFile(
+      { scope: 'local', path: 'deploy.sh', old_text: 'echo deploy', new_text: 'echo next' },
       context,
     );
     expect(refused.ok).toBe(false);
 
-    const result = await executor.localEdit(
-      { path: 'deploy.sh', old_text: 'echo deploy', new_text: 'echo next', replace_all: true },
+    const result = await executor.editFile(
+      { scope: 'local', path: 'deploy.sh', old_text: 'echo deploy', new_text: 'echo next', replace_all: true },
       context,
     );
     expect(result.ok).toBe(true);

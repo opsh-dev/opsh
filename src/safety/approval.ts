@@ -46,7 +46,7 @@ export interface CommandApprovalResult {
 export class ApprovalManager {
   private readonly redactor: Redactor;
   private readonly policy: PolicyEngine;
-  private approver?: Approver;
+  private readonly approver?: Approver;
   private mode: ApprovalMode;
   private preset: ApprovalModePreset;
   private readonly deniedCommands = new Set<string>();
@@ -77,10 +77,6 @@ export class ApprovalManager {
     return decision;
   }
 
-  setApprover(approver: Approver): void {
-    this.approver = approver;
-  }
-
   setMode(mode: ApprovalMode): void {
     this.mode = mode;
     this.preset = APPROVAL_MODES[mode];
@@ -94,18 +90,6 @@ export class ApprovalManager {
     for (const key of this.confirmedTargets.keys()) {
       if (key.startsWith(`${taskId}:`)) this.confirmedTargets.delete(key);
     }
-  }
-
-  isCommandDenied(command: string): boolean {
-    return this.deniedCommands.has(normalizeCommandKey(command));
-  }
-
-  denyCommand(command: string): void {
-    this.deniedCommands.add(normalizeCommandKey(command));
-  }
-
-  clearDenied(): void {
-    this.deniedCommands.clear();
   }
 
   /** Confirm a target set once per task when the mode asks for it. */

@@ -463,7 +463,7 @@ const TOOLS: ToolSpec[] = [
           .number()
           .int()
           .min(0)
-          .max(0o7777)
+          .max(0o777)
           .optional()
           .describe('Optional Unix mode, e.g. 420 for 0644. Omit to preserve an existing file mode.'),
       })
@@ -533,7 +533,7 @@ const TOOLS: ToolSpec[] = [
   defineTool({
     name: 'delete_file',
     description:
-      'Delete a file or directory. scope "local" moves it to .opsh/trash inside the workspace; scope "remote" runs rm on each target host. Deletion always requires approval; set recursive true for directories.',
+      'Delete a file or directory. scope "local" moves it to .opsh/trash inside the workspace; scope "remote" deletes it permanently over SFTP on each target host. Deletion always requires approval; set recursive true for directories.',
     input: z
       .object({
         scope,
@@ -551,7 +551,7 @@ const TOOLS: ToolSpec[] = [
   defineTool({
     name: 'move_file',
     description:
-      'Move or rename a file or directory. scope "local" moves it within the workspace; scope "remote" uses mv on target hosts. Moving always requires approval.',
+      'Move or rename a file or directory. scope "local" moves it within the workspace; scope "remote" renames it over SFTP on each target host and replaces an existing destination file. Moving always requires approval.',
     input: z
       .object({
         scope,
@@ -569,7 +569,7 @@ const TOOLS: ToolSpec[] = [
   defineTool({
     name: 'mkdir',
     description:
-      'Create a directory. scope "local" creates it inside the workspace; scope "remote" uses mkdir on target hosts. Creating a directory requires approval.',
+      'Create a directory. scope "local" creates it inside the workspace; scope "remote" creates it over SFTP on each target host. Creating a directory requires approval.',
     input: z
       .object({
         scope,
@@ -750,15 +750,6 @@ export function toolStartInfo(
   else if (Array.isArray(input.todos)) detail = `${input.todos.length} step(s)`;
   else if (name === 'list_jobs') detail = input.all === true ? 'all' : 'active';
   return { summary: detail, detail };
-}
-
-/** Short label for callers that only need the rendered summary. */
-export function toolStartSummary(
-  name: string,
-  input: Record<string, unknown>,
-  commandRisk?: ToolRisk,
-): string {
-  return toolStartInfo(name, input, commandRisk).summary;
 }
 
 const BY_NAME = new Map(TOOLS.map((tool) => [tool.name, tool]));

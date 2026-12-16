@@ -63,16 +63,6 @@ export class UiPreferences {
     this.scheduleSave();
   }
 
-  setSessionHidden(id: string, hidden: boolean): void {
-    const current = new Set(this.state.hiddenSessions ?? []);
-    const had = current.has(id);
-    if (hidden) current.add(id);
-    else current.delete(id);
-    if (had === hidden) return;
-    this.state = { ...this.state, hiddenSessions: [...current] };
-    this.scheduleSave();
-  }
-
   get activeModel(): string | undefined {
     return this.state.activeModel;
   }

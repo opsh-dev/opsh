@@ -1,8 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { LLMMessage, LLMProvider, LLMToolUseBlock } from '../llm/types.js';
-import type { LlmRetryConfig } from '../llm/retry.js';
-import { toReasoningEffort, type EffortSetting, type ReasoningEffort } from '../llm/effort.js';
+import type { ReasoningEffort } from '../llm/effort.js';
 import type { ToolResult, ToolStreamEvent } from '../tools/executor.js';
 import type { TaskRecord } from '../core/types.js';
 import { runDirectCommand } from './direct.js';
@@ -35,14 +34,14 @@ export type {
 export class AgentEngine implements AgentRuntime {
   readonly options: AgentEngineOptions;
   private readonly context = new ConversationContext();
-  provider?: LLMProvider;
+  readonly provider?: LLMProvider;
   currentTask?: TaskRecord;
   currentOnEvent?: (event: AgentEvent) => void;
-  inputCostPerMTok: number;
-  outputCostPerMTok: number;
-  cacheReadCostPerMTok: number;
-  cacheWriteCostPerMTok: number;
-  reasoningEffort?: ReasoningEffort;
+  readonly inputCostPerMTok: number;
+  readonly outputCostPerMTok: number;
+  readonly cacheReadCostPerMTok: number;
+  readonly cacheWriteCostPerMTok: number;
+  readonly reasoningEffort?: ReasoningEffort;
   readOnly = false;
 
   constructor(options: AgentEngineOptions) {
@@ -60,46 +59,6 @@ export class AgentEngine implements AgentRuntime {
         if (this.currentTask) this.emit({ type: 'task-checkpoint', task: this.currentTask });
       },
     });
-  }
-
-  setProvider(provider: LLMProvider): void {
-    this.provider = provider;
-  }
-
-  clearProvider(): void {
-    this.provider = undefined;
-  }
-
-  /** Refresh limits after a model switch; `contextWindow` is undefined for unknown windows. */
-  setModelLimits(contextWindow: number | undefined, maxTokens: number): void {
-    this.options.maxTokens = maxTokens;
-    if (contextWindow === undefined) delete this.options.contextWindow;
-    else this.options.contextWindow = contextWindow;
-  }
-
-  setPricing(
-    inputPerMTok: number,
-    outputPerMTok: number,
-    cacheReadPerMTok = inputPerMTok,
-    cacheWritePerMTok = inputPerMTok,
-  ): void {
-    this.inputCostPerMTok = inputPerMTok;
-    this.outputCostPerMTok = outputPerMTok;
-    this.cacheReadCostPerMTok = cacheReadPerMTok;
-    this.cacheWriteCostPerMTok = cacheWritePerMTok;
-  }
-
-  setApprovalPolicy(confirmMultiHost: boolean, planFirst: boolean): void {
-    this.options.confirmMultiHost = confirmMultiHost;
-    this.options.planFirst = planFirst;
-  }
-
-  setLlmRetry(config: LlmRetryConfig): void {
-    this.options.llmRetry = config;
-  }
-
-  setReasoningEffort(effort: EffortSetting): void {
-    this.reasoningEffort = toReasoningEffort(effort);
   }
 
   /** Messages retained for cross-task context; the active session persists them. */
@@ -122,10 +81,6 @@ export class AgentEngine implements AgentRuntime {
   /** Clear the cross-task context without touching transcripts or task files. */
   clearContext(): void {
     this.context.clear();
-  }
-
-  hasProvider(): boolean {
-    return this.provider !== undefined;
   }
 
   emit(event: AgentEvent): void {

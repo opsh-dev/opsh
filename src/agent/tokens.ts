@@ -1,6 +1,3 @@
-import type { LLMMessage, LLMToolDefinition } from '../llm/types.js';
-import { estimateMessagesChars } from './compaction.js';
-
 /**
  * Providers do not share a tokenizer, and calling one locally would add a
  * large dependency for every model family. A character ratio is accurate
@@ -45,15 +42,6 @@ export function promptBudget(contextWindow: number, maxOutputTokens: number): Pr
     reservedOutputTokens,
     bufferTokens,
   };
-}
-
-/** Characters of the complete request: system prompt, tools, and messages. */
-export function estimateRequestChars(
-  system: string,
-  messages: readonly LLMMessage[],
-  tools: readonly LLMToolDefinition[],
-): number {
-  return system.length + estimateMessagesChars(messages) + JSON.stringify(tools).length;
 }
 
 export function estimateTokens(chars: number, charsPerToken = DEFAULT_CHARS_PER_TOKEN): number {

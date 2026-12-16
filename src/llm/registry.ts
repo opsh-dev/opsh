@@ -88,14 +88,4 @@ export function modelPricing(model: LlmModelConfig | undefined, llm: LlmConfig):
   };
 }
 
-/** Compact capability string for the /models picker. */
-export function modelCapabilities(model: LlmModelConfig): string {
-  const parts: string[] = [];
-  if (model.contextWindow) parts.push(`${Math.round(model.contextWindow / 1000)}k ctx`);
-  if (model.supportsTools === false) parts.push('no tools');
-  if (model.supportsThinking) parts.push('thinking');
-  if (model.supportsVision) parts.push('vision');
-  return parts.join(' · ');
-}
-
 export { createProvider } from './providers.js';

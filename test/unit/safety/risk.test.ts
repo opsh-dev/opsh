@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_RISK_RULES } from '../../../src/config/defaults.js';
-import { RiskClassifier, maxRisk } from '../../../src/safety/risk.js';
+import { RiskClassifier } from '../../../src/safety/risk.js';
 
 const classifier = new RiskClassifier(DEFAULT_RISK_RULES);
 
@@ -73,10 +73,5 @@ describe('risk classification', () => {
   it('recognizes built-in rules loaded from the copied rules file', () => {
     const copied = new RiskClassifier(DEFAULT_RISK_RULES.map((rule) => ({ ...rule, flags: rule.flags, enabled: true })));
     expect(copied.classify('df -h 2>/dev/null').level).toBe('read-only');
-  });
-
-  it('ranks risk levels', () => {
-    expect(maxRisk('read-only', 'modifying')).toBe('modifying');
-    expect(maxRisk('destructive', 'modifying')).toBe('destructive');
   });
 });

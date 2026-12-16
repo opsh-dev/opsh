@@ -216,10 +216,6 @@ const paramSchemas: { [M in Method]: z.ZodType<Params<M>> } = {
   'context.refresh': cwd,
 };
 
-export function isMethod(value: string): value is Method {
-  return Object.hasOwn(paramSchemas, value);
-}
-
 /** Validate one method's parameters; throws a readable `Error` on failure. */
 export function parseParams<M extends Method>(method: M, raw: unknown): Params<M> {
   const parsed = paramSchemas[method].safeParse(raw ?? {});

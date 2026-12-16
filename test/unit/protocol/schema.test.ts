@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLIENT_HEADERS, isMethod, parseClientIdentity, parseParams } from '../../../src/protocol/schema.js';
+import { CLIENT_HEADERS, parseClientIdentity, parseParams } from '../../../src/protocol/schema.js';
 
 describe('protocol schema', () => {
   it('parses a client identity from headers', () => {
@@ -18,12 +18,6 @@ describe('protocol schema', () => {
         [CLIENT_HEADERS.version]: '1.0.0',
       }),
     ).toThrow(/invalid client identity/);
-  });
-
-  it('knows only declared methods', () => {
-    expect(isMethod('run.start')).toBe(true);
-    expect(isMethod('toString')).toBe(false);
-    expect(isMethod('run.exec')).toBe(false);
   });
 
   it('requires absolute directories and strict parameters', () => {

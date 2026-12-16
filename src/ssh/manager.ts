@@ -152,10 +152,6 @@ export class ConnectionManager extends EventEmitter {
     });
   }
 
-  connectedHosts(): string[] {
-    return this.hosts.filter((host) => this.status(host.name) === 'connected').map((host) => host.name);
-  }
-
   private setStatus(name: string, status: ConnectionStatus, patch: Partial<Managed> = {}): void {
     const managed = this.managed.get(name);
     if (!managed) return;

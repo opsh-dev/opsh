@@ -45,7 +45,7 @@ export function createEngine(options: EngineFactoryOptions): AgentEngine {
   const effort = toReasoningEffort(options.effort ?? 'default');
   const preset = APPROVAL_MODES[options.mode];
   options.approvals.setMode(options.mode);
-  const engine = new AgentEngine({
+  return new AgentEngine({
     ...(options.provider ? { provider: options.provider } : {}),
     executor: options.executor,
     approvals: options.approvals,
@@ -72,6 +72,4 @@ export function createEngine(options: EngineFactoryOptions): AgentEngine {
     ...(options.onEvent ? { onEvent: options.onEvent } : {}),
     ...(options.hooks ? { hooks: options.hooks } : {}),
   });
-  engine.setApprovalPolicy(preset.multiHostConfirmation, preset.planFirst);
-  return engine;
 }

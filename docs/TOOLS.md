@@ -24,9 +24,9 @@ approval, and audit rules.
 | `write_file` | Atomic write inside the workspace, with a diff and approval. | Atomic write on each target host, with a diff and approval. |
 | `edit_file` | Replaces one exact text block in a workspace file; `replace_all` replaces every occurrence. | Replaces one exact text block on each target host; `replace_all` replaces every occurrence. |
 | `multi_edit` | Applies several ordered edits to one workspace file in one approval and one diff. | Applies several ordered edits to one target file in one approval and one diff. |
-| `delete_file` | Moves the entry to `.opsh/trash` after a destructive approval. | Runs `rm -f` or `rm -rf` on each target host. |
-| `move_file` | Renames inside the workspace; an existing destination is refused. | Runs `mv` on each target host. |
-| `mkdir` | Creates a directory, including parents, in the workspace. | Runs `mkdir -p` on each target host. |
+| `delete_file` | Moves the entry to `.opsh/trash` after a destructive approval. | Deletes permanently over SFTP on each target host after a destructive approval; directories need `recursive`. |
+| `move_file` | Renames inside the workspace; an existing destination is refused. | Renames over SFTP on each target host; an existing destination file is replaced. |
+| `mkdir` | Creates a directory, including parents, in the workspace. | Creates a directory, including parents, over SFTP on each target host. |
 | `run_command` | Runs a shell command in the workspace with your local user privileges. Always asks; not sandboxed. | Runs a shell command on each target host with risk classification and approvals. |
 
 Two transfer tools remain deliberately cross-scope:
@@ -177,9 +177,10 @@ not added to the remote run journal (`opsh runs`).
 Remote operations keep the existing safety model:
 
 - `hosts` must be in the target set resolved by `/target` or the sidebar.
-- `run_command` and remote `delete_file` / `move_file` / `mkdir` are classified
-  by the target profile's command classifier. Unknown commands are `modifying`;
-  destructive commands ask with a danger badge.
+- `run_command` is classified by the target profile's command classifier.
+  Unknown commands are `modifying`; destructive commands ask with a danger
+  badge. `delete_file` is always destructive; `move_file` and `mkdir` are
+  modifying unless a path is critical.
 - The target's `platform` and `shell` select the classifier, the execution
   wrapper, the file tools, and the privilege model. `platform: auto` is
   detected after connect; while it is unresolved, every remote tool stays

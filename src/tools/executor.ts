@@ -21,10 +21,6 @@ import {
 } from './executor/unified.js';
 import {
   downloadFile as downloadFileTool,
-  localEdit as localEditTool,
-  localList as localListTool,
-  localRead as localReadTool,
-  localWrite as localWriteTool,
   uploadFile as uploadFileTool,
 } from './executor/local.js';
 import { isStringArray, type ToolRuntime } from './executor/runtime.js';
@@ -295,22 +291,6 @@ export class ToolExecutor implements ToolRuntime {
 
   mkdir(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
     return mkdirTool(this.scoped(context), input, context);
-  }
-
-  localList(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return localListTool(this.scoped(context), input, context);
-  }
-
-  localRead(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return localReadTool(this.scoped(context), input, context);
-  }
-
-  localWrite(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return localWriteTool(this.scoped(context), input, context);
-  }
-
-  localEdit(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return localEditTool(this.scoped(context), input, context);
   }
 
   uploadFile(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {

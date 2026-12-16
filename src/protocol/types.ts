@@ -240,11 +240,6 @@ export type ErrorCode =
   | 'denied'
   | 'internal';
 
-export interface WireError {
-  code: ErrorCode;
-  message: string;
-}
-
 /** A message the daemon pushes to one client, carried as one SSE frame. */
 export type ServerMessage =
   | ({ type: 'event' } & EventEnvelope)

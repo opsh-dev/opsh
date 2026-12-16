@@ -135,14 +135,6 @@ export class SessionController {
     return this.activeTab?.id;
   }
 
-  activeRuntime(): SessionRuntime | undefined {
-    return this.activeTab?.runtime;
-  }
-
-  activeStream(): TranscriptStream | undefined {
-    return this.activeTab?.stream;
-  }
-
   /**
    * Mark the session whose dialog is waiting. This never changes the active
    * tab; a hidden session is only added back to the strip so its tab can blink.

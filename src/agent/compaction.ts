@@ -30,29 +30,6 @@ export interface TailSplit {
 }
 
 /**
- * Split before an assistant message so the kept tail can never contain a
- * `tool_result` whose `tool_use` was summarized away. Keeping `keepTurns`
- * assistant messages retains their tool results as well.
- */
-export function splitForSummary(
-  messages: readonly LLMMessage[],
-  keepTurns: number,
-): TailSplit | undefined {
-  const assistantIndices: number[] = [];
-  messages.forEach((message, index) => {
-    if (message.role === 'assistant') assistantIndices.push(index);
-  });
-  if (assistantIndices.length === 0) return undefined;
-  const keep = Math.max(1, Math.floor(keepTurns));
-  const cut = assistantIndices[Math.max(0, assistantIndices.length - keep)]!;
-  if (cut <= 0) return undefined;
-  const older = messages.slice(0, cut);
-  const tail = messages.slice(cut);
-  if (older.length === 0 || tail.length === 0) return undefined;
-  return { older, tail };
-}
-
-/**
  * Split so the tail stays under a character budget while starting at an
  * assistant message. At least the newest assistant turn is kept even when it
  * alone is larger than the budget; the caller clips that tail afterwards.

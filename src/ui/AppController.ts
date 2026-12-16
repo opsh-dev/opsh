@@ -1,6 +1,5 @@
 import type { HostConfig, OpshConfig } from '../config/types.js';
 import { saveHostsFile } from '../config/loader.js';
-import { rulesDir } from '../util/paths.js';
 import { Redactor } from '../safety/redaction.js';
 import { modelApiKeyEnv, modelDisplay, modelKeySource } from '../llm/registry.js';
 import { refreshModelCatalogIfStale } from '../llm/catalogSource.js';
@@ -1040,10 +1039,6 @@ export class AppController implements Approver {
     this.nav.toggleTurn();
   }
 
-  toggleTurnExpanded(turnId?: string): void {
-    this.nav.toggleTurn(turnId);
-  }
-
   toggleLastOutput(): void {
     this.nav.toggleLastOutput();
   }
@@ -1289,9 +1284,5 @@ export class AppController implements Approver {
     await this.preferences.flush();
     await this.promptHistory.flush();
     if (server?.shared) await server.close();
-  }
-
-  configForDisplay(): { configFile: string; rulesDir: string } {
-    return { configFile: this.configFile, rulesDir: rulesDir() };
   }
 }

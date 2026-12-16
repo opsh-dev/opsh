@@ -60,17 +60,4 @@ export class Redactor {
     }
     return value;
   }
-
-  containsSecret(text: string): boolean {
-    for (const pattern of this.patterns) {
-      pattern.lastIndex = 0;
-      if (pattern.test(text)) return true;
-    }
-    return false;
-  }
-}
-
-/** Convenience for audit/transcript call sites that do not need replaying matches. */
-export function redactText(text: string): string {
-  return new Redactor().redact(text);
 }
