@@ -1,7 +1,9 @@
 import { DEFAULT_RISK_RULES } from '../config/defaults.js';
 import type { RiskLevel, RiskRule, TargetPlatform } from '../config/types.js';
 import { resolveTargetProfile, type TargetProfile } from '../core/profile.js';
+import { commandEffect } from './effects.js';
 import { findEgressViolation, type EgressOptions } from './egress.js';
+import { findSensitiveReadPath } from './paths.js';
 import { classifyPowerShell } from './powershell.js';
 import { whyNotReadOnly } from './readOnly.js';
 import { classifyVendor } from './vendor.js';
@@ -13,9 +15,17 @@ export interface RiskAssessment {
   reason?: string;
   /** False when the command fell through to the conservative default. */
   known: boolean;
+  /**
+   * Set on a `modifying` command whose every effect is recognized and limited
+   * to named services, packages, containers, or literal paths.
+   */
+  routine?: true;
 }
 
 const RANK: Record<RiskLevel, number> = { 'read-only': 0, modifying: 1, destructive: 2 };
+
+/** A routine change never hides an equally risky one that is not. */
+const severity = (assessment: RiskAssessment): number => RANK[assessment.level] - (assessment.routine ? 0.5 : 0);
 
 /** The assessment with the highest risk; the first one wins on a tie. */
 export function maxAssessment(assessments: RiskAssessment[]): RiskAssessment {
@@ -29,13 +39,19 @@ export function maxAssessment(assessments: RiskAssessment[]): RiskAssessment {
     };
   }
   return rest.reduce(
-    (best, next) => (RANK[next.level] > RANK[best.level] ? next : best),
+    (best, next) => (severity(next) > severity(best) ? next : best),
     first,
   );
 }
 
 /** Built-in destructive rules that match a bare word, which also appears in log searches and listings. */
 const BARE_WORD_RULES = new Set(['shutdown', 'disk-wipe']);
+
+/**
+ * Built-in destructive rules that misread a recognized command: `rm -f` of a
+ * temporary file, or a copy that only reads from `/etc`.
+ */
+const EFFECT_OVERRIDES = new Set(['rm-forced', 'etc-boot-write']);
 
 /** Redirections that discard or merge output, which built-in write rules should not report. */
 const HARMLESS_REDIRECTION = /\d*>&\d|(?:\d*|&)>>?\s*\/dev\/null(?![\w./-])/g;
@@ -73,7 +89,8 @@ export class RiskClassifier {
    * A command line is read-only only when every command in it is proven so and
    * every network destination is allowed by the egress policy. That proof
    * overrides the built-in pattern rules that would misread it, except
-   * destructive ones, and never overrides a rule the operator wrote.
+   * destructive ones, and never overrides a rule the operator wrote. Other
+   * command lines combine the patterns with the effect of each parsed command.
    */
   classify(command: string, profile?: TargetProfile): RiskAssessment {
     const effective = profile ?? resolveTargetProfile(undefined);
@@ -94,14 +111,14 @@ export class RiskClassifier {
       return classifyVendor(normalized, effective, this.egress);
     }
     const assessment = this.assess(normalized, effective.platform);
-    if (assessment.level !== 'read-only' || !this.egress) return assessment;
+    if ((assessment.level !== 'read-only' && !assessment.routine) || !this.egress) return assessment;
     const destination = findEgressViolation(normalized, this.egress);
     if (!destination) return assessment;
     return {
       level: 'modifying',
       ruleId: 'egress',
       description: `Network egress to ${destination} is not in the inventory or safety.egressAllowlist`,
-      reason: `This read-only command contacts ${destination}, which is not in the host inventory or safety.egressAllowlist.`,
+      reason: `This command contacts ${destination}, which is not in the host inventory or safety.egressAllowlist.`,
       known: true,
     };
   }
@@ -111,14 +128,32 @@ export class RiskClassifier {
       return { level: 'read-only', description: 'Empty command', ruleId: 'empty', known: true };
     }
     const unproven = whyNotReadOnly(normalized, platform);
+    const effect = unproven === undefined ? undefined : commandEffect(normalized, platform);
+    // Every command is recognized, so text patterns that match elsewhere in the line add nothing.
+    // Copying a secret is not an ordinary change, so a sensitive path keeps every pattern.
+    const recognized =
+      effect !== undefined &&
+      effect.level !== 'destructive' &&
+      findSensitiveReadPath(normalized, platform) === undefined;
     const withoutDiscards = normalized.replace(HARMLESS_REDIRECTION, ' ');
     let best: RiskRule | undefined;
     for (const { rule, regex, builtIn } of this.compiled) {
       const modifyingBuiltIn = builtIn && rule.risk === 'modifying';
       if (unproven === undefined && builtIn && (modifyingBuiltIn || BARE_WORD_RULES.has(rule.id))) continue;
+      if (recognized && builtIn && (modifyingBuiltIn || BARE_WORD_RULES.has(rule.id) || EFFECT_OVERRIDES.has(rule.id))) continue;
       regex.lastIndex = 0;
       if (!regex.test(modifyingBuiltIn ? withoutDiscards : normalized)) continue;
       if (!best || RANK[rule.risk] > RANK[best.risk]) best = rule;
+    }
+    if (effect && (!best || (effect.level === 'destructive' && best.risk !== 'destructive'))) {
+      return {
+        level: effect.level === 'destructive' ? 'destructive' : 'modifying',
+        ruleId: effect.ruleId,
+        description: effect.description,
+        known: true,
+        ...(effect.reason ? { reason: effect.reason } : {}),
+        ...(effect.level === 'routine' && recognized ? { routine: true as const } : {}),
+      };
     }
     if (best) {
       return {

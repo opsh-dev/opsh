@@ -271,7 +271,7 @@ Defaults live in code. `config.yaml` and `./opsh.yaml` are deep-merged, then val
 ## Safer defaults
 
 - Host keys: `strict`.
-- Unknown commands: `modifying`.
+- Unknown commands: `modifying`. Recognized changes are judged by the parsed command (`safety/effects.ts`), with the regex rules as a backstop.
 - Multi-host confirmation: on, threshold 1.
 - Approval: everything except read-only prompts by default.
 - Sudo commands: escalated to at least `modifying`; passwords never persisted.
