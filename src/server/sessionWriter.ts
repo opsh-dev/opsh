@@ -1,5 +1,10 @@
-import { contextTurnFromTask, type ConversationContextSnapshot } from '../agent/context.js';
-import { SessionStore, isSessionId, mergeContextSnapshot } from '../agent/session.js';
+import { contextTurnFromTask } from '../agent/context.js';
+import { SessionStore } from '../agent/session.js';
+import {
+  isSessionId,
+  mergeContextSnapshot,
+  type ConversationContextSnapshot,
+} from '../schema/session.js';
 import type { TaskRecord } from '../core/types.js';
 import type { Redactor } from '../safety/redaction.js';
 

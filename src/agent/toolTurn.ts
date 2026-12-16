@@ -19,7 +19,6 @@ export interface ToolTurnOptions {
   targetSet: Set<string>;
   run: RunTaskOptions;
   signal: AbortSignal;
-  planApproved: boolean;
   activity: ActivityRecorder;
 }
 
@@ -28,20 +27,18 @@ export interface ToolTurnResult {
   /** The task should end without sending these results back to the model. */
   stop: boolean;
   finalSummary?: string;
-  planApproved: boolean;
 }
 
 /**
  * Execute the tools requested by one model response.
  *
  * Read-only tools run together under the configured concurrency; a mutating
- * tool runs alone, in order. Multi-host remote mutations stay blocked until a
- * plan is approved. `propose_plan` and `summarize` can end the task here.
+ * tool runs alone, in order. `propose_plan` (when rejected) and `summarize` can
+ * end the task here.
  */
 export async function runToolTurn(options: ToolTurnOptions): Promise<ToolTurnResult> {
   const { runtime, task, toolUses, targetSet, run, signal, activity } = options;
   const { options: engine } = runtime;
-  let planApproved = options.planApproved;
   let finalSummary: string | undefined;
   let stop = false;
   const toolResults: LLMContentBlock[] = [];
@@ -50,7 +47,7 @@ export async function runToolTurn(options: ToolTurnOptions): Promise<ToolTurnRes
 
   const runOne = async (toolUse: LLMToolUseBlock): Promise<ToolResult> => {
     try {
-      return await runtime.executeTool(toolUse, task, targetSet, run, signal, planApproved);
+      return await runtime.executeTool(toolUse, task, targetSet, run, signal);
     } catch (error) {
       const message = engine.redactor.redact(
         error instanceof Error ? error.message : String(error),
@@ -116,7 +113,6 @@ export async function runToolTurn(options: ToolTurnOptions): Promise<ToolTurnRes
     record(toolUse, result);
     if (toolUse.name === 'propose_plan') {
       const plan = (result.data as { plan?: TaskPlan } | undefined)?.plan;
-      if (plan?.status === 'approved' || plan?.status === 'edited') planApproved = true;
       if (plan?.status === 'rejected') {
         task.plan = plan;
         task.planHash = createHash('sha256').update(plan.text, 'utf8').digest('hex');
@@ -141,7 +137,6 @@ export async function runToolTurn(options: ToolTurnOptions): Promise<ToolTurnRes
   return {
     toolResults,
     stop,
-    planApproved,
     ...(finalSummary !== undefined ? { finalSummary } : {}),
   };
 }

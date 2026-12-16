@@ -58,7 +58,7 @@ function result(stdout: string, overrides: Partial<CommandResult> = {}): Command
   };
 }
 
-const context = (): ToolContext => ({ taskId: 'task-output' }) as ToolContext;
+const context = (): ToolContext => ({ taskId: 'task-output', prompt: '' }) as ToolContext;
 
 describe('persisted tool output', () => {
   it('persists a large result and reads it back in bounded slices', async () => {

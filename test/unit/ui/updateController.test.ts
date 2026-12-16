@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { UpgradeOptions } from '../../../src/cli/upgrade.js';
+import type { UpgradeOptions } from '../../../src/update/upgrade.js';
 import { initialUIState, type UIState } from '../../../src/ui/state.js';
 import {
   UpdateController,

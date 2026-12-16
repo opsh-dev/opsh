@@ -38,13 +38,13 @@ describe('session delete shortcut', () => {
     (controller as unknown as { menu: { open: (kind: string) => void } }).menu.open('sessions');
 
     expect(controller.getSnapshot().menu?.items).toHaveLength(2);
-    controller.sessionDeleteShortcut();
+    controller.sessionShortcuts.sessionDeleteShortcut();
     expect(remove).not.toHaveBeenCalled();
     const armed = controller.getSnapshot().menu;
     expect(armed?.danger).toBe('session:ses_aaaaaaaa_1');
     expect(armed?.items).toHaveLength(2);
 
-    controller.sessionDeleteShortcut();
+    controller.sessionShortcuts.sessionDeleteShortcut();
     await Promise.resolve();
 
     expect(remove).toHaveBeenCalledWith('ses_aaaaaaaa_1', 'Fix nginx');
@@ -62,13 +62,13 @@ describe('session delete shortcut', () => {
       const { remove } = stubSessions(controller, [summary('ses_aaaaaaaa_1', 'Fix nginx')]);
       (controller as unknown as { menu: { open: (kind: string) => void } }).menu.open('sessions');
 
-      controller.sessionDeleteShortcut();
+      controller.sessionShortcuts.sessionDeleteShortcut();
       expect(controller.getSnapshot().menu?.danger).toBe('session:ses_aaaaaaaa_1');
 
       vi.advanceTimersByTime(2_001);
       expect(controller.getSnapshot().menu?.danger).toBeUndefined();
 
-      controller.sessionDeleteShortcut();
+      controller.sessionShortcuts.sessionDeleteShortcut();
       expect(remove).not.toHaveBeenCalled();
       expect(controller.getSnapshot().menu?.danger).toBe('session:ses_aaaaaaaa_1');
     } finally {
@@ -84,9 +84,9 @@ describe('session delete shortcut', () => {
     ]);
     (controller as unknown as { menu: { open: (kind: string) => void } }).menu.open('sessions');
 
-    controller.sessionDeleteShortcut();
-    controller.menuMove(1);
-    controller.sessionDeleteShortcut();
+    controller.sessionShortcuts.sessionDeleteShortcut();
+    controller.menu.move(1);
+    controller.sessionShortcuts.sessionDeleteShortcut();
 
     expect(remove).not.toHaveBeenCalled();
     expect(controller.getSnapshot().menu?.danger).toBe('session:ses_bbbbbbbb_2');
@@ -98,10 +98,10 @@ describe('session delete shortcut', () => {
     stubSessions(controller, [summary('ses_aaaaaaaa_1', 'Fix nginx')]);
     (controller as unknown as { menu: { open: (kind: string) => void } }).menu.open('sessions');
 
-    controller.sessionDeleteShortcut();
+    controller.sessionShortcuts.sessionDeleteShortcut();
     expect(controller.getSnapshot().menu?.danger).toBe('session:ses_aaaaaaaa_1');
 
-    controller.sessionRenameShortcut();
+    controller.sessionShortcuts.sessionRenameShortcut();
 
     const menu = controller.getSnapshot().menu;
     expect(menu?.kind).toBe('rename-session');

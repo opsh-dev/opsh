@@ -136,7 +136,7 @@ Shared prompt recall history is stored in `~/.local/share/opsh/prompt-history.js
 
 ### Direct commands
 
-`/run` lets the operator execute a command without the LLM. It is not a bypass: target containment, multi-host confirmation, risk classification, approvals, sudo prompting, timeouts, remote kill, redaction, and audit all still apply. Only the model request and the plan gate are skipped.
+`/run` lets the operator execute a command without the LLM. It is not a bypass: target containment, multi-host confirmation, risk classification, approvals, sudo prompting, timeouts, remote kill, redaction, and audit all still apply. Only the model request is skipped.
 
 ### Runbooks
 
@@ -144,7 +144,7 @@ A runbook is a YAML file of sequential commands and variables. It does not store
 
 ### Headless execution
 
-`opsh exec --target <expr> "<prompt>"` runs the same engine without a TUI. It uses the same target containment, risk classification, capability policy, audit, redaction, timeouts, and remote kill. It never prompts: read-only commands run normally, and modifying, destructive, write, sensitive-read, and plan/multi-host approvals are denied unless the operator passes `--allow-modifying`, `--allow-destructive`, `--allow-sensitive-read`, or `--allow-plan`. A write to a critical path carries the destructive risk and needs `--allow-destructive`; `--allow-modifying` alone is not enough. A configured `plan` profile remains a hard lock; `--mode build` is refused. SSH password, key passphrase, and sudo prompts fail instead of waiting. `--json` emits the same agent events as JSON lines. Exit status is `0` for completed, `1` for failed, and `130` for cancelled.
+`opsh exec --target <expr> "<prompt>"` runs the same engine without a TUI. It uses the same target containment, risk classification, capability policy, audit, redaction, timeouts, and remote kill. It never prompts: read-only commands run normally, and modifying, destructive, write, sensitive-read, and plan/multi-host approvals are denied unless the operator passes `--allow-modifying`, `--allow-destructive`, `--allow-sensitive-read`, or `--allow-plan`. A write, move, or new directory on a critical path carries the destructive risk and needs `--allow-destructive`; `--allow-modifying` alone is not enough. A configured `plan` profile remains a hard lock; `--mode build` is refused. SSH password, key passphrase, and sudo prompts fail instead of waiting. `--json` emits the same agent events as JSON lines. Exit status is `0` for completed, `1` for failed, and `130` for cancelled.
 
 ### Daemon
 
@@ -185,7 +185,7 @@ Prebuilt binaries are published on GitHub Releases with a `SHA256SUMS` file. The
 15. **No OS sandbox.** Commands run with the remote user's (or sudo's) full privileges. `opsh` does not use containers, seccomp, or least-privilege wrappers on the remote side.
 16. **Runbook variables are not secrets.** They are quoted literals (`sh`, PowerShell, or vendor quoting, depending on the target) and may appear in approvals, task history, and audit prompts. Do not put credentials in runbook YAML or `--set` values. Runbooks are sequential procedures, not a state manager or rollback engine.
 17. **Egress policy is not a firewall.** It checks destinations that `opsh` can parse from the command line. A client that reads its endpoint from a config file or environment (for example `kubectl`), a command that opens a raw socket, a redirect, or a destination chosen by remote output is not covered. Use host firewall rules, an egress proxy, or network policy for defense in depth.
-18. **Plan hashes are evidence, not a contract.** An approved plan is hashed and recorded with subsequent audit entries, and multi-host build tasks cannot run or write until a plan is approved. `opsh` does not yet prove that each executed command matches a step in the plan; per-command approval remains the enforcement point. Treat a plan as a review aid, not a capability grant.
+18. **Plan hashes are evidence, not a contract.** An approved plan is hashed and recorded with subsequent audit entries. Plans are optional: no command or write requires one, including on multi-host targets. `opsh` does not prove that each executed command matches a step in the plan; the host-list confirmation and per-command approval are the enforcement points. Treat a plan as a review aid, not a capability grant.
 19. **Sensitive-read detection is heuristic.** It looks for known secret paths in the command line and in `read_file`. A command that computes a path at runtime, reads a secret through an interpreter, or copies data with an unrecognized tool may not be detected. Redaction is still pattern-based.
 20. **The audit chain has no cross-process lock.** Writes are serialized within a process, and a writer re-reads the chain head when another process has appended since its last write, so the daemon, the TUI, and `opsh exec` normally keep one chain. Two processes appending in the same instant can still interleave and produce a link that fails verification. Ship records to a serialized sink if that matters.
 21. **Local transfers are text-only for now.** `upload_file` and `download_file` reject binary content; local text tools read UTF-8. Binary artifacts need a separate byte-preserving path.

@@ -6,7 +6,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { createInterface } from 'node:readline/promises';
 import { cacheDir, configDir, dataDir } from '../util/paths.js';
-import { isManagedInstall, isStandaloneInstall } from './upgrade.js';
+import { isManagedInstall, isStandaloneInstall } from '../update/upgrade.js';
 
 const PACKAGE = '@opsh-dev/opsh';
 const BLOCK_START = '# >>> opsh installer >>>';

@@ -19,44 +19,8 @@ import { detectionFailureMessage } from '../../core/targetRuntime.js';
 import { isApprovalMode } from '../../safety/modes.js';
 import { projectRunbooksDir, runbooksDir } from '../../util/paths.js';
 import { fail } from '../../startup.js';
-
-interface ParsedRunbookArgs {
-  flags: Map<string, string | true>;
-  sets: string[];
-  positional: string[];
-}
-
-function parseRunbookArgs(args: string[]): ParsedRunbookArgs {
-  const flags = new Map<string, string | true>();
-  const sets: string[] = [];
-  const positional: string[] = [];
-  for (let index = 0; index < args.length; index++) {
-    const arg = args[index]!;
-    if (arg === '--set') {
-      const value = args[++index];
-      if (!value) fail('opsh: --set requires name=value');
-      sets.push(value);
-      continue;
-    }
-    if (arg.startsWith('--set=')) {
-      sets.push(arg.slice('--set='.length));
-      continue;
-    }
-    if (arg.startsWith('--')) {
-      const key = arg.slice(2);
-      const next = args[index + 1];
-      if (next !== undefined && !next.startsWith('--')) {
-        flags.set(key, next);
-        index++;
-      } else {
-        flags.set(key, true);
-      }
-      continue;
-    }
-    positional.push(arg);
-  }
-  return { flags, sets, positional };
-}
+import { parseArgs } from '../args.js';
+import { nonInteractivePromptSecret, nonInteractivePrompts } from '../services.js';
 
 function stepLabel(count: number): string {
   return `${count} step${count === 1 ? '' : 's'}`;
@@ -213,7 +177,14 @@ export async function cmdRunbook(args: string[]): Promise<void> {
   const id = args[1];
   if (!id) fail('opsh: usage: opsh runbook run <id> --target <expr> [--set name=value]');
   const runbook = await loadRunbook(id);
-  const { flags, sets, positional } = parseRunbookArgs(args.slice(2));
+  let parsedArgs;
+  try {
+    parsedArgs = parseArgs(args.slice(2), { repeatable: ['set'] });
+  } catch (error) {
+    fail(`opsh: ${(error as Error).message}`);
+  }
+  const { flags, positional } = parsedArgs;
+  const sets = parsedArgs.repeatable.get('set') ?? [];
   if (positional.length > 0) {
     fail(`opsh: unexpected argument "${positional[0]}". Use --set name=value for variables.`);
   }
@@ -245,10 +216,9 @@ export async function cmdRunbook(args: string[]): Promise<void> {
   if (!flags.has('dry-run')) {
     // A real run goes to a server, like `opsh exec`: the shared daemon when
     // one runs, otherwise a private server in this process.
-    const [{ runExec }, { connectTaskServer }, { loadConfig }] = await Promise.all([
+    const [{ runExec }, { connectExecServer }] = await Promise.all([
       import('./execRun.js'),
       import('../taskServer.js'),
-      import('../../config/loader.js'),
     ]);
     await runExec(
       {
@@ -259,29 +229,15 @@ export async function cmdRunbook(args: string[]): Promise<void> {
         json: flags.has('json'),
         detach: false,
       },
-      async () =>
-        connectTaskServer('exec', {
-          use: flags.has('no-daemon') ? 'never' : (await loadConfig()).config.daemon.use,
-          start: flags.has('daemon'),
-          warn: (message) => process.stderr.write(`${message}\n`),
-        }),
+      () => connectExecServer(flags),
     );
     return;
   }
 
   const services = await createServices({
     approver: new HeadlessApprover(allow),
-    prompts: {
-      password: async (host: string): Promise<string> => {
-        throw new Error(`opsh: ${host} needs an SSH password; run opsh interactively instead.`);
-      },
-      passphrase: async (host: string, keyPath: string): Promise<string> => {
-        throw new Error(`opsh: ${keyPath} needs a passphrase for ${host}; run opsh interactively instead.`);
-      },
-    },
-    promptSecret: async (title: string, _label: string, host: string): Promise<string> => {
-      throw new Error(`opsh: ${title} for ${host} needs an interactive terminal.`);
-    },
+    prompts: nonInteractivePrompts(),
+    promptSecret: nonInteractivePromptSecret(),
     notice: (text, tone) => {
       if (tone === 'warn' || tone === 'error') process.stderr.write(`${text}\n`);
     },

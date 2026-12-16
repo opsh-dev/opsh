@@ -1,5 +1,12 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import {
+  CLIENT_CLOSE_PATH,
+  GLOBAL_EVENT_PATH,
+  matchRoute,
+  METHOD_ROUTES,
+  parseRunEventPath,
+} from '../protocol/routes.js';
 import { parseClientIdentity } from '../protocol/schema.js';
 import { MAX_BODY_BYTES, type ClientIdentity, type ErrorCode, type Method } from '../protocol/types.js';
 import { ConnectedClient, type ClientRegistry } from './clients.js';
@@ -37,11 +44,6 @@ interface HttpServerOptions {
   log: (line: string) => void;
 }
 
-interface Route {
-  method: Method;
-  params: Record<string, unknown>;
-}
-
 /** Create the loopback HTTP server. Every route is authenticated. */
 export function createHttpServer(options: HttpServerOptions): http.Server {
   const maxBody = options.maxBodyBytes ?? MAX_BODY_BYTES;
@@ -76,18 +78,18 @@ async function handle(
   const identity = info ? optionalIdentity(req, options.clients) : requiredIdentity(req, options.clients);
   const client = identity;
 
-  if (req.method === 'POST' && url.pathname === '/api/client/close') {
+  if (req.method === 'POST' && url.pathname === CLIENT_CLOSE_PATH) {
     options.clients.remove(client.id);
     res.writeHead(204).end();
     return;
   }
 
-  if (req.method === 'GET' && url.pathname === '/api/event') {
+  if (req.method === 'GET' && url.pathname === GLOBAL_EVENT_PATH) {
     openStream(req, res, options, client, undefined, 0);
     return;
   }
 
-  const runEvent = runEventPath(req, url);
+  const runEvent = runEventRequest(req, url);
   if (runEvent) {
     if (!options.hasRun(runEvent.runId)) {
       throw new HttpFailure(404, 'not-found', `opsh: run ${runEvent.runId} was not found`);
@@ -96,14 +98,15 @@ async function handle(
     return;
   }
 
-  const route = resolveRoute(req.method ?? 'GET', url, await readJson(req, maxBody));
+  const route = matchRoute(req.method ?? 'GET', url, await readJson(req, maxBody));
   if (!route) throw new HttpFailure(404, 'not-found', `opsh: no route for ${req.method} ${url.pathname}`);
   const result = await options.dispatch(client, route.method, route.params);
   sendJson(res, 200, result ?? {});
 }
 
 function isInfoRequest(req: IncomingMessage, url: URL): boolean {
-  return req.method === 'GET' && url.pathname === '/api/info';
+  const info = METHOD_ROUTES['daemon.info'];
+  return req.method === info.http && url.pathname === info.path;
 }
 
 function requiredIdentity(req: IncomingMessage, clients: ClientRegistry): ConnectedClient {
@@ -175,74 +178,10 @@ async function readJson(req: IncomingMessage, maxBytes: number): Promise<unknown
   }
 }
 
-function resolveRoute(httpMethod: string, url: URL, body: unknown): Route | undefined {
-  const segments = url.pathname.split('/').filter(Boolean);
-  if (segments[0] !== 'api') return undefined;
-  const object = isRecord(body) ? body : {};
-  const get = (index: number): string | undefined => segments[index];
-  const runId = (): string => decodeURIComponent(segments[2]!);
-
-  if (httpMethod === 'GET' && segments.length === 2 && get(1) === 'info') {
-    return { method: 'daemon.info', params: {} };
-  }
-  if (httpMethod === 'POST' && segments.length === 3 && get(1) === 'daemon' && get(2) === 'stop') {
-    return { method: 'daemon.stop', params: object };
-  }
-  if (httpMethod === 'POST' && segments.length === 2 && get(1) === 'run') {
-    return { method: 'run.start', params: object };
-  }
-  if (httpMethod === 'GET' && segments.length === 2 && get(1) === 'runs') {
-    const active = url.searchParams.get('active');
-    const sessionId = url.searchParams.get('sessionId');
-    return {
-      method: 'run.list',
-      params: {
-        ...(sessionId ? { sessionId } : {}),
-        ...(active === 'true' || active === '1' ? { active: true } : {}),
-      },
-    };
-  }
-  if (httpMethod === 'POST' && segments.length === 4 && get(1) === 'run') {
-    const action = get(3);
-    if (action === 'cancel') return { method: 'run.cancel', params: { runId: runId() } };
-    if (action === 'detach') return { method: 'run.detach', params: { runId: runId() } };
-    if (action === 'attach') {
-      return {
-        method: 'run.attach',
-        params: { runId: runId(), ...(object.fromSeq !== undefined ? { fromSeq: object.fromSeq } : {}) },
-      };
-    }
-  }
-  if (httpMethod === 'POST' && segments.length === 4 && get(1) === 'interaction' && get(3) === 'reply') {
-    return {
-      method: 'interaction.reply',
-      params: { interactionId: decodeURIComponent(segments[2]!), reply: object.reply },
-    };
-  }
-  if (httpMethod === 'POST' && segments.length === 3 && get(1) === 'hosts') {
-    const action = get(2);
-    if (action === 'watch') return { method: 'hosts.watch', params: object };
-    if (action === 'unwatch') return { method: 'hosts.unwatch', params: object };
-    if (action === 'connect') return { method: 'hosts.connect', params: object };
-    if (action === 'disconnect') return { method: 'hosts.disconnect', params: object };
-    if (action === 'reconnect') return { method: 'hosts.reconnect', params: object };
-  }
-  if (httpMethod === 'POST' && segments.length === 3 && get(1) === 'context' && get(2) === 'refresh') {
-    return { method: 'context.refresh', params: object };
-  }
-  return undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function runEventPath(req: IncomingMessage, url: URL): { runId: string; fromSeq: number } | undefined {
+function runEventRequest(req: IncomingMessage, url: URL): { runId: string; fromSeq: number } | undefined {
   if (req.method !== 'GET') return undefined;
-  const segments = url.pathname.split('/').filter(Boolean);
-  if (segments.length !== 4 || segments[0] !== 'api' || segments[1] !== 'run' || segments[3] !== 'event') {
-    return undefined;
-  }
+  const parsed = parseRunEventPath(url.pathname);
+  if (!parsed) return undefined;
   const query = url.searchParams.get('fromSeq');
   const header = req.headers['last-event-id'];
   const raw = query ?? (Array.isArray(header) ? header[0] : header);
@@ -250,7 +189,7 @@ function runEventPath(req: IncomingMessage, url: URL): { runId: string; fromSeq:
   if (!Number.isInteger(fromSeq) || fromSeq < 0) {
     throw new HttpFailure(400, 'bad-request', 'opsh: fromSeq must be a non-negative integer');
   }
-  return { runId: decodeURIComponent(segments[2]!), fromSeq };
+  return { runId: parsed.runId, fromSeq };
 }
 
 function openStream(

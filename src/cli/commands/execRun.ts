@@ -1,7 +1,7 @@
 import process from 'node:process';
 import { SessionStore } from '../../agent/session.js';
-import type { ConversationContextSnapshot } from '../../agent/context.js';
-import { loadConfig, loadHostsFile, loadProjectHosts, mergeHosts } from '../../config/loader.js';
+import type { ConversationContextSnapshot } from '../../schema/session.js';
+import { loadConfig } from '../../config/loader.js';
 import { resolveTarget } from '../../core/target.js';
 import { findAnyModel, modelDisplay } from '../../llm/registry.js';
 import type { RunbookDocument } from '../../agent/runbooks.js';
@@ -9,6 +9,7 @@ import type { HeadlessApprovals, RunInfo, RunRequest } from '../../protocol/type
 import { isApprovalMode } from '../../safety/modes.js';
 import { fail } from '../../startup.js';
 import { exitCodeFor, followRun } from '../daemonRun.js';
+import { loadHostInventory } from '../services.js';
 import type { TaskServer } from '../taskServer.js';
 
 export type ExecTask =
@@ -42,7 +43,7 @@ export async function runExec(options: ExecOptions, connect: () => Promise<TaskS
   }
   const model = options.modelId ? findAnyModel(config.llm, options.modelId) : undefined;
   if (options.modelId && !model) fail(`opsh: unknown model "${options.modelId}". Run "opsh models list".`);
-  const hosts = mergeHosts((await loadHostsFile()).hosts, await loadProjectHosts(cwd));
+  const { hosts } = await loadHostInventory(cwd);
   let resolved!: ReturnType<typeof resolveTarget>;
   try {
     resolved = resolveTarget(options.target, hosts);

@@ -221,9 +221,3 @@ export const themeDocumentSchema: z.ZodType<ThemeDocument> = z
 export function parseThemeShape(input: unknown): ThemeDocument {
   return themeDocumentSchema.parse(input);
 }
-
-/** True when a discovered JSON value looks like a theme document. */
-export function isThemeDocumentSource(input: unknown): input is Record<string, unknown> {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return false;
-  return 'base' in input;
-}

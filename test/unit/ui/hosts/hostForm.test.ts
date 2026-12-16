@@ -18,32 +18,32 @@ function values(controller: AppController): HostFormValues {
 describe('host form editing', () => {
   it('cycles auth methods without typing', () => {
     const controller = new AppController();
-    controller.openHostForm('add');
-    for (let index = 0; index < 4; index++) controller.hostFormNext(1);
+    controller.dialogs.openHostForm('add');
+    for (let index = 0; index < 4; index++) controller.dialogs.hostFormNext(1);
 
     expect(hostForm(controller).fieldIndex).toBe(4);
     expect(values(controller).auth).toBe('agent');
-    expect(controller.hostFormCycleAuth(1)).toBe(true);
+    expect(controller.dialogs.hostFormCycleChoice(1)).toBe(true);
     expect(values(controller).auth).toBe('key');
 
-    controller.hostFormCycleAuth(1);
-    controller.hostFormCycleAuth(1);
+    controller.dialogs.hostFormCycleChoice(1);
+    controller.dialogs.hostFormCycleChoice(1);
     expect(values(controller).auth).toBe('keyboard-interactive');
 
-    controller.hostFormSetValue('x');
+    controller.dialogs.hostFormSetValue('x');
     expect(values(controller).auth).toBe('keyboard-interactive');
 
-    controller.hostFormCycleAuth(1);
+    controller.dialogs.hostFormCycleChoice(1);
     expect(values(controller).auth).toBe('agent');
-    controller.hostFormCycleAuth(-1);
+    controller.dialogs.hostFormCycleChoice(-1);
     expect(values(controller).auth).toBe('keyboard-interactive');
   });
 
   it('does not cycle auth while another field is focused', () => {
     const controller = new AppController();
-    controller.openHostForm('add');
+    controller.dialogs.openHostForm('add');
 
-    expect(controller.hostFormCycleAuth(1)).toBe(false);
+    expect(controller.dialogs.hostFormCycleChoice(1)).toBe(false);
     expect(values(controller).auth).toBe('agent');
   });
 
@@ -70,62 +70,62 @@ describe('host form editing', () => {
 
   it('cycles platforms and follows the platform default shell', () => {
     const controller = new AppController();
-    controller.openHostForm('add');
-    for (let index = 0; index < 5; index++) controller.hostFormNext(1);
+    controller.dialogs.openHostForm('add');
+    for (let index = 0; index < 5; index++) controller.dialogs.hostFormNext(1);
     expect(hostFormFields(values(controller).auth, values(controller).platform)[hostForm(controller).fieldIndex]).toBe('platform');
     expect(values(controller).platform).toBe('auto');
 
-    controller.hostFormCycleAuth(1); // linux
-    controller.hostFormCycleAuth(1); // darwin
-    controller.hostFormCycleAuth(1); // freebsd
-    controller.hostFormCycleAuth(1); // windows
+    controller.dialogs.hostFormCycleChoice(1); // linux
+    controller.dialogs.hostFormCycleChoice(1); // darwin
+    controller.dialogs.hostFormCycleChoice(1); // freebsd
+    controller.dialogs.hostFormCycleChoice(1); // windows
     expect(values(controller).platform).toBe('windows');
     expect(values(controller).shell).toBe('powershell');
 
-    controller.hostFormNext(1);
+    controller.dialogs.hostFormNext(1);
     expect(hostFormFields(values(controller).auth, values(controller).platform)[hostForm(controller).fieldIndex]).toBe('shell');
-    controller.hostFormCycleAuth(1);
+    controller.dialogs.hostFormCycleChoice(1);
     expect(values(controller).shell).not.toBe('powershell');
   });
 
   it('skips key path in navigation unless key auth is selected', () => {
     const controller = new AppController();
-    controller.openHostForm('add');
-    for (let index = 0; index < 4; index++) controller.hostFormNext(1);
+    controller.dialogs.openHostForm('add');
+    for (let index = 0; index < 4; index++) controller.dialogs.hostFormNext(1);
 
     expect(hostForm(controller).fieldIndex).toBe(4);
     expect(values(controller).auth).toBe('agent');
-    controller.hostFormCycleAuth(1);
+    controller.dialogs.hostFormCycleChoice(1);
     expect(values(controller).auth).toBe('key');
 
-    controller.hostFormNext(1);
+    controller.dialogs.hostFormNext(1);
     expect(hostForm(controller).fieldIndex).toBe(5);
-    controller.hostFormSetValue('~/.ssh/id');
+    controller.dialogs.hostFormSetValue('~/.ssh/id');
     expect(values(controller).keyPath).toBe('~/.ssh/id');
 
-    controller.hostFormNext(-1);
-    controller.hostFormCycleAuth(1);
+    controller.dialogs.hostFormNext(-1);
+    controller.dialogs.hostFormCycleChoice(1);
     expect(values(controller).auth).toBe('password');
 
-    for (let index = 0; index < 2; index++) controller.hostFormNext(1);
+    for (let index = 0; index < 2; index++) controller.dialogs.hostFormNext(1);
     expect(hostForm(controller).fieldIndex).toBe(6);
-    controller.hostFormSetValue('web,prod');
+    controller.dialogs.hostFormSetValue('web,prod');
     expect(values(controller).tags).toBe('web,prod');
     expect(values(controller).keyPath).toBe('~/.ssh/id');
   });
 
   it('sets field values from native inputs', () => {
     const controller = new AppController();
-    controller.openHostForm('add');
+    controller.dialogs.openHostForm('add');
 
-    controller.hostFormSetValue('web');
+    controller.dialogs.hostFormSetValue('web');
     expect(values(controller).name).toBe('web');
 
-    controller.hostFormNext(1);
-    controller.hostFormSetValue('10.0.0.1');
+    controller.dialogs.hostFormNext(1);
+    controller.dialogs.hostFormSetValue('10.0.0.1');
     expect(values(controller).address).toBe('10.0.0.1');
 
-    controller.hostFormNext(-1);
+    controller.dialogs.hostFormNext(-1);
     expect(hostForm(controller).fieldIndex).toBe(0);
     expect(values(controller).name).toBe('web');
   });

@@ -1,4 +1,5 @@
 import { basicAuth } from './auth.js';
+import { requestFor } from './routes.js';
 import { requestHttp } from './transport.js';
 import type { DaemonInfo, DaemonRegistration } from './types.js';
 
@@ -12,8 +13,9 @@ export async function probeDaemon(
   timeoutMs = 1_000,
 ): Promise<DaemonInfo | undefined> {
   try {
-    const result = await requestHttp(new URL('/api/info', registration.url).toString(), {
-      method: 'GET',
+    const request = requestFor('daemon.info', {});
+    const result = await requestHttp(new URL(request.path, registration.url).toString(), {
+      method: request.http,
       headers: { authorization: basicAuth(registration.password) },
       timeoutMs,
     });

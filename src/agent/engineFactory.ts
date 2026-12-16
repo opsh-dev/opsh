@@ -1,4 +1,5 @@
 import type { OpshConfig } from '../config/types.js';
+import type { HookRegistry } from '../core/hooks.js';
 import type { TargetRuntime } from '../core/targetRuntime.js';
 import type { LlmModelConfig } from '../llm/config.js';
 import { toReasoningEffort, type EffortSetting } from '../llm/effort.js';
@@ -27,6 +28,7 @@ export interface EngineFactoryOptions {
   /** Window learned outside the configuration, used when the model has none. */
   contextWindow?: number;
   onEvent?: (event: AgentEvent) => void;
+  hooks?: HookRegistry;
 }
 
 /**
@@ -43,7 +45,7 @@ export function createEngine(options: EngineFactoryOptions): AgentEngine {
   const effort = toReasoningEffort(options.effort ?? 'default');
   const preset = APPROVAL_MODES[options.mode];
   options.approvals.setMode(options.mode);
-  const engine = new AgentEngine({
+  return new AgentEngine({
     ...(options.provider ? { provider: options.provider } : {}),
     executor: options.executor,
     approvals: options.approvals,
@@ -65,10 +67,8 @@ export function createEngine(options: EngineFactoryOptions): AgentEngine {
     cacheWriteCostPerMTok: pricing.cacheWritePerMTok,
     confirmThreshold: config.app.confirmThreshold,
     confirmMultiHost: preset.multiHostConfirmation,
-    planFirst: preset.planFirst,
     tasksDir: tasksDir(),
     ...(options.onEvent ? { onEvent: options.onEvent } : {}),
+    ...(options.hooks ? { hooks: options.hooks } : {}),
   });
-  engine.setApprovalPolicy(preset.multiHostConfirmation, preset.planFirst);
-  return engine;
 }

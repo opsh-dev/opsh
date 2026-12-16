@@ -24,9 +24,9 @@ approval, and audit rules.
 | `write_file` | Atomic write inside the workspace, with a diff and approval. | Atomic write on each target host, with a diff and approval. |
 | `edit_file` | Replaces one exact text block in a workspace file; `replace_all` replaces every occurrence. | Replaces one exact text block on each target host; `replace_all` replaces every occurrence. |
 | `multi_edit` | Applies several ordered edits to one workspace file in one approval and one diff. | Applies several ordered edits to one target file in one approval and one diff. |
-| `delete_file` | Moves the entry to `.opsh/trash` after a destructive approval. | Runs `rm -f` or `rm -rf` on each target host. |
-| `move_file` | Renames inside the workspace; an existing destination is refused. | Runs `mv` on each target host. |
-| `mkdir` | Creates a directory, including parents, in the workspace. | Runs `mkdir -p` on each target host. |
+| `delete_file` | Moves the entry to `.opsh/trash` after a destructive approval. | Deletes permanently over SFTP on each target host after a destructive approval; directories need `recursive`. |
+| `move_file` | Renames inside the workspace; an existing destination is refused. | Renames over SFTP on each target host; an existing destination is refused. |
+| `mkdir` | Creates a directory, including parents, in the workspace. | Creates a directory, including parents, over SFTP on each target host. |
 | `run_command` | Runs a shell command in the workspace with your local user privileges. Always asks; not sandboxed. | Runs a shell command on each target host with risk classification and approvals. |
 
 Two transfer tools remain deliberately cross-scope:
@@ -177,9 +177,10 @@ not added to the remote run journal (`opsh runs`).
 Remote operations keep the existing safety model:
 
 - `hosts` must be in the target set resolved by `/target` or the sidebar.
-- `run_command` and remote `delete_file` / `move_file` / `mkdir` are classified
-  by the target profile's command classifier. Unknown commands are `modifying`;
-  destructive commands ask with a danger badge.
+- `run_command` is classified by the target profile's command classifier.
+  Unknown commands are `modifying`; destructive commands ask with a danger
+  badge. `delete_file` is always destructive; `move_file` and `mkdir` are
+  modifying unless a path is critical.
 - The target's `platform` and `shell` select the classifier, the execution
   wrapper, the file tools, and the privilege model. `platform: auto` is
   detected after connect; while it is unresolved, every remote tool stays
@@ -194,8 +195,13 @@ Remote operations keep the existing safety model:
   needs no `ls`, `rm`, `mv`, or `mkdir`; vendor profiles have no SFTP and these
   tools fail closed.
 - `grep` and `glob` use native `grep`/`find` on resolved Linux targets, with
-  exclusions for sensitive files and common build directories. Other profiles,
-  and unresolved targets, use the bounded SFTP walker.
+  exclusions for common build directories. Other profiles, unresolved targets,
+  and hosts whose `grep` lacks the needed options use the bounded SFTP walker.
+  Both return the same format as a local search. With either method, `grep`
+  applies the sensitive-path rules of `read_file` to each file and returns
+  nothing from the sensitive ones; `glob` can still list their names.
+- `move_file` and `mkdir` on a critical path such as `/etc` carry the
+  destructive risk, like `write_file`. For a move, either path counts.
 - Remote recursive delete walks the tree with `lstat`, removes symlinks instead
   of following them, and refuses more than 10,000 entries or 32 levels below the
   requested path.
@@ -219,8 +225,7 @@ The approval mode remains the single operator-facing switch:
   local command.
 - **`build`** asks before every write, edit, delete, move, mkdir, transfer, and
   local command. Remote commands ask according to risk; proven read-only
-  commands run normally. On multi-host tasks, remote mutations are refused until
-  a plan is approved.
+  commands run normally, on one host or several.
 
 Local approvals still use scope-specific request kinds (`local-read`,
 `local-write`, `local-delete`, `local-move`, `local-mkdir`, and `local-exec`),
@@ -234,11 +239,14 @@ and runbook runs fail closed for local mutations, transfers, and local commands.
 
 ## Architecture
 
-- `src/tools/executor/unified.ts` resolves `scope` and routes the operation.
-- `src/tools/executor/local.ts` implements workspace reads, writes, edits,
-  deletes, moves, mkdir, and local command execution.
-- `src/tools/executor/files.ts` and `src/tools/executor/commands.ts` implement
-  the remote file and command paths.
+- `src/tools/executor/scope.ts` resolves `scope`, checks target containment, and
+  opens the workspace or the hosts for a file tool.
+- `src/tools/executor/files.ts` (read, write, edit, list), `search.ts` (glob,
+  grep), and `pathOps.ts` (delete, move, mkdir) hold one implementation per tool
+  for both scopes. `fileOps.ts` has the two file backends they use.
+- `src/tools/executor/transfer.ts` uploads and downloads files.
+- `src/tools/executor/shell.ts` routes `run_command` and runs local commands;
+  `commands.ts` runs every remote action.
 - `src/tools/executor/edits.ts` applies ordered exact edits for `edit_file` and
   `multi_edit`.
 - `src/tools/executor/outputs.ts` persists redacted output for `read_output`.
@@ -252,8 +260,8 @@ and runbook runs fail closed for local mutations, transfers, and local commands.
 - `src/safety/approval.ts` and `src/safety/policy.ts` map capabilities, scope,
   and risk to `allow`, `ask`, or `deny`.
 - `src/tools/registry.ts` is the single model-facing catalog. Each tool
-  declares a zod input schema, plan/parallel/plan-gate metadata, and one
-  handler. `toolsForMode` hides mutations in plan mode and transfers when a
+  declares a zod input schema, plan/parallel metadata, its transcript
+  label and summary, and one handler. `toolsForMode` hides mutations in plan mode and transfers when a
   workspace or target set is unavailable, and every model call is validated
   before it reaches the executor. Invalid arguments return a repair message
   with the failing paths instead of an opaque tool failure.

@@ -1,7 +1,11 @@
 import { groupOrder, hostGroup, UNGROUPED } from '../../core/group.js';
 import type { HostView } from '../../core/types.js';
-import { titleFromPrompt, type SessionSummary } from '../../agent/session.js';
-import { branchTurns, type ContextTurn } from '../../agent/context.js';
+import {
+  branchTurns,
+  titleFromPrompt,
+  type ContextTurn,
+  type SessionSummary,
+} from '../../schema/session.js';
 import { EFFORT_SETTINGS, type EffortSetting } from '../../llm/effort.js';
 import { APPROVAL_MODE_ORDER, type ApprovalMode } from '../../safety/modes.js';
 import {
@@ -13,7 +17,7 @@ import {
 } from '../design.js';
 import { dialogActionsWidth } from '../dialogActions.js';
 import { formatStatus } from '../format.js';
-import { KEY_BINDINGS } from '../input/help.js';
+import { KEY_BINDINGS } from '../input/bindings.js';
 import {
   PICK_LABELS,
   groupActions,

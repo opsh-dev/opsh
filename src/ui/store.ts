@@ -84,24 +84,6 @@ export class UIStore {
     this.notice(text, 'error');
   }
 
-  /** Add a titled, bordered report for structured command output. */
-  report(
-    title: string,
-    text: string,
-    tone: 'info' | 'warn' | 'error' | 'success' = 'info',
-    footer?: string,
-  ): void {
-    this.addTranscript({
-      id: this.nextTranscriptId(),
-      kind: 'report',
-      title,
-      text,
-      at: Date.now(),
-      tone,
-      ...(footer ? { footer } : {}),
-    });
-  }
-
   /**
    * Fold the transcript items produced by a slash command into one You block.
    * Report titles are dropped because the command line already names the

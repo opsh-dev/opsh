@@ -1,29 +1,31 @@
 import type { HostConfig } from '../../config/types.js';
-import type { ConversationContextSnapshot, ContextTurn } from '../../agent/context.js';
-import { branchTurns, contextTurnFromTask, newTurnId } from '../../agent/context.js';
-import { MAX_SESSION_TITLE_CHARS } from '../../agent/title.js';
-import type { LlmModelConfig } from '../../llm/config.js';
+import { contextTurnFromTask } from '../../agent/context.js';
 import {
+  branchTurns,
   DEFAULT_SESSION_TITLE,
-  SessionStore,
   hasSessionContent,
+  mergeContextSnapshot,
+  newTurnId,
   titleFromPrompt,
+  type ContextTurn,
+  type ConversationContextSnapshot,
   type SessionFile,
   type SessionSummary,
   type SessionUi,
-  mergeContextSnapshot,
-} from '../../agent/session.js';
-import { resolveTarget, targetCountLabel } from '../../core/target.js';
+} from '../../schema/session.js';
+import { MAX_SESSION_TITLE_CHARS } from '../../agent/title.js';
+import type { LlmModelConfig } from '../../llm/config.js';
+import { SessionStore } from '../../agent/session.js';
 import type { TaskRecord } from '../../core/types.js';
 import { modelDisplay } from '../../llm/registry.js';
 import type { Redactor } from '../../safety/redaction.js';
-import type { Tone } from '../format.js';
+import type { UiTranscriptDeps } from '../controllerDeps.js';
 import { buildSessionHistory } from './sessionHistory.js';
+import { activeContext, scratchViewFor, sessionViewForFile } from './sessionView.js';
 import { restoreTruncatedTaskHistory } from './taskBackfill.js';
 import { TabViewStore, type TabViewBridge, type TabViewState } from './tabView.js';
 import type { SessionTabState, SessionTabTransition, UIState } from '../state.js';
 import type { TranscriptStream } from '../transcript/transcriptStream.js';
-import type { TranscriptItem } from '../transcript/types.js';
 
 export interface SessionRuntime {
   readonly model?: LlmModelConfig;
@@ -55,22 +57,7 @@ function normalizeLabel(value: string): string | undefined {
   return clean.length > 60 ? `${clean.slice(0, 59)}…` : clean;
 }
 
-/** The context visible in a tab: the active branch, not every sibling turn. */
-function activeContext(context: ConversationContextSnapshot): ConversationContextSnapshot {
-  return {
-    summary: context.summary,
-    turns: branchTurns(context.turns, context.leafId),
-    ...(context.leafId ? { leafId: context.leafId } : {}),
-  };
-}
-
-export interface SessionControllerDeps {
-  getState: () => UIState;
-  update: (patch: Partial<UIState>) => void;
-  addTranscript: (item: TranscriptItem) => void;
-  nextTranscriptId: () => string;
-  notice: (text: string, tone?: Tone) => void;
-  error: (text: string) => void;
+export interface SessionControllerDeps extends UiTranscriptDeps {
   resetStreaming: () => void;
   redactor: () => Redactor;
   runtime: () => SessionRuntime;
@@ -146,14 +133,6 @@ export class SessionController {
   /** The active tab id, including while its task runs in the background. */
   activeId(): string | undefined {
     return this.activeTab?.id;
-  }
-
-  activeRuntime(): SessionRuntime | undefined {
-    return this.activeTab?.runtime;
-  }
-
-  activeStream(): TranscriptStream | undefined {
-    return this.activeTab?.stream;
   }
 
   /**
@@ -244,7 +223,19 @@ export class SessionController {
     if (existing) return existing;
     if (!this.deps.taskRunningElsewhere?.(file.meta.id)) this.adoptPending(file);
     const id = file.meta.id;
-    const viewStore = new TabViewStore(id, view ?? this.viewForFile(file), this.bridge(id));
+    const viewStore = new TabViewStore(
+      id,
+      view ??
+        sessionViewForFile({
+          file,
+          state: this.deps.getState(),
+          hosts: this.deps.hostConfigs(),
+          nextTranscriptId: () => this.deps.nextTranscriptId(),
+          currentModelId:
+            this.activeTab?.runtime.model?.id ?? this.deps.runtime()?.model?.id,
+        }),
+      this.bridge(id),
+    );
     const bundle = this.deps.createTab?.(id, viewStore, file) ?? {
       runtime: this.deps.runtime(),
       stream: this.fallbackStream,
@@ -296,90 +287,6 @@ export class SessionController {
       ...(transition ? { sessionTabTransition: transition } : {}),
     });
     this.deps.onActivate?.(tab.id);
-  }
-
-  private viewForFile(file: SessionFile): TabViewState {
-    const state = this.deps.getState();
-    const hosts = this.deps.hostConfigs();
-    const ui = file.ui;
-    const savedHosts = ui?.targetHosts ? new Set(ui.targetHosts) : undefined;
-    let targetExpression = 'all';
-    let targetHosts = hosts.map((host) => host.name);
-    if (ui?.targetHosts && ui.targetHosts.length === 0) {
-      // An intentionally empty target set makes the session local-only. Keep it
-      // empty instead of falling back to every host after a restart.
-      targetExpression = 'manual';
-      targetHosts = [];
-    } else if (savedHosts) {
-      // Never let a restored or forked session widen its target set. Resolve
-      // the expression for display, but keep only hosts that were saved.
-      const existing = hosts
-        .map((host) => host.name)
-        .filter((name) => savedHosts.has(name));
-      if (ui?.targetExpression && ui.targetExpression !== 'manual') {
-        try {
-          const resolved = resolveTarget(ui.targetExpression, hosts);
-          const narrowed = resolved.hosts
-            .map((host) => host.name)
-            .filter((name) => savedHosts.has(name));
-          if (narrowed.length > 0) {
-            targetExpression =
-              narrowed.length === resolved.hosts.length ? resolved.expression : 'manual';
-            targetHosts = narrowed;
-          } else {
-            targetExpression = 'manual';
-            targetHosts = existing;
-          }
-        } catch {
-          targetExpression = 'manual';
-          targetHosts = existing;
-        }
-      } else {
-        targetExpression = 'manual';
-        targetHosts = existing;
-      }
-    } else if (ui?.targetExpression) {
-      try {
-        const resolved = resolveTarget(ui.targetExpression, hosts);
-        if (resolved.hosts.length > 0) {
-          targetExpression = resolved.expression;
-          targetHosts = resolved.hosts.map((host) => host.name);
-        }
-      } catch {
-        // Older sessions without a saved host list keep the previous behavior.
-      }
-    }
-    const branch = branchTurns(file.context.turns, file.context.leafId);
-    const branchLabel = branch.at(-1)?.label;
-    const history = buildSessionHistory(activeContext(file.context), () => this.deps.nextTranscriptId());
-    const currentModelId =
-      this.activeTab?.runtime.model?.id ?? this.deps.runtime()?.model?.id ?? state.modelId;
-    const mode =
-      state.approvalLocked
-        ? state.approvalMode
-        : ui?.approvalMode ?? state.approvalMode;
-    const effort =
-      ui?.effort !== undefined && ui.modelId === currentModelId ? ui.effort : state.effort;
-    return {
-      transcript: history.items,
-      turns: history.turns,
-      activeTurnId: undefined,
-      taskRunning: false,
-      cancelArmed: false,
-      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
-      contextTokens: ui?.contextTokens ?? 0,
-      contextWindow: ui?.contextWindow ?? 0,
-      targetExpression,
-      targetHosts,
-      targetLabel: targetCountLabel(targetExpression, targetHosts.length, hosts.length),
-      branchLabel,
-      approvalMode: mode,
-      showWelcome: history.items.length === 0 && file.meta.title === DEFAULT_SESSION_TITLE,
-      scrollBack: 0,
-      modelId: state.modelId,
-      modelLabel: state.modelLabel,
-      effort,
-    };
   }
 
   currentId(): string | undefined {
@@ -859,7 +766,11 @@ export class SessionController {
       showWelcome?: boolean;
     } = {},
   ): Promise<SessionTabState> {
-    const view = this.scratchView(options.showWelcome ?? false);
+    const view = scratchViewFor({
+      state: this.deps.getState(),
+      ...(this.activeTab ? { current: this.activeTab.view.snapshot() } : {}),
+      showWelcome: options.showWelcome ?? false,
+    });
     const file = this.store.create();
     file.ui = this.sessionUiFor(view);
     const tab = this.createTab(file, view, options.transient ?? true);
@@ -885,31 +796,6 @@ export class SessionController {
       }
     }
     return to;
-  }
-
-  private scratchView(showWelcome = false): TabViewState {
-    const current = this.activeTab?.view.snapshot();
-    const state = this.deps.getState();
-    return {
-      transcript: [],
-      turns: {},
-      activeTurnId: undefined,
-      taskRunning: false,
-      cancelArmed: false,
-      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
-      contextTokens: 0,
-      contextWindow: current?.contextWindow ?? 0,
-      targetExpression: current?.targetExpression ?? state.targetExpression,
-      targetHosts: current ? [...current.targetHosts] : [...state.targetHosts],
-      targetLabel: current?.targetLabel ?? state.targetLabel,
-      branchLabel: undefined,
-      approvalMode: current?.approvalMode ?? state.approvalMode,
-      showWelcome,
-      scrollBack: 0,
-      modelId: current?.modelId ?? state.modelId,
-      modelLabel: current?.modelLabel ?? state.modelLabel,
-      effort: current?.effort ?? state.effort,
-    };
   }
 
   async resume(id: string): Promise<void> {

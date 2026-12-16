@@ -31,7 +31,7 @@ function call(name: string, input: Record<string, unknown>): LLMToolUseBlock {
   return { type: 'tool_use', id: 'call-1', name, input };
 }
 
-function runtime(readOnly = false, planFirst = false): {
+function runtime(readOnly = false): {
   runtime: AgentRuntime;
   runCommand: ReturnType<typeof vi.fn>;
   events: ToolStreamEvent[];
@@ -58,7 +58,6 @@ function runtime(readOnly = false, planFirst = false): {
     runtime: {
       readOnly,
       options: {
-        planFirst,
         executor: {
           options: { classifier },
           runCommand,
@@ -200,8 +199,8 @@ describe('executeTool lifecycle', () => {
     expect(planned.events.map((event) => event.type)).toEqual(['tool-start', 'tool-result']);
   });
 
-  it('settles the multi-host plan gate without dispatching', async () => {
-    const { runtime: agentRuntime, runCommand, events } = runtime(false, true);
+  it('dispatches a multi-host command without a plan', async () => {
+    const { runtime: agentRuntime, runCommand } = runtime();
     const result = await executeTool(
       agentRuntime,
       call('run_command', { scope: 'remote', hosts: ['web-01', 'web-02'], command: 'uptime' }),
@@ -210,20 +209,7 @@ describe('executeTool lifecycle', () => {
       run(['web-01', 'web-02']),
       new AbortController().signal,
     );
-    expect(result).toMatchObject({ ok: false, summary: expect.stringContaining('plan is required') });
-    expect(runCommand).not.toHaveBeenCalled();
-    expect(events.map((event) => event.type)).toEqual(['tool-start', 'tool-result']);
-
-    const approved = await executeTool(
-      agentRuntime,
-      call('run_command', { scope: 'remote', hosts: ['web-01', 'web-02'], command: 'uptime' }),
-      task(),
-      new Set(['web-01', 'web-02']),
-      run(['web-01', 'web-02']),
-      new AbortController().signal,
-      true,
-    );
-    expect(approved.ok).toBe(true);
+    expect(result.ok).toBe(true);
     expect(runCommand).toHaveBeenCalledOnce();
   });
 

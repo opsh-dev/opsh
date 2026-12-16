@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { toolCatalogEntry, toolCatalogNames } from '../../../src/tools/catalog.js';
 import {
   isParallelTool,
-  isPlanGatedTool,
   toolSpec,
+  toolCountKey,
+  toolLabel,
   toolsForMode,
+  toolStartInfo,
 } from '../../../src/tools/registry.js';
 
 describe('tool registry', () => {
@@ -21,6 +22,14 @@ describe('tool registry', () => {
     const parsed = toolSpec('run_command')!.parse({ hosts: ['web-01'], command: 'uptime' });
     expect(parsed.ok).toBe(true);
     if (parsed.ok) expect(parsed.input).toMatchObject({ hosts: ['web-01'], command: 'uptime' });
+  });
+
+  it('advertises only the file modes write_file accepts', () => {
+    const spec = toolSpec('write_file')!;
+    const input = { scope: 'local', path: 'run.sh', content: 'x' };
+    expect(spec.definition.input_schema.properties.mode).toMatchObject({ maximum: 0o777 });
+    expect(spec.parse({ ...input, mode: 0o755 }).ok).toBe(true);
+    expect(spec.parse({ ...input, mode: 0o4755 }).ok).toBe(false);
   });
 
   it('rejects invalid arguments with a repair message', () => {
@@ -46,18 +55,27 @@ describe('tool registry', () => {
     expect(isParallelTool('read_file')).toBe(true);
     expect(isParallelTool('grep')).toBe(true);
     expect(isParallelTool('run_command')).toBe(false);
-    expect(isPlanGatedTool('run_command')).toBe(true);
-    expect(isPlanGatedTool('write_file')).toBe(true);
-    expect(isPlanGatedTool('upload_file')).toBe(false);
+  });
+
+  it('describes a call for the transcript', () => {
+    expect(toolStartInfo('read_file', { path: ' /etc/hosts ' })).toEqual({
+      summary: 'read-only: read /etc/hosts',
+      label: 'read /etc/hosts',
+      detail: '/etc/hosts',
+      risk: 'read-only',
+    });
+    expect(toolStartInfo('run_command', { command: 'df -h' }, 'read-only').summary).toBe(
+      'read-only: df -h',
+    );
+    expect(toolStartInfo('move_file', { from: 'a', to: 'b' }).detail).toBe('a -> b');
+    expect(toolStartInfo('unknown_tool', {})).toMatchObject({ summary: 'unknown_tool' });
+    expect(toolLabel('unknown_tool')).toBe('unknown_tool');
+    expect(toolCountKey('unknown_tool')).toBe('other');
   });
 
   it('defines every tool once with a consistent model schema', () => {
     const names = toolsForMode(false, true, true).map((tool) => tool.name);
     expect(names).toHaveLength(23);
-    for (const name of names) {
-      expect(toolCatalogEntry(name), `missing transcript metadata for ${name}`).toBeDefined();
-    }
-    expect([...toolCatalogNames()].sort()).toEqual([...names].sort());
     expect(new Set(names).size).toBe(names.length);
     for (const name of names) {
       const spec = toolSpec(name);

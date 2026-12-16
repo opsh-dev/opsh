@@ -1,91 +1,9 @@
 #!/usr/bin/env node
 import process from 'node:process';
 import { OPSH_VERSION } from './config/defaults.js';
-import { configDir, auditPath, sessionsDir } from './util/paths.js';
 import { isMusl } from './util/platform.js';
 import { enableCodeCache, fail, lazyNativeBindings, saveCodeCacheWhenIdle } from './startup.js';
-
-const HELP = `opsh ${OPSH_VERSION} — Operator Shell
-
-Usage:
-  opsh                         start the TUI (opens the most recent session)
-  opsh --continue              resume the most recent session
-  opsh --session <id>          resume a specific session
-  opsh --no-daemon             run tasks in a private server that stops with the TUI
-  opsh sessions list           list saved sessions
-  opsh sessions export <id>    print a saved session as JSON
-  opsh sessions remove <id>    delete a saved session
-  opsh runs list               list recorded command runs
-  opsh runs show <id>          print one run record as JSON
-  opsh runs kill <id> --yes    kill an orphaned run on its host
-  opsh exec --target <expr> [options] "<prompt>"
-                               run one agent task without the TUI
-  opsh daemon start|stop|status
-                               manage the background daemon that keeps runs going
-  opsh daemon list [--all]     list daemon runs
-  opsh daemon follow <run-id>  replay and stream a run; answer its approvals
-  opsh daemon cancel <run-id>  cancel a daemon run
-  opsh runbook list            list saved runbooks
-  opsh runbook show <id>       print one runbook
-  opsh runbook validate [id] [--json]
-                               check runbook files without running them
-  opsh runbook run <id> --target <expr> [options]   run a saved procedure
-  opsh attach <host> [command] open an interactive terminal on a host
-  opsh hosts import [--update] import concrete hosts from ~/.ssh/config
-  opsh hosts list              list configured hosts and status
-  opsh hosts add [options]     add or replace a host in hosts.yaml
-  opsh hosts detect <name>     probe a host for its platform and default shell
-  [--write]                    persist the detected platform in hosts.yaml
-  opsh hosts remove <name>     remove a host
-  opsh models list             list configured AI models and active selection
-  opsh models use <id>         persist the selected model id (configured or preset)
-  opsh models remove <id>      remove a model from llm.models in config.yaml
-  opsh audit tail [--follow] [--json]   show the append-only audit log
-  opsh audit verify [--json]            verify the audit hash chain
-  opsh config init             create config, hosts, and default rule files
-  opsh config validate         validate config and print paths
-  opsh upgrade [--check]       update opsh to the latest release
-  opsh uninstall [--purge]     remove opsh from this machine
-  opsh --help | --version
-
-hosts add options:
-  --name <name> --address <host> --user <user> [--port 22]
-  [--tags web,prod] [--group eu-west] [--key ~/.ssh/id_ed25519]
-  [--password | --keyboard-interactive | --agent] [--proxy-jump bastion]
-  [--platform auto|linux|darwin|freebsd|windows|esxi|ios|junos|generic]
-  [--shell sh|bash|powershell|cmd|vendor]
-  [--allow-command "show version,show ip interface brief"]
-
-exec options:
-  --target <expr>        hosts to act on (required)
-  --mode plan|build      approval mode (defaults to approval.profile)
-  --model <id>           model to use (defaults to the active model)
-  --session <id>         carry a saved session's context
-  --allow-modifying      approve modifying commands and file writes
-  --allow-destructive    approve destructive commands
-  --allow-plan           approve plans and multi-host target sets
-  --allow-sensitive-read  approve reads of keys, credentials, and secrets
-  --json                 print agent events as JSON lines
-  --detach               start the run in the daemon, print its id, and exit
-  --daemon | --no-daemon run in the shared daemon (starting it), or in a private
-                         server for this command; by default a running daemon is used
-
-runbook run options:
-  --target <expr>        hosts to act on (required)
-  --set name=value       set a runbook variable (repeatable)
-  --mode plan|build      approval mode (defaults to approval.profile)
-  --dry-run              print resolved steps and risks without executing
-  --allow-modifying      approve modifying commands
-  --allow-destructive    approve destructive commands
-  --allow-plan           approve multi-host target sets
-  --allow-sensitive-read  approve reads of keys, credentials, and secrets
-  --json                 print events as JSON lines
-  --daemon | --no-daemon as for exec
-
-Config: ${configDir()}/config.yaml, hosts.yaml, rules/
-Audit:  ${auditPath()}
-Sessions: ${sessionsDir()}
-`;
+import { findCommandSpec, renderHelp } from './cli/spec.js';
 
 /**
  * Node prints an ExperimentalWarning the first time OpenTUI loads `node:ffi`.
@@ -230,71 +148,18 @@ async function main(): Promise<void> {
     case '--help':
     case '-h':
     case 'help':
-      process.stdout.write(HELP);
+      process.stdout.write(renderHelp(OPSH_VERSION));
       return;
     case '--version':
     case '-v':
     case 'version':
       process.stdout.write(`opsh ${OPSH_VERSION}\n`);
       return;
-    case 'hosts':
-      switch (rest[0]) {
-        case 'import':
-          await (await import('./cli/commands/hosts.js')).cmdHostsImport(rest.slice(1));
-          return;
-        case 'add':
-          await (await import('./cli/commands/hosts.js')).cmdHostsAdd(rest.slice(1));
-          return;
-        case 'detect':
-          await (await import('./cli/commands/hosts.js')).cmdHostsDetect(rest.slice(1));
-          return;
-        case 'remove':
-        case 'rm':
-          await (await import('./cli/commands/hosts.js')).cmdHostsRemove(rest.slice(1));
-          return;
-        case 'list':
-        case undefined:
-          await (await import('./cli/commands/hosts.js')).cmdHostsList();
-          return;
-        default:
-          fail(`opsh: unknown hosts subcommand "${rest[0]}". See "opsh --help".`);
-      }
-      break;
-    case 'models':
-      await (await import('./cli/commands/models.js')).cmdModels(rest);
-      return;
-    case 'audit':
-      await (await import('./cli/commands/audit.js')).cmdAudit(rest);
-      return;
-    case 'config':
-      await (await import('./cli/commands/config.js')).cmdConfig(rest);
-      return;
-    case 'upgrade':
-      await (await import('./cli/commands/upgrade.js')).cmdUpgrade(rest);
-      return;
-    case 'uninstall':
-      await (await import('./cli/commands/uninstall.js')).cmdUninstall(rest);
-      return;
-    case 'sessions':
-      await (await import('./cli/commands/sessions.js')).cmdSessions(rest);
-      return;
-    case 'runs':
-      await (await import('./cli/commands/runs.js')).cmdRuns(rest);
-      return;
-    case 'exec':
-      await (await import('./cli/commands/exec.js')).cmdExec(rest);
-      return;
-    case 'runbook':
-      await (await import('./cli/commands/runbook.js')).cmdRunbook(rest);
-      return;
-    case 'attach':
-      await (await import('./cli/commands/attach.js')).cmdAttach(rest);
-      return;
-    case 'daemon':
-      await (await import('./cli/commands/daemon.js')).cmdDaemon(rest);
-      return;
-    default:
-      fail(`opsh: unknown command "${command}". See "opsh --help".`);
+    default: {
+      const spec = findCommandSpec(command);
+      if (!spec) fail(`opsh: unknown command "${command}". See "opsh --help".`);
+      await spec.handler(rest);
+    }
   }
 }
 

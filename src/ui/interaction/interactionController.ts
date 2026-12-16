@@ -1,7 +1,6 @@
 import type { ApprovalDecision, ApprovalRequest } from '../../core/types.js';
 import { discoverPrivateKeys, nextKeyPath } from '../../ssh/keys.js';
-import type { Tone } from '../format.js';
-import type { UIState } from '../state.js';
+import type { UiErrorDeps, UiNoticeDeps, UiStateDeps } from '../controllerDeps.js';
 import {
   HOST_AUTH_OPTIONS,
   HOST_PLATFORM_OPTIONS,
@@ -14,15 +13,11 @@ import { defaultShellForHost } from '../../core/profile.js';
 import type { HostPlatform, TargetShell } from '../../config/types.js';
 import type { Interaction, InteractionResult, PendingInteraction } from './types.js';
 
-export interface InteractionDeps {
-  getState: () => UIState;
-  update: (patch: Partial<UIState>) => void;
+export interface InteractionDeps extends UiStateDeps, UiNoticeDeps, UiErrorDeps {
   /** Mark or clear the session whose dialog is waiting; never switches tabs. */
   setSessionAttention: (id: string, attention: boolean) => void;
   /** Current display title for a session. */
   sessionTitle: (id: string) => string | undefined;
-  notice: (text: string, tone?: Tone) => void;
-  error: (text: string) => void;
   deleteHost: (name: string) => Promise<void>;
   deleteSession: (id: string, title: string) => Promise<boolean> | void;
   createGroup: (name: string) => void;
@@ -520,6 +515,14 @@ export class InteractionController {
     const interaction = this.deps.getState().interaction;
     if (!interaction || interaction.type !== 'group-form') return;
     this.finishInteraction({ text: interaction.value });
+  }
+
+  submitHostForm(): void {
+    const { interaction } = this.deps.getState();
+    if (interaction?.type !== 'host-form') return;
+    const { mode, originalName, values } = interaction;
+    this.cancelInteraction();
+    this.deps.saveHostForm(mode, originalName, values);
   }
 
   hostFormNext(delta: number): void {

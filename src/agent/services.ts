@@ -11,9 +11,11 @@ import {
 } from '../config/loader.js';
 import { importSshConfig } from '../config/sshConfig.js';
 import { configDir } from '../util/paths.js';
+import type { Tone } from '../util/tone.js';
 import { loadState, type OpshState } from '../config/state.js';
 import { loadCredentials } from '../llm/credentials.js';
 import { loadModelCatalog, type CatalogLoadResult } from '../llm/catalogSource.js';
+import { HookRegistry } from '../core/hooks.js';
 import type { Approver } from '../core/types.js';
 import { Redactor } from '../safety/redaction.js';
 import { ApprovalManager, type ApprovalManagerOptions } from '../safety/approval.js';
@@ -28,17 +30,11 @@ import { RunJournal } from '../tools/runs/journal.js';
 import { RunSupervisor } from '../tools/runs/supervisor.js';
 import { TargetRuntime } from '../core/targetRuntime.js';
 
-/**
- * Tone vocabulary shared by the engine assembly, the TUI, and headless output.
- * It mirrors `ui/format`'s `Tone` without importing the UI from the engine.
- */
-export type HostNoticeTone = 'info' | 'warn' | 'error' | 'success';
-
 export interface ServiceOptions {
   approver: Approver;
   prompts: SshSecretPrompts;
   promptSecret: (title: string, label: string, host: string, signal?: AbortSignal) => Promise<string>;
-  notice: (text: string, tone?: HostNoticeTone) => void;
+  notice: (text: string, tone?: Tone) => void;
   /**
    * Operator directory for project config (`opsh.yaml`) and audit entries.
    * Defaults to the process working directory.
@@ -63,12 +59,14 @@ export interface Services extends LoadedWorkspace {
   createExecutor: (approvals: ApprovalManager) => ToolExecutor;
   /** Session target inventory, connection status, and resolved profiles. */
   targets: TargetRuntime;
+  /** Internal observer hooks shared by approval, tool, and task layers. */
+  hooks: HookRegistry;
 }
 
 async function autoImportHosts(
   existing: HostConfig[],
   groups: string[],
-  notice: (text: string, tone?: HostNoticeTone) => void,
+  notice: (text: string, tone?: Tone) => void,
 ): Promise<void> {
   if (existing.length > 0) return;
   const marker = path.join(configDir(), '.hosts-imported');
@@ -150,11 +148,13 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     allowlist: config.safety.egressAllowlist,
     inventory: () => hostConfigs.flatMap((host) => [host.name, host.address]),
   });
-  const audit = new AuditLog(config.audit, redactor);
+  const hooks = new HookRegistry();
+  const audit = new AuditLog(config.audit, redactor, hooks);
   const approvals = new ApprovalManager({
     config: config.approval,
     redactor,
     approver: options.approver,
+    hooks,
   } satisfies ApprovalManagerOptions);
   const sudo = new InMemorySudo((host, signal) =>
     options.promptSecret('sudo password', `Password for sudo on ${host}:`, host, signal),
@@ -231,6 +231,7 @@ export async function createServices(options: ServiceOptions): Promise<Services>
         inventory: hostConfigs.flatMap((host) => [host.name, host.address]),
       },
       cwd,
+      hooks,
     });
   const executor = createExecutor(approvals);
 
@@ -246,5 +247,6 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     executor,
     createExecutor,
     targets,
+    hooks,
   };
 }

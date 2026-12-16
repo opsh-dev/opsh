@@ -1,4 +1,5 @@
 import { isAllowedEgress, type EgressOptions } from '../../safety/egress.js';
+import { auditTool } from './audit.js';
 import type { ToolRuntime } from './runtime.js';
 import type { ToolContext, ToolResult } from './types.js';
 
@@ -140,24 +141,18 @@ export async function webFetch(
       ],
       data: { url: current.href, contentType, bytes: Buffer.byteLength(text, 'utf8') },
     };
-    await runtime.writeAudit({
-      ts: new Date().toISOString(),
-      taskId: context.taskId,
+    await auditTool(runtime, context, {
       host: 'local',
       command: `webfetch ${current.href}`,
       risk,
       approvalSource: approval.source,
       exitCode: 0,
       durationMs: Date.now() - started,
-      timedOut: false,
-      userPrompt: runtime.options.redactor.redact(context.prompt ?? ''),
-      cwd: runtime.options.cwd ?? process.cwd(),
       action: 'read',
       scope: 'local',
       decision: 'allow',
       rule: 'webfetch',
       capabilities: allowed ? ['read'] : ['read', 'net.egress'],
-      ...(context.planHash ? { planHash: context.planHash } : {}),
     });
     return result;
   } catch (error) {

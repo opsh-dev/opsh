@@ -1,38 +1,77 @@
-export function parseFlags(args: string[]): Map<string, string | true> {
-  const flags = new Map<string, string | true>();
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]!;
-    if (!arg.startsWith('--')) continue;
-    const key = arg.slice(2);
-    const next = args[i + 1];
+import { UserError } from '../util/errors.js';
+
+export type FlagValue = string | true;
+
+export interface ParsedArgs {
+  flags: Map<string, FlagValue>;
+  positional: string[];
+  /** Values for options declared as repeatable, in occurrence order. */
+  repeatable: Map<string, string[]>;
+}
+
+export interface ParseArgsOptions {
+  /** Options that take a value and collect every occurrence in order. */
+  repeatable?: readonly string[];
+}
+
+/**
+ * Parse command-line flags and positional arguments. `--flag value`,
+ * `--flag=value`, repeatable options, and the `--` terminator are supported.
+ */
+export function parseArgs(args: string[], options: ParseArgsOptions = {}): ParsedArgs {
+  const flags = new Map<string, FlagValue>();
+  const positional: string[] = [];
+  const repeatable = new Map<string, string[]>();
+  const repeatableFlags = new Set(options.repeatable ?? []);
+
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!;
+    if (arg === '--') {
+      positional.push(...args.slice(index + 1));
+      break;
+    }
+    if (!arg.startsWith('--')) {
+      positional.push(arg);
+      continue;
+    }
+
+    const equals = arg.indexOf('=');
+    const key = equals >= 0 ? arg.slice(2, equals) : arg.slice(2);
+    if (!key) {
+      positional.push(arg);
+      continue;
+    }
+
+    if (repeatableFlags.has(key)) {
+      let value: string | undefined;
+      if (equals >= 0) {
+        value = arg.slice(equals + 1);
+      } else {
+        const next = args[index + 1];
+        if (next === undefined || next.startsWith('--')) {
+          throw new UserError(`--${key} requires a value`);
+        }
+        value = next;
+        index++;
+      }
+      const values = repeatable.get(key) ?? [];
+      values.push(value);
+      repeatable.set(key, values);
+      continue;
+    }
+
+    if (equals >= 0) {
+      flags.set(key, arg.slice(equals + 1));
+      continue;
+    }
+    const next = args[index + 1];
     if (next !== undefined && !next.startsWith('--')) {
       flags.set(key, next);
-      i++;
+      index++;
     } else {
       flags.set(key, true);
     }
   }
-  return flags;
-}
 
-/** Split flags from the positional prompt, keeping flag values out of the prompt. */
-export function splitArgs(args: string[]): { flags: Map<string, string | true>; positional: string[] } {
-  const flags = new Map<string, string | true>();
-  const positional: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]!;
-    if (arg.startsWith('--')) {
-      const key = arg.slice(2);
-      const next = args[i + 1];
-      if (next !== undefined && !next.startsWith('--')) {
-        flags.set(key, next);
-        i++;
-      } else {
-        flags.set(key, true);
-      }
-      continue;
-    }
-    positional.push(arg);
-  }
-  return { flags, positional };
+  return { flags, positional, repeatable };
 }

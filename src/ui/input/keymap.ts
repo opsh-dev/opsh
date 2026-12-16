@@ -1,22 +1,3 @@
-export interface NormalizedKey {
-  return: boolean;
-  escape: boolean;
-  ctrl: boolean;
-  meta: boolean;
-  shift: boolean;
-  tab: boolean;
-  backspace: boolean;
-  delete: boolean;
-  upArrow: boolean;
-  downArrow: boolean;
-  leftArrow: boolean;
-  rightArrow: boolean;
-  pageUp: boolean;
-  pageDown: boolean;
-  home: boolean;
-  end: boolean;
-}
-
 /** The subset of OpenTUI's KeyEvent that the router reads. */
 export interface KeyInput {
   name: string;
@@ -26,52 +7,28 @@ export interface KeyInput {
   sequence: string;
 }
 
-const NAMED_KEYS = new Set([
-  'return',
-  'escape',
-  'tab',
-  'backspace',
-  'delete',
-  'up',
-  'down',
-  'left',
-  'right',
-  'pageup',
-  'pagedown',
-  'home',
-  'end',
-]);
+/** Text typed by a key, or an empty string for a chord or a named key. */
+export function typedText(key: KeyInput): string {
+  if (key.ctrl || key.meta) return '';
+  if (key.name === 'space') return ' ';
+  // Control characters and escape sequences belong to named keys.
+  return /^[\x00-\x1f\x7f]/.test(key.sequence) ? '' : key.sequence;
+}
 
-/** Normalize OpenTUI key events to the shape the existing router expects. */
-export function normalizeKey(key: KeyInput): { input: string; key: NormalizedKey } {
-  let input = '';
-  if (key.ctrl && key.name.length === 1) input = key.name;
-  else if (key.meta && key.name.length === 1) input = key.name;
-  else if (key.name === 'space') input = ' ';
-  else if (key.name === 'linefeed') input = '\n';
-  else if (!NAMED_KEYS.has(key.name) && key.sequence && !key.sequence.startsWith('\x1b')) {
-    input = key.sequence;
-  }
-
-  return {
-    input,
-    key: {
-      return: key.name === 'return',
-      escape: key.name === 'escape',
-      ctrl: key.ctrl,
-      meta: key.meta,
-      shift: key.shift,
-      tab: key.name === 'tab',
-      backspace: key.name === 'backspace',
-      delete: key.name === 'delete',
-      upArrow: key.name === 'up',
-      downArrow: key.name === 'down',
-      leftArrow: key.name === 'left',
-      rightArrow: key.name === 'right',
-      pageUp: key.name === 'pageup',
-      pageDown: key.name === 'pagedown',
-      home: key.name === 'home',
-      end: key.name === 'end',
-    },
-  };
+/**
+ * Match a chord such as `ctrl+p`, `shift+tab`, `pageup`, or `y`. A single
+ * character means exactly that character, without Ctrl or Alt. For other
+ * chords, modifiers that the chord does not name are ignored.
+ */
+export function matchesChord(chord: string, key: KeyInput): boolean {
+  const modifiers = chord.split('+');
+  const name = modifiers.pop()!;
+  if (modifiers.length === 0 && name.length === 1) return typedText(key) === name;
+  if (modifiers.length === 0 && name === 'space') return typedText(key) === ' ';
+  if (modifiers.includes('ctrl') && !key.ctrl) return false;
+  if (modifiers.includes('shift') && !key.shift) return false;
+  if (modifiers.includes('alt') && !key.meta) return false;
+  // Some terminals report Enter as a line feed.
+  if (name === 'return' && (key.name === 'linefeed' || key.sequence === '\r')) return true;
+  return key.name.toLowerCase() === name;
 }

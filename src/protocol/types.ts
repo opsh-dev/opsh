@@ -1,4 +1,4 @@
-import type { ConversationContextSnapshot } from '../agent/context.js';
+import type { ConversationContextSnapshot } from '../schema/session.js';
 import type { RunbookDocument } from '../agent/runbooks.js';
 import type { AgentEvent } from '../agent/types.js';
 import type { ApprovalMode } from '../config/types.js';
@@ -239,11 +239,6 @@ export type ErrorCode =
   | 'busy'
   | 'denied'
   | 'internal';
-
-export interface WireError {
-  code: ErrorCode;
-  message: string;
-}
 
 /** A message the daemon pushes to one client, carried as one SSE frame. */
 export type ServerMessage =

@@ -1,4 +1,4 @@
-import { toolLabel } from '../../tools/catalog.js';
+import { toolLabel } from '../../tools/registry.js';
 import { GLYPHS, SPINNER_FRAMES } from '../design.js';
 import { countLabel } from '../format.js';
 import type { HostOutputItem, ToolGroup, ToolItem } from './blocks.js';

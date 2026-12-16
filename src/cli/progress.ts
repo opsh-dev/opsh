@@ -1,5 +1,5 @@
 import { formatBytes, percentOf, progressBar } from '../util/progress.js';
-import type { UpgradeProgress, UpgradeStage } from './upgrade.js';
+import type { UpgradeProgress, UpgradeStage } from '../update/upgrade.js';
 
 const SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'] as const;
 const DRAW_INTERVAL_MS = 90;

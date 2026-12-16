@@ -1,52 +1,16 @@
 import type { ReasoningEffort } from './effort.js';
 
-interface LLMTextBlock {
-  type: 'text';
-  text: string;
-}
+import type { LLMContentBlock, LLMMessage } from '../schema/llm.js';
 
-export interface LLMToolUseBlock {
-  type: 'tool_use';
-  id: string;
-  name: string;
-  input: Record<string, unknown>;
-  /** Provider opaque signature (Gemini thought signatures) preserved across turns. */
-  thought_signature?: string;
-}
-
-interface LLMToolResultBlock {
-  type: 'tool_result';
-  tool_use_id: string;
-  /** Tool name, needed by protocols (notably Gemini) that correlate by name. */
-  tool_name?: string;
-  content: string;
-  is_error?: boolean;
-}
-
-/** Anthropic-style reasoning block. Signatures must be preserved across turns. */
-interface LLMThinkingBlock {
-  type: 'thinking';
-  thinking: string;
-  signature: string;
-}
-
-/** Anthropic redacted reasoning block; the payload is opaque and must be preserved. */
-interface LLMRedactedThinkingBlock {
-  type: 'redacted_thinking';
-  data: string;
-}
-
-export type LLMContentBlock =
-  | LLMTextBlock
-  | LLMToolUseBlock
-  | LLMToolResultBlock
-  | LLMThinkingBlock
-  | LLMRedactedThinkingBlock;
-
-export interface LLMMessage {
-  role: 'user' | 'assistant';
-  content: LLMContentBlock[];
-}
+export type {
+  LLMContentBlock,
+  LLMMessage,
+  LLMRedactedThinkingBlock,
+  LLMTextBlock,
+  LLMThinkingBlock,
+  LLMToolResultBlock,
+  LLMToolUseBlock,
+} from '../schema/llm.js';
 
 export interface LLMToolDefinition {
   name: string;

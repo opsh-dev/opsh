@@ -1,21 +1,18 @@
 import type { LlmModelConfig } from '../llm/config.js';
 import type { OpshConfig } from '../config/types.js';
-import type { ContextView } from '../agent/context.js';
+import type { ContextView } from '../schema/session.js';
 import type { AuditEntry } from '../core/types.js';
 import { modelDisplay } from '../llm/registry.js';
 import type { LLMMessage } from '../llm/types.js';
 import { tailAuditFile } from '../safety/audit.js';
 import { GLYPHS } from './design.js';
-import { countLabel, formatContextUsage, formatDuration, formatStatus, formatTokens, type Tone } from './format.js';
-import type { UIState } from './state.js';
+import { countLabel, formatContextUsage, formatDuration, formatStatus, formatTokens } from './format.js';
+import type { UiErrorDeps, UiNoticeDeps, UiStateDeps } from './controllerDeps.js';
 
-export interface ReporterDeps {
-  getState: () => UIState;
+export interface ReporterDeps extends UiStateDeps, UiNoticeDeps, UiErrorDeps {
   hostCount: () => number;
   /** Open a floating, scrollable report. */
   openReport: (title: string, body: string, subtitle?: string) => void;
-  notice: (text: string, tone?: Tone) => void;
-  error: (text: string) => void;
   contextMessages: () => LLMMessage[];
   contextView: () => ContextView;
   activeModel: () => LlmModelConfig | undefined;

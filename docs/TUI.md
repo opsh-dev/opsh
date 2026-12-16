@@ -95,14 +95,17 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Ctrl+R` | In `/sessions`, rename the highlighted saved session |
 | `Ctrl+B` | Show or hide the hosts sidebar |
 | `PgUp` / `PgDn` | Scroll the transcript or a long approval/plan by a page; move several rows in any menu; page a tall answer chooser |
+| `Ctrl+PgUp` / `Ctrl+PgDn` | Scroll the question above an answer chooser |
 | `Ctrl+Home` / `Ctrl+End` | Transcript top / follow new output |
 | `Ctrl+C` | Clear the prompt |
 | `/exit`, `/quit` | Exit opsh |
-| `y` / `n` | Approve / deny a pending request (destructive and critical-write dialogs require typing the phrase first) |
+| `y` / `n` | Approve / deny a pending request |
 | `c` | Copy the open `/btw` answer or report dialog |
-| `e` | Edit a proposed plan |
+| `e` | Edit a proposed plan, or a text field in a menu |
 | `Ctrl+S` | Approve an inline-edited plan |
 | `Esc` | Cancel a modal/menu, clear a selection, leave the sidebar, or press twice to cancel a running task |
+
+Single-letter shortcuts work only without `Ctrl` or `Alt`, so `Ctrl+Y` never approves a request.
 
 Use `Ctrl+J` to insert a newline. `Shift+Enter` only works when the terminal reports a distinct modified Enter sequence (for example Kitty, WezTerm, foot, or Ghostty via the Kitty keyboard protocol). If the terminal sends the same byte for Enter and Shift+Enter, Shift+Enter behaves like Enter; use Ctrl+J instead. `Alt+Enter` works in terminals that send `ESC` + Enter.
 
@@ -209,10 +212,10 @@ Within a task, the agent sends the message/tool loop to the model on each iterat
 
 `/policy` switches the session between `plan` and `build`:
 
-| Mode | Read-only commands | Modifying / destructive | Sensitive read | `write_file` / `edit_file` | Critical write | Target confirmation | Plan first |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `plan` | auto | block | ask | block | block | No | No |
-| `build` (default) | auto | ask | ask | ask | ask + danger | Yes | Yes |
+| Mode | Read-only commands | Modifying / destructive | Sensitive read | `write_file` / `edit_file` | Critical write | Target confirmation |
+| --- | --- | --- | --- | --- | --- | --- |
+| `plan` | auto | block | ask | block | block | No |
+| `build` (default) | auto | ask | ask | ask | ask + danger | Yes |
 
 A read-only command that contacts a host outside the inventory or `safety.egressAllowlist` is classified as `modifying`: `plan` blocks it and `build` asks. Loopback is always allowed. This covers network clients such as `curl -I`, `dig`, `ping`, and database clients; see [Configuration](CONFIGURATION.md#safety).
 
@@ -265,7 +268,7 @@ Options go at the start of the field, before the command:
 
 A `/run` command is shown as a prompt block containing the command and its per-host results, instead of a separate user message followed by a tool block. Its label is the mode it ran in (`Plan` or `Build`).
 
-`/run` skips the LLM and plan gate, but not the safety gate. Target containment, risk classification, approvals, multi-host confirmation, sudo prompting, timeout/kill, redaction, audit, and task history still apply.
+`/run` skips the LLM, but not the safety gate. Target containment, risk classification, approvals, multi-host confirmation, sudo prompting, timeout/kill, redaction, audit, and task history still apply.
 
 ## Runbooks
 

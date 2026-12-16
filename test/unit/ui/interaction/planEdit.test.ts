@@ -22,33 +22,33 @@ const planRequest: ApprovalRequest = {
 describe('plan editing', () => {
   it('replaces the draft from the native textarea', async () => {
     const controller = new AppController();
-    const pending = controller.requestApproval(planRequest);
+    const pending = controller.dialogs.requestApproval(planRequest);
 
     expect(approvalForm(controller).draft).toBe('one\ntwo\nthree');
-    controller.setApprovalDraft('one\nchanged\nthree');
+    controller.dialogs.setApprovalDraft('one\nchanged\nthree');
     expect(approvalForm(controller).draft).toBe('one\nchanged\nthree');
 
-    controller.respondApproval(true);
+    controller.dialogs.respondApproval(true);
     await pending;
   });
 
   it('scrolls the decide view within bounds', async () => {
     const controller = new AppController();
-    const pending = controller.requestApproval(planRequest);
+    const pending = controller.dialogs.requestApproval(planRequest);
 
-    controller.scrollApprovalDetail(1, 2);
+    controller.dialogs.scrollApprovalDetail(1, 2);
     expect(approvalForm(controller).detailScroll).toBe(1);
 
-    controller.scrollApprovalDetail(100, 2);
+    controller.dialogs.scrollApprovalDetail(100, 2);
     expect(approvalForm(controller).detailScroll).toBe(2);
 
-    controller.scrollApprovalDetail(-100, 2);
+    controller.dialogs.scrollApprovalDetail(-100, 2);
     expect(approvalForm(controller).detailScroll).toBe(0);
 
-    controller.setApprovalDetailScroll(1);
+    controller.dialogs.setApprovalDetailScroll(1);
     expect(approvalForm(controller).detailScroll).toBe(1);
 
-    controller.respondApproval(true);
+    controller.dialogs.respondApproval(true);
     await pending;
   });
 });

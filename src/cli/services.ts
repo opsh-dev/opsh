@@ -1,5 +1,6 @@
 import { loadConfig, loadHostsFile, loadProjectHosts, mergeHosts } from '../config/loader.js';
-import type { HostConfig, OpshConfig } from '../config/types.js';
+import type { ServiceOptions } from '../agent/services.js';
+import type { HostConfig, HostsFile, OpshConfig } from '../config/types.js';
 import type { SshSecretPrompts } from '../ssh/connection.js';
 
 export interface CliHostContext {
@@ -8,15 +9,27 @@ export interface CliHostContext {
   hostConfigs: HostConfig[];
 }
 
+/** User and project host inventory, merged in display order. */
+export interface CliHostInventory {
+  user: HostsFile;
+  projectHosts: HostConfig[];
+  hosts: HostConfig[];
+}
+
+export async function loadHostInventory(cwd = process.cwd()): Promise<CliHostInventory> {
+  const user = await loadHostsFile();
+  const projectHosts = await loadProjectHosts(cwd);
+  return { user, projectHosts, hosts: mergeHosts(user.hosts, projectHosts) };
+}
+
 /** Load config and the merged host inventory for a one-shot command. */
 export async function loadCliHostContext(): Promise<CliHostContext> {
   const loaded = await loadConfig();
-  const file = await loadHostsFile();
-  const projectHosts = await loadProjectHosts();
+  const { hosts } = await loadHostInventory();
   return {
     config: loaded.config,
     configFile: loaded.configFile,
-    hostConfigs: mergeHosts(file.hosts, projectHosts),
+    hostConfigs: hosts,
   };
 }
 
@@ -29,5 +42,12 @@ export function nonInteractivePrompts(): SshSecretPrompts {
     passphrase: async (host: string, keyPath: string): Promise<string> => {
       throw new Error(`opsh: ${keyPath} needs a passphrase for ${host}; run opsh interactively instead.`);
     },
+  };
+}
+
+/** Secret prompts fail closed in one-shot commands without an interactive UI. */
+export function nonInteractivePromptSecret(): ServiceOptions['promptSecret'] {
+  return async (title, _label, host) => {
+    throw new Error(`opsh: ${title} for ${host} needs an interactive terminal.`);
   };
 }

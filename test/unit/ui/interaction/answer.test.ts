@@ -25,53 +25,53 @@ function question(options?: string[]): ApprovalRequest {
 describe('answer prompt', () => {
   it('selects one of the provided options', async () => {
     const controller = new AppController();
-    const pending = controller.requestApproval(question(['yes', 'no']));
+    const pending = controller.dialogs.requestApproval(question(['yes', 'no']));
     const form = approvalForm(controller);
     expect(form.answerCustom).toBe(false);
     expect(form.answerIndex).toBe(0);
 
-    controller.answerMove(1);
+    controller.dialogs.answerMove(1);
     expect(approvalForm(controller).answerIndex).toBe(1);
 
-    controller.chooseAnswer();
+    controller.dialogs.chooseAnswer();
     const decision: ApprovalDecision = await pending;
     expect(decision).toMatchObject({ approved: true, answer: 'no' });
   });
 
   it('wraps selection through the custom-answer entry', () => {
     const controller = new AppController();
-    void controller.requestApproval(question(['yes', 'no']));
+    void controller.dialogs.requestApproval(question(['yes', 'no']));
 
-    controller.answerMove(-1);
+    controller.dialogs.answerMove(-1);
     expect(approvalForm(controller).answerIndex).toBe(2);
 
-    controller.answerMove(1);
+    controller.dialogs.answerMove(1);
     expect(approvalForm(controller).answerIndex).toBe(0);
   });
 
   it('switches to a typed answer and submits it', async () => {
     const controller = new AppController();
-    const pending = controller.requestApproval(question(['yes', 'no']));
+    const pending = controller.dialogs.requestApproval(question(['yes', 'no']));
 
-    controller.answerMove(-1);
-    controller.chooseAnswer();
+    controller.dialogs.answerMove(-1);
+    controller.dialogs.chooseAnswer();
     expect(approvalForm(controller).answerCustom).toBe(true);
     expect(approvalForm(controller).answer).toBe('');
 
-    controller.setApprovalAnswer('something else');
-    controller.submitApprovalAnswer();
+    controller.dialogs.setApprovalAnswer('something else');
+    controller.dialogs.submitApprovalAnswer();
     const decision: ApprovalDecision = await pending;
     expect(decision).toMatchObject({ approved: true, answer: 'something else' });
   });
 
   it('returns to the choice list from custom input', () => {
     const controller = new AppController();
-    void controller.requestApproval(question(['yes', 'no']));
+    void controller.dialogs.requestApproval(question(['yes', 'no']));
 
-    controller.answerMove(-1);
-    controller.chooseAnswer();
-    controller.setApprovalAnswer('draft');
-    controller.backToAnswerChoices();
+    controller.dialogs.answerMove(-1);
+    controller.dialogs.chooseAnswer();
+    controller.dialogs.setApprovalAnswer('draft');
+    controller.dialogs.backToAnswerChoices();
 
     expect(approvalForm(controller).answerCustom).toBe(false);
     expect(approvalForm(controller).answer).toBe('');
@@ -79,11 +79,11 @@ describe('answer prompt', () => {
 
   it('starts in typed mode when no options are provided', async () => {
     const controller = new AppController();
-    const pending = controller.requestApproval(question());
+    const pending = controller.dialogs.requestApproval(question());
     expect(approvalForm(controller).answerCustom).toBe(true);
 
-    controller.setApprovalAnswer('custom');
-    controller.submitApprovalAnswer();
+    controller.dialogs.setApprovalAnswer('custom');
+    controller.dialogs.submitApprovalAnswer();
     const decision: ApprovalDecision = await pending;
     expect(decision).toMatchObject({ approved: true, answer: 'custom' });
   });

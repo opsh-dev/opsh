@@ -118,10 +118,6 @@ export function releaseAssetUrl(tag: string, file: string): string {
   return `${RELEASES_URL}/download/${tag}/${file}`;
 }
 
-export function latestAssetUrl(file: string): string {
-  return `${RELEASES_URL}/latest/download/${file}`;
-}
-
 export function latestTagFromLocation(location: string): string | undefined {
   const match = /\/(?:releases\/)?tag\/([^/?#]+)/.exec(location);
   return match?.[1];

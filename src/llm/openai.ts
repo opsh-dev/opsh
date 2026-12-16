@@ -1,8 +1,17 @@
 import type { LlmModelConfig } from './config.js';
 import { openAIEffortBody } from './effort.js';
-import { LLMError, classifyFailure, numericStatus } from './errors.js';
-import { debugLog, fetchOnce, readWithIdleTimeout } from './http.js';
+import {
+  debugLog,
+  openAIEndpoint,
+  openAIHeaders,
+  payloadFailure,
+  postAndRead,
+  requestLimits,
+  type PayloadError,
+} from './http.js';
+import { parseToolArguments } from './stream.js';
 import { credentialFor } from './credentials.js';
+import { providerMeta } from './providerMeta.js';
 import { resolveModel } from './presets.js';
 import type {
   LLMContentBlock,
@@ -11,7 +20,6 @@ import type {
   LLMRequest,
   LLMResponse,
   LLMStreamEvent,
-  LLMToolUseBlock,
   LLMUsage,
 } from './types.js';
 
@@ -40,28 +48,22 @@ interface OpenAIUsage {
   completion_tokens_details?: { reasoning_tokens?: number };
 }
 
-interface OpenAIErrorPayload {
-  message?: string;
-  type?: string;
-  code?: string | number;
-  status?: string | number;
+interface OpenAIToolCallDelta {
+  index?: number;
+  id?: string;
+  function?: { name?: string; arguments?: string | Record<string, unknown> };
 }
 
+interface OpenAIAnswer extends OpenAIReasoningFields {
+  content?: string | Array<{ type?: string; text?: string }> | null;
+  tool_calls?: OpenAIToolCallDelta[] | null;
+}
+
+/** A stream chunk carries `delta`; a complete JSON answer carries `message`. */
 interface OpenAIChunk {
-  choices?: Array<{
-    delta?: OpenAIReasoningFields & {
-      content?: string | Array<{ type?: string; text?: string }> | null;
-      tool_calls?: Array<{
-        index?: number;
-        id?: string;
-        type?: string;
-        function?: { name?: string; arguments?: string | Record<string, unknown> };
-      }>;
-    };
-    finish_reason?: string | null;
-  }>;
+  choices?: Array<{ delta?: OpenAIAnswer; message?: OpenAIAnswer; finish_reason?: string | null }>;
   usage?: OpenAIUsage | null;
-  error?: OpenAIErrorPayload | string;
+  error?: PayloadError | string;
 }
 
 interface OpenAIToolDelta {
@@ -123,17 +125,6 @@ function toOpenAIMessages(system: string, messages: LLMMessage[]): OpenAIMessage
   return out;
 }
 
-function parseArguments(raw: unknown): Record<string, unknown> {
-  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw as Record<string, unknown>;
-  if (typeof raw !== 'string' || !raw.trim()) return {};
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
-  } catch {
-    return { _raw_arguments: raw };
-  }
-}
-
 function approximateUsage(request: LLMRequest, text: string): LLMUsage {
   return {
     inputTokens: Math.max(1, Math.ceil(JSON.stringify({ system: request.system, messages: request.messages, tools: request.tools }).length / 4)),
@@ -141,8 +132,7 @@ function approximateUsage(request: LLMRequest, text: string): LLMUsage {
   };
 }
 
-function usageOf(usage: OpenAIUsage | null | undefined, request: LLMRequest, text: string): LLMUsage {
-  if (!usage) return approximateUsage(request, text);
+function usageOf(usage: OpenAIUsage): LLMUsage {
   const result: LLMUsage = {
     inputTokens: usage.prompt_tokens ?? 0,
     outputTokens: usage.completion_tokens ?? 0,
@@ -156,7 +146,9 @@ function usageOf(usage: OpenAIUsage | null | undefined, request: LLMRequest, tex
 }
 
 function apiKeyFor(model: LlmModelConfig): string | undefined {
-  const env = model.apiKeyEnv ?? (model.provider === 'openai' ? 'OPENAI_API_KEY' : undefined);
+  const env =
+    model.apiKeyEnv ??
+    (model.provider === 'openai' ? providerMeta('openai').defaultKeyEnv : undefined);
   if (!env) return undefined;
   const key = credentialFor(env);
   if (!key) {
@@ -167,27 +159,25 @@ function apiKeyFor(model: LlmModelConfig): string | undefined {
   return key;
 }
 
-function endpointFor(model: LlmModelConfig): string {
-  const base =
-    model.baseURL ??
-    (model.provider === 'openai' ? 'https://api.openai.com/v1' : undefined);
-  if (!base) {
-    throw new Error(
-      `opsh: model "${model.id}" uses provider ${model.provider} but has no baseURL. Set llm.models[].baseURL or a preset.`,
-    );
+/** A non-streamed answer is reported in small parts, like a stream. */
+function pieces(text: string): string[] {
+  return text.match(/.{1,80}/gs) ?? [];
+}
+
+function addToolDeltas(
+  tools: Map<number, OpenAIToolDelta>,
+  deltas: OpenAIToolCallDelta[] | null | undefined,
+): void {
+  for (const [position, delta] of (deltas ?? []).entries()) {
+    const index = delta.index ?? position;
+    const current = tools.get(index) ?? { id: '', name: '', arguments: '' };
+    if (delta.id) current.id = delta.id;
+    if (delta.function?.name) current.name += delta.function.name;
+    const args = delta.function?.arguments;
+    if (typeof args === 'string') current.arguments += args;
+    else if (args && typeof args === 'object') current.arguments = JSON.stringify(args);
+    tools.set(index, current);
   }
-  const trimmed = base.replace(/\/+$/, '');
-  const [pathname, query] = trimmed.split('?');
-  const path = pathname!.endsWith('/chat/completions') ? pathname! : `${pathname}/chat/completions`;
-  return query ? `${path}?${query}` : path;
-}
-
-function timeoutOf(model: LlmModelConfig): number {
-  return model.requestTimeoutMs ?? 120_000;
-}
-
-function idleTimeoutOf(model: LlmModelConfig): number {
-  return model.streamIdleTimeoutMs ?? 60_000;
 }
 
 export class OpenAICompatibleProvider implements LLMProvider {
@@ -201,18 +191,8 @@ export class OpenAICompatibleProvider implements LLMProvider {
     this.config = resolveModel(config);
     this.name = this.config.provider;
     this.model = this.config.model;
-    this.endpoint = endpointFor(this.config);
-    const key = apiKeyFor(this.config);
-    this.headers = {
-      'content-type': 'application/json',
-      accept: 'text/event-stream',
-      ...(key
-        ? this.config.apiKeyHeader
-          ? { [this.config.apiKeyHeader]: key }
-          : { authorization: `Bearer ${key}` }
-        : {}),
-      ...(this.config.headers ?? {}),
-    };
+    this.endpoint = openAIEndpoint(this.config, 'openai', '/chat/completions');
+    this.headers = openAIHeaders(this.config, apiKeyFor(this.config));
   }
 
   async stream(
@@ -220,11 +200,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
     onEvent: (event: LLMStreamEvent) => void,
     signal?: AbortSignal,
   ): Promise<LLMResponse> {
-    const maxTokens = Math.min(request.maxTokens, this.config.maxOutputTokens ?? request.maxTokens);
-    const temperature =
-      this.config.temperature === null
-        ? undefined
-        : this.config.temperature ?? request.temperature;
+    const { maxTokens, temperature } = requestLimits(this.config, request);
     const body: Record<string, unknown> = {
       model: this.model,
       messages: toOpenAIMessages(request.system, request.messages),
@@ -250,237 +226,69 @@ export class OpenAICompatibleProvider implements LLMProvider {
       stream: true,
     });
 
-    const { response, signal: requestSignal, abort, cleanup } = await fetchOnce(
-      this.endpoint,
-      {
-        method: 'POST',
-        headers: this.headers,
-        body: JSON.stringify(body),
-      },
-      {
-        provider: this.name,
-        model: this.model,
-        timeoutMs: timeoutOf(this.config),
-        ...(signal ? { signal } : {}),
-      },
-    );
-
-    try {
-      try {
-        const contentType = response.headers.get('content-type') ?? '';
-        if (contentType.includes('application/json') || !response.body) {
-          return await this.readNonStreaming(response, request, onEvent);
-        }
-        return await this.readStreaming(
-          response,
-          request,
-          onEvent,
-          requestSignal,
-          signal,
-          abort,
-        );
-      } catch (error) {
-        if (error instanceof LLMError) throw error;
-        if (signal?.aborted) {
-          throw new LLMError('opsh: LLM request cancelled', {
-            provider: this.name,
-            model: this.model,
-            kind: 'aborted',
-            retryable: false,
-            cause: error,
-          });
-        }
-        if (requestSignal.aborted) {
-          throw new LLMError(`opsh: ${this.name} request timed out (${timeoutOf(this.config)}ms)`, {
-            provider: this.name,
-            model: this.model,
-            kind: 'timeout',
-            retryable: true,
-            cause: error,
-          });
-        }
-        throw classifyFailure({
-          provider: this.name,
-          model: this.model,
-          phase: 'stream',
-          cause: error,
-          message: error instanceof Error ? error.message : String(error),
-        });
-      }
-    } finally {
-      cleanup();
-    }
-  }
-
-  private failureForError(
-    error: OpenAIErrorPayload | string | undefined,
-    raw: string,
-  ): LLMError {
-    const data = typeof error === 'string' ? { message: error } : error;
-    const status = numericStatus(data?.code) ?? numericStatus(data?.status);
-    return classifyFailure({
+    const endpoint = {
       provider: this.name,
       model: this.model,
-      phase: 'stream',
-      ...(status !== undefined ? { status } : {}),
-      data,
-      body: raw,
-      ...(data?.message ? { message: data.message } : {}),
-    });
-  }
-
-  private async readNonStreaming(
-    response: Response,
-    request: LLMRequest,
-    onEvent: (event: LLMStreamEvent) => void,
-  ): Promise<LLMResponse> {
-    const json = (await response.json()) as {
-      choices?: Array<{
-        message?: OpenAIReasoningFields & {
-          content?: string | Array<{ type?: string; text?: string }> | null;
-          tool_calls?: OpenAIToolCall[];
-        };
-        finish_reason?: string | null;
-      }>;
-      usage?: OpenAIUsage;
-      error?: OpenAIErrorPayload | string;
+      url: this.endpoint,
+      headers: this.headers,
+      config: this.config,
     };
-    if (json.error) {
-      throw this.failureForError(json.error, JSON.stringify(json));
-    }
-    const choice = json.choices?.[0];
-    const reasoning = reasoningOf(choice?.message);
-    if (reasoning) {
-      for (const piece of reasoning.match(/.{1,80}/gs) ?? [reasoning]) {
-        onEvent({ type: 'thinking-delta', text: piece });
-      }
-    }
-    const text = textOf(choice?.message?.content);
-    if (text) {
-      for (const piece of text.match(/.{1,80}/gs) ?? [text]) onEvent({ type: 'text-delta', text: piece });
-    }
-    const content: LLMContentBlock[] = [];
-    if (text) content.push({ type: 'text', text });
-    for (const [index, call] of (choice?.message?.tool_calls ?? []).entries()) {
+    let text = '';
+    let usage: LLMUsage | undefined;
+    let stopReason: string | null = null;
+    const tools = new Map<number, OpenAIToolDelta>();
+    const addText = (delta: string): void => {
+      text += delta;
+      onEvent({ type: 'text-delta', text: delta });
+    };
+    const fail = (error: PayloadError | string, raw: string): never => {
+      throw payloadFailure(endpoint, typeof error === 'string' ? { message: error } : error, raw);
+    };
+    await postAndRead<OpenAIChunk>(
+      endpoint,
+      body,
+      {
+        onJson: (json) => {
+          if (json.error) fail(json.error, JSON.stringify(json));
+          const choice = json.choices?.[0];
+          for (const piece of pieces(reasoningOf(choice?.message))) {
+            onEvent({ type: 'thinking-delta', text: piece });
+          }
+          for (const piece of pieces(textOf(choice?.message?.content))) addText(piece);
+          // Complete calls, not fragments, so never merge two by their `index`.
+          addToolDeltas(
+            tools,
+            choice?.message?.tool_calls?.map((call, index) => ({ ...call, index })),
+          );
+          if (json.usage) usage = usageOf(json.usage);
+          stopReason = choice?.finish_reason ?? null;
+        },
+        onEvent: (chunk, raw) => {
+          if (chunk.error) fail(chunk.error, raw);
+          if (chunk.usage) usage = usageOf(chunk.usage);
+          const choice = chunk.choices?.[0];
+          if (!choice) return;
+          if (choice.finish_reason) stopReason = choice.finish_reason;
+          const reasoning = reasoningOf(choice.delta);
+          if (reasoning) onEvent({ type: 'thinking-delta', text: reasoning });
+          const delta = textOf(choice.delta?.content);
+          if (delta) addText(delta);
+          addToolDeltas(tools, choice.delta?.tool_calls);
+        },
+      },
+      signal,
+    );
+
+    const content: LLMContentBlock[] = text ? [{ type: 'text', text }] : [];
+    for (const [index, call] of [...tools.entries()].sort(([a], [b]) => a - b)) {
+      if (!call.name) continue;
       content.push({
         type: 'tool_use',
         id: call.id || `call_${index}`,
-        name: call.function.name,
-        input: parseArguments(call.function.arguments),
+        name: call.name,
+        input: parseToolArguments(call.arguments),
       });
     }
-    return {
-      content,
-      stopReason: choice?.finish_reason ?? null,
-      usage: usageOf(json.usage, request, text),
-    };
-  }
-
-  private async readStreaming(
-    response: Response,
-    request: LLMRequest,
-    onEvent: (event: LLMStreamEvent) => void,
-    signal: AbortSignal,
-    callerSignal: AbortSignal | undefined,
-    abort: () => void,
-  ): Promise<LLMResponse> {
-    const reader = response.body!.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let text = '';
-    let finishReason: string | null = null;
-    let usage: LLMUsage | undefined;
-    const toolMap = new Map<number, OpenAIToolDelta>();
-
-    const processLine = (line: string): boolean => {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith(':') || trimmed.startsWith('event:')) return false;
-      const data = trimmed.startsWith('data:') ? trimmed.slice(5).trim() : trimmed;
-      if (data === '[DONE]') return true;
-      if (!data.startsWith('{')) return false;
-      let chunk: OpenAIChunk;
-      try {
-        chunk = JSON.parse(data) as OpenAIChunk;
-      } catch {
-        return false;
-      }
-      if (chunk.error) throw this.failureForError(chunk.error, data);
-      if (chunk.usage) {
-        usage = usageOf(chunk.usage, request, text);
-      }
-      const choice = chunk.choices?.[0];
-      if (!choice) return false;
-      if (choice.finish_reason) finishReason = choice.finish_reason;
-      const deltaReasoning = reasoningOf(choice.delta);
-      if (deltaReasoning) onEvent({ type: 'thinking-delta', text: deltaReasoning });
-      const deltaText = textOf(choice.delta?.content);
-      if (deltaText) {
-        text += deltaText;
-        onEvent({ type: 'text-delta', text: deltaText });
-      }
-      for (const [position, delta] of (choice.delta?.tool_calls ?? []).entries()) {
-        const index = delta.index ?? position;
-        const current = toolMap.get(index) ?? { id: '', name: '', arguments: '' };
-        if (delta.id) current.id = delta.id;
-        if (delta.function?.name) current.name += delta.function.name;
-        if (typeof delta.function?.arguments === 'string') current.arguments += delta.function.arguments;
-        else if (delta.function?.arguments && typeof delta.function.arguments === 'object') {
-          current.arguments = JSON.stringify(delta.function.arguments);
-        }
-        toolMap.set(index, current);
-      }
-      return false;
-    };
-
-    try {
-      let finished = false;
-      while (!finished) {
-        if (signal.aborted) throw new Error('opsh: LLM request cancelled');
-        const { done, value } = await readWithIdleTimeout(() => reader.read(), {
-          provider: this.name,
-          model: this.model,
-          idleMs: idleTimeoutOf(this.config),
-          requestSignal: signal,
-          ...(callerSignal ? { callerSignal } : {}),
-          abort,
-        });
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let newline = buffer.indexOf('\n');
-        while (newline >= 0) {
-          const line = buffer.slice(0, newline).replace(/\r$/, '');
-          buffer = buffer.slice(newline + 1);
-          if (processLine(line)) {
-            finished = true;
-            await reader.cancel().catch(() => undefined);
-            buffer = '';
-            break;
-          }
-          newline = buffer.indexOf('\n');
-        }
-      }
-      if (!finished && buffer.trim()) processLine(buffer);
-    } finally {
-      await reader.cancel().catch(() => undefined);
-      reader.releaseLock();
-    }
-
-    const content: LLMContentBlock[] = [];
-    if (text) content.push({ type: 'text', text });
-    for (const [index, call] of [...toolMap.entries()].sort(([a], [b]) => a - b)) {
-      if (!call.name) continue;
-      const toolUse: LLMToolUseBlock = {
-        type: 'tool_use',
-        id: call.id || `call_${index}`,
-        name: call.name,
-        input: parseArguments(call.arguments),
-      };
-      content.push(toolUse);
-    }
-    return {
-      content,
-      stopReason: finishReason,
-      usage: usage ?? approximateUsage(request, text),
-    };
+    return { content, stopReason, usage: usage ?? approximateUsage(request, text) };
   }
 }

@@ -20,11 +20,6 @@ export function resetModelCatalogForTests(): void {
   activeCatalog = MODEL_CATALOG;
 }
 
-/** Every preset model in catalog order. */
-export function allCatalogModels(): LlmModelConfig[] {
-  return activeCatalog.flatMap((provider) => provider.models);
-}
-
 export function findCatalogProvider(id: string): CatalogProvider | undefined {
   return activeCatalog.find((provider) => provider.id === id);
 }
@@ -41,12 +36,4 @@ export function findCatalogModel(id: string): LlmModelConfig | undefined {
     if (match) return match;
   }
   return undefined;
-}
-
-/** Provider that owns a catalog model id, if any. */
-export function catalogProviderForModel(id: string): CatalogProvider | undefined {
-  for (const provider of activeCatalog) {
-    if (provider.models.some((model) => model.id === id)) return provider;
-  }
-  return MODEL_CATALOG.find((provider) => provider.models.some((model) => model.id === id));
 }

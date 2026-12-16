@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { AgentEngine, type AgentEvent } from '../../../src/agent/engine.js';
+import { AgentEngine, type AgentEngineOptions, type AgentEvent } from '../../../src/agent/engine.js';
 import { Workspace } from '../../../src/core/workspace.js';
 import { LLMError } from '../../../src/llm/errors.js';
 import { MockLLMProvider, textResponse, toolResponse } from '../../support/mockProvider.js';
@@ -14,7 +14,7 @@ import { Redactor } from '../../../src/safety/redaction.js';
 import { ApprovalManager } from '../../../src/safety/approval.js';
 import { AuditLog } from '../../../src/safety/audit.js';
 import { ToolExecutor } from '../../../src/tools/executor.js';
-import { MAX_DIFF_INPUT_CHARS } from '../../../src/tools/executor/files.js';
+import { MAX_DIFF_INPUT_CHARS } from '../../../src/tools/executor/fileOps.js';
 import { InMemorySudo } from '../../../src/safety/sudo.js';
 import { estimateMessagesChars, isCheckpointMessage } from '../../../src/agent/compaction.js';
 import type { ApprovalDecision, ApprovalRequest, Approver, ConnectionStatus, ExecOptions, ExecResult } from '../../../src/core/types.js';
@@ -73,8 +73,11 @@ interface SetupOptions {
   sessions?: FakeSessions;
   confirmThreshold?: number;
   withProvider?: boolean;
+  /** Replaces the scripted mock provider. */
+  provider?: LLMProvider;
+  /** Engine options that override the defaults below. */
+  engine?: Partial<AgentEngineOptions>;
   approvalProfile?: ApprovalMode;
-  planFirst?: boolean;
   maxContextChars?: number;
   maxToolResultChars?: number;
   maxToolIterations?: number;
@@ -121,7 +124,7 @@ async function setup(options: SetupOptions) {
       }),
   );
   const agent = new AgentEngine({
-    ...(options.withProvider === false ? {} : { provider }),
+    ...(options.withProvider === false ? {} : { provider: options.provider ?? provider }),
     executor,
     approvals,
     redactor,
@@ -141,8 +144,8 @@ async function setup(options: SetupOptions) {
     cacheWriteCostPerMTok: 0,
     confirmThreshold: options.confirmThreshold ?? 1,
     confirmMultiHost: true,
-    planFirst: options.planFirst ?? true,
     tasksDir: path.join(dir, 'tasks'),
+    ...options.engine,
   });
   return { dir, redactor, approvals, audit, sessions, executor, provider, agent, classifier, index };
 }
@@ -178,8 +181,8 @@ describe('agent loop', () => {
       target: ['web-01'],
       targetExpression: 'web-01',
       responses: [textResponse('done')],
+      engine: { reasoningEffort: 'high' },
     });
-    setupResult.agent.setReasoningEffort('high');
     const task = await setupResult.agent.runTask({
       prompt: 'check disk',
       targetExpression: 'web-01',
@@ -190,18 +193,6 @@ describe('agent loop', () => {
   });
 
   it('retries a rate-limited model call before output and emits retry state', async () => {
-    const setupResult = await setup({
-      hosts: [web],
-      target: ['web-01'],
-      targetExpression: 'web-01',
-      responses: [],
-    });
-    setupResult.agent.setLlmRetry({
-      maxRetries: 2,
-      baseDelayMs: 0,
-      maxDelayMs: 1,
-      maxElapsedMs: 10_000,
-    });
     let calls = 0;
     const provider: LLMProvider = {
       name: 'scripted',
@@ -220,7 +211,21 @@ describe('agent loop', () => {
         return textResponse('done');
       },
     };
-    setupResult.agent.setProvider(provider);
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [],
+      provider,
+      engine: {
+        llmRetry: {
+          maxRetries: 2,
+          baseDelayMs: 0,
+          maxDelayMs: 1,
+          maxElapsedMs: 10_000,
+        },
+      },
+    });
     const events: AgentEvent[] = [];
     const task = await setupResult.agent.runTask({
       prompt: 'check disk',
@@ -243,18 +248,6 @@ describe('agent loop', () => {
   });
 
   it('ends a task with a failed summary when a rate limit persists', async () => {
-    const setupResult = await setup({
-      hosts: [web],
-      target: ['web-01'],
-      targetExpression: 'web-01',
-      responses: [],
-    });
-    setupResult.agent.setLlmRetry({
-      maxRetries: 1,
-      baseDelayMs: 0,
-      maxDelayMs: 1,
-      maxElapsedMs: 10_000,
-    });
     const provider: LLMProvider = {
       name: 'scripted',
       model: 'model',
@@ -268,7 +261,21 @@ describe('agent loop', () => {
         });
       },
     };
-    setupResult.agent.setProvider(provider);
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [],
+      provider,
+      engine: {
+        llmRetry: {
+          maxRetries: 1,
+          baseDelayMs: 0,
+          maxDelayMs: 1,
+          maxElapsedMs: 10_000,
+        },
+      },
+    });
     const events: AgentEvent[] = [];
     const task = await setupResult.agent.runTask({
       prompt: 'check disk',
@@ -708,7 +715,7 @@ describe('agent loop', () => {
     expect(audit).toContain('"policyRule":"deny.remembered"');
   });
 
-  it('requires an approved plan before multi-host commands', async () => {
+  it('runs multi-host commands without a plan, confirming hosts once and each change', async () => {
     const approver = new RecordingApprover();
     const setupResult = await setup({
       hosts: [web, db],
@@ -716,7 +723,31 @@ describe('agent loop', () => {
       targetExpression: 'tag:prod',
       approver,
       responses: [
-        toolResponse('run_command', { hosts: ['web-01', 'db-01'], command: 'df -h' }),
+        toolResponse('run_command', { hosts: ['web-01', 'db-01'], command: 'hostname -I' }),
+        toolResponse('run_command', { hosts: ['web-01', 'db-01'], command: 'touch /tmp/a' }),
+        toolResponse('run_command', { hosts: ['web-01', 'db-01'], command: 'touch /tmp/b' }),
+        textResponse('Done.'),
+      ],
+    });
+    const task = await setupResult.agent.runTask({
+      prompt: 'check and touch',
+      targetExpression: 'tag:prod',
+      targetHosts: ['web-01', 'db-01'],
+    });
+    expect(task.status).toBe('completed');
+    expect(approver.requests.map((request) => request.kind)).toEqual(['multi-host', 'command', 'command']);
+    expect(JSON.stringify(setupResult.provider.requests)).not.toContain('BLOCKED');
+    expect(setupResult.sessions.calls).toHaveLength(6);
+  });
+
+  it('still records an optional plan in the audit trail', async () => {
+    const approver = new RecordingApprover();
+    const setupResult = await setup({
+      hosts: [web, db],
+      target: ['web-01', 'db-01'],
+      targetExpression: 'tag:prod',
+      approver,
+      responses: [
         toolResponse('propose_plan', { plan: '1. Check disk usage on both hosts.' }),
         toolResponse('run_command', { hosts: ['web-01', 'db-01'], command: 'df -h' }),
         textResponse('Both hosts checked.'),
@@ -727,21 +758,13 @@ describe('agent loop', () => {
       targetExpression: 'tag:prod',
       targetHosts: ['web-01', 'db-01'],
     });
-    expect(approver.requests.some((request) => request.kind === 'multi-host')).toBe(true);
-    expect(approver.requests.some((request) => request.kind === 'plan')).toBe(true);
-    expect(JSON.stringify(setupResult.provider.requests[1])).toContain('plan is required');
+    expect(approver.requests.map((request) => request.kind)).toEqual(['multi-host', 'plan']);
     expect(setupResult.sessions.calls).toHaveLength(2);
     const audit = await fs.readFile(path.join(setupResult.dir, 'audit.jsonl'), 'utf8');
     expect(audit).toContain('"planHash":"');
   });
 
   it('does not duplicate the cancellation message when the provider aborts', async () => {
-    const setupResult = await setup({
-      hosts: [web],
-      target: ['web-01'],
-      targetExpression: 'web-01',
-      responses: [],
-    });
     let started!: () => void;
     const providerStarted = new Promise<void>((resolve) => {
       started = resolve;
@@ -757,7 +780,13 @@ describe('agent loop', () => {
           });
         }),
     };
-    setupResult.agent.setProvider(provider);
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [],
+      provider,
+    });
     const events: AgentEvent[] = [];
     const controller = new AbortController();
     const running = setupResult.agent.runTask({
@@ -781,12 +810,6 @@ describe('agent loop', () => {
   });
 
   it('keeps partial streamed output in task activity when canceled mid-answer', async () => {
-    const setupResult = await setup({
-      hosts: [web],
-      target: ['web-01'],
-      targetExpression: 'web-01',
-      responses: [],
-    });
     let streamed!: () => void;
     const started = new Promise<void>((resolve) => {
       streamed = resolve;
@@ -803,7 +826,13 @@ describe('agent loop', () => {
           streamed();
         }),
     };
-    setupResult.agent.setProvider(provider);
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      targetExpression: 'web-01',
+      responses: [],
+      provider,
+    });
     const controller = new AbortController();
     const running = setupResult.agent.runTask({
       prompt: 'wait',
@@ -965,8 +994,13 @@ describe('agent loop', () => {
           },
         },
       ],
+      engine: {
+        inputCostPerMTok: 3,
+        outputCostPerMTok: 15,
+        cacheReadCostPerMTok: 0.3,
+        cacheWriteCostPerMTok: 3.75,
+      },
     });
-    setupResult.agent.setPricing(3, 15, 0.3, 3.75);
     const task = await setupResult.agent.runTask({
       prompt: 'check',
       targetExpression: 'web-01',
@@ -1015,8 +1049,13 @@ describe('agent loop', () => {
           usage: { inputTokens: 1000, outputTokens: 100, costUsd: 0.0123 },
         },
       ],
+      engine: {
+        inputCostPerMTok: 3,
+        outputCostPerMTok: 15,
+        cacheReadCostPerMTok: 0.3,
+        cacheWriteCostPerMTok: 3.75,
+      },
     });
-    setupResult.agent.setPricing(3, 15, 0.3, 3.75);
     const task = await setupResult.agent.runTask({
       prompt: 'check',
       targetExpression: 'web-01',
@@ -1237,7 +1276,6 @@ describe('agent loop', () => {
       target: ['web-01'],
       targetExpression: 'web-01',
       approver,
-      planFirst: false,
       responses: [
         toolResponse(
           'write_file',
@@ -1270,7 +1308,6 @@ describe('agent loop', () => {
       target: ['web-01'],
       targetExpression: 'web-01',
       approvalProfile: 'plan',
-      planFirst: false,
       responses: [textResponse('done')],
     });
 
@@ -1297,7 +1334,6 @@ describe('agent loop', () => {
       target: ['web-01'],
       targetExpression: 'web-01',
       approvalProfile: 'plan',
-      planFirst: false,
       approver,
       responses: [
         toolResponse('write_file', { hosts: ['web-01'], path: '/tmp/x', content: 'x' }, 'call-write'),
@@ -1401,7 +1437,6 @@ describe('agent loop', () => {
     const setupResult = await setup({
       hosts: [web, db],
       target: ['web-01', 'db-01'],
-      planFirst: true,
       responses: [
         toolResponse(
           'write_file',

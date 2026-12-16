@@ -7,27 +7,25 @@ import { jobOutput, jobStop, jobWait, listJobs } from './executor/jobs.js';
 import { persistOutput, readOutput as readOutputTool } from './executor/outputs.js';
 import { webFetch } from './executor/webfetch.js';
 import {
-  deleteFile as deleteFileTool,
   editFile as editFileTool,
-  glob as globTool,
-  grep as grepTool,
   listFiles as listFilesTool,
-  mkdir as mkdirTool,
-  moveFile as moveFileTool,
   multiEdit as multiEditTool,
   readFile as readFileTool,
-  runCommand as runCommandTool,
   writeFile as writeFileTool,
-} from './executor/unified.js';
+} from './executor/files.js';
+import {
+  deleteFile as deleteFileTool,
+  mkdir as mkdirTool,
+  moveFile as moveFileTool,
+} from './executor/pathOps.js';
+import { glob as globTool, grep as grepTool } from './executor/search.js';
+import { runCommand as runCommandTool } from './executor/shell.js';
 import {
   downloadFile as downloadFileTool,
-  localEdit as localEditTool,
-  localList as localListTool,
-  localRead as localReadTool,
-  localWrite as localWriteTool,
   uploadFile as uploadFileTool,
-} from './executor/local.js';
+} from './executor/transfer.js';
 import { isStringArray, type ToolRuntime } from './executor/runtime.js';
+import { blockedHostResult, skippedHostResult } from './executor/results.js';
 import { RunSupervisor } from './runs/supervisor.js';
 import type {
   ToolContext,
@@ -47,9 +45,8 @@ export type {
 
 /**
  * Dispatches tool calls and provides the shared validation, redaction, audit,
- * and event plumbing the individual handlers use. The unified scope router and
- * its handlers live in `executor/unified.ts`, `executor/local.ts`,
- * `executor/commands.ts`, `executor/files.ts`, and `executor/agentTools.ts`.
+ * and event plumbing the individual handlers use. Each handler lives in
+ * `executor/`; the methods here only attach the tool-call id to its events.
  */
 export class ToolExecutor implements ToolRuntime {
   readonly options: ToolExecutorOptions;
@@ -99,6 +96,29 @@ export class ToolExecutor implements ToolRuntime {
   }
 
   emit(event: ToolStreamEvent): void {
+    if (event.type === 'tool-start') {
+      this.options.hooks?.emit('tool.started', {
+        tool: event.name,
+        summary: event.summary,
+        hosts: event.hosts,
+        ...(event.risk ? { risk: event.risk } : {}),
+        ...(event.detail !== undefined ? { detail: event.detail } : {}),
+      });
+    } else if (event.type === 'tool-result') {
+      this.options.hooks?.emit('tool.finished', {
+        tool: event.name,
+        ok: event.result.ok,
+        summary: event.result.summary,
+        ...(event.result.hosts ? { hosts: event.result.hosts } : {}),
+        ...(event.result.blocked && event.result.blocked.length > 0 ? { blocked: true } : {}),
+      });
+    } else if (event.type === 'blocked') {
+      this.options.hooks?.emit('tool.blocked', {
+        tool: event.name,
+        reason: event.reason,
+        hosts: event.hosts,
+      });
+    }
     this.eventHandler?.(event);
     this.options.onEvent?.(event);
   }
@@ -135,15 +155,7 @@ export class ToolExecutor implements ToolRuntime {
       tool,
       ok: false,
       summary: reason,
-      results: blocked.map((host) => ({
-        host,
-        status: 'blocked',
-        exitCode: null,
-        durationMs: 0,
-        stdout: '',
-        stderr: '',
-        skippedReason: reason,
-      })),
+      results: blocked.map((host) => blockedHostResult(host, reason)),
       blocked,
     };
   }
@@ -197,15 +209,7 @@ export class ToolExecutor implements ToolRuntime {
   }
 
   skippedResults(hosts: string[], reason: string): ToolHostResult[] {
-    return hosts.map((host) => ({
-      host,
-      status: 'skipped',
-      exitCode: null,
-      durationMs: 0,
-      stdout: '',
-      stderr: '',
-      skippedReason: reason,
-    }));
+    return hosts.map((host) => skippedHostResult(host, reason));
   }
 
   makeSkipped(host: string, command: string, risk: RiskLevel, reason: string): CommandResult {
@@ -287,22 +291,6 @@ export class ToolExecutor implements ToolRuntime {
 
   mkdir(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
     return mkdirTool(this.scoped(context), input, context);
-  }
-
-  localList(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return localListTool(this.scoped(context), input, context);
-  }
-
-  localRead(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return localReadTool(this.scoped(context), input, context);
-  }
-
-  localWrite(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return localWriteTool(this.scoped(context), input, context);
-  }
-
-  localEdit(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
-    return localEditTool(this.scoped(context), input, context);
   }
 
   uploadFile(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {

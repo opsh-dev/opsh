@@ -7,7 +7,6 @@ import {
   flattenForSummary,
   hasSummarizableContent,
   isCheckpointMessage,
-  splitForSummary,
   splitForSummaryByChars,
 } from '../../../src/agent/compaction.js';
 import type { LLMContentBlock, LLMMessage } from '../../../src/llm/types.js';
@@ -200,7 +199,7 @@ describe('summary split', () => {
       ...commandExchange('2', 'second'),
     ];
 
-    const split = splitForSummary(messages, 1);
+    const split = splitForSummaryByChars(messages, 10);
 
     expect(split?.older).toHaveLength(3);
     expect(split?.tail).toHaveLength(2);
@@ -233,7 +232,7 @@ describe('summary split', () => {
   });
 
   it('returns no split before the first assistant turn', () => {
-    expect(splitForSummary([user('check disk')], 1)).toBeUndefined();
+    expect(splitForSummaryByChars([user('check disk')], 10)).toBeUndefined();
   });
 
   it('recognizes and skips a checkpoint as the only older content', () => {
@@ -245,7 +244,7 @@ describe('summary split', () => {
 
     expect(isCheckpointMessage(checkpoint)).toBe(true);
     expect(hasSummarizableContent([checkpoint])).toBe(false);
-    expect(hasSummarizableContent(splitForSummary(messages, 1)!.older)).toBe(false);
+    expect(hasSummarizableContent(splitForSummaryByChars(messages, 10)!.older)).toBe(false);
   });
 
   it('rolls a checkpoint forward with the next older exchange', () => {
@@ -259,7 +258,7 @@ describe('summary split', () => {
       ...commandExchange('2', 'second'),
     ];
 
-    const split = splitForSummary(messages, 1)!;
+    const split = splitForSummaryByChars(messages, 10)!;
     expect(split.older).toHaveLength(3);
     expect(hasSummarizableContent(split.older)).toBe(true);
     expect(split.tail[0]?.role).toBe('assistant');

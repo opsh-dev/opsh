@@ -1,4 +1,6 @@
+import process from 'node:process';
 import { DaemonClient, clientIdentity } from '../client/client.js';
+import { loadConfig } from '../config/loader.js';
 import { DaemonUnavailableError, ensureDaemon, findDaemon, type TaskServer } from '../client/discovery.js';
 import type { ClientKind } from '../protocol/types.js';
 import { startDaemon } from '../server/daemon.js';
@@ -67,3 +69,13 @@ export const tuiServers = {
     connectTaskServer('tui', { use: useShared ? 'auto' : 'never', warn }),
   startPrivate: (): Promise<TaskServer> => startPrivateServer('tui'),
 };
+
+/** Resolve the task server for `opsh exec` and `opsh runbook run` flags. */
+export async function connectExecServer(flags: ReadonlyMap<string, string | true>): Promise<TaskServer> {
+  const loaded = await loadConfig();
+  return connectTaskServer('exec', {
+    use: flags.has('no-daemon') ? 'never' : loaded.config.daemon.use,
+    start: flags.has('daemon') || flags.has('detach'),
+    warn: (message) => process.stderr.write(`${message}\n`),
+  });
+}

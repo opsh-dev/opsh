@@ -6,6 +6,7 @@
 npm install
 npm run dev       # tsx src/cli.ts
 npm run typecheck
+npm run lint
 npm test
 npm run build     # tsc to dist/
 ```
@@ -37,6 +38,7 @@ applies if you installed a newer npm separately.
 | `npm run build` | Compile to `dist/` and mark the CLI executable. |
 | `npm run build:binary` | Build a standalone binary with Bun (requires Bun 1.4+). |
 | `npm run typecheck` | Type-check without emitting files. |
+| `npm run lint` | Strict TypeScript check with unused-local and unused-parameter errors. |
 | `npm test` | Run unit and integration tests. |
 | `npm run test:unit` | Run only `test/unit`. |
 | `npm run test:integration` | Run only `test/integration`. |
@@ -48,23 +50,38 @@ applies if you installed a newer npm separately.
 src/
   cli.ts          CLI entry point and TUI launcher
   cli/            non-interactive subcommands, loaded on demand
-    args.ts       flag parsing
+    args.ts       command-line argument parsing
+    spec.ts       declarative command specs, dispatch table, and generated help
     services.ts   one-shot config and host assembly
-    commands/     hosts, models, audit, config, sessions, runs, runbook (list/show/validate/run), exec, attach, upgrade, uninstall
-  util/           XDG paths, errors, small shared helpers
-  llm/            provider interface, model config, registry, catalog
+    taskServer.ts picks the shared daemon or starts a private task server
+    daemonRun.ts  terminal rendering and approval prompts for daemon runs
+    commands/     hosts, models, audit, config, sessions, runs, runbook (list/show/validate/run),
+                  exec, attach, daemon, audit, upgrade, uninstall
+  util/           XDG paths, errors, tones, small shared helpers
+  schema/         canonical Zod schemas and inferred types for sessions, messages, approvals, targets
+  llm/            provider interface, metadata registry, model config, catalog, transport helpers
   config/         config/hosts validation, SSH import, rules
-  core/           target resolution, groups, local workspace, shared task and approval types
+  core/           target resolution, groups, local workspace, shared task and approval types,
+                  and the observer-only hook registry (core/hooks.ts)
   safety/         risk classifier, capability policy, path rules, approvals, redaction, hash-chained audit, sudo
   ssh/            ssh2 connection manager, jump hosts, known hosts, operator PTY
   tools/          tool facade, target enforcement
-    executor/     run_command, read/write file, ask/plan/summarize handlers
+    executor/     run_command, file backend/operations, ask/plan/summarize handlers, shared result/audit/diff helpers
     runs/         run supervisor (ids, lifecycle, stop) and durable run journal
-  agent/          agent facade, task loop, direct commands, runbooks, system prompt, context, sessions
+  agent/          agent facade, task loop, direct commands, runbooks, system prompt, context, session store
+    context.ts    facade for turn projection, conversation context, and budget helpers
+    turnProjection.ts  task/tool results → durable ContextTurn projection
+    conversation.ts    cross-task ConversationContext and prompt-context assembly
+    contextBudget.ts   shared clipping and summary budget helpers
+    session.ts    JSONL session store; session schemas live in schema/session.ts
     services.ts   config/SSH/tool assembly shared by the TUI and headless runs
-    headless.ts   one non-interactive task with flag-based approvals
+    headless.ts   flag-based HeadlessApprover for non-interactive runs
     runbooks.ts   runbook schema, loader, variables, target containment, preview
     runbookRunner.ts  sequential runbook execution through the normal executor
+  protocol/       HTTP/SSE wire types, validation schemas, route table, registration, and health
+  server/         task server: HTTP API, client registry, runs, interactions, services
+  client/         task-server client, run streams, discovery
+  update/         release checking, download, verification, and installation shared by CLI and TUI
   ui/             OpenTUI components and controller facade
     theme.ts      facade for the v2 theme engine
     theme/        schema, resolver, registry, system palettes, JSON assets
@@ -75,10 +92,15 @@ src/
     models/       model and provider choices, stored keys
     hosts/        host and group actions, forms, sidebar model
     interaction/  approvals, secrets, confirmations, and form queue
-    session/      session load/save/new/resume, tab labels, per-tab view state
+    session/      session load/save/new/resume, tab labels, per-tab view state,
+                  pure view building, and session picker shortcuts
+    modelSession.ts  provider, active model, effort, context window, /btw, titles
+    dialogViewController.ts  floating dialog scroll/copy state
+    stories.ts    fixture states for pure and native TUI story tests
     input/        keys, slash commands, prompt text, mouse, clipboard
 test/
-  support/        shared fixtures and the mock LLM provider
+  support/        shared fixtures, mock LLM provider, recorded-LLM replay, and TUI story harness
+  fixtures/       recorded provider SSE exchanges
   unit/           mirrors src/
   integration/    real OpenSSH fixtures and Docker fixture
 scripts/          release, packaging, and version helpers
@@ -86,9 +108,9 @@ scripts/          release, packaging, and version helpers
 docs/             user and developer documentation
 ```
 
-The engine must not import from `src/ui`, and its folders are layered: `util` → `llm` → `config` → `core` → `safety`, `ssh` → `tools` → `agent`. Each folder may import only lower layers. Tests exercise the engine without a terminal.
+The engine must not import from `src/ui`, and its folders are layered: `util` → `schema` → `llm` → `config` → `core` → `safety`, `ssh` → `tools` → `agent` → `protocol` → `server`, `client` → `update` → `cli`. Each folder may import only lower layers. The UI may import `client`, `protocol`, `update`, and lower engine folders, but never `server` or `cli`. Tests exercise the engine without a terminal.
 
-In `src/ui`, keep the dependency direction one-way: `state.ts` and each feature's `types.ts` → pure rendering and controllers → `AppController.ts` → `App.tsx`. Render modules must import types from `state.ts` or a feature's `types.ts`, not from the controller. When a controller file grows a new reason to change, split that reason into its own module and delegate from the facade rather than adding another block to `AppController`.
+In `src/ui`, keep the dependency direction one-way: `state.ts` and each feature's `types.ts` → pure rendering and controllers → `AppController.ts` → `App.tsx`. Render modules must import types from `state.ts` or a feature's `types.ts`, not from the controller. When a controller file grows a new reason to change, split that reason into its own module and expose it from `AppController` rather than adding another block or a pass-through method there.
 
 `test/unit/architecture.test.ts` enforces these boundaries: engine folders import only lower layers, render modules and pure logic must not import stateful modules, `state.ts` and feature `types.ts` files stay at the bottom, only `App.tsx` and `keys.ts` import `AppController`, and only `App.tsx`, `keys.ts`, `clipboard.ts`, and `components/` may import React or OpenTUI. It also fails when a module it names has moved.
 
@@ -107,7 +129,11 @@ Unit tests cover:
 - model registry, provider presets, OpenAI-compatible/Responses/Gemini providers, retry and usage accounting, native Markdown rendering, prompt and modal editor state, and transcript grouping;
 - the agent loop with a scripted provider, including target escapes, plan gating, denials, skipped hosts, and secret leakage;
 - durable sessions: append-only turn logs, v1 migration, turn identity/parent chains, native turn messages, crash checkpoints, branch selection, labels, fork, the session-tree picker, and the prompt turn context menu;
-- runbook parsing, variables, target containment, previews, and stop-on-failure behavior.
+- runbook parsing, variables, target containment, previews, and stop-on-failure behavior;
+- internal observer hooks for approvals, tools, tasks, and audit;
+- recorded provider SSE exchanges for OpenAI-compatible, OpenAI Responses, Gemini, and malformed streams;
+- fixture-driven TUI stories, layout/view-model checks at `80x24` and wide sizes, and native OpenTUI
+  component rendering when the runtime supports Node FFI (Node 26.4+ or Bun).
 
 Integration tests start real `sshd` processes with generated keys. They verify key auth, concurrent channels, multiple hosts, jump hosts, host-key refusal, auth failure, SFTP read/write, and remote timeout kills.
 

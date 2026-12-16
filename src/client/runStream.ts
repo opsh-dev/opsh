@@ -1,4 +1,4 @@
-import type { ConversationContextSnapshot } from '../agent/context.js';
+import type { ConversationContextSnapshot } from '../schema/session.js';
 import type { AttachResult, EventEnvelope, Interaction, RunInfo } from '../protocol/types.js';
 import type { DaemonClient } from './client.js';
 

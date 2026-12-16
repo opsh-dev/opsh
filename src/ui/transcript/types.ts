@@ -1,17 +1,16 @@
 import type { PromptMention } from '../../core/types.js';
-
-export type CommandTone = 'info' | 'warn' | 'error' | 'success';
+import type { Tone } from '../../util/tone.js';
 
 /** Structured body of a slash-command result. */
 export type CommandOutputSection =
   | { kind: 'text'; text: string }
   | { kind: 'markdown'; text: string }
-  | { kind: 'notice'; text: string; tone?: CommandTone }
+  | { kind: 'notice'; text: string; tone?: Tone }
   | {
       kind: 'report';
       title: string;
       text: string;
-      tone?: CommandTone;
+      tone?: Tone;
       footer?: string;
       /** Tables and aligned columns must stay plain text. */
       format?: 'text' | 'markdown';

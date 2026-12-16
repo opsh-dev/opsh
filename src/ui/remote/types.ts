@@ -1,4 +1,4 @@
-import type { ConversationContextSnapshot } from '../../agent/context.js';
+import type { ConversationContextSnapshot } from '../../schema/session.js';
 import type { AgentEvent } from '../../agent/types.js';
 import type { HostConfig } from '../../config/types.js';
 import type { ConnectionStatus, HostView } from '../../core/types.js';

@@ -1,8 +1,7 @@
 import type { LlmConfig } from '../llm/config.js';
+import type { ApprovalMode, RiskLevel } from '../schema/primitives.js';
 
-export type RiskLevel = 'read-only' | 'modifying' | 'destructive';
-
-export type ApprovalMode = 'plan' | 'build';
+export type { ApprovalMode, RiskLevel };
 
 /** Destination policy for commands proven read-only. */
 export type EgressPolicy = 'inventory' | 'allowlist' | 'any';

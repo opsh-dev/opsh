@@ -1,4 +1,5 @@
 import type { RiskLevel } from '../../config/types.js';
+import type { HookRegistry } from '../../core/hooks.js';
 import type { TargetRuntime } from '../../core/targetRuntime.js';
 import type { Workspace } from '../../core/workspace.js';
 import type {
@@ -173,4 +174,6 @@ export interface ToolExecutorOptions {
   cwd?: string;
   onEvent?: (event: ToolStreamEvent) => void;
   onCommandResult?: (result: CommandResult) => void;
+  /** Internal observer hooks; they never alter tool results. */
+  hooks?: HookRegistry;
 }

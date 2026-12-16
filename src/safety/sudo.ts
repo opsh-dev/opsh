@@ -20,10 +20,6 @@ export class InMemorySudo implements SudoPrompt {
     return password;
   }
 
-  setPassword(host: string, password: string): void {
-    this.passwords.set(host, password);
-  }
-
   clear(host?: string): void {
     if (host) this.passwords.delete(host);
     else this.passwords.clear();

@@ -1,0 +1,76 @@
+{
+  "provider": "openai-responses",
+  "model": {
+    "id": "recorded-responses",
+    "provider": "openai-responses",
+    "model": "gpt-5-recorded",
+    "apiKeyEnv": "OPSH_TEST_RECORDED_KEY"
+  },
+  "request": {
+    "system": "You are an operator assistant.",
+    "messages": [
+      { "role": "user", "content": [{ "type": "text", "text": "check disk on web-01" }] }
+    ],
+    "tools": [
+      {
+        "name": "run_command",
+        "description": "Run one shell command.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "hosts": { "type": "array" },
+            "command": { "type": "string" }
+          },
+          "required": ["hosts", "command"]
+        }
+      }
+    ],
+    "maxTokens": 128,
+    "temperature": 0,
+    "reasoningEffort": "high"
+  },
+  "sse": [
+    { "type": "response.output_text.delta", "delta": "Checking " },
+    { "type": "response.reasoning_summary_text.delta", "delta": "Plan the check." },
+    {
+      "type": "response.output_item.done",
+      "item": {
+        "type": "function_call",
+        "call_id": "call_rec_2",
+        "name": "run_command",
+        "arguments": "{\"hosts\":[\"web-01\"],\"command\":\"df -h\"}"
+      }
+    },
+    {
+      "type": "response.completed",
+      "response": {
+        "status": "completed",
+        "usage": {
+          "input_tokens": 12,
+          "output_tokens": 4,
+          "input_tokens_details": { "cached_tokens": 2 },
+          "output_tokens_details": { "reasoning_tokens": 1 }
+        }
+      }
+    }
+  ],
+  "expected": {
+    "content": [
+      { "type": "text", "text": "Checking " },
+      { "type": "thinking", "thinking": "Plan the check.", "signature": "" },
+      {
+        "type": "tool_use",
+        "id": "call_rec_2",
+        "name": "run_command",
+        "input": { "hosts": ["web-01"], "command": "df -h" }
+      }
+    ],
+    "stopReason": "completed",
+    "usage": {
+      "inputTokens": 12,
+      "outputTokens": 4,
+      "cacheReadTokens": 2,
+      "reasoningTokens": 1
+    }
+  }
+}

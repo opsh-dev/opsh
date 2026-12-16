@@ -1,4 +1,6 @@
-export type Tone = 'info' | 'warn' | 'error' | 'success';
+import type { Tone } from '../util/tone.js';
+
+export type { Tone };
 
 const STATUS_LABELS: Record<string, string> = {
   ok: 'OK',

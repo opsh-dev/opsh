@@ -2,16 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   calibrateCharsPerToken,
   DEFAULT_CHARS_PER_TOKEN,
-  estimateRequestChars,
   estimateTokens,
   MAX_CHARS_PER_TOKEN,
   MIN_CHARS_PER_TOKEN,
   promptBudget,
   tokensToChars,
 } from '../../../src/agent/tokens.js';
-import type { LLMMessage, LLMToolDefinition } from '../../../src/llm/types.js';
-
-const user = (text: string): LLMMessage => ({ role: 'user', content: [{ type: 'text', text }] });
 
 describe('promptBudget', () => {
   it('reserves output room and a buffer inside a large window', () => {
@@ -38,19 +34,6 @@ describe('promptBudget', () => {
 });
 
 describe('token estimation', () => {
-  it('counts the system prompt, tools, and messages', () => {
-    const tools: LLMToolDefinition[] = [
-      {
-        name: 'run_command',
-        description: 'Run a command',
-        input_schema: { type: 'object', properties: { command: { type: 'string' } } },
-      },
-    ];
-    const chars = estimateRequestChars('system', [user('hello')], tools);
-    expect(chars).toBeGreaterThan('systemhello'.length);
-    expect(chars).toBe(JSON.stringify(tools).length + 'systemhello'.length);
-  });
-
   it('round-trips between tokens and characters', () => {
     expect(estimateTokens(tokensToChars(1_000, 4), 4)).toBe(1_000);
   });

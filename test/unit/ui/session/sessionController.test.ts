@@ -85,10 +85,6 @@ describe('session controller', () => {
       setOpenSessionIds: (ids) => {
         openIds = [...ids];
       },
-      setSessionHidden: (id, value) => {
-        if (value) hidden.add(id);
-        else hidden.delete(id);
-      },
       store,
     };
   });

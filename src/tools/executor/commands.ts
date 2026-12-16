@@ -5,6 +5,7 @@ import { commandCapabilities } from '../../safety/capabilities.js';
 import { findSensitiveReadPath } from '../../safety/paths.js';
 import { maxAssessment, type RiskAssessment } from '../../safety/risk.js';
 import { mapLimit } from '../../util/mapLimit.js';
+import { auditTool, type ToolAuditOptions } from './audit.js';
 import type { ToolRuntime } from './runtime.js';
 import type { ToolContext, ToolResult, ToolHostResult } from './types.js';
 
@@ -31,6 +32,8 @@ export async function runCommand(
     capabilities?: Capability[];
     risk?: RiskLevel;
     reason?: string;
+    /** File path recorded in the audit log. */
+    path?: string;
     /** Replace the SSH command with a transport-level operation (SFTP file tools). */
     execute?: (host: string) => Promise<ExecResult>;
   },
@@ -45,24 +48,16 @@ export async function runCommand(
       const attempted = typeof input.command === 'string' ? input.command.trim() : '';
       const attemptedRisk = attempted ? options.classifier.classify(attempted).level : 'modifying';
       for (const host of validation.blocked) {
-        await runtime.writeAudit({
-          ts: new Date().toISOString(),
-          taskId: context.taskId,
+        await auditTool(runtime, context, {
           host,
-          command: options.redactor.redact(attempted),
+          command: attempted,
           risk: attemptedRisk,
           approvalSource: 'policy',
-          exitCode: null,
-          durationMs: 0,
-          timedOut: false,
-          userPrompt: options.redactor.redact(context.prompt),
-          cwd: options.cwd ?? process.cwd(),
           action: auditAction,
           decision: 'deny',
           rule: 'target.containment',
           scope: 'remote',
           capabilities: meta?.capabilities ?? commandCapabilities(),
-          ...(context.planHash ? { planHash: context.planHash } : {}),
         });
       }
     }
@@ -165,28 +160,23 @@ export async function runCommand(
     meta?.reason ?? approvalReason(baseRisk, sudo, sensitivePath),
     capabilities,
   );
+  const audit = (host: string, entry: Partial<ToolAuditOptions>): Promise<void> =>
+    auditTool(runtime, context, {
+      host,
+      command,
+      risk,
+      approvalSource: approval.source,
+      action: auditAction,
+      scope: 'remote',
+      rule: baseRisk.ruleId,
+      ...(approval.rule ? { policyRule: approval.rule } : {}),
+      capabilities,
+      ...(meta?.path !== undefined ? { path: meta.path } : {}),
+      ...entry,
+    });
   if (!approval.approved) {
     for (const host of connected) {
-      await runtime.writeAudit({
-        ts: new Date().toISOString(),
-        taskId: context.taskId,
-        host,
-        command: options.redactor.redact(command),
-        risk,
-        approvalSource: approval.source,
-        exitCode: null,
-        durationMs: 0,
-        timedOut: false,
-        userPrompt: options.redactor.redact(context.prompt),
-        cwd: options.cwd ?? process.cwd(),
-        action: auditAction,
-        scope: 'remote',
-        decision: 'deny',
-        rule: baseRisk.ruleId,
-        ...(approval.rule ? { policyRule: approval.rule } : {}),
-        capabilities,
-        ...(context.planHash ? { planHash: context.planHash } : {}),
-      });
+      await audit(host, { decision: 'deny' });
     }
     runtime.emit({
       type: 'blocked',
@@ -273,48 +263,10 @@ export async function runCommand(
           endedAt: new Date().toISOString(),
         };
         runtime.emit({ type: 'host-complete', result });
-        await runtime.writeAudit({
-          ts: result.endedAt,
-          taskId: context.taskId,
-          host,
-          command: options.redactor.redact(command),
-          risk,
-          approvalSource: approval.source,
-          exitCode: null,
-          durationMs: 0,
-          timedOut: false,
-          userPrompt: options.redactor.redact(context.prompt),
-          cwd: options.cwd ?? process.cwd(),
-          action: auditAction,
-          scope: 'remote',
-          decision: 'allow',
-          rule: baseRisk.ruleId,
-          ...(approval.rule ? { policyRule: approval.rule } : {}),
-          capabilities,
-          ...(context.planHash ? { planHash: context.planHash } : {}),
-        });
+        await audit(host, { decision: 'allow', ts: result.endedAt });
         void started.done
           .then((final) =>
-            runtime.writeAudit({
-              ts: new Date().toISOString(),
-              taskId: context.taskId,
-              host,
-              command: options.redactor.redact(command),
-              risk,
-              approvalSource: approval.source,
-              exitCode: final.exitCode,
-              durationMs: final.durationMs,
-              timedOut: final.timedOut,
-              userPrompt: options.redactor.redact(context.prompt),
-              cwd: options.cwd ?? process.cwd(),
-              action: auditAction,
-              scope: 'remote',
-              decision: 'allow',
-              rule: baseRisk.ruleId,
-              ...(approval.rule ? { policyRule: approval.rule } : {}),
-              capabilities,
-              ...(context.planHash ? { planHash: context.planHash } : {}),
-            }),
+            audit(host, { decision: 'allow', exitCode: final.exitCode, durationMs: final.durationMs, timedOut: final.timedOut }),
           )
           .catch(() => {});
         return result;
@@ -342,26 +294,7 @@ export async function runCommand(
       };
       runtime.emit({ type: 'host-complete', result });
       runtime.noteCommandResult(result);
-      await runtime.writeAudit({
-        ts: result.endedAt,
-        taskId: context.taskId,
-        host,
-        command: options.redactor.redact(command),
-        risk,
-        approvalSource: approval.source,
-        exitCode: execResult.exitCode,
-        durationMs: execResult.durationMs,
-        timedOut: execResult.timedOut,
-        userPrompt: options.redactor.redact(context.prompt),
-        cwd: options.cwd ?? process.cwd(),
-        action: auditAction,
-        scope: 'remote',
-        decision: 'allow',
-        rule: baseRisk.ruleId,
-        ...(approval.rule ? { policyRule: approval.rule } : {}),
-        capabilities,
-        ...(context.planHash ? { planHash: context.planHash } : {}),
-      });
+      await audit(host, { decision: 'allow', ts: result.endedAt, exitCode: execResult.exitCode, durationMs: execResult.durationMs, timedOut: execResult.timedOut });
       if (failFast && (execResult.exitCode !== 0 || execResult.timedOut)) {
         abortedForFailFast = true;
         abort.abort();
@@ -371,26 +304,7 @@ export async function runCommand(
       const result = runtime.makeErrorResult(host, command, risk, startedAt, options.redactor.redact((error as Error).message));
       runtime.emit({ type: 'host-complete', result });
       runtime.noteCommandResult(result);
-      await runtime.writeAudit({
-        ts: result.endedAt,
-        taskId: context.taskId,
-        host,
-        command: options.redactor.redact(command),
-        risk,
-        approvalSource: approval.source,
-        exitCode: null,
-        durationMs: result.durationMs,
-        timedOut: false,
-        userPrompt: options.redactor.redact(context.prompt),
-        cwd: options.cwd ?? process.cwd(),
-        action: auditAction,
-        scope: 'remote',
-        decision: 'allow',
-        rule: baseRisk.ruleId,
-        ...(approval.rule ? { policyRule: approval.rule } : {}),
-        capabilities,
-        ...(context.planHash ? { planHash: context.planHash } : {}),
-      });
+      await audit(host, { decision: 'allow', ts: result.endedAt, durationMs: result.durationMs });
       if (failFast) {
         abortedForFailFast = true;
         abort.abort();

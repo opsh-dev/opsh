@@ -3,16 +3,9 @@ import type { TaskRecord, TodoItem } from '../core/types.js';
 import type { Redactor } from '../safety/redaction.js';
 import type { ToolExecutor, ToolResult } from '../tools/executor.js';
 import type { ToolContext } from '../tools/executor/types.js';
-import { isPlanGatedTool, toolSpec, toolStartInfo, type ToolRisk } from '../tools/registry.js';
+import { toolSpec, toolStartInfo, type ToolRisk } from '../tools/registry.js';
 import type { AgentRuntime } from './runtime.js';
 import type { RunTaskOptions } from './types.js';
-
-/** A multi-host plan gate applies to remote mutations, not local workspace work. */
-function isRemoteMutation(name: string, input: Record<string, unknown>): boolean {
-  if (!isPlanGatedTool(name)) return false;
-  if (input.scope === 'local') return false;
-  return input.scope === 'remote' || Array.isArray(input.hosts);
-}
 
 function commandRisk(executor: ToolExecutor, input: Record<string, unknown>) {
   const command = typeof input.command === 'string' ? input.command.trim() : '';
@@ -126,7 +119,6 @@ export function executeTool(
   targetSet: Set<string>,
   run: RunTaskOptions,
   signal: AbortSignal,
-  planApproved = false,
 ): Promise<ToolResult> {
   const { options } = runtime;
   const executor = options.executor;
@@ -168,20 +160,6 @@ export function executeTool(
         tool: toolUse.name,
         ok: false,
         summary: `BLOCKED: this session is in plan mode. Switch to build mode to use ${toolUse.name}.`,
-        results: [],
-      };
-    }
-    if (
-      options.planFirst &&
-      run.targetHosts.length > 1 &&
-      !planApproved &&
-      isRemoteMutation(toolUse.name, input)
-    ) {
-      return {
-        tool: toolUse.name,
-        ok: false,
-        summary:
-          'BLOCKED: a plan is required before running or writing on a multi-host target. Call propose_plan first.',
         results: [],
       };
     }

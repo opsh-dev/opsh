@@ -17,10 +17,6 @@ export interface RiskAssessment {
 
 const RANK: Record<RiskLevel, number> = { 'read-only': 0, modifying: 1, destructive: 2 };
 
-export function maxRisk(a: RiskLevel, b: RiskLevel): RiskLevel {
-  return RANK[a] >= RANK[b] ? a : b;
-}
-
 /** The assessment with the highest risk; the first one wins on a tie. */
 export function maxAssessment(assessments: RiskAssessment[]): RiskAssessment {
   const [first, ...rest] = assessments;

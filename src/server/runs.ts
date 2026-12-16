@@ -1,10 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
-import type { ConversationContextSnapshot } from '../agent/context.js';
+import type { ConversationContextSnapshot } from '../schema/session.js';
 import { createEngine } from '../agent/engineFactory.js';
 import { HeadlessApprover } from '../agent/headless.js';
 import { parseRunbook } from '../agent/runbooks.js';
-import { isSessionId } from '../agent/session.js';
+import { isSessionId } from '../schema/session.js';
 import type { AgentEvent } from '../agent/types.js';
 import { loadState } from '../config/state.js';
 import type { ApprovalDecision, ApprovalRequest, Approver, TaskRecord } from '../core/types.js';
@@ -317,6 +317,7 @@ export class RunManager {
       ...(provider ? { provider } : {}),
       ...(request.effort ? { effort: request.effort } : {}),
       ...(request.contextWindow ? { contextWindow: request.contextWindow } : {}),
+      hooks: services.hooks,
     });
     if (request.context) engine.restoreContext(request.context);
 
@@ -541,6 +542,7 @@ export class RunManager {
         config: context.services.config.approval,
         redactor: context.services.redactor,
         approver,
+        hooks: context.services.hooks,
       });
       return {
         approvals,

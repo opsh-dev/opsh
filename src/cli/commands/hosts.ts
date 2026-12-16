@@ -3,8 +3,6 @@ import {
   ensureInitialConfigFiles,
   loadConfig,
   loadHostsFile,
-  loadProjectHosts,
-  mergeHosts,
   saveHostsFile,
 } from '../../config/loader.js';
 import { importSshConfig } from '../../config/sshConfig.js';
@@ -21,8 +19,28 @@ import { defaultShellForHost, profileLabel, resolveTargetProfile } from '../../c
 import { ConnectionManager } from '../../ssh/manager.js';
 import { AuditLog } from '../../safety/audit.js';
 import { Redactor } from '../../safety/redaction.js';
-import { nonInteractivePrompts } from '../services.js';
-import { parseFlags } from '../args.js';
+import { loadHostInventory, nonInteractivePrompts } from '../services.js';
+import { parseArgs } from '../args.js';
+
+export async function cmdHosts(args: string[]): Promise<void> {
+  const [sub, ...rest] = args;
+  switch (sub) {
+    case 'import':
+      return cmdHostsImport(rest);
+    case 'add':
+      return cmdHostsAdd(rest);
+    case 'detect':
+      return cmdHostsDetect(rest);
+    case 'remove':
+    case 'rm':
+      return cmdHostsRemove(rest);
+    case 'list':
+    case undefined:
+      return cmdHostsList();
+    default:
+      fail(`opsh: unknown hosts subcommand "${sub}". See "opsh --help".`);
+  }
+}
 
 export async function cmdHostsImport(args: string[]): Promise<void> {
   await ensureInitialConfigFiles();
@@ -63,7 +81,7 @@ export async function cmdHostsImport(args: string[]): Promise<void> {
 }
 export async function cmdHostsAdd(args: string[]): Promise<void> {
   await ensureInitialConfigFiles();
-  const flags = parseFlags(args);
+  const { flags } = parseArgs(args);
   const name = flags.get('name');
   const address = flags.get('address');
   const user = flags.get('user');
@@ -138,8 +156,7 @@ export async function cmdHostsDetect(args: string[]): Promise<void> {
   const name = args.find((arg) => !arg.startsWith('-'));
   if (!name) fail('opsh: usage: opsh hosts detect <name> [--write]');
   const loaded = await loadConfig({ initialize: false });
-  const user = await loadHostsFile();
-  const hosts = mergeHosts(user.hosts, await loadProjectHosts());
+  const { user, hosts } = await loadHostInventory();
   const host = hosts.find((entry) => entry.name === name);
   if (!host) fail(`opsh: no host named "${name}" in ${hostsPath()}`);
   const manager = new ConnectionManager({
@@ -228,8 +245,7 @@ export async function cmdHostsRemove(args: string[]): Promise<void> {
 export async function cmdHostsList(): Promise<void> {
   await ensureInitialConfigFiles();
   const loaded = await loadConfig({ initialize: false });
-  const user = await loadHostsFile();
-  const hosts = mergeHosts(user.hosts, await loadProjectHosts());
+  const { hosts } = await loadHostInventory();
   if (hosts.length === 0) {
     process.stdout.write(`opsh: no hosts configured in ${hostsPath()}. Run "opsh hosts import".\n`);
     return;

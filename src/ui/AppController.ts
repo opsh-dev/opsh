@@ -1,17 +1,17 @@
 import type { HostConfig, OpshConfig } from '../config/types.js';
 import { saveHostsFile } from '../config/loader.js';
-import { rulesDir } from '../util/paths.js';
 import { Redactor } from '../safety/redaction.js';
 import { modelApiKeyEnv, modelDisplay, modelKeySource } from '../llm/registry.js';
 import { refreshModelCatalogIfStale } from '../llm/catalogSource.js';
 import { resolveTarget, targetCountLabel } from '../core/target.js';
 import { SessionController, type TabRuntimeBundle } from './session/sessionController.js';
 import type { TabViewStore } from './session/tabView.js';
-import type { SessionFile } from '../agent/session.js';
+import type { SessionFile } from '../schema/session.js';
 import { type Tone } from './format.js';
 import type { MenuArgs, MenuKind } from './menu/types.js';
 import type { UIState } from './state.js';
 import { UIStore } from './store.js';
+import type { UiTranscriptDeps } from './controllerDeps.js';
 import { InteractionController } from './interaction/interactionController.js';
 import { dispatchSlash } from './input/commands.js';
 import { PromptHistoryStore } from './input/promptHistory.js';
@@ -22,6 +22,8 @@ import { AgentRuntime } from './agentRuntime.js';
 import { NavigationController } from './navigationController.js';
 import { MenuController } from './menu/menuController.js';
 import { ModelController } from './models/modelController.js';
+import { DialogViewController } from './dialogViewController.js';
+import { SessionShortcuts } from './session/sessionShortcuts.js';
 import { UpdateController } from './updateController.js';
 import { UiPreferences } from './preferences.js';
 import { loadCustomThemes } from './theme.js';
@@ -40,14 +42,8 @@ import {
   type RunbookDocument,
 } from '../agent/runbooks.js';
 import type { RunbookChoice } from './menu/menu.js';
-import type { HostFormValues } from './hosts/hostForm.js';
 import type { TranscriptItem } from './transcript/types.js';
-import type {
-  ApprovalDecision,
-  ApprovalRequest,
-  Approver,
-  HostView,
-} from '../core/types.js';
+import type { HostView } from '../core/types.js';
 
 /** Drop `/run` options so the tab title starts at the actual command. */
 function directCommandTitle(raw: string): string {
@@ -60,19 +56,27 @@ function directCommandTitle(raw: string): string {
   return rest.trim();
 }
 
-export class AppController implements Approver {
+/**
+ * Wires the UI's focused controllers together. `App.tsx` and `keys.ts` call
+ * those controllers directly; a method belongs here only when one action must
+ * coordinate several of them.
+ */
+export class AppController {
   private store = new UIStore();
   private preferences = new UiPreferences();
   private clipboard?: (text: string) => Promise<void>;
-  /** Session row armed by the first Ctrl+D; a second press removes it. */
-  private sessionDeleteArmed?: { id: string; at: number };
-  private sessionDeleteArmTimer?: ReturnType<typeof setTimeout>;
-  private promptHistory = new PromptHistoryStore((message) => this.notice(message, 'warn'));
-  private pendingPromptCursor?: 'start' | 'end';
-  private nav = new NavigationController({
+  private readonly uiDeps: UiTranscriptDeps = {
     getState: () => this.state,
     update: (patch) => this.update(patch),
     notice: (text, tone) => this.notice(text, tone),
+    error: (text) => this.error(text),
+    addTranscript: (item) => this.addTranscript(item),
+    nextTranscriptId: () => this.nextTranscriptId(),
+  };
+  private promptHistory = new PromptHistoryStore((message) => this.notice(message, 'warn'));
+  private pendingPromptCursor?: 'start' | 'end';
+  readonly nav = new NavigationController({
+    ...this.uiDeps,
     runPrompt: (input) => {
       void this.runPrompt(input);
     },
@@ -91,32 +95,26 @@ export class AppController implements Approver {
       if (this.state.ready) this.preferences.setSidebarHidden(hidden);
     },
   });
-  private hostsUi = new HostController({
-    getState: () => this.state,
-    update: (patch) => this.update(patch),
-    notice: (text, tone) => this.notice(text, tone),
-    error: (text) => this.error(text),
+  readonly hostsUi = new HostController({
+    ...this.uiDeps,
     hosts: () => this.hostConfigs,
     groups: () => this.groups,
     setGroups: (groups) => this.setGroups(groups),
     manager: () => this.hostConnections(),
     projectHostNames: () => this.projectHostNames,
     configFile: () => this.configFile,
-    selectedHostName: () => this.selectedHostName(),
+    selectedHostName: () => this.nav.selectedHostName(),
     syncHosts: () => this.syncHosts(),
     recomputeTarget: () => this.recomputeTarget(),
     persistHosts: () => this.persistHosts(),
     enqueueInteraction: (interaction) => this.dialogs.enqueueInteraction(interaction),
   });
-  private dialogs = new InteractionController({
-    getState: () => this.state,
-    update: (patch: Partial<UIState>) => this.update(patch),
+  readonly dialogs = new InteractionController({
+    ...this.uiDeps,
     setSessionAttention: (id, attention) => {
       this.sessions.setSessionAttention(id, attention);
     },
     sessionTitle: (id) => this.sessions.titleFor(id),
-    notice: (text, tone) => this.notice(text, tone),
-    error: (text) => this.error(text),
     deleteHost: (name) => this.hostsUi.deleteHost(name),
     deleteSession: (id, title) => this.sessions.remove(id, title),
     createGroup: (name) => this.hostsUi.createGroup(name),
@@ -130,37 +128,23 @@ export class AppController implements Approver {
     isInitialized: () => Boolean(this.config),
   });
   private reporter = new Reporter({
-    getState: () => this.state,
+    ...this.uiDeps,
     hostCount: () => this.hostConfigs.length,
-    openReport: (title, body, subtitle) => this.openReport(title, body, subtitle),
-    notice: (text, tone) => this.notice(text, tone),
-    error: (text) => this.error(text),
+    openReport: (title, body, subtitle) => this.views.openReport(title, body, subtitle),
     contextMessages: () => this.runtime.contextMessages(),
     contextView: () => this.runtime.contextView(),
     activeModel: () => this.runtime.model,
     config: () => this.config,
   });
-  private updates = new UpdateController({
-    getState: () => this.state,
-    update: (patch) => this.update(patch),
-    error: (text) => this.error(text),
+  readonly updates = new UpdateController({
+    ...this.uiDeps,
   });
   private stream = new TranscriptStream({
-    getState: () => this.state,
-    update: (patch) => this.update(patch),
-    addTranscript: (item) => this.addTranscript(item),
-    nextTranscriptId: () => this.nextTranscriptId(),
-    notice: (text, tone) => this.notice(text, tone),
-    error: (text) => this.error(text),
+    ...this.uiDeps,
   });
   /** Placeholder until the first tab is created; replaced by the active tab. */
   private runtime = new AgentRuntime({
-    getState: () => this.state,
-    update: (patch) => this.update(patch),
-    addTranscript: (item) => this.addTranscript(item),
-    nextTranscriptId: () => this.nextTranscriptId(),
-    notice: (text, tone) => this.notice(text, tone),
-    error: (text) => this.error(text),
+    ...this.uiDeps,
     config: () => this.config,
     redactor: () => this.redactor,
     stream: () => this.stream,
@@ -168,13 +152,8 @@ export class AppController implements Approver {
     preferences: () => this.preferences,
     backend: () => undefined,
   });
-  private sessions = new SessionController({
-    getState: () => this.state,
-    update: (patch) => this.update(patch),
-    addTranscript: (item) => this.addTranscript(item),
-    notice: (text, tone) => this.notice(text, tone),
-    error: (text) => this.error(text),
-    nextTranscriptId: () => this.nextTranscriptId(),
+  readonly sessions = new SessionController({
+    ...this.uiDeps,
     resetStreaming: () => this.stream?.resetStreaming(),
     redactor: () => this.redactor,
     runtime: () => this.runtime,
@@ -192,20 +171,15 @@ export class AppController implements Approver {
     setOpenSessionIds: (ids) => this.preferences.setOpenSessionIds(ids),
   });
   private models = new ModelController({
-    getState: () => this.state,
-    notice: (text, tone) => this.notice(text, tone),
-    error: (text) => this.error(text),
+    ...this.uiDeps,
     config: () => this.config,
     activeModel: () => this.runtime.model,
     selectModel: (id) => this.runtime.selectModel(id),
     requestSecret: (title, label, host, signal, footer) =>
       this.dialogs.requestSecret(title, label, host, signal, footer),
   });
-  private menu = new MenuController({
-    getState: () => this.state,
-    update: (patch) => this.update(patch),
-    notice: (text, tone) => this.notice(text, tone),
-    error: (text) => this.error(text),
+  readonly menu = new MenuController({
+    ...this.uiDeps,
     models: () => this.models.choices(),
     removableModels: () => this.models.removable(),
     runbooks: () => this.runbookChoices(),
@@ -235,22 +209,35 @@ export class AppController implements Approver {
       if (this.state.ready) this.preferences.setTheme(id);
     },
     runPrompt: (input) => void this.runPrompt(input),
-    connectCommand: (arg) => this.connectCommand(arg),
-    disconnectCommand: (arg) => this.disconnectCommand(arg),
-    reconnectCommand: (arg) => this.reconnectCommand(arg),
+    connectCommand: (arg) => this.hostsUi.connectCommand(arg),
+    disconnectCommand: (arg) => this.hostsUi.disconnectCommand(arg),
+    reconnectCommand: (arg) => this.hostsUi.reconnectCommand(arg),
     runDirect: (raw) => this.runDirect(raw),
     toggleTarget: (host) => this.toggleSidebarTarget(host),
-    openHostForm: (mode, defaults, hosts) => this.openHostForm(mode, defaults, hosts),
-    requestDeleteHost: (name, hosts) => this.requestDeleteHost(name, hosts),
-    openGroupPrompt: (mode, originalName, hosts) => this.openGroupPrompt(mode, originalName, hosts),
-    requestDeleteGroup: (name, hosts) => this.requestDeleteGroup(name, hosts),
-    newSession: () => void this.newSession(),
+    openHostForm: (mode, defaults, hosts) => this.dialogs.openHostForm(mode, defaults, hosts),
+    requestDeleteHost: (name, hosts) => this.hostsUi.requestDeleteHost(name, hosts),
+    openGroupPrompt: (mode, originalName, hosts) => this.dialogs.openGroupPrompt(mode, originalName, hosts),
+    requestDeleteGroup: (name, hosts) => this.hostsUi.requestDeleteGroup(name, hosts),
+    newSession: () => void this.sessions.newSession(),
     renameSession: (id, title) => void this.sessions.rename(id, title),
     copySessionId: (id) => this.copySelection(id),
     requestDeleteSession: (id, title) => this.requestDeleteSession(id, title),
-    closeSessionTab: (id) => this.hideSessionTab(id),
-    moveHostToGroup: (hostName, groupName) => this.moveHostToGroup(hostName, groupName),
-    shiftGroup: (source, delta) => this.shiftGroup(source, delta),
+    closeSessionTab: (id) => void this.sessions.hide(id),
+    moveHostToGroup: (hostName, groupName) => this.hostsUi.moveHostToGroup(hostName, groupName),
+    shiftGroup: (source, delta) => this.hostsUi.shiftGroup(source, delta),
+  });
+
+  readonly views = new DialogViewController({
+    getState: () => this.state,
+    update: (patch) => this.update(patch),
+    copySelection: (text) => this.copySelection(text),
+    cancelBtw: () => this.runtime.cancelBtw(),
+  });
+  readonly sessionShortcuts = new SessionShortcuts({
+    ...this.uiDeps,
+    sessions: () => this.sessions,
+    menu: () => this.menu,
+    showToast: (text, tone, durationMs) => this.showToast(text, tone, durationMs),
   });
 
   private get state(): UIState {
@@ -284,10 +271,6 @@ export class AppController implements Approver {
 
   subscribe = (listener: () => void): (() => void) => this.store.subscribe(listener);
 
-  showNotice(text: string, tone: 'info' | 'warn' | 'error' | 'success' = 'info'): void {
-    this.notice(text, tone);
-  }
-
   /** Show a temporary top-right notification that does not enter the transcript. */
   showToast(text: string, tone: Tone = 'info', durationMs = 3000): void {
     this.store.showToast(text, tone, durationMs);
@@ -308,21 +291,17 @@ export class AppController implements Approver {
 
   /** Build one tab's conversation, task queue, and transcript stream. Its tasks run in the server. */
   private createTabRuntime(id: string, view: TabViewStore, file: SessionFile): TabRuntimeBundle {
-    const stream = new TranscriptStream({
+    const viewDeps = {
       getState: () => view.runtimeState(),
-      update: (patch) => view.update(patch),
-      addTranscript: (item) => view.addTranscript(item),
+      update: (patch: Partial<UIState>) => view.update(patch),
+      addTranscript: (item: TranscriptItem) => view.addTranscript(item),
       nextTranscriptId: () => this.nextTranscriptId(),
-      notice: (text, tone) => view.notice(text, tone),
-      error: (text) => view.error(text),
-    });
+      notice: (text: string, tone?: Tone) => view.notice(text, tone),
+      error: (text: string) => view.error(text),
+    };
+    const stream = new TranscriptStream(viewDeps);
     const runtime = new AgentRuntime({
-      getState: () => view.runtimeState(),
-      update: (patch) => view.update(patch),
-      addTranscript: (item) => view.addTranscript(item),
-      nextTranscriptId: () => this.nextTranscriptId(),
-      notice: (text, tone) => view.notice(text, tone),
-      error: (text) => view.error(text),
+      ...viewDeps,
       config: () => this.config,
       redactor: () => this.redactor,
       stream: () => stream,
@@ -362,16 +341,6 @@ export class AppController implements Approver {
 
   notice(text: string, tone: 'info' | 'warn' | 'error' | 'success' = 'info'): void {
     this.store.notice(text, tone);
-  }
-
-  /** Add a titled, bordered report for structured command output. */
-  report(
-    title: string,
-    text: string,
-    tone: 'info' | 'warn' | 'error' | 'success' = 'info',
-    footer?: string,
-  ): void {
-    this.store.report(title, text, tone, footer);
   }
 
   finishCommand(command: string, start: number): void {
@@ -631,86 +600,9 @@ export class AppController implements Approver {
     await this.runtime.runBtw(text);
   }
 
-  closeBtw(): void {
-    this.runtime.cancelBtw();
-  }
-
-  copyBtw(): void {
-    const answer = this.state.btw?.answer;
-    if (answer?.trim()) this.copySelection(answer);
-  }
-
-  setBtwScroll(offset: number): void {
-    const btw = this.state.btw;
-    if (!btw) return;
-    const scroll = Math.max(0, Math.trunc(offset));
-    if ((btw.scroll ?? 0) === scroll) return;
-    this.update({ btw: { ...btw, scroll } });
-  }
-
-  scrollBtw(delta: number): void {
-    const btw = this.state.btw;
-    if (!btw) return;
-    this.setBtwScroll((btw.scroll ?? 0) + delta);
-  }
-
-  showContext(): void {
-    this.reporter.showContext();
-  }
-
-  openReport(title: string, body: string, subtitle?: string): void {
-    this.update({
-      report: {
-        title,
-        body,
-        ...(subtitle ? { subtitle } : {}),
-        scroll: 0,
-      },
-    });
-  }
-
-  closeReport(): void {
-    this.update({ report: undefined });
-  }
-
-  copyReport(): void {
-    const body = this.state.report?.body;
-    if (body?.trim()) this.copySelection(body);
-  }
-
-  setReportScroll(offset: number): void {
-    const report = this.state.report;
-    if (!report) return;
-    const scroll = Math.max(0, Math.trunc(offset));
-    if ((report.scroll ?? 0) === scroll) return;
-    this.update({ report: { ...report, scroll } });
-  }
-
-  scrollReport(delta: number): void {
-    const report = this.state.report;
-    if (!report) return;
-    this.setReportScroll((report.scroll ?? 0) + delta);
-  }
-
-  clearSession(): boolean {
-    return this.sessions.clear();
-  }
-
-  newSession(): Promise<void> {
-    return this.sessions.newSession();
-  }
-
-  forkSession(): Promise<boolean> {
-    return this.sessions.fork();
-  }
-
   private copyTurnPrompt(turnId: string): void {
     const prompt = this.sessions.promptForTurn(turnId);
     if (prompt) this.copySelection(prompt);
-  }
-
-  hideSessionTab(id: string): void {
-    void this.sessions.hide(id);
   }
 
   selectSessionTab(id: string): void {
@@ -732,110 +624,6 @@ export class AppController implements Approver {
     if (tab) this.selectSessionTab(tab.id);
   }
 
-  private async openSessionsMenu(): Promise<void> {
-    this.clearSessionDeleteArm();
-    const choices = await this.sessions.refreshChoices();
-    if (!choices) return;
-    this.menu.open('sessions');
-  }
-
-  /** Drop a pending delete arm and remove its red row highlight. */
-  private clearSessionDeleteArm(): void {
-    if (this.sessionDeleteArmTimer) {
-      clearTimeout(this.sessionDeleteArmTimer);
-      this.sessionDeleteArmTimer = undefined;
-    }
-    this.sessionDeleteArmed = undefined;
-    const menu = this.state.menu;
-    if (menu?.danger) this.update({ menu: { ...menu, danger: undefined } });
-  }
-
-  sessionDeleteShortcut(): void {
-    const menu = this.state.menu;
-    if (!menu || menu.kind !== 'sessions') return;
-    const item = menu.items[menu.index];
-    if (!item || !item.id.startsWith('session:')) {
-      this.clearSessionDeleteArm();
-      this.showToast('Select a saved session to delete.', 'warn', 2000);
-      return;
-    }
-    const id = item.id.slice('session:'.length);
-    const now = Date.now();
-    if (
-      this.sessionDeleteArmed?.id === id &&
-      menu.danger === item.id &&
-      now - this.sessionDeleteArmed.at <= 2000
-    ) {
-      this.clearSessionDeleteArm();
-      void this.sessions.remove(id, item.label).then((removed) => {
-        // Keep the picker open so several sessions can be deleted in a row.
-        if (removed) this.menu.refresh();
-        else this.showToast('Could not delete the session.', 'error', 3000);
-      });
-      return;
-    }
-    if (this.sessionDeleteArmTimer) clearTimeout(this.sessionDeleteArmTimer);
-    this.sessionDeleteArmed = { id, at: now };
-    // SearchableList matches item ids, which include the `session:` prefix.
-    this.update({ menu: { ...menu, danger: item.id } });
-    this.sessionDeleteArmTimer = setTimeout(() => {
-      this.sessionDeleteArmTimer = undefined;
-      this.sessionDeleteArmed = undefined;
-      const current = this.state.menu;
-      if (current?.kind === 'sessions' && current.danger === item.id) {
-        this.update({ menu: { ...current, danger: undefined } });
-      }
-    }, 2000);
-    this.sessionDeleteArmTimer.unref?.();
-  }
-
-  sessionRenameShortcut(): void {
-    const menu = this.state.menu;
-    if (!menu || menu.kind !== 'sessions') return;
-    const item = menu.items[menu.index];
-    if (!item || !item.id.startsWith('session:')) {
-      this.clearSessionDeleteArm();
-      this.showToast('Select a saved session to rename.', 'warn', 2000);
-      return;
-    }
-    this.clearSessionDeleteArm();
-    this.menu.push('rename-session', {
-      sessionId: item.id.slice('session:'.length),
-      sessionTitle: item.label,
-      returnToParent: true,
-    });
-  }
-
-  showStatus(): void {
-    this.reporter.showStatus();
-  }
-
-  async upgrade(): Promise<void> {
-    await this.updates.upgrade();
-  }
-
-  respondUpgrade(accepted: boolean): void {
-    this.updates.respond(accepted);
-  }
-
-  dismissUpgrade(): void {
-    this.updates.dismiss();
-  }
-
-  setUpgradeScroll(offset: number): void {
-    const dialog = this.state.upgradeDialog;
-    if (!dialog) return;
-    const scroll = Math.max(0, Math.trunc(offset));
-    if (scroll === dialog.scroll) return;
-    this.update({ upgradeDialog: { ...dialog, scroll } });
-  }
-
-  scrollUpgrade(delta: number): void {
-    const dialog = this.state.upgradeDialog;
-    if (!dialog) return;
-    this.setUpgradeScroll((dialog.scroll ?? 0) + delta);
-  }
-
   setEffort(value: string): void {
     this.runtime.setEffort(value);
     this.sessions.scheduleSave();
@@ -852,9 +640,9 @@ export class AppController implements Approver {
   }
 
   openMenu(kind: MenuKind, args?: MenuArgs, anchor?: { x: number; y: number }): void {
-    if (this.state.menu?.kind === 'sessions') this.clearSessionDeleteArm();
+    if (this.state.menu?.kind === 'sessions') this.sessionShortcuts.clearDeleteArm();
     if (kind === 'sessions') {
-      void this.openSessionsMenu();
+      void this.sessionShortcuts.openSessionsMenu();
       return;
     }
     if (kind === 'runbook') {
@@ -924,62 +712,39 @@ export class AppController implements Approver {
   }
 
   backMenu(): void {
-    this.clearSessionDeleteArm();
+    this.sessionShortcuts.clearDeleteArm();
     this.menu.back();
   }
 
   closeMenu(): void {
-    this.clearSessionDeleteArm();
+    this.sessionShortcuts.clearDeleteArm();
     this.menu.close();
   }
 
-  menuMove(delta: number): void {
-    this.menu.move(delta);
-  }
-
-  menuPage(delta: number): void {
-    this.menu.page(delta);
-  }
-
-  setMenuIndex(index: number): void {
-    this.menu.setIndex(index);
-  }
-
-  toggleMenuItem(): void {
-    this.menu.toggle();
-  }
-
   chooseMenuItem(): void {
-    if (this.state.menu?.kind === 'sessions') this.clearSessionDeleteArm();
+    if (this.state.menu?.kind === 'sessions') this.sessionShortcuts.clearDeleteArm();
     this.menu.choose();
   }
 
-  setMenuInput(value: string): void {
-    this.menu.setInput(value);
-  }
-
-  focusMenuInput(focused: boolean): void {
-    this.menu.focusInput(focused);
-  }
-
-  switchMenuTab(tab: string): void {
-    this.menu.switchTab(tab);
-  }
-
-  nextMenuTab(delta: number): void {
-    this.menu.nextTab(delta);
-  }
-
   async handleSlash(raw: string): Promise<void> {
-    await dispatchSlash(raw, this);
-  }
-
-  hostCount(): number {
-    return this.hostConfigs.length;
-  }
-
-  allHostsTargeted(): boolean {
-    return this.hostConfigs.length > 0 && this.state.targetHosts.length === this.hostConfigs.length;
+    await dispatchSlash(raw, {
+      getSnapshot: this.getSnapshot,
+      update: (patch) => this.update(patch),
+      error: (text) => this.error(text),
+      finishCommand: (command, start) => this.finishCommand(command, start),
+      showStatus: () => this.reporter.showStatus(),
+      showContext: () => this.reporter.showContext(),
+      showAudit: () => this.reporter.showAudit(),
+      upgrade: () => this.updates.upgrade(),
+      runBtw: (question) => this.runBtw(question),
+      toggleSidebar: () => this.nav.toggleSidebar(),
+      cancelTask: () => this.cancelTask(),
+      clearSession: () => this.sessions.clear(),
+      newSession: () => this.sessions.newSession(),
+      forkSession: () => this.sessions.fork(),
+      requestExit: () => this.requestExit(),
+      openMenu: (kind) => this.openMenu(kind),
+    });
   }
 
   applyTarget(expression: string): void {
@@ -1002,22 +767,6 @@ export class AppController implements Approver {
   async selectModel(id: string): Promise<void> {
     await this.runtime.selectModel(id);
     this.sessions.scheduleSave();
-  }
-
-  async connectCommand(arg: string): Promise<void> {
-    await this.hostsUi.connectCommand(arg);
-  }
-
-  async disconnectCommand(arg: string): Promise<void> {
-    await this.hostsUi.disconnectCommand(arg);
-  }
-
-  async reconnectCommand(arg: string): Promise<void> {
-    await this.hostsUi.reconnectCommand(arg);
-  }
-
-  showAudit(): Promise<void> {
-    return this.reporter.showAudit();
   }
 
   private clearCancelArm(): void {
@@ -1047,39 +796,15 @@ export class AppController implements Approver {
     this.clearCancelArm();
     if (!this.state.taskRunning) return;
     this.runtime.cancel();
-    if (this.state.interaction?.type === 'approval') this.respondApproval(false);
+    if (this.state.interaction?.type === 'approval') this.dialogs.respondApproval(false);
   }
 
   ctrlC(): void {
-    if (this.state.input) this.setInput('');
+    if (this.state.input) this.nav.setInput('');
   }
 
   requestExit(): void {
     this.update({ exitRequested: true });
-  }
-
-  setFocus(focus: 'input' | 'sidebar'): void {
-    this.nav.setFocus(focus);
-  }
-
-  toggleFocus(): void {
-    this.nav.toggleFocus();
-  }
-
-  toggleSidebar(): void {
-    this.nav.toggleSidebar();
-  }
-
-  setSidebarHidden(hidden: boolean): void {
-    this.nav.setSidebarHidden(hidden);
-  }
-
-  sidebarMove(delta: number): void {
-    this.nav.sidebarMove(delta);
-  }
-
-  setSidebarWidth(width: number): void {
-    this.nav.setSidebarWidth(width);
   }
 
   toggleSidebarTarget(host?: string): void {
@@ -1087,32 +812,11 @@ export class AppController implements Approver {
     this.sessions.scheduleSave();
   }
 
-  selectSidebarHost(index: number): void {
-    this.nav.selectSidebarHost(index);
-  }
-
-  selectedHostName(): string | undefined {
-    return this.nav.selectedHostName();
-  }
-
-  setInput(input: string): void {
-    this.nav.setInput(input);
-  }
-
-  submitInput(): void {
-    this.nav.submitInput();
-  }
-
-  history(delta: number): void {
-    this.nav.history(delta);
-  }
-
   takePromptCursor(): 'start' | 'end' | undefined {
     const cursor = this.pendingPromptCursor;
     this.pendingPromptCursor = undefined;
     return cursor;
   }
-
 
   /** The TUI installs OpenTUI's native clipboard service for a running renderer. */
   setClipboard(writer: ((text: string) => Promise<void>) | undefined): void {
@@ -1136,148 +840,7 @@ export class AppController implements Approver {
       );
   }
 
-  toggleTurn(turnId?: string): void {
-    this.nav.toggleTurn(turnId);
-  }
-
-  toggleActiveTurn(): void {
-    this.nav.toggleTurn();
-  }
-
-  toggleTurnExpanded(turnId?: string): void {
-    this.nav.toggleTurn(turnId);
-  }
-
-  toggleLastOutput(): void {
-    this.nav.toggleLastOutput();
-  }
-
-  // Approval / interaction queue -------------------------------------------------
-  async requestApproval(request: ApprovalRequest, signal?: AbortSignal): Promise<ApprovalDecision> {
-    return this.dialogs.requestApproval(request, signal);
-  }
-
-  respondApproval(approved: boolean): void {
-    this.dialogs.respondApproval(approved);
-  }
-
-  submitApprovalAnswer(): void {
-    this.dialogs.submitApprovalAnswer();
-  }
-
-  setAnswerIndex(index: number): void {
-    this.dialogs.setAnswerIndex(index);
-  }
-
-  answerMove(delta: number): void {
-    this.dialogs.answerMove(delta);
-  }
-
-  chooseAnswer(): void {
-    this.dialogs.chooseAnswer();
-  }
-
-  backToAnswerChoices(): void {
-    this.dialogs.backToAnswerChoices();
-  }
-
-  setApprovalDraft(text: string): void {
-    this.dialogs.setApprovalDraft(text);
-  }
-
-  scrollApprovalDetail(delta: number, maxScroll: number): void {
-    this.dialogs.scrollApprovalDetail(delta, maxScroll);
-  }
-
-  setApprovalDetailScroll(offset: number): void {
-    this.dialogs.setApprovalDetailScroll(offset);
-  }
-
-  setApprovalAnswer(answer: string): void {
-    this.dialogs.setApprovalAnswer(answer);
-  }
-
-  setApprovalMode(mode: 'decide' | 'edit-plan' | 'answer'): void {
-    this.dialogs.setApprovalMode(mode);
-  }
-
-  respondConfirm(approved: boolean): void {
-    this.dialogs.respondConfirm(approved);
-  }
-
-  cancelInteraction(): void {
-    this.dialogs.cancelInteraction();
-  }
-
-  async requestSecret(title: string, label: string, host: string, signal?: AbortSignal): Promise<string> {
-    return this.dialogs.requestSecret(title, label, host, signal);
-  }
-
-  setSecretValue(value: string): void {
-    this.dialogs.setSecretValue(value);
-  }
-
-  submitSecret(): void {
-    this.dialogs.submitSecret();
-  }
-
-  setTextPromptValue(value: string): void {
-    this.dialogs.setTextPromptValue(value);
-  }
-
-  submitTextPrompt(): void {
-    this.dialogs.submitTextPrompt();
-  }
-
-  openHostForm(
-    mode: 'add' | 'edit',
-    defaults?: { group?: string; host?: string },
-    hosts = false,
-  ): void {
-    this.dialogs.openHostForm(mode, defaults, hosts);
-  }
-
-  hostFormNext(delta: number): void {
-    this.dialogs.hostFormNext(delta);
-  }
-
-  hostFormFocus(index: number): void {
-    this.dialogs.hostFormFocus(index);
-  }
-
-  hostFormCycleAuth(delta: number): boolean {
-    return this.dialogs.hostFormCycleChoice(delta);
-  }
-
-  hostFormKeyPathMove(delta: number): boolean {
-    return this.dialogs.hostFormKeyPathMove(delta);
-  }
-
-  hostFormSetValue(value: string): void {
-    this.dialogs.hostFormSetValue(value);
-  }
-
-  hostFormChooseChoice(value: string): void {
-    this.dialogs.hostFormChooseChoice(value);
-  }
-
   // Host management --------------------------------------------------------------
-  saveHostForm(mode: 'add' | 'edit', originalName: string | undefined, values: HostFormValues): void {
-    this.hostsUi.saveHostForm(mode, originalName, values);
-  }
-
-  submitHostForm(): void {
-    const interaction = this.state.interaction;
-    if (!interaction || interaction.type !== 'host-form') return;
-    const values = interaction.values;
-    this.cancelInteraction();
-    this.saveHostForm(interaction.mode, interaction.originalName, values);
-  }
-
-  requestDeleteHost(name?: string, hosts = false): void {
-    this.hostsUi.requestDeleteHost(name, hosts);
-  }
-
   requestDeleteSession(id: string, title: string): void {
     const label = title.trim() || 'session';
     this.dialogs.enqueueInteraction({
@@ -1288,34 +851,6 @@ export class AppController implements Approver {
       sessionId: id,
       sessionTitle: label,
     });
-  }
-
-  openGroupPrompt(mode: 'create' | 'rename', originalName?: string, hosts = false): void {
-    this.dialogs.openGroupPrompt(mode, originalName, hosts);
-  }
-
-  setGroupValue(value: string): void {
-    this.dialogs.setGroupValue(value);
-  }
-
-  submitGroupPrompt(): void {
-    this.dialogs.submitGroupPrompt();
-  }
-
-  requestDeleteGroup(name: string, hosts = false): void {
-    this.hostsUi.requestDeleteGroup(name, hosts);
-  }
-
-  moveHostToGroup(hostName: string, groupName: string | null): void {
-    this.hostsUi.moveHostToGroup(hostName, groupName);
-  }
-
-  moveGroup(source: string, target: string | null): void {
-    this.hostsUi.moveGroup(source, target);
-  }
-
-  shiftGroup(source: string, delta: -1 | 1): void {
-    this.hostsUi.shiftGroup(source, delta);
   }
 
   private async persistHosts(): Promise<void> {
@@ -1359,18 +894,6 @@ export class AppController implements Approver {
     }
   }
 
-  async connectSelected(): Promise<void> {
-    await this.hostsUi.connectSelected();
-  }
-
-  async disconnectSelected(): Promise<void> {
-    await this.hostsUi.disconnectSelected();
-  }
-
-  async reconnectSelected(): Promise<void> {
-    await this.hostsUi.reconnectSelected();
-  }
-
   async shutdown(): Promise<void> {
     this.updates.stop();
     const server = this.server;
@@ -1393,9 +916,5 @@ export class AppController implements Approver {
     await this.preferences.flush();
     await this.promptHistory.flush();
     if (server?.shared) await server.close();
-  }
-
-  configForDisplay(): { configFile: string; rulesDir: string } {
-    return { configFile: this.configFile, rulesDir: rulesDir() };
   }
 }

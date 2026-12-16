@@ -1,10 +1,10 @@
 import type { AgentEvent } from '../../agent/engine.js';
 import type { TaskRecord } from '../../core/types.js';
 import type { ToolResult, ToolStreamEvent } from '../../tools/executor.js';
+import type { UiTranscriptDeps } from '../controllerDeps.js';
 import type { Tone } from '../format.js';
 import { appendHostChunk, capHostOutput } from './hostOutput.js';
 import type { AgentTurnState } from './types.js';
-import type { UIState } from '../state.js';
 import type { TranscriptItem } from './types.js';
 
 function sameText(left: string, right: string): boolean {
@@ -12,14 +12,7 @@ function sameText(left: string, right: string): boolean {
   return normalize(left) === normalize(right);
 }
 
-export interface TranscriptStreamDeps {
-  getState: () => UIState;
-  update: (patch: Partial<UIState>) => void;
-  addTranscript: (item: TranscriptItem) => void;
-  nextTranscriptId: () => string;
-  notice: (text: string, tone?: Tone) => void;
-  error: (text: string) => void;
-}
+export interface TranscriptStreamDeps extends UiTranscriptDeps {}
 
 /**
  * Turns agent and tool events into transcript items: streaming assistant and
@@ -481,7 +474,7 @@ export class TranscriptStream {
         this.reconcileToolResults(event.result, toolId);
         // Results with host output are self-explanatory. Keep a compact notice
         // for tools that never emitted a tool-start event, and for failures
-        // with no host sections so validation and plan-gate reasons stay visible.
+        // with no host sections so validation and plan-mode reasons stay visible.
         if (!hadGroup) {
           this.deps.notice(
             `${event.result.tool}: ${event.result.summary}`,

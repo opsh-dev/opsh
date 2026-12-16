@@ -11,18 +11,14 @@ describe('approval modes', () => {
     expect(APPROVAL_MODE_ORDER).toEqual(['plan', 'build']);
   });
 
-  it('makes each mode own approval, write, target, and plan behavior', () => {
+  it('makes each mode own approval, write, and target behavior', () => {
     expect(APPROVAL_MODES.plan).toMatchObject({
       readOnly: true,
-      writeApproval: 'block',
       multiHostConfirmation: false,
-      planFirst: false,
     });
     expect(APPROVAL_MODES.build).toMatchObject({
       readOnly: false,
-      writeApproval: 'ask',
       multiHostConfirmation: true,
-      planFirst: true,
     });
   });
 

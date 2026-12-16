@@ -7,15 +7,11 @@ import type { LlmModelConfig } from '../../llm/config.js';
 import { credentialSource, deleteCredential, storeCredential } from '../../llm/credentials.js';
 import { availableModels, modelKeySource } from '../../llm/registry.js';
 import { authPath, configPath } from '../../util/paths.js';
-import type { Tone } from '../format.js';
+import type { UiErrorDeps, UiNoticeDeps, UiStateDeps } from '../controllerDeps.js';
 import type { ModelChoice, ProviderChoice } from '../menu/menu.js';
-import type { UIState } from '../state.js';
 import { buildModelChoices, providerHasUsableKey } from './modelChoices.js';
 
-export interface ModelControllerDeps {
-  getState: () => UIState;
-  notice: (text: string, tone?: Tone) => void;
-  error: (text: string) => void;
+export interface ModelControllerDeps extends UiStateDeps, UiNoticeDeps, UiErrorDeps {
   /** Undefined until the controller has loaded its configuration. */
   config: () => OpshConfig | undefined;
   activeModel: () => LlmModelConfig | undefined;

@@ -1054,30 +1054,18 @@ export class SshConnection {
         sftp.lstat(entry, (error, stats) => (error ? reject(error) : resolve(stats))),
       );
     const rename = (a: string, b: string): Promise<void> => callVoid((done) => sftp.rename(a, b, done));
-    const posixRename = (a: string, b: string): Promise<void> =>
-      callVoid((done) => sftp.ext_openssh_rename(a, b, done));
-    const unlink = (entry: string): Promise<void> => callVoid((done) => sftp.unlink(entry, done));
-    const rmdir = (entry: string): Promise<void> => callVoid((done) => sftp.rmdir(entry, done));
 
+    // Plain SFTP rename refuses an existing destination, unlike the OpenSSH
+    // posix-rename extension. The check first gives a readable reason.
     const work = (async (): Promise<void> => {
       try {
-        await posixRename(source, destination);
-        return;
-      } catch {
-        // Older servers and Windows OpenSSH may not offer the atomic overwrite
-        // extension. Remove an existing destination, then rename.
-      }
-      let existing: Stats | undefined;
-      try {
-        existing = await lstat(destination);
+        await lstat(destination);
       } catch (error) {
         if (!isMissingFileError(error)) throw error;
+        await rename(source, destination);
+        return;
       }
-      if (existing) {
-        if (existing.isDirectory()) await rmdir(destination);
-        else await unlink(destination);
-      }
-      await rename(source, destination);
+      throw new Error(`opsh: destination already exists: ${to}`);
     })();
     work.catch(() => {});
     const timeout = new Promise<never>((_, reject) => {

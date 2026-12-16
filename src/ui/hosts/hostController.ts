@@ -7,16 +7,12 @@ import {
 import { groupOrder, hostGroup, reorderGroup, UNGROUPED } from '../../core/group.js';
 import { renameTargetHost } from './targetRename.js';
 import type { HostConnections } from '../remote/types.js';
+import type { UiErrorDeps, UiNoticeDeps, UiStateDeps } from '../controllerDeps.js';
 import type { Tone } from '../format.js';
-import type { UIState } from '../state.js';
 import { HOST_AUTH_OPTIONS, type HostAuthOption, type HostFormValues } from './hostForm.js';
 import type { Interaction } from '../interaction/types.js';
 
-export interface HostControllerDeps {
-  getState: () => UIState;
-  update: (patch: Partial<UIState>) => void;
-  notice: (text: string, tone?: Tone) => void;
-  error: (text: string) => void;
+export interface HostControllerDeps extends UiStateDeps, UiNoticeDeps, UiErrorDeps {
   hosts: () => HostConfig[];
   groups: () => string[];
   setGroups: (groups: string[]) => void;

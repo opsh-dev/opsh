@@ -24,6 +24,7 @@ import {
 } from './types.js';
 import { deepMerge } from '../util/deepMerge.js';
 import { UserError } from '../util/errors.js';
+import { LLM_PROVIDER_KINDS } from '../llm/config.js';
 import { PROVIDER_PRESETS } from '../llm/presets.js';
 import { findCatalogModel } from '../llm/catalog.js';
 
@@ -40,13 +41,7 @@ const authSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('keyboard-interactive') }).strict(),
 ]);
 
-const providerKindSchema = z.enum([
-  'anthropic',
-  'openai',
-  'openai-compatible',
-  'openai-responses',
-  'gemini',
-]);
+const providerKindSchema = z.enum(LLM_PROVIDER_KINDS);
 
 const llmModelSchema = z
   .object({

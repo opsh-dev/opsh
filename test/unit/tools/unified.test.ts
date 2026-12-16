@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ConnectionStatus, ExecOptions, ExecResult } from '../../../src/core/types.js';
+import type { AuditEntry, ConnectionStatus, ExecOptions, ExecResult } from '../../../src/core/types.js';
 import { Workspace } from '../../../src/core/workspace.js';
 import { DEFAULT_RISK_RULES } from '../../../src/config/defaults.js';
 import { ApprovalManager, AutoApprover } from '../../../src/safety/approval.js';
@@ -30,6 +30,7 @@ async function setup(profile: 'build' | 'plan' = 'build', target = host('web-01'
     approver: new AutoApprover(true),
   });
   const commands: string[] = [];
+  const audits: AuditEntry[] = [];
   const events: ToolStreamEvent[] = [];
   const directoryEntries = [
     {
@@ -61,7 +62,7 @@ async function setup(profile: 'build' | 'plan' = 'build', target = host('web-01'
       if (command.startsWith('grep ')) {
         return {
           exitCode: 0,
-          stdout: '/srv/a.txt:1:remote content\n',
+          stdout: '/srv/a.txt\0' + '1:remote content\n',
           stderr: '',
           timedOut: false,
           remoteKilled: false,
@@ -98,7 +99,7 @@ async function setup(profile: 'build' | 'plan' = 'build', target = host('web-01'
     sessions,
     classifier,
     approvals,
-    audit: { append: vi.fn(async () => {}) } as never,
+    audit: { append: async (entry: AuditEntry) => void audits.push(entry) } as never,
     redactor,
     sudo: new InMemorySudo(async () => 'sudo-password'),
     config: {
@@ -120,7 +121,7 @@ async function setup(profile: 'build' | 'plan' = 'build', target = host('web-01'
     signal: new AbortController().signal,
     workspace,
   };
-  return { root, workspace, executor, context, commands, events, sessions };
+  return { root, workspace, executor, context, commands, events, sessions, audits };
 }
 
 afterEach(async () => {
@@ -316,6 +317,16 @@ describe('unified scope operations', () => {
       context,
     );
     expect(recursive.ok).toBe(true);
+  });
+
+  it('audits the exit status of a local command', async () => {
+    const { executor, context, audits } = await setup();
+    const result = await executor.runCommand(
+      { scope: 'local', command: 'node -e "process.exit(3)"' },
+      context,
+    );
+    expect(result.ok).toBe(false);
+    expect(audits.at(-1)).toMatchObject({ action: 'exec', decision: 'allow', exitCode: 3 });
   });
 
   it('runs local commands and blocks them in plan mode', async () => {
