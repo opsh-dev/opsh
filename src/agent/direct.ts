@@ -100,6 +100,7 @@ export async function runDirectCommand(
       targetHosts: run.targetHosts,
       targetSet,
       signal,
+      singleAction: true,
     };
     const result = await settleToolCall(
       options.executor,

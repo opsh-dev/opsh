@@ -43,6 +43,7 @@ Both kinds of server apply the same engine, executor, approval gates, audit, and
 - An approval or secret prompt is shown to every client attached to the run: the client that started it, and any client that later attached. The first answer wins; other clients see it close.
 - A client that is not attached to a run cannot answer its prompts. Attaching is what grants the right to approve.
 - When no client is attached, the prompt waits for `daemon.approvalTimeoutMinutes` (15 by default) and is then **denied**. Nothing is approved by absence. The denial is audited with rule `daemon.unattended-timeout`.
+- A client can answer "allow for task" only when the server offered it; the server records what it covers, and the grant ends with the run's task.
 - Each answer given through the daemon is audited with `action: "approval"`, the decision, and the answering client (for example `tui pid 4242`).
 - `opsh exec` and `opsh runbook run` never prompt. Their `--allow-*` flags decide.
 - SSH password, key passphrase, and sudo prompts go to the clients of the run that needs them. Without one, an `opsh exec` run fails them at once and a TUI run waits as for an approval.

@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AuditEntry, ConnectionStatus, ExecOptions, ExecResult } from '../../../src/core/types.js';
+import type { Approver, AuditEntry, ConnectionStatus, ExecOptions, ExecResult } from '../../../src/core/types.js';
 import { Workspace } from '../../../src/core/workspace.js';
 import { DEFAULT_RISK_RULES } from '../../../src/config/defaults.js';
 import { ApprovalManager, AutoApprover } from '../../../src/safety/approval.js';
@@ -17,7 +17,7 @@ import { targetRuntime } from '../../support/targets.js';
 
 const dirs: string[] = [];
 
-async function setup(profile: 'build' | 'plan' = 'build', target = host('web-01'), approve = true) {
+async function setup(profile: 'build' | 'plan' = 'build', target = host('web-01'), approve: boolean | Approver = true) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-unified-'));
   dirs.push(root);
   await fs.writeFile(path.join(root, 'a.txt'), 'hello\n');
@@ -27,7 +27,7 @@ async function setup(profile: 'build' | 'plan' = 'build', target = host('web-01'
   const approvals = new ApprovalManager({
     config: { profile },
     redactor,
-    approver: new AutoApprover(approve),
+    approver: typeof approve === 'boolean' ? new AutoApprover(approve) : approve,
   });
   const commands: string[] = [];
   const audits: AuditEntry[] = [];
@@ -364,6 +364,20 @@ describe('unified scope operations', () => {
     expect((await call('systemctl restart nginx')).ok).toBe(false);
     expect((await call('cat /etc/shadow')).ok).toBe(false);
     expect(commands).toHaveLength(1);
+  });
+
+  it('asks once for a change allowed for the task and audits the rest as granted', async () => {
+    const requestApproval = vi.fn(async () => ({ approved: true, source: 'user' as const, forTask: true }));
+    const { executor, context, audits, commands } = await setup('build', undefined, { requestApproval });
+    const run = (command: string) =>
+      executor.runCommand({ scope: 'remote', hosts: ['web-01'], command }, context);
+    await run('systemctl restart nginx');
+    await run('nginx -t && systemctl reload nginx.service');
+    expect(requestApproval).toHaveBeenCalledTimes(1);
+    expect(audits.at(-1)).toMatchObject({ approvalSource: 'auto', policyRule: 'grant.task', decision: 'allow' });
+    await run('systemctl restart nginx; rm -rf /srv/app');
+    expect(requestApproval).toHaveBeenCalledTimes(2);
+    expect(commands).toHaveLength(3);
   });
 
   it('starts a remote command in the background and lists it', async () => {

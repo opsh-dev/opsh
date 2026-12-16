@@ -94,6 +94,28 @@ describe('command effects', () => {
     expect(classifier.classify(command).level).toBe('destructive');
   });
 
+  it.each([
+    ['systemctl restart nginx php-fpm.service', ['restart or reload service nginx', 'restart or reload service php-fpm']],
+    ['sudo systemctl reload nginx', ['restart or reload service nginx']],
+    ['systemctl start nginx', ['start service nginx']],
+    ['systemctl --user restart app', ['restart or reload user service app']],
+    ['mkdir -p /srv/app/a /srv/app/b', ['create directories in /srv/app']],
+    ['rm -f /tmp/a', ['remove named files in /tmp and /var/tmp']],
+    ['dnf install -y htop', ['install package htop']],
+    [
+      'cp /etc/nginx/nginx.conf /etc/nginx/nginx.conf.bak && nginx -t && systemctl reload nginx',
+      ['back up /etc/nginx/nginx.conf beside the original', 'restart or reload service nginx'],
+    ],
+  ])('names every change of %s', (command, grants) => {
+    expect(classifier.classify(command).grants).toEqual(grants);
+  });
+
+  it('names no change for a line that is not entirely routine', () => {
+    for (const command of ['systemctl restart sshd', 'systemctl restart nginx; frobnicate', 'systemctl restart nginx; zfs destroy t', 'df -h']) {
+      expect(classifier.classify(command).grants, command).toBeUndefined();
+    }
+  });
+
   it('keeps operator rules on top of recognized changes', () => {
     const custom = new RiskClassifier([
       ...DEFAULT_RISK_RULES,

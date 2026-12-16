@@ -20,6 +20,8 @@ export interface RiskAssessment {
    * to named services, packages, containers, or literal paths.
    */
   routine?: true;
+  /** The changes a routine command makes, which the operator may allow for a task. */
+  grants?: readonly string[];
 }
 
 const RANK: Record<RiskLevel, number> = { 'read-only': 0, modifying: 1, destructive: 2 };
@@ -152,7 +154,7 @@ export class RiskClassifier {
         description: effect.description,
         known: true,
         ...(effect.reason ? { reason: effect.reason } : {}),
-        ...(effect.level === 'routine' && recognized ? { routine: true as const } : {}),
+        ...(effect.level === 'routine' && recognized ? { routine: true as const, grants: effect.grants ?? [] } : {}),
       };
     }
     if (best) {

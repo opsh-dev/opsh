@@ -181,7 +181,7 @@ service=nginx health_url="http://127.0.0.1/health"
 
 Leave the field empty to use the declared defaults. Values with spaces must be quoted. Required variables without defaults are listed as a warning and must be supplied.
 
-Before the first step, a **Run runbook?** dialog shows every resolved command, its risk, and its host set. Approve it to start. Each modifying or destructive command still goes through the normal approval dialog. `Esc` twice or `/stop` cancels the run and in-flight commands.
+Before the first step, a **Run runbook?** dialog shows every resolved command, its risk, and its host set. Approve it to start. Each modifying or destructive command still goes through the normal approval dialog; a routine change can be allowed for the rest of the run. `Esc` twice or `/stop` cancels the run and in-flight commands.
 
 During the run:
 

@@ -23,6 +23,12 @@ export interface CommandEffect {
   ruleId: string;
   description: string;
   reason?: string;
+  /**
+   * For a routine effect, every change in the line as an action on a named
+   * resource, such as `restart or reload service nginx`. The operator reads
+   * these when allowing them for a task, and they are compared literally.
+   */
+  grants?: readonly string[];
 }
 
 const MAX_DEPTH = 8;
@@ -33,7 +39,12 @@ const destructive = (ruleId: string, description: string, reason: string): Comma
   description,
   reason,
 });
-const routine = (ruleId: string, description: string): CommandEffect => ({ level: 'routine', ruleId, description });
+const routine = (ruleId: string, description: string, grants: string[]): CommandEffect => ({
+  level: 'routine',
+  ruleId,
+  description,
+  grants,
+});
 const modifying = (ruleId: string, description: string): CommandEffect => ({
   level: 'modifying',
   ruleId,
@@ -133,7 +144,7 @@ define('rm', (args, context) => {
   }
   if (context.bulk) return destructive('bulk-delete', 'Deletes every matched file', 'The files to delete are not listed in the command.');
   if (paths.length > 0 && paths.every(isTemporary) && texts.every((text) => !isOption(text) || /^-[fiv]+$/.test(text))) {
-    return routine('temp-remove', 'Remove temporary files');
+    return routine('temp-remove', 'Remove temporary files', ['remove named files in /tmp and /var/tmp']);
   }
   // Forced and critical removals elsewhere are covered by the text patterns.
   return undefined;
@@ -168,26 +179,34 @@ define('cp', (args, { platform }) => {
   const target = paths.at(-1);
   const known = args.every((arg) => !isOption(arg.text) || /^(?:-[aprRfvinuPLH]+|--(?:archive|preserve(?:=[\w,]+)?|recursive|verbose|force|no-clobber))$/.test(arg.text));
   if (!known || paths.length < 2 || !target || !paths.every(isFixedPath)) return undefined;
-  if (paths.length === 2 && isBackupOf(paths[0]!, target)) return routine('file-backup', 'Back up a file beside the original');
+  if (paths.length === 2 && isBackupOf(paths[0]!, target)) {
+    return routine('file-backup', 'Back up a file beside the original', [`back up ${paths[0]!.text} beside the original`]);
+  }
   if (classifyWritePath(target.text, platform) === 'critical') return criticalWrite(target.text);
   const recursive = hasOption(args.map((arg) => arg.text), /[arR]/, /^--(?:archive|recursive)$/);
   return isTemporary(target) && !recursive
-    ? routine('file-backup', 'Copy files to a temporary directory')
+    ? routine('file-backup', 'Copy files to a temporary directory', ['copy named files to /tmp and /var/tmp'])
     : modifying('file-copy', 'Copy files');
 });
 
+const parentOf = (path: string): string => normalizeRemotePath(`${path}/..`);
+
 const createsPath =
-  (options: RegExp, ruleId: string, description: string): Effect =>
+  (options: RegExp, ruleId: string, description: string, action: string): Effect =>
   (args, { platform }) => {
     const paths = operandsOf(args);
     return paths.length > 0 &&
       args.every((arg) => !isOption(arg.text) || options.test(arg.text)) &&
       paths.every((path) => isFixedPath(path) && classifyWritePath(path.text, platform) === 'normal')
-      ? routine(ruleId, description)
+      ? routine(
+          ruleId,
+          description,
+          paths.map((path) => `${action} in ${parentOf(path.text)}`),
+        )
       : undefined;
   };
-define('mkdir', createsPath(/^(?:-[pv]+|--parents|--verbose)$/, 'directory-create', 'Create directories'));
-define('touch', createsPath(/^-[acm]+$/, 'file-touch', 'Create a file or update its time'));
+define('mkdir', createsPath(/^(?:-[pv]+|--parents|--verbose)$/, 'directory-create', 'Create directories', 'create directories'));
+define('touch', createsPath(/^-[acm]+$/, 'file-touch', 'Create a file or update its time', 'create files or update their time'));
 
 define('tee', (args, { platform }) => {
   const target = operandsOf(args).find((arg) => classifyWritePath(arg.text, platform) === 'critical');
@@ -215,11 +234,17 @@ const ACCESS_UNIT =
   /^(?:sshd?|network(?:ing|d|manager)?|systemd-.*|dbus(?:-broker)?|firewalld|nftables|ip6?tables|netfilter-persistent|ufw|wg-quick.*|wireguard.*|openvpn.*|tailscaled|zerotier.*|polkit|sssd|init|frr|keepalived)$/i;
 /** `.target` units change the state of the whole host. */
 const UNIT = /^[\w@:-][\w@:.-]*$/;
-const serviceChange = (units: Word[]): CommandEffect | undefined =>
+const serviceChange = (verb: string, units: Word[], kind = 'service'): CommandEffect | undefined =>
   units.length > 0 && units.every((unit) => unit.literal && UNIT.test(unit.text) && !/\.(?:target|slice|scope|mount|swap|socket|device|path)$/.test(unit.text))
     ? units.some((unit) => ACCESS_UNIT.test(unit.text.replace(/\.service$/, '')))
       ? modifying('access-service', 'Restarts a service that remote access may depend on')
-      : routine('service-restart', 'Start, restart, or reload named services')
+      : routine(
+          'service-restart',
+          'Start, restart, or reload named services',
+          units.map(
+            (unit) => `${verb === 'start' ? 'start' : 'restart or reload'} ${kind} ${unit.text.replace(/\.service$/, '')}`,
+          ),
+        )
     : undefined;
 
 define('systemctl', (args) => {
@@ -233,14 +258,14 @@ define('systemctl', (args) => {
   }
   if (!/^(?:start|restart|reload|reload-or-restart|try-restart)$/.test(verb.text)) return undefined;
   return args.every((arg) => !isOption(arg.text) || /^--(?:no-pager|quiet|no-block|user)$/.test(arg.text))
-    ? serviceChange(units)
+    ? serviceChange(verb.text, units, args.some((arg) => arg.text === '--user') ? 'user service' : 'service')
     : undefined;
 });
 define('service', (args) => {
   const [unit, verb, ...rest] = args;
   if (!unit || !verb?.literal || rest.length > 0) return undefined;
   if (verb.text === 'stop') return destructive('service-stop', 'Stops a service', 'Stopping a service can cause an outage.');
-  return /^(?:start|restart|reload)$/.test(verb.text) ? serviceChange([unit]) : undefined;
+  return /^(?:start|restart|reload)$/.test(verb.text) ? serviceChange(verb.text, [unit]) : undefined;
 });
 
 const LOCKOUT = 'This can cut off remote access to the host.';
@@ -316,7 +341,11 @@ const container: Effect = (args) => {
   return /^(?:start|restart)$/.test(verb?.text ?? '') &&
     names.length > 0 &&
     names.every((name) => name.literal && /^\w[\w.-]*$/.test(name.text))
-    ? routine('container-restart', 'Start or restart named containers')
+    ? routine(
+        'container-restart',
+        'Start or restart named containers',
+        names.map((name) => `start or restart container ${name.text}`),
+      )
     : undefined;
 };
 define('docker podman', container);
@@ -341,10 +370,10 @@ define('apt apt-get', (args) => {
   }
   const known = args.every((arg) => arg.literal && (!isOption(arg.text) || /^(?:-y|-q+|--yes|--quiet|--no-install-recommends)$/.test(arg.text)));
   if (!known || texts[0] === undefined) return undefined;
-  if (verb?.text === 'update' && packages.length === 0) return routine('package-refresh', 'Refresh package lists');
+  if (verb?.text === 'update' && packages.length === 0) return routine('package-refresh', 'Refresh package lists', ['refresh package lists']);
   // A trailing `-` removes the package instead, and a path installs a local file.
   return verb?.text === 'install' && packages.length > 0 && packages.every((name) => APT_PACKAGE.test(name.text))
-    ? routine('package-install', 'Install named packages')
+    ? routine('package-install', 'Install named packages', packages.map((name) => `install package ${name.text}`))
     : undefined;
 });
 define('dnf yum', (args) => {
@@ -356,7 +385,7 @@ define('dnf yum', (args) => {
     packages.length > 0 &&
     args.every((arg) => arg.literal && (!isOption(arg.text) || /^(?:-[yq]+|--assumeyes|--quiet)$/.test(arg.text))) &&
     packages.every((name) => /^[A-Za-z0-9][\w.+]*(?:-[\w.+]+)*$/.test(name.text) && !name.text.endsWith('.rpm'))
-    ? routine('package-install', 'Install named packages')
+    ? routine('package-install', 'Install named packages', packages.map((name) => `install package ${name.text}`))
     : undefined;
 });
 
@@ -442,17 +471,20 @@ function assess(source: string, context: Context): CommandEffect | undefined {
   const { platform } = context;
   let recognized = true;
   let worst: CommandEffect | undefined;
+  const grants = new Set<string>();
   for (const { assignments, words } of parsed.commands) {
     const inert = assignments.every(({ name, value }) => name === 'DEBIAN_FRONTEND' && value === 'noninteractive');
     if (inert && (words.length === 0 || isReadOnlyWords(words, platform))) continue;
     const effect = effectOf(words, context);
     if (!effect || !inert) recognized = false;
+    for (const grant of effect?.grants ?? []) grants.add(grant);
     if (effect && (!worst || RANK[effect.level] > RANK[worst.level])) worst = effect;
   }
   for (const target of parsed.writes) {
     if (classifyWritePath(target, platform) === 'critical') worst = criticalWrite(display(target));
     else recognized = false;
   }
+  if (worst?.level === 'routine' && recognized) return { ...worst, grants: [...grants] };
   return worst?.level === 'destructive' || recognized ? worst : undefined;
 }
 

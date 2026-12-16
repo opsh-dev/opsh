@@ -98,9 +98,9 @@ export const KEY_BINDINGS = [
   },
   { keys: 'e', description: 'Edit a menu field', chords: { editField: 'e' } },
   {
-    keys: 'y / n / e',
-    description: 'Approve / deny / edit plan',
-    chords: { approve: ['y', 'Y'], deny: ['n', 'N'], editPlan: ['e', 'E'] },
+    keys: 'y / a / n / e',
+    description: 'Approve / allow for task / deny / edit plan',
+    chords: { approve: ['y', 'Y'], approveForTask: ['a', 'A'], deny: ['n', 'N'], editPlan: ['e', 'E'] },
   },
   { keys: 'Ctrl+S', description: 'Approve an edited plan', chords: { savePlan: 'ctrl+s' } },
   { keys: 'c', description: 'Copy an open answer or report', chords: { copy: ['c', 'C'] } },

@@ -172,6 +172,7 @@ const replySchema = z.discriminatedUnion('kind', [
       decision: z
         .object({
           approved: z.boolean(),
+          forTask: z.boolean().optional(),
           editedText: z.string().max(MAX_TEXT).optional(),
           answer: z.string().max(MAX_TEXT).optional(),
         })

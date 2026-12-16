@@ -172,6 +172,7 @@ export class InteractionController {
           resolve({
             approved: result.approved ?? false,
             source: 'user',
+            ...(result.forTask ? { forTask: true } : {}),
             ...(result.editedText ? { editedText: result.editedText } : {}),
             ...(result.answer !== undefined ? { answer: result.answer } : {}),
           });
@@ -179,6 +180,13 @@ export class InteractionController {
         sessionId,
       );
     });
+  }
+
+  /** Approve and stop asking for the same changes until the task ends. */
+  approveForTask(): void {
+    const interaction = this.deps.getState().interaction;
+    if (interaction?.type !== 'approval' || interaction.mode !== 'decide' || !interaction.request.taskGrant) return;
+    this.finishInteraction({ approved: true, forTask: true });
   }
 
   respondApproval(approved: boolean): void {

@@ -215,10 +215,17 @@ export interface ApprovalRequest {
   defaultValue?: string;
   /** Capabilities the policy attached to this request. */
   capabilities?: Capability[];
+  /**
+   * Set when the operator may allow the action for the rest of the task: the
+   * exact changes that would stop asking on these hosts.
+   */
+  taskGrant?: string[];
 }
 
 export interface ApprovalDecision {
   approved: boolean;
+  /** Allow the request's `taskGrant` until the task ends. Ignored without one. */
+  forTask?: boolean;
   source: ApprovalSource;
   editedText?: string;
   answer?: string;
@@ -335,6 +342,8 @@ export interface AuditEntry {
   planHash?: string;
   /** File path for read/write actions. */
   path?: string;
+  /** Changes the operator allowed for the rest of the task with this answer. */
+  taskGrant?: string[];
   /** Daemon client that answered an approval, for example `tui pid 4242`. */
   client?: string;
   /** Hash of the previous record, or an empty string for the first signed record. */

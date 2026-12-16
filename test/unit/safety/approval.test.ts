@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ApprovalManager } from '../../../src/safety/approval.js';
 import { Redactor } from '../../../src/safety/redaction.js';
 import type { ApprovalConfig } from '../../../src/config/types.js';
-import type { ApprovalDecision, ApprovalRequest, Approver } from '../../../src/core/types.js';
+import type { ApprovalDecision, ApprovalRequest, Approver, Capability } from '../../../src/core/types.js';
 
 class RecordingApprover implements Approver {
   requests: ApprovalRequest[] = [];
@@ -233,5 +233,86 @@ describe('approval policy', () => {
     const retry = await approvals.approveCommand('rm    -rf   /tmp/x', 'destructive', ['web-01']);
     expect(retry).toMatchObject({ approved: false, source: 'policy', rule: 'deny.remembered' });
     expect(approver.requests).toHaveLength(1);
+  });
+});
+
+describe('task grants', () => {
+  const restart = 'restart or reload service nginx';
+  const forTask = (): ApprovalDecision => ({ approved: true, source: 'user', forTask: true });
+  const ask = (
+    approvals: ApprovalManager,
+    {
+      changes = [restart],
+      hosts = ['web-01'],
+      taskId = 'task-1',
+      risk = 'modifying' as const,
+      capabilities = ['exec'] as Capability[],
+      offer = true,
+    }: {
+      changes?: string[];
+      hosts?: string[];
+      taskId?: string;
+      risk?: 'modifying' | 'destructive';
+      capabilities?: Capability[];
+      offer?: boolean;
+    } = {},
+  ) =>
+    approvals.approveCommand('systemctl restart nginx', risk, hosts, undefined, undefined, capabilities, {
+      taskId,
+      changes,
+      offer,
+    });
+
+  it('stops asking for the same change on the same hosts in the same task', async () => {
+    const { approvals, approver } = manager({}, forTask);
+    await ask(approvals, { hosts: ['web-01', 'web-02'] });
+    expect(approver.requests[0]!.taskGrant).toEqual([restart]);
+    expect(approver.requests[0]!.detail).toContain(`• ${restart}`);
+    expect(await ask(approvals)).toMatchObject({ approved: true, source: 'auto', rule: 'grant.task' });
+    expect(await ask(approvals, { capabilities: ['exec', 'priv.escalate'] })).toMatchObject({ rule: 'grant.task' });
+    expect(approver.requests).toHaveLength(1);
+  });
+
+  it.each([
+    ['another change', { changes: ['restart or reload service php-fpm'] }],
+    ['an extra change', { changes: [restart, 'install package htop'] }],
+    ['another host', { hosts: ['web-01', 'db-01'] }],
+    ['another task', { taskId: 'task-2' }],
+    ['a destructive risk', { risk: 'destructive' as const }],
+    ['a sensitive read', { capabilities: ['exec', 'fs.read.sensitive'] as Capability[] }],
+    ['network egress', { capabilities: ['exec', 'net.egress'] as Capability[] }],
+  ])('still asks for %s', async (_name, change) => {
+    const { approvals, approver } = manager({}, forTask);
+    await ask(approvals);
+    await ask(approvals, change);
+    expect(approver.requests).toHaveLength(2);
+  });
+
+  it('does not remember a plain approval, a denial, or a grant that was not offered', async () => {
+    const plain = manager();
+    await ask(plain.approvals);
+    await ask(plain.approvals);
+    expect(plain.approver.requests).toHaveLength(2);
+
+    const denied = manager({}, () => ({ approved: false, source: 'user', forTask: true }));
+    expect((await ask(denied.approvals)).approved).toBe(false);
+    expect((await ask(denied.approvals)).approved).toBe(false);
+
+    const unoffered = manager({}, forTask);
+    await ask(unoffered.approvals, { offer: false });
+    expect(unoffered.approver.requests[0]!.taskGrant).toBeUndefined();
+    await ask(unoffered.approvals);
+    expect(unoffered.approver.requests).toHaveLength(2);
+  });
+
+  it('ends with the task and never applies in plan mode', async () => {
+    const { approvals, approver } = manager({}, forTask);
+    await ask(approvals);
+    approvals.setMode('plan');
+    expect(await ask(approvals)).toMatchObject({ approved: false, source: 'policy' });
+    approvals.setMode('build');
+    approvals.resetTask('task-1');
+    await ask(approvals);
+    expect(approver.requests).toHaveLength(2);
   });
 });

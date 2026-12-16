@@ -153,6 +153,9 @@ export async function runCommand(
     context.signal,
     meta?.reason ?? approvalReason(baseRisk, sensitivePath),
     capabilities,
+    baseRisk.grants
+      ? { taskId: context.taskId, changes: baseRisk.grants, offer: context.singleAction !== true }
+      : undefined,
   );
   const audit = (host: string, entry: Partial<ToolAuditOptions>): Promise<void> =>
     auditTool(runtime, context, {

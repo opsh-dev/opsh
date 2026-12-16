@@ -814,6 +814,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
                 onSubmitText={() => controller.dialogs.submitTextPrompt()}
                 onSubmitSecret={() => controller.dialogs.submitSecret()}
                 onApprove={() => controller.dialogs.respondApproval(true)}
+                onApproveForTask={() => controller.dialogs.approveForTask()}
                 onDeny={() => controller.dialogs.respondApproval(false)}
                 onEditPlan={() => controller.dialogs.setApprovalMode('edit-plan')}
                 onBack={() => {

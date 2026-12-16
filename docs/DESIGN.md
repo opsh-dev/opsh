@@ -190,6 +190,8 @@ must not weaken safety controls.
 
 ### Policy switching
 
+For a routine remote command the request carries `taskGrant`, the changes named by `safety/effects.ts`. If the operator allows them for the task, `ApprovalManager` keeps `change × host` pairs under the task id and skips the dialog only when a later command is fully covered; the policy still runs first.
+
 The operator can switch the session between `plan` and `build` with `/policy`. The mode is the single source of truth for approval risk, writes, and target confirmation; configuration does not carry separate switches. Mode selection is operator-only and saved with the session.
 
 Each task captures its mode when it is submitted. Changing `/policy` during a running task updates the prompt box for future work without changing the running task; queued prompts keep the mode that was selected when they were sent and apply it when their turn starts. `plan` is a hard ceiling: the system prompt and tool list are rebuilt for the next task, `write_file`, `edit_file`, and `propose_plan` are withheld, and `ApprovalManager` rejects writes and non-read-only commands even if the model attempts them. A failed write is therefore a policy denial, not an approvals prompt. A configured `plan` profile is a hard lock that `/policy` cannot override. `build` keeps the normal approval gates for modifying commands, writes, multi-host targets, sudo, and SSH credentials.

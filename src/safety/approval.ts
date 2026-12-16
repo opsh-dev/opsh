@@ -55,13 +55,15 @@ interface GatedAction {
   hosts?: string[];
   title: string;
   /** Dialog body. `line` holds the rendered capability and policy lines. */
-  detail: (line: { capabilities: string; policy: string }) => string[];
+  detail: (line: { capabilities: string; policy: string; grant: string[] }) => string[];
   /** Already redacted. */
   command?: string;
   /** Already redacted. */
   diff?: string;
   /** Reason reported when the operator refuses. */
   denied: string;
+  /** Changes the operator may allow for the rest of `taskId`. */
+  grant?: { taskId: string; changes: readonly string[]; offer: boolean };
   /** Subject of the refusal without an approver; when absent the call throws. */
   unattended?: string;
 }
@@ -74,6 +76,8 @@ export class ApprovalManager {
   private mode: ApprovalMode;
   private preset: ApprovalModePreset;
   private readonly deniedCommands = new Set<string>();
+  /** Per task: `change` + host pairs the operator allowed. Never persisted. */
+  private readonly taskGrants = new Map<string, Set<string>>();
   private readonly confirmedTargets = new Map<string, boolean>();
   private readonly hooks?: HookRegistry;
   private requestCounter = 0;
@@ -111,6 +115,7 @@ export class ApprovalManager {
   }
 
   resetTask(taskId: string): void {
+    this.taskGrants.delete(taskId);
     for (const key of this.confirmedTargets.keys()) {
       if (key.startsWith(`${taskId}:`)) this.confirmedTargets.delete(key);
     }
@@ -202,6 +207,10 @@ export class ApprovalManager {
         ...decided,
       };
     }
+    const grant = this.grantFor(action);
+    if (grant && grant.keys.every((key) => this.taskGrants.get(grant.taskId)?.has(key))) {
+      return { approved: true, source: 'auto', reason: 'Allowed by the user for this task.', ...decided, rule: 'grant.task' };
+    }
     if (!this.approver) {
       if (!action.unattended) {
         throw new UserError('opsh: approval is required, but no interactive approver is available.');
@@ -213,6 +222,7 @@ export class ApprovalManager {
         ...decided,
       };
     }
+    const offered = grant?.offer ? grant : undefined;
     const decision = await this.requestApproval(
       {
         id: `approval-${++this.requestCounter}`,
@@ -222,6 +232,9 @@ export class ApprovalManager {
           .detail({
             capabilities: `Capabilities: ${capabilities.join(', ')}`,
             policy: `Policy: ${policy.rule}`,
+            grant: offered
+              ? ['', 'Allowing for this task stops asking, on these hosts, to:', ...offered.changes.map((change) => `  • ${change}`)]
+              : [],
           })
           .join('\n'),
         hosts: action.hosts ?? ['local'],
@@ -229,14 +242,41 @@ export class ApprovalManager {
         ...(action.command !== undefined ? { command: action.command } : {}),
         ...(action.diff ? { diff: action.diff } : {}),
         capabilities,
+        ...(offered ? { taskGrant: offered.changes } : {}),
       },
       signal,
     );
+    if (decision.approved && decision.forTask === true && offered) {
+      const granted = this.taskGrants.get(offered.taskId) ?? new Set<string>();
+      for (const key of offered.keys) granted.add(key);
+      this.taskGrants.set(offered.taskId, granted);
+    }
     return {
       approved: decision.approved,
       source: decision.approved ? decision.source : 'user',
       ...(decision.approved ? {} : { reason: action.denied }),
       ...decided,
+    };
+  }
+
+  /**
+   * The grant an action qualifies for. Only an ordinary change does: any
+   * capability beyond execution and sudo, or a destructive risk, always asks.
+   */
+  private grantFor(
+    action: GatedAction,
+  ): { taskId: string; changes: string[]; keys: string[]; offer: boolean } | undefined {
+    const { grant, hosts = [], capabilities, risk } = action;
+    if (!grant || grant.changes.length === 0 || hosts.length === 0 || risk !== 'modifying') return undefined;
+    if (!capabilities.every((capability) => capability === 'exec' || capability === 'priv.escalate')) return undefined;
+    const changes = grant.changes.map((change) => this.redactor.redact(change));
+    // A redacted change cannot be shown exactly, so it cannot be allowed ahead of time.
+    if (changes.some((change, index) => change !== grant.changes[index])) return undefined;
+    return {
+      taskId: grant.taskId,
+      changes,
+      keys: changes.flatMap((change) => hosts.map((host) => JSON.stringify([change, host]))),
+      offer: grant.offer,
     };
   }
 
@@ -249,6 +289,8 @@ export class ApprovalManager {
     reason?: string,
     /** Capabilities derived by the caller; defaults to the risk mapping. */
     capabilities: Capability[] = commandCapabilities(),
+    /** Changes the operator may allow for the rest of the task. */
+    grant?: GatedAction['grant'],
   ): Promise<CommandApprovalResult> {
     const key = normalizeCommandKey(command);
     if (this.deniedCommands.has(key)) {
@@ -284,9 +326,11 @@ export class ApprovalManager {
           `Hosts (${hosts.length}): ${hosts.join(', ')}`,
           '',
           `$ ${safeCommand}`,
+          ...line.grant,
         ],
         command: safeCommand,
         denied: 'Denied by the user.',
+        ...(grant ? { grant } : {}),
       },
       signal,
     );

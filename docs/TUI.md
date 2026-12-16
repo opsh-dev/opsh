@@ -100,6 +100,7 @@ The TUI uses the alternate screen, so copy text while `opsh` is running; after e
 | `Ctrl+C` | Clear the prompt |
 | `/exit`, `/quit` | Exit opsh |
 | `y` / `n` | Approve / deny a pending request |
+| `a` | Allow a routine change for the rest of the task, when the approval offers it |
 | `c` | Copy the open `/btw` answer or report dialog |
 | `e` | Edit a proposed plan, or a text field in a menu |
 | `Ctrl+S` | Approve an inline-edited plan |
@@ -115,7 +116,7 @@ Prompt recall history is shared across every tab and session and is saved across
 
 Approval prompts show the exact target host list, the command or file detail, the capabilities and policy rule, the reason a command needs approval, and a high-visibility risk badge (`read-only`, `modifying`, or `destructive`). The dialog also names the session that is asking; a question or approval from a background tab does not change the active session, its tab blinks while the dialog waits, and the dialog appears only while that session is active. The badge sits in the dialog header so it stays visible while long details scroll. File writes and edits are presented as `modifying`, or `destructive` for critical paths such as `/etc`, `/boot`, executables, and SSH trust files. `write_file` and `edit_file` always show a diff and require approval. For very large or very different files, the inline diff is replaced with a bounded current/new preview and an explicit warning, so the approval cannot freeze the TUI. Once applied, the same bounded unified diff is kept in the transcript's write/edit host block, so the change remains visible after approval and when the session is resumed.
 
-Destructive commands and critical writes use the same explicit `y`/`n` approval dialog as other actions, with a destructive danger badge and the policy rule that made the action critical. `y` approves and `n` or `Esc` denies. Sensitive reads (`/etc/shadow`, `~/.ssh/id_*`, `.env`, process secrets) use a normal approval dialog; the detail names the file and says that its contents are sent to the model and may be retained in task history.
+Destructive commands and critical writes use the same explicit `y`/`n` approval dialog as other actions, with a destructive danger badge and the policy rule that made the action critical. `y` approves and `n` or `Esc` denies. A routine change, such as restarting a named service, also offers `a`, which stops asking for the changes listed in the dialog, on the same hosts, until the task ends. Sensitive reads (`/etc/shadow`, `~/.ssh/id_*`, `.env`, process secrets) use a normal approval dialog; the detail names the file and says that its contents are sent to the model and may be retained in task history.
 
 Approval dialogs, command pickers, and the command palette are centered panels inside the transcript pane. They grow with their content up to the available width and height, then scroll, so short prompts stay compact and long plans remain readable. Command pickers, the command palette, and the theme picker float over the transcript, which stays visible behind them, and the prompt stays visible too. Approval dialogs take over the pane and hide the prompt. Long lines wrap, and long details or plans scroll with `↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End`, or the mouse wheel. Dialogs show action buttons, not page hints or line counters.
 
@@ -274,7 +275,7 @@ A `/run` command is shown as a prompt block containing the command and its per-h
 
 `/runbooks` lists the names of YAML procedures from `~/.config/opsh/runbooks/` and `.opsh/runbooks/`. Choosing one opens a **Variables** field when the runbook declares variables; leave it empty to use defaults, or enter `name=value` pairs with quotes around values that contain spaces. The operator then sees a **Run runbook?** preview with the description, every resolved command, risk level, and host set.
 
-Steps execute sequentially on the current target set. Each step appears as a normal tool block, and a modifying or destructive command still asks for approval. A step's `hosts` expression can narrow the current target but never expand it. `plan` mode refuses a runbook containing any change before the first step runs.
+Steps execute sequentially on the current target set. Each step appears as a normal tool block, and a modifying or destructive command still asks for approval unless you allowed the same change for the task. A step's `hosts` expression can narrow the current target but never expand it. `plan` mode refuses a runbook containing any change before the first step runs.
 
 The full schema, variable rules, CLI commands, and safety model are in [Runbooks](RUNBOOKS.md).
 

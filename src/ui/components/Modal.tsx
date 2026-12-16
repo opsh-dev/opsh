@@ -82,6 +82,7 @@ export function Modal(props: {
   onSubmitText?: () => void;
   onSubmitSecret?: () => void;
   onApprove?: () => void;
+  onApproveForTask?: () => void;
   onDeny?: () => void;
   onEditPlan?: () => void;
   onBack?: () => void;
@@ -173,7 +174,13 @@ export function Modal(props: {
                   : []),
                 { label: 'deny', key: 'n', onTrigger: props.onDeny },
               ],
-              primary: [{ label: 'approve', key: 'y', onTrigger: props.onApprove }],
+              // Primary actions are never dropped, so the wider grant stays visible on narrow terminals.
+              primary: [
+                ...(request.taskGrant
+                  ? [{ label: 'allow for task', key: 'a', onTrigger: props.onApproveForTask }]
+                  : []),
+                { label: 'approve', key: 'y', onTrigger: props.onApprove },
+              ],
             };
     const onClose =
       editing || (answer && !answerSelecting && options.length > 0)
