@@ -2,7 +2,14 @@ import type { Anthropic } from '@anthropic-ai/sdk';
 import type { LlmModelConfig } from './config.js';
 import { anthropicEffortParams } from './effort.js';
 import { LLMError, classifyFailure } from './errors.js';
-import { debugLog, requestTimeoutMs, streamIdleTimeoutMs } from './http.js';
+import {
+  cancelled,
+  combineSignals,
+  debugLog,
+  requestLimits,
+  requestTimeoutMs,
+  streamIdleTimeoutMs,
+} from './http.js';
 import { credentialFor } from './credentials.js';
 import { providerMeta } from './providerMeta.js';
 import { resolveModel } from './presets.js';
@@ -147,11 +154,7 @@ export class AnthropicProvider implements LLMProvider {
     onEvent: (event: LLMStreamEvent) => void,
     signal?: AbortSignal,
   ): Promise<LLMResponse> {
-    const maxTokens = Math.min(request.maxTokens, this.config.maxOutputTokens ?? request.maxTokens);
-    const temperature =
-      this.config.temperature === null
-        ? undefined
-        : this.config.temperature ?? request.temperature;
+    const { maxTokens, temperature } = requestLimits(this.config, request);
     const tools = buildAnthropicTools(request, this.promptCaching);
 
     debugLog('request', {
@@ -163,38 +166,15 @@ export class AnthropicProvider implements LLMProvider {
       stream: true,
     });
 
-    const controller = new AbortController();
-    const onCallerAbort = (): void => controller.abort();
-    if (signal?.aborted) controller.abort();
-    else signal?.addEventListener('abort', onCallerAbort, { once: true });
-
-    const totalMs = requestTimeoutMs(this.config);
+    const combined = combineSignals(signal, requestTimeoutMs(this.config));
     const idleMs = streamIdleTimeoutMs(this.config);
-    let timedOut = false;
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
-    let totalTimer: ReturnType<typeof setTimeout> | undefined;
-
-    const clearTimers = (): void => {
-      if (idleTimer) clearTimeout(idleTimer);
-      if (totalTimer) clearTimeout(totalTimer);
-      idleTimer = undefined;
-      totalTimer = undefined;
-    };
     const armIdle = (): void => {
-      if (idleTimer) clearTimeout(idleTimer);
+      clearTimeout(idleTimer);
       if (idleMs <= 0) return;
-      idleTimer = setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-      }, idleMs);
+      idleTimer = setTimeout(combined.abort, idleMs);
       idleTimer.unref?.();
     };
-
-    totalTimer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, totalMs);
-    totalTimer.unref?.();
 
     try {
       const client = await this.sdkClient();
@@ -208,7 +188,7 @@ export class AnthropicProvider implements LLMProvider {
           ...(temperature !== undefined ? { temperature } : {}),
           ...anthropicEffortParams(request.reasoningEffort),
         },
-        { signal: controller.signal },
+        { signal: combined.signal },
       );
       stream.on('connect', armIdle);
       stream.on('streamEvent', armIdle);
@@ -244,16 +224,8 @@ export class AnthropicProvider implements LLMProvider {
         usage: anthropicUsageOf(message.usage),
       };
     } catch (error) {
-      if (signal?.aborted) {
-        throw new LLMError('opsh: LLM request cancelled', {
-          provider: this.name,
-          model: this.model,
-          kind: 'aborted',
-          retryable: false,
-          cause: error,
-        });
-      }
-      if (timedOut) {
+      if (signal?.aborted) throw cancelled(this.name, this.model, error);
+      if (combined.signal.aborted) {
         throw new LLMError(`opsh: ${this.name} stream timed out`, {
           provider: this.name,
           model: this.model,
@@ -281,8 +253,8 @@ export class AnthropicProvider implements LLMProvider {
         cause: error,
       });
     } finally {
-      clearTimers();
-      signal?.removeEventListener('abort', onCallerAbort);
+      clearTimeout(idleTimer);
+      combined.cleanup();
     }
   }
 }

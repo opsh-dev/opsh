@@ -1,14 +1,21 @@
+import type { TargetPlatform } from '../../config/types.js';
+import type { ExecResult } from '../../core/types.js';
+import type { Workspace } from '../../core/workspace.js';
 import { classifyReadPath } from '../../safety/paths.js';
-import { runCommand as runRemoteCommand } from './commands.js';
+import { auditTool } from './audit.js';
+import { runCommand } from './commands.js';
+import { localPlatform } from './fileOps.js';
+import { localToolResult, sftpResult } from './results.js';
 import type { ToolRuntime } from './runtime.js';
+import { openFileScope, textInput } from './scope.js';
 import type { ToolContext, ToolResult } from './types.js';
 
 /** Shared bounds for local and remote search. */
-export const MAX_SEARCH_RESULTS = 200;
-export const MAX_SEARCH_FILES = 1_000;
-export const MAX_SEARCH_BYTES = 1_048_576;
-export const MAX_SEARCH_DEPTH = 8;
-export const MAX_SEARCH_LINE = 300;
+const MAX_SEARCH_RESULTS = 200;
+const MAX_SEARCH_FILES = 1_000;
+const MAX_SEARCH_BYTES = 1_048_576;
+const MAX_SEARCH_DEPTH = 8;
+const MAX_SEARCH_LINE = 300;
 
 const IGNORED_DIRECTORIES = new Set([
   '.git',
@@ -25,11 +32,11 @@ const IGNORED_DIRECTORIES = new Set([
   'coverage',
 ]);
 
-export function isIgnoredDirectory(name: string): boolean {
+function isIgnoredDirectory(name: string): boolean {
   return name.startsWith('.') || IGNORED_DIRECTORIES.has(name);
 }
 
-export function searchLimit(value: unknown): number {
+function searchLimit(value: unknown): number {
   const requested =
     typeof value === 'number' && Number.isFinite(value) ? Math.floor(value) : MAX_SEARCH_RESULTS;
   return Math.min(MAX_SEARCH_RESULTS, Math.max(1, requested));
@@ -40,7 +47,7 @@ function escapeRegExpChar(char: string): string {
 }
 
 /** Translate the common glob syntax used by models into a path regex. */
-export function globToRegExp(pattern: string): RegExp {
+function globToRegExp(pattern: string): RegExp {
   const source = pattern.replace(/\\/g, '/').replace(/^\.\//, '');
   let out = '^';
   for (let index = 0; index < source.length; index++) {
@@ -88,7 +95,7 @@ export function globToRegExp(pattern: string): RegExp {
   return new RegExp(`${out}$`);
 }
 
-export function matchGlob(path: string, pattern: string): boolean {
+function matchGlob(path: string, pattern: string): boolean {
   const candidate = pattern.includes('/') ? path : (path.split('/').pop() ?? path);
   return globToRegExp(pattern).test(candidate);
 }
@@ -99,7 +106,7 @@ export function matchGlob(path: string, pattern: string): boolean {
  * a root and a pattern that repeats it. Candidates are relative to the
  * root, so strip a matching root prefix from the pattern.
  */
-export function normalizeSearchPattern(pattern: string, root: string): string {
+function normalizeSearchPattern(pattern: string, root: string): string {
   const cleanRoot = root.replace(/^\.\/+/, '').replace(/\/+$/, '');
   const cleanPattern = pattern.replace(/^\.\/+/, '').replace(/\/+$/, '');
   if (!cleanRoot) return cleanPattern;
@@ -109,7 +116,7 @@ export function normalizeSearchPattern(pattern: string, root: string): string {
     : cleanPattern;
 }
 
-export function compileSearchPattern(
+function compileSearchPattern(
   pattern: string,
   literal: boolean,
   caseSensitive: boolean,
@@ -118,13 +125,17 @@ export function compileSearchPattern(
   return new RegExp(source, caseSensitive ? '' : 'i');
 }
 
-export interface GrepMatch {
+interface GrepMatch {
   path: string;
   line: number;
   text: string;
 }
 
-export function findMatches(
+function clipLine(line: string): string {
+  return line.length > MAX_SEARCH_LINE ? `${line.slice(0, MAX_SEARCH_LINE)}…` : line;
+}
+
+function findMatches(
   path: string,
   content: string,
   pattern: RegExp,
@@ -139,13 +150,13 @@ export function findMatches(
     matches.push({
       path,
       line: index + 1,
-      text: line.length > MAX_SEARCH_LINE ? `${line.slice(0, MAX_SEARCH_LINE)}…` : line,
+      text: clipLine(line),
     });
   }
   return matches;
 }
 
-export function formatGrep(
+function formatGrep(
   matches: readonly GrepMatch[],
   options: {
     truncated?: boolean;
@@ -153,9 +164,11 @@ export function formatGrep(
     truncatedFiles?: number;
   } = {},
 ): string {
-  if (matches.length === 0) return 'No matches found';
   const files = new Set(matches.map((match) => match.path)).size;
-  const lines = [`Found ${matches.length} matches in ${files} files`];
+  const lines =
+    matches.length === 0
+      ? ['No matches found']
+      : [`Found ${matches.length} matches in ${files} files`];
   let current = '';
   for (const match of matches) {
     if (match.path !== current) {
@@ -176,7 +189,7 @@ export function formatGrep(
   return lines.join('\n');
 }
 
-export function formatGlob(paths: readonly string[], truncated: boolean): string {
+function formatGlob(paths: readonly string[], truncated: boolean): string {
   if (paths.length === 0) return 'No files found';
   const lines = [...paths];
   if (truncated) {
@@ -185,20 +198,181 @@ export function formatGlob(paths: readonly string[], truncated: boolean): string
   return lines.join('\n');
 }
 
+/** One validated glob or grep call. */
+interface SearchQuery {
+  tool: 'grep' | 'glob';
+  root: string;
+  /** As sent by the model, for the target's own grep. */
+  pattern: string;
+  include: string;
+  limit: number;
+  literal: boolean;
+  caseSensitive: boolean;
+  /** Tests a relative path against the glob pattern and the include filter. */
+  matchesPath(relative: string): boolean;
+  /** Content matcher of a grep. */
+  content: RegExp;
+}
+
+interface SearchFile {
+  /** Path the backend can open. */
+  path: string;
+  /** Path shown to the model and matched against patterns. */
+  relative: string;
+}
+
+interface SearchSource {
+  files: SearchFile[];
+  /** The walk stopped early, so some files were never considered. */
+  truncated: boolean;
+}
+
+interface SearchReport {
+  count: number;
+  text: string;
+}
+
+function parseSearch(tool: 'grep' | 'glob', input: Record<string, unknown>): SearchQuery {
+  const root = operandPath(textInput(input, 'path') || '.');
+  const pattern = textInput(input, 'pattern');
+  const include = normalizeSearchPattern(textInput(input, 'include'), root);
+  const literal = input.literal === true;
+  const caseSensitive = input.caseSensitive !== false;
+  const glob = tool === 'glob' ? normalizeSearchPattern(pattern, root) : '';
+  return {
+    tool,
+    root,
+    pattern,
+    include,
+    limit: searchLimit(input.limit),
+    literal,
+    caseSensitive,
+    matchesPath: (relative) =>
+      (!include || matchGlob(relative, include)) && (!glob || matchGlob(relative, glob)),
+    content: compileSearchPattern(pattern, literal || tool === 'glob', caseSensitive),
+  };
+}
+
 /** Audited description of a search, including every option that changes what it reads. */
-export function searchCommand(tool: 'grep' | 'glob', input: Record<string, unknown>): string {
-  const text = (key: string): string =>
-    typeof input[key] === 'string' ? (input[key] as string).trim() : '';
+function searchCommand(tool: 'grep' | 'glob', input: Record<string, unknown>): string {
+  const include = textInput(input, 'include');
   return [
     tool,
-    text('pattern'),
-    text('path'),
-    ...(tool === 'grep' && text('include') ? [`include=${text('include')}`] : []),
+    textInput(input, 'pattern'),
+    textInput(input, 'path'),
+    ...(include ? [`include=${include}`] : []),
     ...(tool === 'grep' && input.literal === true ? ['literal'] : []),
     ...(tool === 'grep' && input.caseSensitive === false ? ['ignore-case'] : []),
   ]
     .filter(Boolean)
     .join(' ');
+}
+
+function globSource(query: SearchQuery, source: SearchSource): SearchReport {
+  const paths = source.files.map((file) => file.relative).filter((path) => query.matchesPath(path));
+  const shown = paths.slice(0, query.limit);
+  return {
+    count: shown.length,
+    text: formatGlob(shown, source.truncated || paths.length > shown.length),
+  };
+}
+
+/** Search file contents one by one, for backends without a trusted grep. */
+async function grepSource(
+  query: SearchQuery,
+  source: SearchSource,
+  backend: {
+    platform: TargetPlatform | undefined;
+    read(path: string): Promise<{ content: string; truncated: boolean }>;
+  },
+): Promise<SearchReport> {
+  const matches: GrepMatch[] = [];
+  let skippedSensitive = 0;
+  let truncatedFiles = 0;
+  for (const file of source.files) {
+    // One match over the limit proves that the result is cut.
+    if (matches.length > query.limit) break;
+    if (!query.matchesPath(file.relative)) continue;
+    if (classifyReadPath(file.path, backend.platform) === 'sensitive') {
+      skippedSensitive++;
+      continue;
+    }
+    const data = await backend.read(file.path);
+    if (data.truncated) truncatedFiles++;
+    if (data.content.includes('\u0000')) continue;
+    matches.push(
+      ...findMatches(file.relative, data.content, query.content, query.limit + 1 - matches.length),
+    );
+  }
+  const shown = matches.slice(0, query.limit);
+  return {
+    count: shown.length,
+    text: formatGrep(shown, {
+      truncated: source.truncated || matches.length > shown.length,
+      skippedSensitive,
+      truncatedFiles,
+    }),
+  };
+}
+
+function workspaceSource(workspace: Workspace, root: string): SearchSource {
+  const prefix = workspace.relative(workspace.resolve(root));
+  const files: SearchFile[] = [];
+  for (const entry of workspace.listTreeSync({ fresh: true })) {
+    if (entry.type !== 'file') continue;
+    const inside = prefix === '.' || entry.path === prefix || entry.path.startsWith(`${prefix}/`);
+    if (!inside) continue;
+    const relative =
+      prefix === '.'
+        ? entry.path
+        : entry.path === prefix
+          ? entry.path.split('/').pop()!
+          : entry.path.slice(prefix.length + 1);
+    files.push({ path: entry.path, relative });
+  }
+  return { files: files.slice(0, MAX_SEARCH_FILES), truncated: files.length > MAX_SEARCH_FILES };
+}
+
+async function searchWorkspace(
+  runtime: ToolRuntime,
+  context: ToolContext,
+  workspace: Workspace,
+  query: SearchQuery,
+  command: string,
+): Promise<ToolResult> {
+  const started = Date.now();
+  const source = workspaceSource(workspace, query.root);
+  const report =
+    query.tool === 'glob'
+      ? globSource(query, source)
+      : await grepSource(
+          query,
+          { ...source, files: source.files.map((file) => ({ ...file, path: workspace.resolve(file.path) })) },
+          {
+            platform: localPlatform(),
+            read: (path) => workspace.read(workspace.relative(path), MAX_SEARCH_BYTES),
+          },
+        );
+  await auditTool(runtime, context, {
+    host: 'local',
+    scope: 'local',
+    command,
+    risk: 'read-only',
+    exitCode: 0,
+    durationMs: Date.now() - started,
+    action: 'read',
+    decision: 'allow',
+    path: query.root,
+    policyRule: 'read.allow',
+    capabilities: ['read'],
+  });
+  const found = query.tool === 'glob' ? 'files' : 'matches';
+  return localToolResult(
+    query.tool,
+    report.count > 0 ? `Found ${report.count} ${found}` : `No ${found} found`,
+    runtime.options.redactor.redact(report.text),
+    started,
+  );
 }
 
 function joinRemote(directory: string, name: string): string {
@@ -211,13 +385,9 @@ async function collectRemoteFiles(
   host: string,
   root: string,
   timeoutMs: number,
-): Promise<{ files: string[]; truncated: boolean }> {
-  const sessions = runtime.options.sessions;
-  if (!sessions.listDirectory) {
-    throw new Error('This transport does not support SFTP directory listing.');
-  }
-  const files: string[] = [];
-  const pending: Array<{ directory: string; depth: number }> = [{ directory: root || '.', depth: 0 }];
+): Promise<SearchSource> {
+  const files: SearchFile[] = [];
+  const pending: Array<{ directory: string; depth: number }> = [{ directory: root, depth: 0 }];
   let truncated = false;
   for (let cursor = 0; cursor < pending.length; cursor++) {
     if (files.length >= MAX_SEARCH_FILES) {
@@ -225,7 +395,7 @@ async function collectRemoteFiles(
       break;
     }
     const current = pending[cursor]!;
-    const entries = await sessions.listDirectory(host, current.directory, timeoutMs);
+    const entries = await runtime.options.sessions.listDirectory!(host, current.directory, timeoutMs);
     for (const entry of entries) {
       if (entry.isSymbolicLink || entry.name === '.' || entry.name === '..') continue;
       const child = joinRemote(current.directory, entry.name);
@@ -235,7 +405,7 @@ async function collectRemoteFiles(
         continue;
       }
       if (entry.name.startsWith('.')) continue;
-      files.push(child);
+      files.push({ path: child, relative: relativeRemote(child, root) });
       if (files.length >= MAX_SEARCH_FILES) {
         truncated = true;
         break;
@@ -245,16 +415,11 @@ async function collectRemoteFiles(
   return { files, truncated };
 }
 
-function searchRoot(root: string): string {
-  return root.replace(/\/+$/, '');
-}
-
 function relativeRemote(file: string, root: string): string {
-  const clean = searchRoot(root);
-  if (!clean || clean === '.') return file.replace(/^\.\//, '');
+  const clean = root.replace(/\/+$/, '');
+  if (clean === '.') return file.replace(/^\.\//, '');
   return file.startsWith(`${clean}/`) ? file.slice(clean.length + 1) : file;
 }
-
 
 /**
  * Keep a search root an operand. Quoting does not stop `find` or `grep` from
@@ -315,80 +480,15 @@ const NATIVE_EXCLUDES = [
   '--exclude=kcore',
 ];
 
-async function nativeExec(
-  runtime: ToolRuntime,
-  host: string,
-  command: string,
-  context: ToolContext,
-) {
-  return runtime.options.sessions.exec(host, command, {
-    timeoutMs: runtime.options.config.commandTimeoutMs,
-    signal: context.signal,
-    ...(runtime.options.config.maxCaptureBytes
-      ? { maxCaptureBytes: runtime.options.config.maxCaptureBytes }
-      : {}),
-  });
+function nativeGlobCommand(query: SearchQuery): string {
+  return `find ${quotePosix(query.root)} -maxdepth ${MAX_SEARCH_DEPTH} -type f 2>/dev/null | head -n ${MAX_SEARCH_FILES + 1}`;
 }
 
-function nativeRelative(file: string, root: string): string {
-  return relativeRemote(file, root);
-}
-
-/** Linux targets have GNU find/grep; other profiles keep the SFTP walker. */
-async function nativeSearch(
-  runtime: ToolRuntime,
-  host: string,
-  input: Record<string, unknown>,
-  context: ToolContext,
-  root: string,
-  limit: number,
-  tool: 'grep' | 'glob',
-): Promise<{ exitCode: number; stdout: string; stderr: string; durationMs: number; timedOut: boolean; remoteKilled: boolean } | undefined> {
-  const profile = runtime.options.targets.profile(host);
-  if (!profile.resolved || profile.platform !== 'linux' || !profile.supportsExec) return undefined;
-  const started = Date.now();
-  const pattern = normalizeSearchPattern(
-    typeof input.pattern === 'string' ? input.pattern.trim() : '',
-    root,
-  );
-  const include = normalizeSearchPattern(
-    typeof input.include === 'string' ? input.include.trim() : '',
-    root,
-  );
-
-  if (tool === 'glob') {
-    const command = `find ${quotePosix(root)} -maxdepth ${MAX_SEARCH_DEPTH} -type f 2>/dev/null | head -n ${MAX_SEARCH_FILES + 1}`;
-    const exec = await nativeExec(runtime, host, command, context);
-    if (exec.exitCode !== 0 && exec.exitCode !== null) return undefined;
-    const lines = exec.stdout.split(/\r?\n/).filter(Boolean);
-    const paths: string[] = [];
-    let truncated = lines.length > MAX_SEARCH_FILES;
-    const glob = globToRegExp(pattern);
-    for (const file of lines.slice(0, MAX_SEARCH_FILES)) {
-      const relative = nativeRelative(file, root);
-      if (relative.split('/').some((part) => part === '..' || isIgnoredDirectory(part))) continue;
-      if (include && !matchGlob(relative, include)) continue;
-      const candidate = pattern.includes('/') ? relative : (relative.split('/').pop() ?? relative);
-      if (!glob.test(candidate)) continue;
-      paths.push(relative);
-      if (paths.length >= limit) {
-        truncated = true;
-        break;
-      }
-    }
-    return {
-      exitCode: 0,
-      stdout: formatGlob(paths, truncated),
-      stderr: '',
-      durationMs: Date.now() - started,
-      timedOut: exec.timedOut,
-      remoteKilled: exec.remoteKilled,
-    };
-  }
-
-  const literal = input.literal === true;
-  const caseSensitive = input.caseSensitive !== false;
-  const args = [
+function nativeGrepCommand(query: SearchQuery): string {
+  // grep filters names only, without braces, so pass it just the last segment
+  // when that is safe; `matchesPath` applies the real filter to the results.
+  const name = query.include.split('/').pop()!;
+  const grep = [
     'grep',
     '-r',
     '-n',
@@ -397,151 +497,163 @@ async function nativeSearch(
     '-H',
     '-Z',
     '-m',
-    String(limit),
-    ...(literal ? ['-F'] : []),
-    ...(caseSensitive ? [] : ['-i']),
-    ...(include ? [`--include=${quotePosix(include)}`] : []),
+    String(query.limit + 1),
+    // PCRE accepts the JavaScript syntax the other backends use.
+    query.literal ? '-F' : '-P',
+    ...(query.caseSensitive ? [] : ['-i']),
+    ...(name && !name.includes('{') ? [`--include=${quotePosix(name)}`] : []),
     ...NATIVE_EXCLUDES,
     '-e',
-    quotePosix(pattern),
-    quotePosix(root),
-  ];
-  const command = `${args.join(' ')} 2>/dev/null | head -n ${limit + 1}`;
-  const exec = await nativeExec(runtime, host, command, context);
-  if (exec.exitCode === 127) return undefined;
-  if (exec.exitCode !== 0 && exec.exitCode !== 1) return undefined;
+    quotePosix(query.pattern),
+  ].join(' ');
+  // The pipe hides grep's own status, so first check on an empty file that this
+  // grep accepts every option and the pattern. 127 selects the SFTP walker.
+  return `${grep} /dev/null >/dev/null 2>&1; [ $? -le 1 ] || exit 127; ${grep} ${quotePosix(query.root)} 2>/dev/null | head -n ${MAX_SEARCH_FILES + 1}`;
+}
+
+/**
+ * Linux targets search with their own find/grep. Returns undefined when the
+ * target cannot, and the caller falls back to the SFTP walker.
+ */
+async function nativeSearch(
+  runtime: ToolRuntime,
+  host: string,
+  context: ToolContext,
+  query: SearchQuery,
+): Promise<ExecResult | undefined> {
+  const { sessions, targets, config } = runtime.options;
+  const profile = targets.profile(host);
+  if (!profile.resolved || profile.platform !== 'linux' || !profile.supportsExec) return undefined;
+  const command = query.tool === 'glob' ? nativeGlobCommand(query) : nativeGrepCommand(query);
+  const exec = await sessions.exec(host, command, {
+    timeoutMs: config.commandTimeoutMs,
+    signal: context.signal,
+    ...(config.maxCaptureBytes ? { maxCaptureBytes: config.maxCaptureBytes } : {}),
+  });
+  if (exec.exitCode !== 0 && !exec.timedOut) return undefined;
   const lines = exec.stdout.split(/\r?\n/).filter(Boolean);
-  const truncated = lines.length > limit;
-  const matches: string[] = [];
-  let skippedSensitive = false;
-  for (const line of lines.slice(0, limit)) {
+  const truncated = lines.length > MAX_SEARCH_FILES || exec.stdoutTruncated === true || exec.timedOut;
+
+  if (query.tool === 'glob') {
+    const files = lines
+      .slice(0, MAX_SEARCH_FILES)
+      .map((path) => ({ path, relative: relativeRemote(path, query.root) }))
+      .filter(
+        ({ relative }) =>
+          !relative.split('/').some((part) => part === '..' || isIgnoredDirectory(part)),
+      );
+    return { ...exec, stdout: globSource(query, { files, truncated }).text, stderr: '' };
+  }
+
+  const matches: GrepMatch[] = [];
+  const sensitive = new Set<string>();
+  for (const line of lines) {
     const end = line.indexOf('\0');
     // Without a file name the line cannot be classified, so it is not returned.
     if (end < 0) continue;
     const file = line.slice(0, end);
+    const relative = relativeRemote(file, query.root);
+    if (!query.matchesPath(relative)) continue;
     if (classifyReadPath(file, profile.platform) === 'sensitive') {
-      skippedSensitive = true;
+      sensitive.add(file);
       continue;
     }
-    matches.push(`${file}:${line.slice(end + 1)}`);
+    const colon = line.indexOf(':', end);
+    matches.push({
+      path: relative,
+      line: Number(line.slice(end + 1, colon)),
+      text: clipLine(line.slice(colon + 1)),
+    });
   }
-  const output = [matches.join('\n') || 'No matches found'];
-  if (truncated) {
-    output.push('', '(Results are truncated; narrow the path, include, or pattern.)');
-  }
-  if (skippedSensitive) output.push('(Sensitive files were skipped.)');
   return {
-    exitCode: exec.exitCode,
-    stdout: output.join('\n'),
+    ...exec,
+    stdout: formatGrep(matches.slice(0, query.limit), {
+      truncated: truncated || matches.length > query.limit,
+      skippedSensitive: sensitive.size,
+    }),
     stderr: '',
-    durationMs: Date.now() - started,
-    timedOut: exec.timedOut,
-    remoteKilled: exec.remoteKilled,
   };
 }
 
+async function searchHost(
+  runtime: ToolRuntime,
+  host: string,
+  context: ToolContext,
+  query: SearchQuery,
+): Promise<ExecResult> {
+  const started = Date.now();
+  const native = await nativeSearch(runtime, host, context, query);
+  if (native) return native;
+  const { sessions, targets, config } = runtime.options;
+  const source = await collectRemoteFiles(runtime, host, query.root, config.commandTimeoutMs);
+  const report =
+    query.tool === 'glob'
+      ? globSource(query, source)
+      : await grepSource(query, source, {
+          platform: targets.profile(host).platform,
+          read: (path) =>
+            sessions.readFile(host, path, MAX_SEARCH_BYTES, config.commandTimeoutMs, 0),
+        });
+  return sftpResult(report.text, started);
+}
+
 /**
- * Run a read-only grep or glob over one target host. Linux targets use GNU
- * find/grep; other profiles use the SFTP walker so the search stays independent
- * of the target shell dialect.
+ * Read-only search. The workspace and hosts without a suitable grep are
+ * walked file by file; Linux hosts use their native tools. Every path returns
+ * the same format and applies the same sensitive-file rules.
  */
-export async function remoteSearch(
+async function search(
   runtime: ToolRuntime,
   input: Record<string, unknown>,
   context: ToolContext,
-  hosts: string[],
   tool: 'grep' | 'glob',
-  command: string,
 ): Promise<ToolResult> {
-  const path = typeof input.path === 'string' ? input.path.trim() : '';
-  const pattern = typeof input.pattern === 'string' ? input.pattern.trim() : '';
-  const include = typeof input.include === 'string' ? input.include.trim() : '';
-  const literal = input.literal === true;
-  const caseSensitive = input.caseSensitive !== false;
-  const limit = searchLimit(input.limit);
-  const root = operandPath(path || '.');
-  const effectivePattern = normalizeSearchPattern(pattern, root);
-  const effectiveInclude = normalizeSearchPattern(include, root);
-  const timeoutMs = runtime.options.config.commandTimeoutMs;
-  let regex: RegExp | undefined;
-  let glob: RegExp | undefined;
+  const path = textInput(input, 'path') || '.';
+  const scope = await openFileScope(runtime, context, input, {
+    tool,
+    action: 'read',
+    verb: 'search',
+    capability: 'read',
+    path,
+  });
+  if ('blocked' in scope) return scope.blocked;
+  if (!textInput(input, 'pattern')) return scope.refuse('pattern must be a non-empty string');
+  const command = searchCommand(tool, input);
+  let query: SearchQuery;
   try {
-    regex = tool === 'grep' ? compileSearchPattern(pattern, literal, caseSensitive) : undefined;
-    glob = tool === 'glob' ? globToRegExp(effectivePattern) : undefined;
+    query = parseSearch(tool, input);
+    if (scope.workspace) {
+      return await searchWorkspace(runtime, context, scope.workspace, query, command);
+    }
   } catch (error) {
-    return runtime.blockedResult(tool, hosts, (error as Error).message);
+    return scope.refuse(runtime.options.redactor.redact((error as Error).message));
   }
-
-  return runRemoteCommand(runtime, { hosts, command }, context, {
+  if (!runtime.options.sessions.listDirectory) {
+    return scope.refuse('This transport does not support SFTP directory listing.');
+  }
+  return runCommand(runtime, { hosts: scope.hosts, command }, context, {
     name: tool,
     action: 'read',
     capabilities: ['read'],
     risk: 'read-only',
-    reason:
-      tool === 'grep'
-        ? 'Searches file contents over SFTP.'
-        : 'Searches file paths over SFTP.',
-    execute: async (host) => {
-      const started = Date.now();
-      const native = await nativeSearch(runtime, host, input, context, root, limit, tool);
-      if (native) return native;
-      const walked = await collectRemoteFiles(runtime, host, root, timeoutMs);
-      const profile = runtime.options.targets.profile(host);
-
-      if (tool === 'glob') {
-        const paths: string[] = [];
-        for (const file of walked.files) {
-          const relative = relativeRemote(file, root);
-          if (effectiveInclude && !matchGlob(relative, effectiveInclude)) continue;
-          const candidate = effectivePattern.includes('/')
-            ? relative
-            : (relative.split('/').pop() ?? relative);
-          if (!glob!.test(candidate)) continue;
-          paths.push(relative);
-          if (paths.length >= limit) break;
-        }
-        const truncated = walked.truncated || paths.length >= limit;
-        return {
-          exitCode: 0,
-          stdout: formatGlob(paths, truncated),
-          stderr: '',
-          durationMs: Date.now() - started,
-          timedOut: false,
-          remoteKilled: false,
-        };
-      }
-
-      const matches: GrepMatch[] = [];
-      let skippedSensitive = 0;
-      let truncatedFiles = 0;
-      for (const file of walked.files) {
-        if (matches.length >= limit) break;
-        const relative = relativeRemote(file, root);
-        if (effectiveInclude && !matchGlob(relative, effectiveInclude)) continue;
-        if (classifyReadPath(file, profile.platform) === 'sensitive') {
-          skippedSensitive++;
-          continue;
-        }
-        const data = await runtime.options.sessions.readFile(
-          host,
-          file,
-          MAX_SEARCH_BYTES,
-          timeoutMs,
-          0,
-        );
-        if (data.truncated) truncatedFiles++;
-        if (data.content.includes('\u0000')) continue;
-        matches.push(...findMatches(relative, data.content, regex!, limit - matches.length));
-      }
-      const truncated = walked.truncated || matches.length >= limit;
-      return {
-        exitCode: 0,
-        stdout: formatGrep(matches, { truncated, skippedSensitive, truncatedFiles }),
-        stderr: '',
-        durationMs: Date.now() - started,
-        timedOut: false,
-        remoteKilled: false,
-      };
-    },
+    reason: tool === 'grep' ? 'Searches file contents.' : 'Searches file paths.',
+    path,
+    execute: (host) => searchHost(runtime, host, context, query),
   });
+}
+
+export function glob(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolResult> {
+  return search(runtime, input, context, 'glob');
+}
+
+export function grep(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolResult> {
+  return search(runtime, input, context, 'grep');
 }

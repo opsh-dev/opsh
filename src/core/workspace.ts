@@ -130,9 +130,9 @@ export class Workspace {
    * walked breadth-first, skipping symlinks and ignored directories. Results
    * are cached briefly so typing does not rescan on every keystroke.
    */
-  listTreeSync(): WorkspaceEntry[] {
+  listTreeSync(options: { fresh?: boolean } = {}): WorkspaceEntry[] {
     const now = Date.now();
-    if (this.treeCache && now - this.treeCache.at < TREE_CACHE_MS) {
+    if (!options.fresh && this.treeCache && now - this.treeCache.at < TREE_CACHE_MS) {
       return this.treeCache.entries;
     }
     const entries: WorkspaceEntry[] = [];

@@ -1,4 +1,4 @@
-import { toolCountKey } from '../../tools/catalog.js';
+import { toolCountKey } from '../../tools/registry.js';
 import { GLYPHS, SPINNER_FRAMES } from '../design.js';
 import { countLabel, formatDuration } from '../format.js';
 import type {

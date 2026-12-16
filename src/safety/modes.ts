@@ -6,7 +6,6 @@ export interface ApprovalModePreset {
   description: string;
   /** Plan mode blocks every mutating command and file write. */
   readOnly: boolean;
-  writeApproval: 'block' | 'ask';
   /** Confirm the resolved host list before a multi-host task. */
   multiHostConfirmation: boolean;
   /** Require an approved plan before run/write on a multi-host target. */
@@ -21,14 +20,12 @@ export const APPROVAL_MODES: Record<ApprovalMode, ApprovalModePreset> = {
   plan: {
     description: 'Plan only: read-only diagnostics, no writes or mutating commands.',
     readOnly: true,
-    writeApproval: 'block',
     multiHostConfirmation: false,
     planFirst: false,
   },
   build: {
     description: 'Execute changes: ask before every modification, write, or multi-host target.',
     readOnly: false,
-    writeApproval: 'ask',
     multiHostConfirmation: true,
     planFirst: true,
   },

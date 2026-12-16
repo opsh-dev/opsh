@@ -1,3 +1,4 @@
+import type { ExecResult } from '../../core/types.js';
 import type { ToolHostResult, ToolResult } from './types.js';
 
 export function skippedHostResult(host: string, reason: string): ToolHostResult {
@@ -67,5 +68,17 @@ export function localToolResult(
         stderr: '',
       },
     ],
+  };
+}
+
+/** Result of a successful SFTP operation that runs in place of a command. */
+export function sftpResult(stdout: string, started: number): ExecResult {
+  return {
+    exitCode: 0,
+    stdout,
+    stderr: '',
+    durationMs: Date.now() - started,
+    timedOut: false,
+    remoteKilled: false,
   };
 }

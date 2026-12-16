@@ -1,14 +1,14 @@
 import type { ApprovalConfig, ApprovalMode, RiskLevel } from '../config/types.js';
 import { UserError } from '../util/errors.js';
 import type { HookRegistry } from '../core/hooks.js';
-import type { ApprovalDecision, ApprovalRequest, Approver, Capability } from '../core/types.js';
+import type { ApprovalDecision, ApprovalRequest, Approver, Capability, OperationScope } from '../core/types.js';
 import { Redactor } from './redaction.js';
 import { APPROVAL_MODES, type ApprovalModePreset } from './modes.js';
 import { commandCapabilities, readCapabilities, writeCapabilities } from './capabilities.js';
 import { normalizeCommandKey } from './commandKey.js';
 import { classifyReadPath, classifyWritePath, type PathSensitivity } from './paths.js';
 import type { TargetPlatform } from '../config/types.js';
-import { PolicyEngine, type PolicyDecision } from './policy.js';
+import { PolicyEngine } from './policy.js';
 
 export class AutoApprover implements Approver {
   constructor(private readonly decision: boolean = true) {}
@@ -40,6 +40,28 @@ export interface CommandApprovalResult {
   rule?: string;
   /** Capabilities attached to this decision. */
   capabilities?: Capability[];
+}
+
+/** One gated action, described for the policy, the operator, and the audit log. */
+interface GatedAction {
+  kind: ApprovalRequest['kind'];
+  tool: string;
+  scope: OperationScope;
+  capabilities: Capability[];
+  risk: RiskLevel;
+  /** Hosts shown to the operator; a local action omits them. */
+  hosts?: string[];
+  title: string;
+  /** Dialog body. `line` holds the rendered capability and policy lines. */
+  detail: (line: { capabilities: string; policy: string }) => string[];
+  /** Already redacted. */
+  command?: string;
+  /** Already redacted. */
+  diff?: string;
+  /** Reason reported when the operator refuses. */
+  denied: string;
+  /** Subject of the refusal without an approver; when absent the call throws. */
+  unattended?: string;
 }
 
 /** Central policy gate. Every command and file write must pass through this class. */
@@ -135,6 +157,86 @@ export class ApprovalManager {
     };
   }
 
+  /**
+   * The single decision path for every gated action: the capability policy
+   * decides, the mode is a hard ceiling on top of it, and only then does the
+   * operator get asked. Each public method below only describes its action.
+   */
+  private async authorize(action: GatedAction, signal?: AbortSignal): Promise<CommandApprovalResult> {
+    const { capabilities, risk } = action;
+    const policy = this.policy.evaluate({
+      mode: this.mode,
+      tool: action.tool,
+      capabilities,
+      risk,
+      scope: action.scope,
+    });
+    const decided = { rule: policy.rule, capabilities };
+    if (policy.outcome === 'deny') {
+      return {
+        approved: false,
+        source: 'policy',
+        reason: policy.reason ?? 'Blocked by the safety policy.',
+        ...decided,
+      };
+    }
+    // Defense in depth: plan mode stays read-only even if a caller attaches an
+    // inconsistent capability set.
+    if (this.preset.readOnly && risk !== 'read-only') {
+      return {
+        approved: false,
+        source: 'policy',
+        reason: 'Plan mode blocks modifying and destructive commands. Switch to build mode to execute.',
+        rule: 'plan.mutation',
+        capabilities,
+      };
+    }
+    if (policy.outcome === 'allow') {
+      return {
+        approved: true,
+        source: 'auto',
+        ...(policy.reason ? { reason: policy.reason } : {}),
+        ...decided,
+      };
+    }
+    if (!this.approver) {
+      if (!action.unattended) {
+        throw new UserError('opsh: approval is required, but no interactive approver is available.');
+      }
+      return {
+        approved: false,
+        source: 'policy',
+        reason: `${action.unattended} require interactive approval and no approver is available.`,
+        ...decided,
+      };
+    }
+    const decision = await this.requestApproval(
+      {
+        id: `approval-${++this.requestCounter}`,
+        kind: action.kind,
+        title: action.title,
+        detail: action
+          .detail({
+            capabilities: `Capabilities: ${capabilities.join(', ')}`,
+            policy: `Policy: ${policy.rule}`,
+          })
+          .join('\n'),
+        hosts: action.hosts ?? ['local'],
+        risk,
+        ...(action.command !== undefined ? { command: action.command } : {}),
+        ...(action.diff ? { diff: action.diff } : {}),
+        capabilities,
+      },
+      signal,
+    );
+    return {
+      approved: decision.approved,
+      source: decision.approved ? decision.source : 'user',
+      ...(decision.approved ? {} : { reason: action.denied }),
+      ...decided,
+    };
+  }
+
   async approveCommand(
     command: string,
     risk: RiskLevel,
@@ -143,7 +245,7 @@ export class ApprovalManager {
     /** Why the command needs approval, shown to the operator. */
     reason?: string,
     /** Capabilities derived by the caller; defaults to the risk mapping. */
-    capabilities?: Capability[],
+    capabilities: Capability[] = commandCapabilities(),
   ): Promise<CommandApprovalResult> {
     const key = normalizeCommandKey(command);
     if (this.deniedCommands.has(key)) {
@@ -154,99 +256,39 @@ export class ApprovalManager {
         rule: 'deny.remembered',
       };
     }
-    const caps = capabilities ?? commandCapabilities();
-    // Defense in depth: the mode is a hard ceiling even if a caller attaches
-    // an inconsistent capability set.
-    if (this.preset.readOnly && risk !== 'read-only') {
-      return {
-        approved: false,
-        source: 'policy',
-        reason: 'Plan mode blocks modifying and destructive commands. Switch to build mode to execute.',
-        rule: 'plan.mutation',
-        capabilities: caps,
-      };
-    }
-    const decision = this.policy.evaluate({
-      mode: this.mode,
-      tool: 'run_command',
-      capabilities: caps,
-      hosts,
-      risk,
-      scope: 'remote',
-    });
-    const decided = this.fromPolicy(decision, caps);
-    if (decided) return decided;
-    if (!this.approver) {
-      throw new UserError('opsh: approval is required, but no interactive approver is available.');
-    }
     const safeCommand = this.redactor.redact(command);
-    const sensitiveRead = caps.includes('fs.read.sensitive') && risk === 'read-only';
-    const title = sensitiveRead
-      ? 'Approve sensitive read?'
-      : risk === 'destructive'
-        ? 'Approve DESTRUCTIVE command?'
-        : risk === 'modifying'
-          ? 'Approve modifying command?'
-          : 'Approve command?';
-    const detail = [
-      `Risk: ${risk}`,
-      `Capabilities: ${caps.join(', ')}`,
-      `Policy: ${decision.rule}`,
-      ...(reason ? [`Reason: ${this.redactor.redact(reason)}`] : []),
-      `Hosts (${hosts.length}): ${hosts.join(', ')}`,
-      '',
-      `$ ${safeCommand}`,
-    ].join('\n');
-    const approval = await this.requestApproval(
+    const result = await this.authorize(
       {
-        id: `approval-${++this.requestCounter}`,
         kind: 'command',
-        title,
-        detail,
-        hosts,
+        tool: 'run_command',
+        scope: 'remote',
+        capabilities,
         risk,
+        hosts,
+        title:
+          capabilities.includes('fs.read.sensitive') && risk === 'read-only'
+            ? 'Approve sensitive read?'
+            : risk === 'destructive'
+              ? 'Approve DESTRUCTIVE command?'
+              : risk === 'modifying'
+                ? 'Approve modifying command?'
+                : 'Approve command?',
+        detail: (line) => [
+          `Risk: ${risk}`,
+          line.capabilities,
+          line.policy,
+          ...(reason ? [`Reason: ${this.redactor.redact(reason)}`] : []),
+          `Hosts (${hosts.length}): ${hosts.join(', ')}`,
+          '',
+          `$ ${safeCommand}`,
+        ],
         command: safeCommand,
-        capabilities: caps,
+        denied: 'Denied by the user.',
       },
       signal,
     );
-    if (!approval.approved) this.deniedCommands.add(key);
-    return {
-      approved: approval.approved,
-      source: approval.approved ? approval.source : 'user',
-      ...(approval.approved ? {} : { reason: 'Denied by the user.' }),
-      rule: decision.rule,
-      capabilities: caps,
-    };
-  }
-
-  /**
-   * Turn a policy outcome into a final result, or undefined when the operator
-   * must decide. Keeping this in one place makes the three outcomes auditable.
-   */
-  private fromPolicy(
-    decision: PolicyDecision,
-    capabilities: Capability[],
-  ): CommandApprovalResult | undefined {
-    if (decision.outcome === 'deny') {
-      return {
-        approved: false,
-        source: 'policy',
-        reason: decision.reason ?? 'Blocked by the safety policy.',
-        rule: decision.rule,
-        capabilities,
-      };
-    }
-    if (decision.outcome === 'allow') {
-      return {
-        approved: true,
-        source: 'auto',
-        ...(decision.reason ? { reason: decision.reason } : {}),
-        rule: decision.rule,
-        capabilities,
-      };
-    }
-    return undefined;
+    if (!result.approved && result.source === 'user') this.deniedCommands.add(key);
+    return result;
   }
 
   /** Plan mode never executes, so a proposed plan is informational and needs no decision. */
@@ -296,121 +338,63 @@ export class ApprovalManager {
     signal?: AbortSignal,
     sensitivity: PathSensitivity = classifyWritePath(path),
   ): Promise<CommandApprovalResult> {
-    const capabilities = writeCapabilities(sensitivity);
-    // Defense in depth: plan mode never writes.
-    if (this.preset.writeApproval === 'block') {
-      return {
-        approved: false,
-        source: 'policy',
-        reason: 'Plan mode blocks file writes. Switch to build mode to write files.',
-        rule: 'plan.write',
-        capabilities,
-      };
-    }
-    const policy = this.policy.evaluate({
-      mode: this.mode,
-      tool: 'write_file',
-      capabilities,
-      hosts: [host],
-      path,
-      scope: 'remote',
-    });
-    const decided = this.fromPolicy(policy, capabilities);
-    if (decided) return decided;
-    if (!this.approver) {
-      return {
-        approved: false,
-        source: 'policy',
-        reason: 'File writes require interactive approval and no approver is available.',
-        rule: policy.rule,
-        capabilities,
-      };
-    }
     const safeDiff = this.redactor.redact(diff);
-    const detail = [
-      `Path: ${path}`,
-      `Host: ${host}`,
-      `Capabilities: ${capabilities.join(', ')}`,
-      `Policy: ${policy.rule}`,
-      ...(sensitivity === 'critical'
-        ? ['This path is system configuration or executable and may not be recoverable from the diff alone.']
-        : []),
-      '',
-      safeDiff,
-    ].join('\n');
-    const decision = await this.requestApproval(
+    return this.authorize(
       {
-        id: `approval-${++this.requestCounter}`,
         kind: 'write-file',
-        title: `Write ${path} on ${host}?`,
-        detail,
-        hosts: [host],
+        tool: 'write_file',
+        scope: 'remote',
+        capabilities: writeCapabilities(sensitivity),
         risk: sensitivity === 'critical' ? 'destructive' : 'modifying',
+        hosts: [host],
+        title: `Write ${path} on ${host}?`,
+        detail: (line) => [
+          `Path: ${path}`,
+          `Host: ${host}`,
+          line.capabilities,
+          line.policy,
+          ...(sensitivity === 'critical'
+            ? ['This path is system configuration or executable and may not be recoverable from the diff alone.']
+            : []),
+          '',
+          safeDiff,
+        ],
         diff: safeDiff,
-        capabilities,
+        denied: 'Write denied by the user.',
+        unattended: 'File writes',
       },
       signal,
     );
-    return {
-      approved: decision.approved,
-      source: decision.approved ? decision.source : 'user',
-      ...(decision.approved ? {} : { reason: 'Write denied by the user.' }),
-      rule: policy.rule,
-      capabilities,
-    };
   }
 
   /**
    * Local workspace reads are allowed unless the path looks like a secret.
    * The workspace root itself is enforced by the local tool, not here.
    */
-  async approveLocalRead(path: string, signal?: AbortSignal): Promise<CommandApprovalResult> {
-    const sensitive = classifyReadPath(path) === 'sensitive';
-    const capabilities: Capability[] = sensitive
-      ? ['read', 'fs.read.sensitive']
-      : ['read'];
-    const policy = this.policy.evaluate({
-      mode: this.mode,
-      tool: 'read_file',
-      capabilities,
-      path,
-      scope: 'local',
-    });
-    const decided = this.fromPolicy(policy, capabilities);
-    if (decided) return decided;
-    if (!this.approver) {
-      return {
-        approved: false,
-        source: 'policy',
-        reason: 'Sensitive local reads require interactive approval and no approver is available.',
-        rule: policy.rule,
-        capabilities,
-      };
-    }
-    const decision = await this.requestApproval(
+  async approveLocalRead(
+    path: string,
+    signal?: AbortSignal,
+    sensitivity: PathSensitivity = classifyReadPath(path),
+  ): Promise<CommandApprovalResult> {
+    return this.authorize(
       {
-        id: `approval-${++this.requestCounter}`,
         kind: 'local-read',
-        title: `Read local file ${path}?`,
-        detail: [
-          `Path: ${path}`,
-          `Capabilities: ${capabilities.join(', ')}`,
-          'The file contents are sent to the model and may be retained in task history.',
-        ].join('\n'),
-        hosts: ['local'],
+        tool: 'read_file',
+        scope: 'local',
+        capabilities: readCapabilities(sensitivity),
         risk: 'read-only',
+        title: `Read local file ${path}?`,
+        detail: (line) => [
+          `Path: ${path}`,
+          line.capabilities,
+          'The file contents are sent to the model and may be retained in task history.',
+        ],
         command: this.redactor.redact(path),
-        capabilities,
+        denied: 'Local read denied by the user.',
+        unattended: 'Sensitive local reads',
       },
       signal,
     );
-    return {
-      approved: decision.approved,
-      source: decision.approved ? decision.source : 'user',
-      ...(decision.approved ? {} : { reason: 'Local read denied by the user.' }),
-      rule: policy.rule,
-      capabilities,
-    };
   }
 
   /** A local write always asks in build mode and is blocked in plan mode. */
@@ -418,57 +402,25 @@ export class ApprovalManager {
     path: string,
     diff: string,
     signal?: AbortSignal,
+    sensitivity: PathSensitivity = classifyWritePath(path),
   ): Promise<CommandApprovalResult> {
-    const critical = classifyWritePath(path) === 'critical';
-    const capabilities: Capability[] = critical
-      ? ['write', 'fs.write.critical']
-      : ['write'];
-    const policy = this.policy.evaluate({
-      mode: this.mode,
-      tool: 'write_file',
-      capabilities,
-      path,
-      scope: 'local',
-    });
-    const decided = this.fromPolicy(policy, capabilities);
-    if (decided) return decided;
-    if (!this.approver) {
-      return {
-        approved: false,
-        source: 'policy',
-        reason: 'Local file writes require interactive approval and no approver is available.',
-        rule: policy.rule,
-        capabilities,
-      };
-    }
     const safeDiff = this.redactor.redact(diff);
-    const decision = await this.requestApproval(
+    return this.authorize(
       {
-        id: `approval-${++this.requestCounter}`,
         kind: 'local-write',
+        tool: 'write_file',
+        scope: 'local',
+        capabilities: writeCapabilities(sensitivity),
+        risk: sensitivity === 'critical' ? 'destructive' : 'modifying',
         title: `Write local file ${path}?`,
-        detail: [
-          `Path: ${path}`,
-          `Capabilities: ${capabilities.join(', ')}`,
-          `Policy: ${policy.rule}`,
-          '',
-          safeDiff,
-        ].join('\n'),
-        hosts: ['local'],
-        risk: critical ? 'destructive' : 'modifying',
+        detail: (line) => [`Path: ${path}`, line.capabilities, line.policy, '', safeDiff],
         command: this.redactor.redact(path),
         diff: safeDiff,
-        capabilities,
+        denied: 'Local write denied by the user.',
+        unattended: 'Local file writes',
       },
       signal,
     );
-    return {
-      approved: decision.approved,
-      source: decision.approved ? decision.source : 'user',
-      ...(decision.approved ? {} : { reason: 'Local write denied by the user.' }),
-      rule: policy.rule,
-      capabilities,
-    };
   }
 
   /** Deleting a workspace file or directory is always destructive and asks. */
@@ -477,51 +429,27 @@ export class ApprovalManager {
     detail: string,
     signal?: AbortSignal,
   ): Promise<CommandApprovalResult> {
-    const capabilities: Capability[] = ['delete'];
-    const policy = this.policy.evaluate({
-      mode: this.mode,
-      tool: 'delete_file',
-      capabilities,
-      path,
-      scope: 'local',
-    });
-    const decided = this.fromPolicy(policy, capabilities);
-    if (decided) return decided;
-    if (!this.approver) {
-      return {
-        approved: false,
-        source: 'policy',
-        reason: 'Local deletes require interactive approval and no approver is available.',
-        rule: policy.rule,
-        capabilities,
-      };
-    }
-    const decision = await this.requestApproval(
+    return this.authorize(
       {
-        id: `approval-${++this.requestCounter}`,
         kind: 'local-delete',
+        tool: 'delete_file',
+        scope: 'local',
+        capabilities: ['delete'],
+        risk: 'destructive',
         title: `Delete ${path}?`,
-        detail: [
+        detail: (line) => [
           `Path: ${path}`,
-          `Capabilities: ${capabilities.join(', ')}`,
-          `Policy: ${policy.rule}`,
+          line.capabilities,
+          line.policy,
           '',
           this.redactor.redact(detail),
-        ].join('\n'),
-        hosts: ['local'],
-        risk: 'destructive',
+        ],
         command: this.redactor.redact(path),
-        capabilities,
+        denied: 'Local delete denied by the user.',
+        unattended: 'Local deletes',
       },
       signal,
     );
-    return {
-      approved: decision.approved,
-      source: decision.approved ? decision.source : 'user',
-      ...(decision.approved ? {} : { reason: 'Local delete denied by the user.' }),
-      rule: policy.rule,
-      capabilities,
-    };
   }
 
   /** Moving a workspace file or directory asks in build mode. */
@@ -530,97 +458,40 @@ export class ApprovalManager {
     to: string,
     signal?: AbortSignal,
   ): Promise<CommandApprovalResult> {
-    const capabilities: Capability[] = ['write'];
-    const policy = this.policy.evaluate({
-      mode: this.mode,
-      tool: 'move_file',
-      capabilities,
-      path: from,
-      scope: 'local',
-    });
-    const decided = this.fromPolicy(policy, capabilities);
-    if (decided) return decided;
-    if (!this.approver) {
-      return {
-        approved: false,
-        source: 'policy',
-        reason: 'Local moves require interactive approval and no approver is available.',
-        rule: policy.rule,
-        capabilities,
-      };
-    }
-    const decision = await this.requestApproval(
+    return this.authorize(
       {
-        id: `approval-${++this.requestCounter}`,
         kind: 'local-move',
-        title: `Move ${from} to ${to}?`,
-        detail: [
-          `From: ${from}`,
-          `To: ${to}`,
-          `Capabilities: ${capabilities.join(', ')}`,
-          `Policy: ${policy.rule}`,
-        ].join('\n'),
-        hosts: ['local'],
+        tool: 'move_file',
+        scope: 'local',
+        capabilities: ['write'],
         risk: 'modifying',
+        title: `Move ${from} to ${to}?`,
+        detail: (line) => [`From: ${from}`, `To: ${to}`, line.capabilities, line.policy],
         command: this.redactor.redact(`${from} -> ${to}`),
-        capabilities,
+        denied: 'Local move denied by the user.',
+        unattended: 'Local moves',
       },
       signal,
     );
-    return {
-      approved: decision.approved,
-      source: decision.approved ? decision.source : 'user',
-      ...(decision.approved ? {} : { reason: 'Local move denied by the user.' }),
-      rule: policy.rule,
-      capabilities,
-    };
   }
 
   /** Creating a workspace directory asks in build mode. */
   async approveLocalMkdir(path: string, signal?: AbortSignal): Promise<CommandApprovalResult> {
-    const capabilities: Capability[] = ['write'];
-    const policy = this.policy.evaluate({
-      mode: this.mode,
-      tool: 'mkdir',
-      capabilities,
-      path,
-      scope: 'local',
-    });
-    const decided = this.fromPolicy(policy, capabilities);
-    if (decided) return decided;
-    if (!this.approver) {
-      return {
-        approved: false,
-        source: 'policy',
-        reason: 'Creating local directories requires interactive approval and no approver is available.',
-        rule: policy.rule,
-        capabilities,
-      };
-    }
-    const decision = await this.requestApproval(
+    return this.authorize(
       {
-        id: `approval-${++this.requestCounter}`,
         kind: 'local-mkdir',
-        title: `Create directory ${path}?`,
-        detail: [
-          `Path: ${path}`,
-          `Capabilities: ${capabilities.join(', ')}`,
-          `Policy: ${policy.rule}`,
-        ].join('\n'),
-        hosts: ['local'],
+        tool: 'mkdir',
+        scope: 'local',
+        capabilities: ['write'],
         risk: 'modifying',
+        title: `Create directory ${path}?`,
+        detail: (line) => [`Path: ${path}`, line.capabilities, line.policy],
         command: this.redactor.redact(path),
-        capabilities,
+        denied: 'Local mkdir denied by the user.',
+        unattended: 'New local directories',
       },
       signal,
     );
-    return {
-      approved: decision.approved,
-      source: decision.approved ? decision.source : 'user',
-      ...(decision.approved ? {} : { reason: 'Local mkdir denied by the user.' }),
-      rule: policy.rule,
-      capabilities,
-    };
   }
 
   /**
@@ -633,55 +504,30 @@ export class ApprovalManager {
     risk: RiskLevel,
     signal?: AbortSignal,
   ): Promise<CommandApprovalResult> {
-    const capabilities: Capability[] = ['exec'];
-    const policy = this.policy.evaluate({
-      mode: this.mode,
-      tool: 'run_command',
-      capabilities,
-      path: cwd,
-      risk,
-      scope: 'local',
-    });
-    const decided = this.fromPolicy(policy, capabilities);
-    if (decided) return decided;
-    if (!this.approver) {
-      return {
-        approved: false,
-        source: 'policy',
-        reason: 'Local commands require interactive approval and no approver is available.',
-        rule: policy.rule,
-        capabilities,
-      };
-    }
     const safeCommand = this.redactor.redact(command);
-    const decision = await this.requestApproval(
+    return this.authorize(
       {
-        id: `approval-${++this.requestCounter}`,
         kind: 'local-exec',
+        tool: 'run_command',
+        scope: 'local',
+        capabilities: ['exec'],
+        risk,
         title: 'Run local command?',
-        detail: [
+        detail: (line) => [
           `Command: ${safeCommand}`,
           `Directory: ${cwd}`,
           `Risk: ${risk}`,
-          `Capabilities: ${capabilities.join(', ')}`,
-          `Policy: ${policy.rule}`,
+          line.capabilities,
+          line.policy,
           '',
           'This runs with your local user privileges and is not contained by the workspace.',
-        ].join('\n'),
-        hosts: ['local'],
-        risk,
+        ],
         command: safeCommand,
-        capabilities,
+        denied: 'Local command denied by the user.',
+        unattended: 'Local commands',
       },
       signal,
     );
-    return {
-      approved: decision.approved,
-      source: decision.approved ? decision.source : 'user',
-      ...(decision.approved ? {} : { reason: 'Local command denied by the user.' }),
-      rule: policy.rule,
-      capabilities,
-    };
   }
 
   /** Uploads and downloads are explicit data flows, never auto-approved. */
@@ -696,64 +542,38 @@ export class ApprovalManager {
     signal?: AbortSignal,
     platform: TargetPlatform = 'linux',
   ): Promise<CommandApprovalResult> {
-    const capability: Capability =
-      direction === 'upload' ? 'local.transfer.up' : 'local.transfer.down';
-    const capabilities: Capability[] = [capability];
-    if (direction === 'upload' && classifyWritePath(remotePath, platform) === 'critical') {
-      capabilities.push('fs.write.critical');
-    }
-    const policy = this.policy.evaluate({
-      mode: this.mode,
-      tool: direction === 'upload' ? 'upload_file' : 'download_file',
-      capabilities,
-      hosts,
-      path: remotePath,
-      scope: 'transfer',
-    });
-    const decided = this.fromPolicy(policy, capabilities);
-    if (decided) return decided;
-    if (!this.approver) {
-      return {
-        approved: false,
-        source: 'policy',
-        reason: 'File transfers require interactive approval and no approver is available.',
-        rule: policy.rule,
-        capabilities,
-      };
-    }
+    const upload = direction === 'upload';
+    const critical = upload && classifyWritePath(remotePath, platform) === 'critical';
     const safeDiff = diff ? this.redactor.redact(diff) : undefined;
-    const decision = await this.requestApproval(
+    return this.authorize(
       {
-        id: `approval-${++this.requestCounter}`,
         kind: 'transfer',
-        title: direction === 'upload' ? `Upload ${localPath}?` : `Download ${remotePath}?`,
-        detail: [
-          direction === 'upload' ? `Local: ${localPath}` : `Local destination: ${localPath}`,
-          direction === 'upload' ? `Remote: ${remotePath}` : `Remote source: ${remotePath}`,
+        tool: upload ? 'upload_file' : 'download_file',
+        scope: 'transfer',
+        capabilities: [
+          upload ? 'local.transfer.up' : 'local.transfer.down',
+          ...(critical ? (['fs.write.critical'] as const) : []),
+        ],
+        risk: critical ? 'destructive' : 'modifying',
+        hosts,
+        title: upload ? `Upload ${localPath}?` : `Download ${remotePath}?`,
+        detail: (line) => [
+          upload ? `Local: ${localPath}` : `Local destination: ${localPath}`,
+          upload ? `Remote: ${remotePath}` : `Remote source: ${remotePath}`,
           `Hosts (${hosts.length}): ${hosts.join(', ')}`,
           `Size: ${size} bytes`,
           `SHA-256: ${hash}`,
-          `Capabilities: ${capabilities.join(', ')}`,
-          `Policy: ${policy.rule}`,
+          line.capabilities,
+          line.policy,
           ...(safeDiff ? ['', safeDiff] : []),
-        ].join('\n'),
-        hosts,
-        risk: direction === 'upload' && capabilities.includes('fs.write.critical')
-          ? 'destructive'
-          : 'modifying',
-        command: this.redactor.redact(direction === 'upload' ? remotePath : localPath),
-        capabilities,
-        ...(safeDiff ? { diff: safeDiff } : {}),
+        ],
+        command: this.redactor.redact(upload ? remotePath : localPath),
+        diff: safeDiff,
+        denied: 'Transfer denied by the user.',
+        unattended: 'File transfers',
       },
       signal,
     );
-    return {
-      approved: decision.approved,
-      source: decision.approved ? decision.source : 'user',
-      ...(decision.approved ? {} : { reason: 'Transfer denied by the user.' }),
-      rule: policy.rule,
-      capabilities,
-    };
   }
 
   /**
@@ -768,52 +588,28 @@ export class ApprovalManager {
     signal?: AbortSignal,
     sensitivity: PathSensitivity = classifyReadPath(path),
   ): Promise<CommandApprovalResult> {
-    const capabilities = readCapabilities(sensitivity);
-    const policy = this.policy.evaluate({
-      mode: this.mode,
-      tool: 'read_file',
-      capabilities,
-      hosts,
-      path,
-      scope: 'remote',
-    });
-    const decided = this.fromPolicy(policy, capabilities);
-    if (decided) return decided;
-    if (!this.approver) {
-      return {
-        approved: false,
-        source: 'policy',
-        reason: 'Sensitive file reads require interactive approval and no approver is available.',
-        rule: policy.rule,
-        capabilities,
-      };
-    }
-    const decision = await this.requestApproval(
+    return this.authorize(
       {
-        id: `approval-${++this.requestCounter}`,
         kind: 'read-file',
+        tool: 'read_file',
+        scope: 'remote',
+        capabilities: readCapabilities(sensitivity),
+        risk: 'read-only',
+        hosts,
         title: `Read sensitive file ${path}?`,
-        detail: [
+        detail: (line) => [
           `Path: ${path}`,
           `Hosts (${hosts.length}): ${hosts.join(', ')}`,
-          `Capabilities: ${capabilities.join(', ')}`,
-          `Policy: ${policy.rule}`,
+          line.capabilities,
+          line.policy,
           'The file contents are sent to the model and may be retained in task history.',
-        ].join('\n'),
-        hosts,
-        risk: 'read-only',
+        ],
         command: this.redactor.redact(path),
-        capabilities,
+        denied: 'Sensitive read denied by the user.',
+        unattended: 'Sensitive file reads',
       },
       signal,
     );
-    return {
-      approved: decision.approved,
-      source: decision.approved ? decision.source : 'user',
-      ...(decision.approved ? {} : { reason: 'Sensitive read denied by the user.' }),
-      rule: policy.rule,
-      capabilities,
-    };
   }
 
   async askUser(question: string, hosts: string[], options?: string[], signal?: AbortSignal): Promise<ApprovalDecision> {

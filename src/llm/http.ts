@@ -3,9 +3,13 @@ import {
   LLMError,
   classifyFailure,
   isRetryableStatus,
+  numericStatus,
   parseRetryAfter,
   retryAfterFromHeaders,
 } from './errors.js';
+import { providerMeta } from './providerMeta.js';
+import { parseSseLine } from './stream.js';
+import type { LLMRequest } from './types.js';
 
 export { LLMError, isRetryableStatus, parseRetryAfter, retryAfterFromHeaders };
 
@@ -26,7 +30,7 @@ export function backoffDelay(attempt: number, baseMs: number, maxMs = 10_000): n
   return exponential + Math.floor(Math.random() * Math.max(1, baseMs));
 }
 
-interface CombinedSignal {
+export interface CombinedSignal {
   signal: AbortSignal;
   abort: () => void;
   /** Remove the listener and timer. Call when the body is fully consumed. */
@@ -34,7 +38,7 @@ interface CombinedSignal {
 }
 
 /** Combine caller cancellation with a total request deadline. */
-function combineSignals(signal: AbortSignal | undefined, timeoutMs: number): CombinedSignal {
+export function combineSignals(signal: AbortSignal | undefined, timeoutMs: number): CombinedSignal {
   const controller = new AbortController();
   const onAbort = (): void => controller.abort();
   if (signal) {
@@ -53,7 +57,7 @@ function combineSignals(signal: AbortSignal | undefined, timeoutMs: number): Com
   };
 }
 
-function cancelled(provider: string, model: string, cause?: unknown): LLMError {
+export function cancelled(provider: string, model: string, cause?: unknown): LLMError {
   return new LLMError('opsh: LLM request cancelled', {
     provider,
     model,
@@ -75,81 +79,7 @@ function timedOut(provider: string, model: string, timeoutMs: number, phase: 're
   });
 }
 
-export interface FetchOnceOptions {
-  provider: string;
-  model: string;
-  timeoutMs: number;
-  signal?: AbortSignal;
-}
-
-export interface FetchResponse {
-  response: Response;
-  /** Combined caller + timeout signal for the response body. */
-  signal: AbortSignal;
-  /** Abort the request when a stream-idle watchdog expires. */
-  abort: () => void;
-  /** Clear the timeout/listener once the response body is consumed. */
-  cleanup: () => void;
-}
-
-/**
- * Fetch one attempt with cancellation and a total request deadline. Errors are
- * classified here so every provider sees the same `LLMError` shape. Retrying
- * is owned by `runModelCall`, not this transport helper.
- */
-export async function fetchOnce(
-  url: string,
-  init: RequestInit,
-  options: FetchOnceOptions,
-): Promise<FetchResponse> {
-  const combined = combineSignals(options.signal, options.timeoutMs);
-  try {
-    const response = await fetch(url, { ...init, signal: combined.signal });
-    if (response.ok) {
-      debugLog('response', {
-        provider: options.provider,
-        model: options.model,
-        status: response.status,
-      });
-      return {
-        response,
-        signal: combined.signal,
-        abort: combined.abort,
-        cleanup: combined.cleanup,
-      };
-    }
-
-    const status = response.status;
-    const detail = (await response.text().catch(() => '')).slice(0, 2_000);
-    const headers = response.headers;
-    combined.cleanup();
-    debugLog('error', { provider: options.provider, model: options.model, status });
-    throw classifyFailure({
-      provider: options.provider,
-      model: options.model,
-      phase: 'request',
-      status,
-      headers,
-      body: detail,
-    });
-  } catch (error) {
-    combined.cleanup();
-    if (error instanceof LLMError) throw error;
-    if (options.signal?.aborted) throw cancelled(options.provider, options.model, error);
-    if (combined.signal.aborted) {
-      throw timedOut(options.provider, options.model, options.timeoutMs, 'request', error);
-    }
-    throw classifyFailure({
-      provider: options.provider,
-      model: options.model,
-      phase: 'request',
-      cause: error,
-      message: error instanceof Error ? error.message : String(error),
-    });
-  }
-}
-
-export interface IdleReadOptions {
+interface IdleReadOptions {
   provider: string;
   model: string;
   idleMs: number;
@@ -162,7 +92,7 @@ export interface IdleReadOptions {
  * Read one stream chunk with a per-chunk idle deadline. The timer resets on
  * every call, so the caller invokes this around each `reader.read()`.
  */
-export function readWithIdleTimeout<T>(
+function readWithIdleTimeout<T>(
   read: () => Promise<T>,
   options: IdleReadOptions,
 ): Promise<T> {
@@ -224,6 +154,197 @@ export function readWithIdleTimeout<T>(
       ),
     );
   });
+}
+
+/** One provider endpoint and the model served there. */
+export interface ProviderEndpoint {
+  provider: string;
+  model: string;
+  url: string;
+  headers: Record<string, string>;
+  config: LlmModelConfig;
+}
+
+/** How a provider reads its own wire format. */
+export interface ResponseReader<Json> {
+  /** A complete JSON body, from endpoints that do not stream. */
+  onJson(json: Json): void;
+  /** One parsed SSE payload and its raw text. Return true when the response is complete. */
+  onEvent(event: Json, raw: string): boolean | void;
+}
+
+/**
+ * Send one request and feed its body to `reader`. Cancellation, the total
+ * deadline, the stream idle deadline, and error classification are handled
+ * here, so every provider fails with the same `LLMError` shape. Retrying is
+ * owned by `runModelCall`.
+ */
+export async function postAndRead<Json>(
+  endpoint: ProviderEndpoint,
+  body: unknown,
+  reader: ResponseReader<Json>,
+  signal?: AbortSignal,
+): Promise<void> {
+  const { provider, model, config } = endpoint;
+  const timeoutMs = requestTimeoutMs(config);
+  const combined = combineSignals(signal, timeoutMs);
+  let phase: 'request' | 'stream' = 'request';
+  try {
+    const response = await fetch(endpoint.url, {
+      method: 'POST',
+      headers: endpoint.headers,
+      body: JSON.stringify(body),
+      signal: combined.signal,
+    });
+    const { status } = response;
+    if (!response.ok) {
+      const detail = (await response.text().catch(() => '')).slice(0, 2_000);
+      debugLog('error', { provider, model, status });
+      throw classifyFailure({ provider, model, phase, status, headers: response.headers, body: detail });
+    }
+    debugLog('response', { provider, model, status });
+    phase = 'stream';
+    const contentType = response.headers.get('content-type') ?? '';
+    if (contentType.includes('application/json') || !response.body) {
+      reader.onJson((await response.json()) as Json);
+      return;
+    }
+    await readEventStream(response.body, reader, {
+      provider,
+      model,
+      idleMs: streamIdleTimeoutMs(config),
+      requestSignal: combined.signal,
+      callerSignal: signal,
+      abort: combined.abort,
+    });
+  } catch (error) {
+    if (error instanceof LLMError) throw error;
+    if (signal?.aborted) throw cancelled(provider, model, error);
+    if (combined.signal.aborted) throw timedOut(provider, model, timeoutMs, phase, error);
+    throw classifyFailure({
+      provider,
+      model,
+      phase,
+      cause: error,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  } finally {
+    combined.cleanup();
+  }
+}
+
+async function readEventStream<Json>(
+  body: ReadableStream<Uint8Array>,
+  reader: ResponseReader<Json>,
+  options: IdleReadOptions,
+): Promise<void> {
+  const source = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  /** Returns true when the response is complete. */
+  const processLine = (line: string): boolean => {
+    const parsed = parseSseLine(line);
+    if (!parsed) return false;
+    if (parsed.kind === 'done') return true;
+    let event: Json;
+    try {
+      event = JSON.parse(parsed.data) as Json;
+    } catch {
+      // Skip a malformed chunk; the next valid one can still complete the response.
+      return false;
+    }
+    return reader.onEvent(event, parsed.data) === true;
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await readWithIdleTimeout(() => source.read(), options);
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newline = buffer.indexOf('\n');
+      while (newline >= 0) {
+        if (processLine(buffer.slice(0, newline))) return;
+        buffer = buffer.slice(newline + 1);
+        newline = buffer.indexOf('\n');
+      }
+    }
+    processLine(buffer);
+  } finally {
+    await source.cancel().catch(() => undefined);
+    source.releaseLock();
+  }
+}
+
+/** An error object sent inside a 200 response. */
+export interface PayloadError {
+  message?: string;
+  code?: string | number;
+  type?: string;
+  status?: string | number;
+}
+
+export function payloadFailure(
+  endpoint: Pick<ProviderEndpoint, 'provider' | 'model'>,
+  error: PayloadError,
+  raw: string,
+): LLMError {
+  const status = numericStatus(error.code) ?? numericStatus(error.status);
+  return classifyFailure({
+    provider: endpoint.provider,
+    model: endpoint.model,
+    phase: 'stream',
+    ...(status !== undefined ? { status } : {}),
+    data: error,
+    body: raw,
+    ...(error.message ? { message: error.message } : {}),
+  });
+}
+
+/** Output limit and temperature after the model's own configuration is applied. */
+export function requestLimits(
+  config: LlmModelConfig,
+  request: LLMRequest,
+): { maxTokens: number; temperature?: number } {
+  const maxTokens = Math.min(request.maxTokens, config.maxOutputTokens ?? request.maxTokens);
+  // A configured null means that the model rejects the parameter.
+  if (config.temperature === null) return { maxTokens };
+  const temperature = config.temperature ?? request.temperature;
+  return { maxTokens, ...(temperature !== undefined ? { temperature } : {}) };
+}
+
+/** Endpoint URL of an OpenAI-style API, accepting a base URL that already has the path. */
+export function openAIEndpoint(
+  model: LlmModelConfig,
+  provider: 'openai' | 'openai-responses',
+  suffix: string,
+): string {
+  const base =
+    model.baseURL ??
+    (model.provider === provider ? providerMeta(provider).defaultBaseURL : undefined);
+  if (!base) {
+    throw new Error(
+      `opsh: model "${model.id}" uses provider ${model.provider} but has no baseURL. Set llm.models[].baseURL or a preset.`,
+    );
+  }
+  const trimmed = base.replace(/\/+$/, '');
+  const [pathname, query] = trimmed.split('?');
+  const path = pathname!.endsWith(suffix) ? pathname! : `${pathname}${suffix}`;
+  return query ? `${path}?${query}` : path;
+}
+
+/** Headers of an OpenAI-style API. Local endpoints have no key. */
+export function openAIHeaders(config: LlmModelConfig, key: string | undefined): Record<string, string> {
+  return {
+    'content-type': 'application/json',
+    accept: 'text/event-stream',
+    ...(key
+      ? config.apiKeyHeader
+        ? { [config.apiKeyHeader]: key }
+        : { authorization: `Bearer ${key}` }
+      : {}),
+    ...(config.headers ?? {}),
+  };
 }
 
 /** Opt-in JSON logging that never includes prompts, keys, or response bodies. */

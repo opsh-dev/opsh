@@ -2,6 +2,7 @@ import type { LLMMessage } from '../llm/types.js';
 import type { Redactor } from '../safety/redaction.js';
 import type { CommandResult, TaskRecord } from '../core/types.js';
 import type { ApprovalMode } from '../config/types.js';
+import { toolStartInfo } from '../tools/registry.js';
 import type { PersistedMessage, PersistedMessageBlock } from '../schema/llm.js';
 import {
   DISPLAY_OUTPUT_CHARS,
@@ -56,42 +57,6 @@ function resultOutput(result: ToolResultLike): string | undefined {
   return parts.length > 0 ? clipText(parts.join('\n\n'), ACTION_OUTPUT_CHARS) : undefined;
 }
 
-/** Best-effort tool-start label for task files saved before labels were kept. */
-function startLabel(name: string, input: Record<string, unknown> | undefined): string | undefined {
-  const text = (key: string): string =>
-    typeof input?.[key] === 'string' ? (input[key] as string).trim() : '';
-  switch (name) {
-    case 'read_file':
-      return text('path') ? `read ${text('path')}` : undefined;
-    case 'list_files':
-      return text('path') || '.';
-    case 'glob':
-    case 'grep': {
-      const pattern = text('pattern');
-      if (!pattern) return undefined;
-      const path = text('path');
-      return `${pattern}${path ? ` in ${path}` : ''}`;
-    }
-    case 'run_command':
-      return text('command') || undefined;
-    case 'write_file':
-      return text('path') ? `write ${text('path')}` : undefined;
-    case 'edit_file':
-      return text('path') ? `edit ${text('path')}` : undefined;
-    case 'multi_edit':
-      return text('path') ? `multi-edit ${text('path')}` : undefined;
-    case 'delete_file':
-    case 'mkdir':
-      return text('path') || undefined;
-    case 'move_file':
-      return text('from') && text('to') ? `${text('from')} -> ${text('to')}` : undefined;
-    case 'webfetch':
-      return text('url') || undefined;
-    default:
-      return undefined;
-  }
-}
-
 function actionFromToolCall(call: TaskRecord['toolCalls'][number]): ContextAction {
   const result = call.result as ToolResultLike | undefined;
   const input = call.input as Record<string, unknown> | undefined;
@@ -99,7 +64,8 @@ function actionFromToolCall(call: TaskRecord['toolCalls'][number]): ContextActio
     call.name === 'run_command' && typeof input?.command === 'string'
       ? clipText(input.command.trim(), 500)
       : undefined;
-  const label = startLabel(call.name, input);
+  // For task files saved before start labels were kept.
+  const label = input && toolStartInfo(call.name, input).label;
   if (!result || typeof result !== 'object') {
     const fallback = call.error ? clipText(call.error, ACTION_OUTPUT_CHARS) : 'No result recorded.';
     return {

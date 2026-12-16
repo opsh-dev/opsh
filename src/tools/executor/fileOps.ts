@@ -1,6 +1,9 @@
 import type { Workspace } from '../../core/workspace.js';
 import type { CommandApprovalResult } from '../../safety/approval.js';
+import { classifyWritePath, type PathSensitivity } from '../../safety/paths.js';
 import { hashContent, unifiedDiff } from './diff.js';
+import type { ToolRuntime } from './runtime.js';
+import type { RemoteFileInfo } from './types.js';
 
 /** Above this input size the inline diff is replaced with a bounded preview. */
 export const MAX_DIFF_INPUT_CHARS = 200_000;
@@ -25,15 +28,22 @@ export interface WritePreview {
   abbreviated: boolean;
 }
 
-export type FileToolName = 'write_file' | 'edit_file' | 'multi_edit';
-
-export interface FileWriteBackend {
+/** One place a file tool can run: the local workspace or one target host. */
+export interface FileTarget {
+  /** Host name, or `local` for the workspace. */
+  readonly host: string;
+  readonly scope: 'local' | 'remote';
+  read(path: string, maxBytes: number, offset?: number): Promise<RemoteFileInfo>;
+  /** Content and metadata the operator approves a write against; a missing file is empty. */
   snapshot(path: string): Promise<FileSnapshot>;
+  preview(path: string, oldText: string, newText: string): WritePreview;
+  writeSensitivity(path: string): PathSensitivity;
+  approveWrite(path: string, diff: string, signal: AbortSignal): Promise<CommandApprovalResult>;
   writeAtomic(
     path: string,
     content: string,
     options: { mode: number; previous: FileSnapshot },
-  ): Promise<{ size: number; backupPath?: string }>;
+  ): Promise<{ backupPath?: string }>;
 }
 
 function lineCount(text: string): number {
@@ -119,121 +129,138 @@ function largeChangePreview(subject: string, oldText: string, newText: string): 
   ].join('\n');
 }
 
-function countOccurrences(text: string, needle: string): number {
-  let count = 0;
-  let index = 0;
-  for (;;) {
-    const found = text.indexOf(needle, index);
-    if (found < 0) return count;
-    count += 1;
-    index = found + needle.length;
-  }
+/** Path rules for the workspace host; `windows` also understands backslashes. */
+export function localPlatform(): 'windows' | 'linux' {
+  return process.platform === 'win32' ? 'windows' : 'linux';
 }
 
-export function applyTextEdit(
-  content: string,
-  oldText: string,
-  newText: string,
-  replaceAll = false,
-): { ok: true; content: string } | { ok: false; error: string } {
-  const matches = countOccurrences(content, oldText);
-  if (matches === 0) return { ok: false, error: 'old_text was not found' };
-  if (!replaceAll && matches !== 1) {
-    return {
-      ok: false,
-      error: `old_text must match exactly once; found ${matches} matches. Set replace_all true to replace every occurrence`,
-    };
-  }
-  const index = content.indexOf(oldText);
-  return {
-    ok: true,
-    content: replaceAll
-      ? content.split(oldText).join(newText)
-      : `${content.slice(0, index)}${newText}${content.slice(index + oldText.length)}`,
-  };
+function missingFile(): FileSnapshot {
+  return { exists: false, content: '', size: 0, mode: 0o644, hash: hashContent('') };
 }
 
-/** Local workspace backend used by the shared write flow. */
-export class WorkspaceFileBackend implements FileWriteBackend {
-  constructor(private readonly workspace: Workspace) {}
+export class WorkspaceTarget implements FileTarget {
+  readonly host = 'local';
+  readonly scope = 'local';
+
+  constructor(
+    private readonly runtime: ToolRuntime,
+    private readonly workspace: Workspace,
+  ) {}
+
+  read(path: string, maxBytes: number, offset = 0): Promise<RemoteFileInfo> {
+    return this.workspace.read(path, maxBytes, offset);
+  }
 
   async snapshot(path: string): Promise<FileSnapshot> {
     try {
       const file = await this.workspace.readText(path, WRITE_LIMIT_BYTES);
+      return { ...file, exists: true };
+    } catch (error) {
+      if (isMissingFileError(error)) return missingFile();
+      throw error;
+    }
+  }
+
+  preview(path: string, oldText: string, newText: string): WritePreview {
+    return localWritePreview(path, oldText, newText);
+  }
+
+  writeSensitivity(path: string): PathSensitivity {
+    return classifyWritePath(this.workspace.resolve(path), localPlatform());
+  }
+
+  approveWrite(path: string, diff: string, signal: AbortSignal): Promise<CommandApprovalResult> {
+    return this.runtime.options.approvals.approveLocalWrite(
+      this.workspace.resolve(path),
+      diff,
+      signal,
+      this.writeSensitivity(path),
+    );
+  }
+
+  writeAtomic(
+    path: string,
+    content: string,
+    { mode, previous }: { mode: number; previous: FileSnapshot },
+  ): Promise<{ backupPath?: string }> {
+    return this.workspace.writeAtomic(path, content, {
+      mode,
+      expected: { exists: previous.exists, hash: previous.hash },
+    });
+  }
+}
+
+export class HostTarget implements FileTarget {
+  readonly scope = 'remote';
+
+  constructor(
+    private readonly runtime: ToolRuntime,
+    readonly host: string,
+  ) {}
+
+  read(path: string, maxBytes: number, offset = 0): Promise<RemoteFileInfo> {
+    return this.runtime.options.sessions.readFile(
+      this.host,
+      path,
+      maxBytes,
+      this.runtime.options.config.commandTimeoutMs,
+      offset,
+    );
+  }
+
+  async snapshot(path: string): Promise<FileSnapshot> {
+    try {
+      const file = await this.read(path, WRITE_LIMIT_BYTES);
+      if (file.truncated) {
+        throw new Error(
+          `existing file is larger than the ${WRITE_LIMIT_BYTES}-byte write limit; refusing to overwrite truncated content`,
+        );
+      }
       return {
         exists: true,
         content: file.content,
         size: file.size,
-        mode: file.mode,
+        mode: (file.mode ?? 0o644) & 0o777,
+        ...(file.uid !== undefined ? { uid: file.uid } : {}),
+        ...(file.gid !== undefined ? { gid: file.gid } : {}),
         ...(file.mtimeMs !== undefined ? { mtimeMs: file.mtimeMs } : {}),
-        hash: file.hash,
+        hash: hashContent(file.content),
       };
     } catch (error) {
-      if (!isMissingFileError(error)) throw error;
-      const empty = '';
-      return {
-        exists: false,
-        content: empty,
-        size: 0,
-        mode: 0o644,
-        hash: hashContent(empty),
-      };
+      if (isMissingFileError(error)) return missingFile();
+      throw error;
     }
   }
 
-  async writeAtomic(
+  preview(path: string, oldText: string, newText: string): WritePreview {
+    return buildWritePreview(oldText, newText, this.host, path);
+  }
+
+  writeSensitivity(path: string): PathSensitivity {
+    return classifyWritePath(path, this.runtime.options.targets.profile(this.host).platform);
+  }
+
+  approveWrite(path: string, diff: string, signal: AbortSignal): Promise<CommandApprovalResult> {
+    return this.runtime.options.approvals.approveWrite(
+      this.host,
+      path,
+      diff,
+      signal,
+      this.writeSensitivity(path),
+    );
+  }
+
+  writeAtomic(
     path: string,
     content: string,
-    options: { mode: number; previous: FileSnapshot },
-  ): Promise<{ size: number; backupPath?: string }> {
-    const written = await this.workspace.writeAtomic(path, content, {
-      mode: options.mode,
-      expected: { exists: options.previous.exists, hash: options.previous.hash },
+    { mode, previous }: { mode: number; previous: FileSnapshot },
+  ): Promise<{ backupPath?: string }> {
+    const { content: _approved, ...expected } = previous;
+    return this.runtime.options.sessions.writeFileAtomic(this.host, path, content, {
+      mode,
+      expected,
+      backup: previous.exists,
+      timeoutMs: this.runtime.options.config.commandTimeoutMs,
     });
-    return {
-      size: written.size,
-      ...(written.backupPath ? { backupPath: written.backupPath } : {}),
-    };
   }
-}
-
-export interface FileWriteOperation {
-  tool: FileToolName;
-  path: string;
-  content: string;
-  mode: number;
-  previous: FileSnapshot;
-  preview: WritePreview;
-  approve: () => Promise<CommandApprovalResult>;
-  onDenied: (approval: CommandApprovalResult) => Promise<void>;
-  onWritten: (written: { size: number; backupPath?: string }, approval: CommandApprovalResult) => Promise<void>;
-}
-
-export type FileWriteOutcome =
-  | { approved: false; approval: CommandApprovalResult }
-  | {
-      approved: true;
-      approval: CommandApprovalResult;
-      written: { size: number; backupPath?: string };
-    };
-
-/**
- * Shared create/edit approval and atomic-write flow. Policy, approval, and
- * audit stay in the caller; the backend supplies only snapshot and write.
- */
-export async function executeFileWrite(
-  backend: FileWriteBackend,
-  operation: FileWriteOperation,
-): Promise<FileWriteOutcome> {
-  const approval = await operation.approve();
-  if (!approval.approved) {
-    await operation.onDenied(approval);
-    return { approved: false, approval };
-  }
-  const written = await backend.writeAtomic(operation.path, operation.content, {
-    mode: operation.mode,
-    previous: operation.previous,
-  });
-  await operation.onWritten(written, approval);
-  return { approved: true, approval, written };
 }

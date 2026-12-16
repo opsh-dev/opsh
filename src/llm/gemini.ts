@@ -1,24 +1,16 @@
 import type { LlmModelConfig } from './config.js';
-import { LLMError, classifyFailure, numericStatus } from './errors.js';
-import {
-  debugLog,
-  fetchOnce,
-  readWithIdleTimeout,
-  requestTimeoutMs,
-  streamIdleTimeoutMs,
-} from './http.js';
-import { parseSseLine } from './stream.js';
+import { LLMError } from './errors.js';
+import { debugLog, payloadFailure, postAndRead, requestLimits, type PayloadError } from './http.js';
+import { ResponseBuilder } from './stream.js';
 import { credentialFor } from './credentials.js';
 import { providerMeta } from './providerMeta.js';
 import { resolveModel } from './presets.js';
 import type {
-  LLMContentBlock,
   LLMMessage,
   LLMProvider,
   LLMRequest,
   LLMResponse,
   LLMStreamEvent,
-  LLMToolUseBlock,
   LLMUsage,
 } from './types.js';
 
@@ -35,13 +27,6 @@ interface GeminiContent {
   parts: GeminiPart[];
 }
 
-interface GeminiError {
-  code?: number;
-  message?: string;
-  status?: string;
-  details?: unknown[];
-}
-
 interface GeminiChunk {
   candidates?: Array<{
     content?: { parts?: GeminiPart[]; role?: string };
@@ -55,7 +40,7 @@ interface GeminiChunk {
     totalTokenCount?: number;
   };
   promptFeedback?: { blockReason?: string };
-  error?: GeminiError;
+  error?: PayloadError;
 }
 
 function sanitizeSchema(value: unknown): unknown {
@@ -187,11 +172,7 @@ export class GeminiProvider implements LLMProvider {
     onEvent: (event: LLMStreamEvent) => void,
     signal?: AbortSignal,
   ): Promise<LLMResponse> {
-    const maxTokens = Math.min(request.maxTokens, this.config.maxOutputTokens ?? request.maxTokens);
-    const temperature =
-      this.config.temperature === null
-        ? undefined
-        : this.config.temperature ?? request.temperature;
+    const { maxTokens, temperature } = requestLimits(this.config, request);
     const budget = thinkingBudget(request.reasoningEffort);
     const body: Record<string, unknown> = {
       contents: messagesToGemini(request.messages),
@@ -226,223 +207,49 @@ export class GeminiProvider implements LLMProvider {
       stream: true,
     });
 
-    const { response, signal: requestSignal, abort, cleanup } = await fetchOnce(
-      this.endpoint,
-      {
-        method: 'POST',
-        headers: this.headers,
-        body: JSON.stringify(body),
-      },
-      {
-        provider: this.name,
-        model: this.model,
-        timeoutMs: requestTimeoutMs(this.config),
-        ...(signal ? { signal } : {}),
-      },
-    );
-
-    try {
-      try {
-        const contentType = response.headers.get('content-type') ?? '';
-        if (contentType.includes('application/json') || !response.body) {
-          return await this.readJson(response, request, onEvent);
-        }
-        return await this.readStreaming(
-          response,
-          request,
-          onEvent,
-          requestSignal,
-          signal,
-          abort,
-        );
-      } catch (error) {
-        if (error instanceof LLMError) throw error;
-        if (signal?.aborted) {
-          throw new LLMError('opsh: LLM request cancelled', {
-            provider: this.name,
-            model: this.model,
-            kind: 'aborted',
-            retryable: false,
-            cause: error,
-          });
-        }
-        if (requestSignal.aborted) {
-          throw new LLMError(`opsh: ${this.name} request timed out (${requestTimeoutMs(this.config)}ms)`, {
-            provider: this.name,
-            model: this.model,
-            kind: 'timeout',
-            retryable: true,
-            cause: error,
-          });
-        }
-        throw classifyFailure({
-          provider: this.name,
-          model: this.model,
-          phase: 'stream',
-          cause: error,
-          message: error instanceof Error ? error.message : String(error),
-        });
-      }
-    } finally {
-      cleanup();
-    }
-  }
-
-  private failureForChunk(chunk: GeminiChunk, raw: string): LLMError | undefined {
-    if (!chunk.error) return undefined;
-    const status = numericStatus(chunk.error.code);
-    return classifyFailure({
+    const endpoint = {
       provider: this.name,
       model: this.model,
-      phase: 'stream',
-      ...(status !== undefined ? { status } : {}),
-      data: chunk.error,
-      body: raw,
-      ...(chunk.error.message ? { message: chunk.error.message } : {}),
-    });
-  }
-
-  private processChunk(accumulator: ReturnType<GeminiProvider['newAccumulator']>, chunk: GeminiChunk, raw: string): void {
-    const failure = this.failureForChunk(chunk, raw);
-    if (failure) throw failure;
-    accumulator.process(chunk);
-  }
-
-  private async readJson(
-    response: Response,
-    _request: LLMRequest,
-    onEvent: (event: LLMStreamEvent) => void,
-  ): Promise<LLMResponse> {
-    const json = (await response.json()) as GeminiChunk | GeminiChunk[];
-    const accumulator = this.newAccumulator(onEvent);
-    for (const chunk of Array.isArray(json) ? json : [json]) {
-      this.processChunk(accumulator, chunk, JSON.stringify(chunk));
-    }
-    return accumulator.finish();
-  }
-
-  private async readStreaming(
-    response: Response,
-    _request: LLMRequest,
-    onEvent: (event: LLMStreamEvent) => void,
-    signal: AbortSignal,
-    callerSignal: AbortSignal | undefined,
-    abort: () => void,
-  ): Promise<LLMResponse> {
-    const reader = response.body!.getReader();
-    const decoder = new TextDecoder();
-    const accumulator = this.newAccumulator(onEvent);
-    let buffer = '';
-    try {
-      while (true) {
-        if (signal.aborted) throw new Error('opsh: LLM request cancelled');
-        const { done, value } = await readWithIdleTimeout(() => reader.read(), {
-          provider: this.name,
+      url: this.endpoint,
+      headers: this.headers,
+      config: this.config,
+    };
+    const builder = new ResponseBuilder(onEvent);
+    let usage: LLMUsage | undefined;
+    let stopReason: string | null = null;
+    const readChunk = (chunk: GeminiChunk, raw: string): void => {
+      if (chunk.error) throw payloadFailure(endpoint, chunk.error, raw);
+      if (chunk.promptFeedback?.blockReason) {
+        throw new LLMError(`opsh: Gemini blocked the request (${chunk.promptFeedback.blockReason})`, {
+          provider: 'gemini',
           model: this.model,
-          idleMs: streamIdleTimeoutMs(this.config),
-          requestSignal: signal,
-          ...(callerSignal ? { callerSignal } : {}),
-          abort,
+          kind: 'content_policy',
+          retryable: false,
         });
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let newline = buffer.indexOf('\n');
-        while (newline >= 0) {
-          const line = buffer.slice(0, newline).replace(/\r$/, '');
-          buffer = buffer.slice(newline + 1);
-          this.processStreamLine(accumulator, line);
-          newline = buffer.indexOf('\n');
+      }
+      usage = usageOf(chunk.usageMetadata) ?? usage;
+      const candidate = chunk.candidates?.[0];
+      stopReason = candidate?.finishReason || stopReason;
+      for (const part of candidate?.content?.parts ?? []) {
+        if (part.thought) builder.addThinking(part.text, part.thoughtSignature);
+        else builder.addText(part.text);
+        if (part.functionCall) {
+          const { id, name, args } = part.functionCall;
+          builder.addTool(id, name, args ?? {}, part.thoughtSignature);
         }
       }
-      this.processStreamLine(accumulator, buffer);
-      return accumulator.finish();
-    } finally {
-      await reader.cancel().catch(() => undefined);
-      reader.releaseLock();
-    }
-  }
-
-  private processStreamLine(
-    accumulator: ReturnType<GeminiProvider['newAccumulator']>,
-    line: string,
-  ): void {
-    const parsed = parseSseLine(line, { requireJsonObject: false });
-    if (!parsed || parsed.kind === 'done') return;
-    let chunk: GeminiChunk | undefined;
-    try {
-      chunk = JSON.parse(parsed.data) as GeminiChunk;
-    } catch {
-      // Ignore malformed chunks; the next valid chunk can still complete the response.
-    }
-    if (chunk) this.processChunk(accumulator, chunk, parsed.data);
-  }
-
-  private newAccumulator(onEvent: (event: LLMStreamEvent) => void): {
-    process: (chunk: GeminiChunk) => void;
-    finish: () => LLMResponse;
-  } {
-    let text = '';
-    let thinking = '';
-    let signature = '';
-    let finishReason: string | null = null;
-    let usage: LLMUsage | undefined;
-    const toolCalls: LLMToolUseBlock[] = [];
-    const seenToolCalls = new Set<string>();
-
-    return {
-      process: (chunk: GeminiChunk) => {
-        if (chunk.promptFeedback?.blockReason) {
-          throw new LLMError(
-            `opsh: Gemini blocked the request (${chunk.promptFeedback.blockReason})`,
-            {
-              provider: 'gemini',
-              model: this.model,
-              kind: 'content_policy',
-              retryable: false,
-            },
-          );
-        }
-        const chunkUsage = usageOf(chunk.usageMetadata);
-        if (chunkUsage) usage = chunkUsage;
-        const candidate = chunk.candidates?.[0];
-        if (!candidate) return;
-        if (candidate.finishReason) finishReason = candidate.finishReason;
-        for (const part of candidate.content?.parts ?? []) {
-          if (part.text) {
-            if (part.thought) {
-              thinking += part.text;
-              if (part.thoughtSignature) signature = part.thoughtSignature;
-              onEvent({ type: 'thinking-delta', text: part.text });
-            } else {
-              text += part.text;
-              onEvent({ type: 'text-delta', text: part.text });
-            }
-          }
-          if (part.functionCall) {
-            const id = part.functionCall.id ?? `call_${toolCalls.length}`;
-            if (seenToolCalls.has(id)) continue;
-            seenToolCalls.add(id);
-            toolCalls.push({
-              type: 'tool_use',
-              id,
-              name: part.functionCall.name,
-              input: part.functionCall.args ?? {},
-              ...(part.thoughtSignature ? { thought_signature: part.thoughtSignature } : {}),
-            });
-          }
-        }
-      },
-      finish: () => {
-        const content: LLMContentBlock[] = [];
-        if (text) content.push({ type: 'text', text });
-        if (thinking) content.push({ type: 'thinking', thinking, signature });
-        content.push(...toolCalls);
-        return {
-          content,
-          stopReason: finishReason,
-          usage: usage ?? { inputTokens: 0, outputTokens: 0 },
-        };
-      },
     };
+    await postAndRead<GeminiChunk | GeminiChunk[]>(
+      endpoint,
+      body,
+      {
+        onJson: (json) => {
+          for (const chunk of Array.isArray(json) ? json : [json]) readChunk(chunk, JSON.stringify(chunk));
+        },
+        onEvent: (chunk, raw) => readChunk(chunk as GeminiChunk, raw),
+      },
+      signal,
+    );
+    return builder.finish(stopReason, usage);
   }
 }

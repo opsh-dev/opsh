@@ -112,7 +112,7 @@ describe.skipIf(process.platform !== 'linux')('native remote search', () => {
     expect(audits.at(-1)?.command).toContain(`include=${include}`);
 
     const found = await executor.grep({ ...remote, pattern: 'needle', path: root, include: '*.ts' }, context);
-    expect(found.results[0]?.stdout).toBe(`${root}/a.ts:1:needle`);
+    expect(found.results[0]?.stdout).toBe('Found 1 matches in 1 files\na.ts:\n  Line 1: needle');
   });
 
   it('treats a search path that starts with a dash as a path', async () => {
@@ -125,7 +125,7 @@ describe.skipIf(process.platform !== 'linux')('native remote search', () => {
     expect(globbed.results[0]?.stdout).toBe('inner.txt');
 
     const grepped = await executor.grep({ ...remote, pattern: 'needle', path: '-delete' }, context);
-    expect(grepped.results[0]?.stdout).toBe('./-delete/inner.txt:1:needle');
+    expect(grepped.results[0]?.stdout).toBe('Found 1 matches in 1 files\ninner.txt:\n  Line 1: needle');
   });
 
   it('never returns content from files classified as sensitive', async () => {
@@ -145,7 +145,7 @@ describe.skipIf(process.platform !== 'linux')('native remote search', () => {
 
     const result = await executor.grep({ ...remote, pattern: 'needle', path: root }, context);
     expect(result.results[0]?.stdout).toBe(
-      `${root}/app/main.conf:1:needle: with: colons\n(Sensitive files were skipped.)`,
+      'Found 1 matches in 1 files\napp/main.conf:\n  Line 1: needle: with: colons\n(2 sensitive file(s) skipped.)',
     );
 
     const direct = await executor.grep(
@@ -183,6 +183,43 @@ describe('critical paths in remote file operations', () => {
 
     expect((await executor.deleteFile({ ...remote, path: '/etc/hosts' }, context)).ok).toBe(false);
     expect(requests[1]?.capabilities).toEqual(['delete', 'fs.write.critical']);
+  });
+});
+
+describe.skipIf(process.platform !== 'linux')('native grep support', () => {
+  it('falls back to SFTP when the target grep rejects an option', async () => {
+    const { executor, context, sessions } = await setup('plan');
+    // BusyBox grep rejects -Z and -P with status 2, which a pipe into head hides.
+    sessions.exec.mockImplementation((_host: string, command: string) =>
+      shell(`grep() { return 2; }; ${command}`, '/'),
+    );
+    sessions.listDirectory.mockResolvedValue([
+      { name: 'a.txt', longname: '', size: 7, isDirectory: false, isSymbolicLink: false },
+    ]);
+    sessions.readFile.mockResolvedValue({ content: 'needle\n', truncated: false, size: 7 });
+    const found = await executor.grep({ ...remote, pattern: 'needle', path: '/srv' }, context);
+    expect(found.results[0]?.stdout).toContain('a.txt:\n  Line 1: needle');
+  });
+});
+
+describe('transfers', () => {
+  it('audits an upload rejected by target containment', async () => {
+    const { executor, context, audits, sessions } = await setup('build', true);
+    const result = await executor.uploadFile(
+      { hosts: ['db-01'], local_path: 'a', remote_path: '/tmp/a' },
+      context,
+    );
+    expect(result.ok).toBe(false);
+    expect(sessions.writeFileAtomic).not.toHaveBeenCalled();
+    expect(audits).toEqual([
+      expect.objectContaining({
+        host: 'db-01',
+        action: 'upload',
+        scope: 'transfer',
+        decision: 'deny',
+        rule: 'target.containment',
+      }),
+    ]);
   });
 });
 

@@ -1,6 +1,7 @@
 import type { RunRecord } from '../../core/types.js';
 import { truncateMiddle } from '../../util/text.js';
 import { isTerminalStatus } from '../runs/supervisor.js';
+import { auditTool } from './audit.js';
 import type { ToolRuntime } from './runtime.js';
 import type { ToolContext, ToolResult } from './types.js';
 
@@ -99,18 +100,11 @@ export async function jobOutput(
   const slice = data.subarray(offset, offset + maxBytes);
   const text = slice.toString('utf8');
   const truncated = offset + slice.length < data.length;
-  await runtime.writeAudit({
-    ts: new Date().toISOString(),
-    taskId: context.taskId,
+  await auditTool(runtime, context, {
     host: record.host,
     command: `job_output ${id} ${stream}`,
     risk: 'read-only',
-    approvalSource: 'auto',
     exitCode: 0,
-    durationMs: 0,
-    timedOut: false,
-    userPrompt: runtime.options.redactor.redact(context.prompt ?? ''),
-    cwd: runtime.options.cwd ?? process.cwd(),
     action: 'read',
     scope: 'remote',
     decision: 'allow',
@@ -158,18 +152,10 @@ export async function jobStop(
     );
   }
   const stopped = runtime.runs.stop(id, 'cancelled');
-  await runtime.writeAudit({
-    ts: new Date().toISOString(),
-    taskId: context.taskId,
+  await auditTool(runtime, context, {
     host: record.host,
     command: `job_stop ${id}`,
     risk: 'modifying',
-    approvalSource: 'auto',
-    exitCode: null,
-    durationMs: 0,
-    timedOut: false,
-    userPrompt: runtime.options.redactor.redact(context.prompt ?? ''),
-    cwd: runtime.options.cwd ?? process.cwd(),
     action: 'exec',
     scope: 'remote',
     decision: 'allow',
@@ -259,18 +245,12 @@ export async function jobWait(
   const stdout = truncateMiddle(runtime.options.redactor.redact(output.stdout), maxBytes);
   const stderr = truncateMiddle(runtime.options.redactor.redact(output.stderr), maxBytes);
   const truncated = stdout.truncated || stderr.truncated;
-  await runtime.writeAudit({
-    ts: new Date().toISOString(),
-    taskId: context.taskId,
+  await auditTool(runtime, context, {
     host: record.host,
     command: `job_wait ${id}`,
     risk: 'read-only',
-    approvalSource: 'auto',
     exitCode: record.exitCode ?? null,
     durationMs: record.durationMs ?? 0,
-    timedOut: false,
-    userPrompt: runtime.options.redactor.redact(context.prompt ?? ''),
-    cwd: runtime.options.cwd ?? process.cwd(),
     action: 'read',
     scope: 'remote',
     decision: 'allow',

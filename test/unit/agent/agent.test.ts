@@ -14,7 +14,7 @@ import { Redactor } from '../../../src/safety/redaction.js';
 import { ApprovalManager } from '../../../src/safety/approval.js';
 import { AuditLog } from '../../../src/safety/audit.js';
 import { ToolExecutor } from '../../../src/tools/executor.js';
-import { MAX_DIFF_INPUT_CHARS } from '../../../src/tools/executor/files.js';
+import { MAX_DIFF_INPUT_CHARS } from '../../../src/tools/executor/fileOps.js';
 import { InMemorySudo } from '../../../src/safety/sudo.js';
 import { estimateMessagesChars, isCheckpointMessage } from '../../../src/agent/compaction.js';
 import type { ApprovalDecision, ApprovalRequest, Approver, ConnectionStatus, ExecOptions, ExecResult } from '../../../src/core/types.js';

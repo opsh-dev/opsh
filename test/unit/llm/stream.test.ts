@@ -16,14 +16,6 @@ describe('LLM stream helpers', () => {
     expect(parseSseLine(': keepalive')).toBeUndefined();
     expect(parseSseLine('event: message')).toBeUndefined();
     expect(parseSseLine('data: plain text')).toBeUndefined();
-    expect(parseSseLine('data: plain text', { requireJsonObject: false })).toEqual({
-      kind: 'data',
-      data: 'plain text',
-    });
-    expect(parseSseLine('{"bare":true}')).toBeUndefined();
-    expect(parseSseLine('{"bare":true}', { allowBareJson: true })).toEqual({
-      kind: 'data',
-      data: '{"bare":true}',
-    });
+    expect(parseSseLine('{"bare":true}')).toEqual({ kind: 'data', data: '{"bare":true}' });
   });
 });

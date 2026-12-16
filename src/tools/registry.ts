@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import type { LLMToolDefinition } from '../llm/types.js';
-import { toolCatalogEntry } from './catalog.js';
 import type { ToolExecutor } from './executor.js';
 import type { ToolContext, ToolResult } from './executor/types.js';
 
@@ -12,7 +11,25 @@ export type ToolParseResult =
   | { ok: true; input: Record<string, unknown> }
   | { ok: false; message: string };
 
-export interface ToolSpec {
+export type ToolRisk = 'read-only' | 'modifying' | 'destructive';
+
+/** Transcript bucket used by the collapsed turn summary. */
+export type ToolCountKey = 'commands' | 'edits' | 'reads' | 'searches' | 'other';
+
+/** How the transcript presents a tool and one call to it. */
+interface ToolPresentation {
+  /** Friendly label, for example `read` or `shell`. */
+  label: string;
+  count: ToolCountKey;
+  /** Describe one call before its handler runs. Input is not validated yet. */
+  start(
+    input: Record<string, unknown>,
+    name: string,
+    commandRisk?: ToolRisk,
+  ): { risk?: ToolRisk; detail: string; verb?: string };
+}
+
+export interface ToolSpec extends ToolPresentation {
   name: string;
   description: string;
   /** Model-facing definition generated from `input`. */
@@ -34,7 +51,7 @@ export interface ToolSpec {
   ): Promise<ToolResult> | ToolResult;
 }
 
-interface ToolConfig<Input extends Record<string, unknown>> {
+interface ToolConfig<Input extends Record<string, unknown>> extends ToolPresentation {
   name: string;
   description: string;
   input: z.ZodType<Input>;
@@ -105,11 +122,11 @@ function modelDefinition(
 }
 
 function defineTool<Input extends Record<string, unknown>>(config: ToolConfig<Input>): ToolSpec {
-  if (!toolCatalogEntry(config.name)) {
-    throw new Error(`Tool "${config.name}" is missing transcript catalog metadata.`);
-  }
   return {
     name: config.name,
+    label: config.label,
+    count: config.count,
+    start: config.start,
     description: config.description,
     definition: modelDefinition(config.name, config.description, config.input),
     availableInPlan: config.availableInPlan,
@@ -148,9 +165,27 @@ const hosts = z
     'Remote host names from the current target set. Required when scope is "remote"; omit when scope is "local".',
   );
 
+function text(input: Record<string, unknown>, key: string): string {
+  const value = input[key];
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function searchDetail(input: Record<string, unknown>, name: string): string {
+  const path = text(input, 'path');
+  return `${text(input, 'pattern') || name}${path ? ` in ${path}` : ''}`;
+}
+
+/**
+ * Every model-facing tool: schema, policy metadata, presentation, and handler.
+ * The executor is imported as a type only, so the TUI can read the metadata
+ * without loading the handlers.
+ */
 const TOOLS: ToolSpec[] = [
   defineTool({
     name: 'propose_plan',
+    label: 'plan',
+    count: 'other',
+    start: () => ({ detail: '' }),
     description:
       'Propose a short numbered plan before a multi-step or multi-host task. The operator can approve, edit, or reject it before commands run. Call this before run_command when operating on more than one host or when the task needs several steps.',
     input: z
@@ -171,6 +206,9 @@ const TOOLS: ToolSpec[] = [
   }),
   defineTool({
     name: 'run_command',
+    label: 'shell',
+    count: 'commands',
+    start: (input, name, risk = 'modifying') => ({ risk, detail: text(input, 'command') || name }),
     description:
       'Run one shell command. scope "local" runs it in the launch workspace with your local user privileges; it always asks and is not sandboxed. scope "remote" requires hosts from the current target set; commands are risk-classified and modifying or destructive commands need approval. Set background true for a long-running remote command; use job_wait to block for its result, or list_jobs/job_output/job_stop to inspect or stop it. Always set a timeout.',
     input: z
@@ -205,6 +243,9 @@ const TOOLS: ToolSpec[] = [
   }),
   defineTool({
     name: 'list_files',
+    label: 'list',
+    count: 'reads',
+    start: (input) => ({ risk: 'read-only', detail: text(input, 'path') || '.' }),
     description:
       'List a directory. scope "local" lists a workspace-relative directory; scope "remote" runs a read-only listing on each target host.',
     input: z
@@ -225,6 +266,9 @@ const TOOLS: ToolSpec[] = [
   }),
   defineTool({
     name: 'glob',
+    label: 'glob',
+    count: 'searches',
+    start: (input, name) => ({ risk: 'read-only', detail: searchDetail(input, name) }),
     description:
       'Find files by path. scope "local" searches the workspace; scope "remote" searches target hosts over SFTP. Prefer this over listing directories when you know the file pattern. Examples: "**/*.ts", "src/**/*.tsx".',
     input: z
@@ -258,6 +302,9 @@ const TOOLS: ToolSpec[] = [
   }),
   defineTool({
     name: 'grep',
+    label: 'search',
+    count: 'searches',
+    start: (input, name) => ({ risk: 'read-only', detail: searchDetail(input, name) }),
     description:
       'Search file contents. scope "local" searches the workspace; scope "remote" searches target hosts over SFTP. Use this to locate code, symbols, and text before reading whole files.',
     input: z
@@ -294,6 +341,9 @@ const TOOLS: ToolSpec[] = [
   }),
   defineTool({
     name: 'read_file',
+    label: 'read',
+    count: 'reads',
+    start: (input) => ({ risk: 'read-only', detail: text(input, 'path') || '.', verb: 'read' }),
     description:
       'Read a text file. Use line_offset and line_limit for numbered line ranges, or offset and max_bytes for byte ranges. scope "local" reads a workspace-relative file; scope "remote" reads a path on each target host. Prefer grep and glob to find relevant files before reading.',
     input: z
@@ -335,6 +385,9 @@ const TOOLS: ToolSpec[] = [
   }),
   defineTool({
     name: 'read_output',
+    label: 'output',
+    count: 'reads',
+    start: (input, name) => ({ detail: text(input, 'id') || name }),
     description:
       'Read more of a redacted command output when a run_command or local command result was truncated. Use the output_id shown in that result. Local, remote, and streamed output are already redacted.',
     input: z
@@ -357,6 +410,9 @@ const TOOLS: ToolSpec[] = [
   }),
   defineTool({
     name: 'webfetch',
+    label: 'fetch',
+    count: 'other',
+    start: (input, name) => ({ detail: text(input, 'url') || name }),
     description:
       'Fetch an HTTP or HTTPS URL and return text (HTML is reduced to text). Build mode only. The destination follows safety.egress; a destination outside the inventory and egress allowlist asks for approval, and redirects are checked before they are followed. Responses are limited to 1 MiB.',
     input: z
@@ -382,6 +438,9 @@ const TOOLS: ToolSpec[] = [
   }),
   defineTool({
     name: 'list_jobs',
+    label: 'jobs',
+    count: 'other',
+    start: (input) => ({ detail: input.all === true ? 'all' : 'active' }),
     description:
       'List background jobs in this workspace. By default only active jobs are shown; set all true to include finished jobs. Use job_wait to wait for one, job_output to read it, and job_stop to cancel one started by this task.',
     input: z
@@ -397,6 +456,9 @@ const TOOLS: ToolSpec[] = [
   }),
   defineTool({
     name: 'job_output',
+    label: 'job output',
+    count: 'other',
+    start: (input, name) => ({ detail: text(input, 'id') || name }),
     description:
       'Read output from a background run_command. The run_id is shown in the start result and by list_jobs. Output is redacted and follows the configured output cap.',
     input: z
@@ -419,6 +481,9 @@ const TOOLS: ToolSpec[] = [
   }),
   defineTool({
     name: 'job_stop',
+    label: 'stop job',
+    count: 'other',
+    start: (input, name) => ({ detail: text(input, 'id') || name }),
     description:
       'Stop a background job started by this task. Jobs owned by other tasks are operator-controlled and must be killed with "opsh runs kill".',
     input: z.object({ id: z.string().min(1).describe('Run id to stop.') }).strict(),
@@ -430,6 +495,9 @@ const TOOLS: ToolSpec[] = [
   }),
   defineTool({
     name: 'job_wait',
+    label: 'wait job',
+    count: 'other',
+    start: (input, name) => ({ detail: text(input, 'id') || name }),
     description:
       'Block until a background run_command finishes, then return its final status and retained output. Prefer this over repeatedly polling job_output; if the timeout expires while the job is still running, continue other work or call job_wait again.',
     input: z
@@ -451,6 +519,9 @@ const TOOLS: ToolSpec[] = [
   }),
   defineTool({
     name: 'write_file',
+    label: 'write',
+    count: 'edits',
+    start: (input) => ({ risk: 'modifying', detail: text(input, 'path') || '.', verb: 'write' }),
     description:
       'Write a text file. scope "local" writes inside the workspace; scope "remote" writes to target hosts. A diff is shown and the user must approve every write. Existing files keep their mode and ownership unless mode is provided. Prefer edit_file for small changes.',
     input: z
@@ -476,6 +547,9 @@ const TOOLS: ToolSpec[] = [
   }),
   defineTool({
     name: 'edit_file',
+    label: 'edit',
+    count: 'edits',
+    start: (input) => ({ risk: 'modifying', detail: text(input, 'path') || '.', verb: 'edit' }),
     description:
       'Edit a text file by replacing an exact old_text block with new_text. By default old_text must occur exactly once; set replace_all true to replace every occurrence. scope "local" edits a workspace file; scope "remote" edits a target file. It shows a precise diff and preserves the existing mode.',
     input: z
@@ -502,6 +576,9 @@ const TOOLS: ToolSpec[] = [
   }),
   defineTool({
     name: 'multi_edit',
+    label: 'multi-edit',
+    count: 'edits',
+    start: (input) => ({ risk: 'modifying', detail: text(input, 'path') || '.', verb: 'multi-edit' }),
     description:
       'Apply several exact edits to one file in a single approval and one diff. Each old_text must match exactly once unless replace_all is true; edits run in order. scope "local" edits a workspace file; scope "remote" edits a target file. Use this instead of several edit_file calls for related changes.',
     input: z
@@ -532,6 +609,9 @@ const TOOLS: ToolSpec[] = [
   }),
   defineTool({
     name: 'delete_file',
+    label: 'delete',
+    count: 'edits',
+    start: (input) => ({ risk: 'destructive', detail: text(input, 'path') || '.' }),
     description:
       'Delete a file or directory. scope "local" moves it to .opsh/trash inside the workspace; scope "remote" deletes it permanently over SFTP on each target host. Deletion always requires approval; set recursive true for directories.',
     input: z
@@ -550,8 +630,14 @@ const TOOLS: ToolSpec[] = [
   }),
   defineTool({
     name: 'move_file',
+    label: 'move',
+    count: 'edits',
+    start: (input) => ({
+      risk: 'modifying',
+      detail: `${text(input, 'from') || '.'} -> ${text(input, 'to') || '.'}`,
+    }),
     description:
-      'Move or rename a file or directory. scope "local" moves it within the workspace; scope "remote" renames it over SFTP on each target host and replaces an existing destination file. Moving always requires approval.',
+      'Move or rename a file or directory. scope "local" moves it within the workspace; scope "remote" renames it over SFTP on each target host. An existing destination is refused. Moving always requires approval.',
     input: z
       .object({
         scope,
@@ -568,6 +654,9 @@ const TOOLS: ToolSpec[] = [
   }),
   defineTool({
     name: 'mkdir',
+    label: 'mkdir',
+    count: 'edits',
+    start: (input) => ({ risk: 'modifying', detail: text(input, 'path') || '.' }),
     description:
       'Create a directory. scope "local" creates it inside the workspace; scope "remote" creates it over SFTP on each target host. Creating a directory requires approval.',
     input: z
@@ -586,6 +675,13 @@ const TOOLS: ToolSpec[] = [
   }),
   defineTool({
     name: 'upload_file',
+    label: 'upload',
+    count: 'other',
+    start: (input) => ({
+      risk: 'modifying',
+      detail: `${text(input, 'local_path') || '.'} -> ${text(input, 'remote_path') || '.'}`,
+      verb: 'upload',
+    }),
     description:
       'Upload a UTF-8 file from the active local workspace to remote hosts. The operator must approve the transfer, and the remote write is atomic.',
     input: z
@@ -604,6 +700,13 @@ const TOOLS: ToolSpec[] = [
   }),
   defineTool({
     name: 'download_file',
+    label: 'download',
+    count: 'other',
+    start: (input) => ({
+      risk: 'modifying',
+      detail: `${text(input, 'remote_path') || '.'} -> ${text(input, 'local_path') || '.'}`,
+      verb: 'download',
+    }),
     description:
       'Download a UTF-8 file from a remote host into the active local workspace. The operator must approve the transfer. Returns the local path, size, and SHA-256; use read_file with scope "local" to inspect the contents.',
     input: z
@@ -622,6 +725,9 @@ const TOOLS: ToolSpec[] = [
   }),
   defineTool({
     name: 'ask_user',
+    label: 'ask',
+    count: 'other',
+    start: (input, name) => ({ detail: text(input, 'question') || name }),
     description: 'Ask the operator a question when a decision or missing information blocks safe execution.',
     input: z
       .object({
@@ -637,6 +743,11 @@ const TOOLS: ToolSpec[] = [
   }),
   defineTool({
     name: 'update_todo',
+    label: 'todo',
+    count: 'other',
+    start: (input, name) => ({
+      detail: Array.isArray(input.todos) ? `${input.todos.length} step(s)` : name,
+    }),
     description:
       'Maintain a short step list for a multi-step task. Send the full list each time; an empty list clears it. This is model-visible progress, not an approval.',
     input: z
@@ -663,6 +774,9 @@ const TOOLS: ToolSpec[] = [
   }),
   defineTool({
     name: 'summarize',
+    label: 'summary',
+    count: 'other',
+    start: () => ({ detail: '' }),
     description:
       'Finish the task with a concise report of findings, per-host impact, failures, skipped hosts, and recommended next actions. Optional: a plain final assistant message also ends the task.',
     input: z.object({ findings: z.string().min(1) }).strict(),
@@ -674,88 +788,43 @@ const TOOLS: ToolSpec[] = [
   }),
 ];
 
+const BY_NAME = new Map(TOOLS.map((tool) => [tool.name, tool]));
 
-export type ToolRisk = 'read-only' | 'modifying' | 'destructive';
-
-export interface ToolStartInfo {
-  /** Full human-readable label, kept for activity history and legacy consumers. */
-  summary: string;
-  risk?: ToolRisk;
-  /** Clean detail without the risk prefix or path-tool verb. */
-  detail?: string;
+export function toolSpec(name: string): ToolSpec | undefined {
+  return BY_NAME.get(name);
 }
 
-/** Short, redaction-safe presentation metadata for a tool call before its handler runs. */
+/** Friendly label; unknown names stay readable instead of disappearing. */
+export function toolLabel(name: string): string {
+  return BY_NAME.get(name)?.label ?? name;
+}
+
+/** Count bucket of a tool; unknown names are `other`. */
+export function toolCountKey(name: string): ToolCountKey {
+  return BY_NAME.get(name)?.count ?? 'other';
+}
+
+export interface ToolStartInfo {
+  /** Full human-readable line, kept for activity history and older transcripts. */
+  summary: string;
+  risk?: ToolRisk;
+  /** Clean detail without the risk prefix or verb. */
+  detail: string;
+  /** Verb and detail, without the risk. */
+  label: string;
+}
+
+/** Presentation metadata for a tool call before its handler runs. The caller redacts it. */
 export function toolStartInfo(
   name: string,
   input: Record<string, unknown>,
   commandRisk?: ToolRisk,
 ): ToolStartInfo {
-  const text = (key: string): string =>
-    typeof input[key] === 'string' ? input[key].trim() : '';
-  const path = text('path');
-  const prefixed = (risk: ToolRisk, detail: string, verb?: string): ToolStartInfo => ({
-    summary: `${risk}: ${verb ? `${verb} ` : ''}${detail}`,
-    risk,
-    detail,
-  });
-  switch (name) {
-    case 'run_command': {
-      const detail = text('command') || name;
-      return prefixed(commandRisk ?? 'modifying', detail);
-    }
-    case 'read_file': {
-      const detail = path || '.';
-      return prefixed('read-only', detail, 'read');
-    }
-    case 'list_files':
-      return { ...prefixed('read-only', path || '.'), summary: `read-only: ${path || '.'}` };
-    case 'glob':
-    case 'grep': {
-      const pattern = text('pattern');
-      const detail = `${pattern || name}${path ? ` in ${path}` : ''}`;
-      return { summary: `read-only: ${detail}`, risk: 'read-only', detail };
-    }
-    case 'write_file':
-      return prefixed('modifying', path || '.', 'write');
-    case 'edit_file':
-      return prefixed('modifying', path || '.', 'edit');
-    case 'multi_edit':
-      return prefixed('modifying', path || '.', 'multi-edit');
-    case 'delete_file':
-      return { summary: `destructive: ${path || '.'}`, risk: 'destructive', detail: path || '.' };
-    case 'move_file': {
-      const detail = `${text('from') || '.'} -> ${text('to') || '.'}`;
-      return { summary: `modifying: ${detail}`, risk: 'modifying', detail };
-    }
-    case 'mkdir':
-      return { summary: `modifying: ${path || '.'}`, risk: 'modifying', detail: path || '.' };
-    case 'upload_file': {
-      const detail = `${text('local_path') || '.'} -> ${text('remote_path') || '.'}`;
-      return { summary: `modifying: upload ${detail}`, risk: 'modifying', detail };
-    }
-    case 'download_file': {
-      const detail = `${text('remote_path') || '.'} -> ${text('local_path') || '.'}`;
-      return { summary: `modifying: download ${detail}`, risk: 'modifying', detail };
-    }
-    default:
-      break;
-  }
-  let detail = name;
-  if (typeof input.url === 'string') detail = input.url;
-  else if (name === 'read_output' || name === 'job_output' || name === 'job_stop' || name === 'job_wait') {
-    detail = typeof input.id === 'string' ? input.id : name;
-  } else if (typeof input.question === 'string') detail = input.question;
-  else if (name === 'propose_plan' || name === 'summarize') detail = '';
-  else if (Array.isArray(input.todos)) detail = `${input.todos.length} step(s)`;
-  else if (name === 'list_jobs') detail = input.all === true ? 'all' : 'active';
-  return { summary: detail, detail };
-}
-
-const BY_NAME = new Map(TOOLS.map((tool) => [tool.name, tool]));
-
-export function toolSpec(name: string): ToolSpec | undefined {
-  return BY_NAME.get(name);
+  const { risk, detail, verb } = BY_NAME.get(name)?.start(input, name, commandRisk) ?? {
+    detail: name,
+  };
+  const label = verb ? `${verb} ${detail}` : detail;
+  return { summary: risk ? `${risk}: ${label}` : label, detail, label, ...(risk ? { risk } : {}) };
 }
 
 /** Names that may run together in one model round. */

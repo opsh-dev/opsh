@@ -7,6 +7,7 @@ import type {
   OperationScope,
 } from '../../core/types.js';
 import type { Redactor } from '../../safety/redaction.js';
+import type { ToolRuntime } from './runtime.js';
 import type { ToolContext } from './types.js';
 
 export interface ToolAuditOptions {
@@ -62,4 +63,15 @@ export function toolAuditEntry(
     ...(planHash ? { planHash } : {}),
     ...(options.client ? { client: options.client } : {}),
   };
+}
+
+/** Write one tool audit record. Every tool handler records through this. */
+export function auditTool(
+  runtime: ToolRuntime,
+  context: ToolContext,
+  options: ToolAuditOptions,
+): Promise<void> {
+  return runtime.writeAudit(
+    toolAuditEntry(context, runtime.options.redactor, runtime.options.cwd, options),
+  );
 }

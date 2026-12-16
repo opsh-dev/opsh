@@ -7,22 +7,23 @@ import { jobOutput, jobStop, jobWait, listJobs } from './executor/jobs.js';
 import { persistOutput, readOutput as readOutputTool } from './executor/outputs.js';
 import { webFetch } from './executor/webfetch.js';
 import {
-  deleteFile as deleteFileTool,
   editFile as editFileTool,
-  glob as globTool,
-  grep as grepTool,
   listFiles as listFilesTool,
-  mkdir as mkdirTool,
-  moveFile as moveFileTool,
   multiEdit as multiEditTool,
   readFile as readFileTool,
-  runCommand as runCommandTool,
   writeFile as writeFileTool,
-} from './executor/unified.js';
+} from './executor/files.js';
+import {
+  deleteFile as deleteFileTool,
+  mkdir as mkdirTool,
+  moveFile as moveFileTool,
+} from './executor/pathOps.js';
+import { glob as globTool, grep as grepTool } from './executor/search.js';
+import { runCommand as runCommandTool } from './executor/shell.js';
 import {
   downloadFile as downloadFileTool,
   uploadFile as uploadFileTool,
-} from './executor/local.js';
+} from './executor/transfer.js';
 import { isStringArray, type ToolRuntime } from './executor/runtime.js';
 import { blockedHostResult, skippedHostResult } from './executor/results.js';
 import { RunSupervisor } from './runs/supervisor.js';
@@ -44,9 +45,8 @@ export type {
 
 /**
  * Dispatches tool calls and provides the shared validation, redaction, audit,
- * and event plumbing the individual handlers use. The unified scope router and
- * its handlers live in `executor/unified.ts`, `executor/local.ts`,
- * `executor/commands.ts`, `executor/files.ts`, and `executor/agentTools.ts`.
+ * and event plumbing the individual handlers use. Each handler lives in
+ * `executor/`; the methods here only attach the tool-call id to its events.
  */
 export class ToolExecutor implements ToolRuntime {
   readonly options: ToolExecutorOptions;

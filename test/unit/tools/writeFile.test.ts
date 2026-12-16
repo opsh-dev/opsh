@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { localWritePreview } from '../../../src/tools/executor/fileOps.js';
-import { buildWritePreview, MAX_DIFF_INPUT_CHARS } from '../../../src/tools/executor/files.js';
+import { buildWritePreview, localWritePreview, MAX_DIFF_INPUT_CHARS } from '../../../src/tools/executor/fileOps.js';
 
 describe('write approval preview', () => {
   it('generates a unified diff for a normal change', () => {

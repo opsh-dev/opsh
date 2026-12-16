@@ -1,218 +1,131 @@
-import { profileLabel } from '../../core/profile.js';
-import { classifyReadPath, classifyWritePath, type PathSensitivity } from '../../safety/paths.js';
+import type { RemoteDirectoryEntry } from '../../core/types.js';
+import type { CommandApprovalResult } from '../../safety/approval.js';
+import { classifyReadPath } from '../../safety/paths.js';
 import { mapLimit } from '../../util/mapLimit.js';
-import { toolAuditEntry } from './audit.js';
-import { hashContent } from './diff.js';
+import { auditTool } from './audit.js';
+import { runCommand } from './commands.js';
+import { applyEdit, applyEdits, type ApplyEditsResult, type FileEdit } from './edits.js';
 import {
-  applyTextEdit,
-  buildWritePreview,
-  executeFileWrite,
-  isMissingFileError,
+  HostTarget,
+  localPlatform,
+  WorkspaceTarget,
   WRITE_LIMIT_BYTES,
-  type FileSnapshot,
-  type FileWriteBackend,
+  type FileTarget,
 } from './fileOps.js';
-import { applyEdits, type FileEdit } from './edits.js';
-import { failedHostResult, skippedHostResult } from './results.js';
-
-export { buildWritePreview, MAX_DIFF_INPUT_CHARS } from './fileOps.js';
-
-const TRANSCRIPT_DIFF_CHARS = 12_000;
 import { sliceLines } from './lines.js';
+import {
+  failedHostResult,
+  localBlockedResult,
+  localToolResult,
+  skippedHostResult,
+  sftpResult,
+} from './results.js';
 import type { ToolRuntime } from './runtime.js';
+import { openFileScope, operationTimeout, textInput, type FileScope } from './scope.js';
 import type { ToolContext, ToolHostResult, ToolResult } from './types.js';
 
-async function readSnapshot(
+const TRANSCRIPT_DIFF_CHARS = 12_000;
+const DEFAULT_LINE_LIMIT = 200;
+const MAX_LINE_LIMIT = 2_000;
+
+/** What one target did. `summary` and `data` describe a workspace call, which has one target. */
+type TargetOutcome =
+  | {
+      status: 'ok';
+      text: string;
+      summary: string;
+      data?: unknown;
+      host?: Partial<ToolHostResult>;
+    }
+  | { status: 'failed'; reason: string }
+  | { status: 'blocked'; reason: string };
+
+/**
+ * Run one file operation on the workspace or on each connected host, and turn
+ * the outcomes into a tool result. Every thrown error becomes a redacted
+ * failure of that target only.
+ */
+async function onTargets(
   runtime: ToolRuntime,
-  host: string,
-  path: string,
-): Promise<FileSnapshot> {
-  try {
-    const file = await runtime.options.sessions.readFile(
-      host,
-      path,
-      WRITE_LIMIT_BYTES,
-      runtime.options.config.commandTimeoutMs,
-    );
-    if (file.truncated) {
-      throw new Error(
-        `existing file is larger than the ${WRITE_LIMIT_BYTES}-byte write limit; refusing to overwrite truncated content`,
-      );
+  scope: FileScope,
+  call: {
+    tool: string;
+    /** Shown while a host is working. */
+    activity?: string;
+    run(target: FileTarget, started: number): Promise<TargetOutcome>;
+    /** Summary of a remote call; a workspace call uses the outcome's own. */
+    summary(done: string, results: ToolHostResult[]): string;
+  },
+): Promise<ToolResult> {
+  const { redactor, sessions, config } = runtime.options;
+  const attempt = async (target: FileTarget, started: number): Promise<TargetOutcome> => {
+    try {
+      return await call.run(target, started);
+    } catch (error) {
+      return { status: 'failed', reason: redactor.redact((error as Error).message) };
     }
+  };
+
+  if (scope.workspace) {
+    const started = Date.now();
+    const outcome = await attempt(new WorkspaceTarget(runtime, scope.workspace), started);
+    if (outcome.status !== 'ok') return localBlockedResult(call.tool, outcome.reason);
     return {
-      exists: true,
-      content: file.content,
-      size: file.size,
-      mode: (file.mode ?? 0o644) & 0o777,
-      ...(file.uid !== undefined ? { uid: file.uid } : {}),
-      ...(file.gid !== undefined ? { gid: file.gid } : {}),
-      ...(file.mtimeMs !== undefined ? { mtimeMs: file.mtimeMs } : {}),
-      hash: hashContent(file.content),
+      ...localToolResult(call.tool, outcome.summary, outcome.text, started),
+      ...(outcome.data !== undefined ? { data: outcome.data } : {}),
     };
-  } catch (error) {
-    if (isMissingFileError(error)) {
-      const empty = '';
-      return {
-        exists: false,
-        content: empty,
-        size: 0,
-        mode: 0o644,
-        hash: hashContent(empty),
-      };
-    }
-    throw error;
   }
+
+  const results = await mapLimit(scope.hosts, config.concurrency, async (host): Promise<ToolHostResult> => {
+    if (sessions.status(host) !== 'connected') return skippedHostResult(host, 'Host is not connected');
+    const started = Date.now();
+    runtime.emit({
+      type: 'host-start',
+      name: call.tool,
+      host,
+      ...(call.activity ? { command: redactor.redact(call.activity) } : {}),
+    });
+    const outcome = await attempt(new HostTarget(runtime, host), started);
+    if (outcome.status === 'failed') return failedHostResult(host, started, outcome.reason);
+    const base = { host, durationMs: Date.now() - started, stderr: '' };
+    if (outcome.status === 'blocked') {
+      runtime.emit({ type: 'blocked', name: call.tool, reason: outcome.reason, hosts: [host] });
+      return { ...base, status: 'blocked', exitCode: null, stdout: '', skippedReason: outcome.reason };
+    }
+    return { ...base, status: 'ok', exitCode: 0, stdout: outcome.text, ...outcome.host };
+  });
+  const done = results.filter((entry) => entry.status === 'ok').length;
+  return {
+    tool: call.tool,
+    ok: results.every((entry) => entry.status === 'ok' || entry.status === 'skipped'),
+    summary: redactor.redact(call.summary(`on ${done}/${results.length} hosts`, results)),
+    results,
+  };
 }
 
-/** Record a file action rejected by target containment, before any I/O. */
-async function auditContainment(
+function positive(value: unknown, fallback: number): number {
+  return typeof value === 'number' && value > 0 ? Math.floor(value) : fallback;
+}
+
+/** Ask once before a sensitive read, for the workspace file or for the whole host list. */
+async function approveSensitiveRead(
   runtime: ToolRuntime,
   context: ToolContext,
-  action: 'read' | 'write',
-  hosts: string[],
+  scope: FileScope,
   path: string,
-): Promise<void> {
-  for (const host of hosts) {
-    await runtime.writeAudit(
-      toolAuditEntry(context, runtime.options.redactor, runtime.options.cwd, {
-        host,
-        command: `${action === 'read' ? 'read_file' : 'write_file'} ${path} (target denied)`,
-        risk: action === 'read' ? 'read-only' : 'modifying',
-        approvalSource: 'policy',
-        action,
-        scope: 'remote',
-        decision: 'deny',
-        rule: 'target.containment',
-        path,
-        capabilities: action === 'read' ? ['read'] : ['write'],
-      }),
-    );
+): Promise<CommandApprovalResult | undefined> {
+  const { approvals, targets } = runtime.options;
+  if (scope.workspace) {
+    const absolute = scope.workspace.resolve(path);
+    return classifyReadPath(absolute, localPlatform()) === 'sensitive'
+      ? approvals.approveLocalRead(absolute, context.signal, 'sensitive')
+      : undefined;
   }
-}
-
-function remoteWriteBackend(runtime: ToolRuntime, host: string): FileWriteBackend {
-  return {
-    snapshot: (path) => readSnapshot(runtime, host, path),
-    writeAtomic: async (path, content, { mode, previous }) => {
-      const written = await runtime.options.sessions.writeFileAtomic(host, path, content, {
-        mode,
-        expected: {
-          exists: previous.exists,
-          size: previous.size,
-          mode: previous.mode,
-          ...(previous.uid !== undefined ? { uid: previous.uid } : {}),
-          ...(previous.gid !== undefined ? { gid: previous.gid } : {}),
-          ...(previous.mtimeMs !== undefined ? { mtimeMs: previous.mtimeMs } : {}),
-          hash: previous.hash,
-        },
-        backup: previous.exists,
-        timeoutMs: runtime.options.config.commandTimeoutMs,
-      });
-      return {
-        size: Buffer.byteLength(content, 'utf8'),
-        ...(written.backupPath ? { backupPath: written.backupPath } : {}),
-      };
-    },
-  };
-}
-
-async function performWrite(
-  runtime: ToolRuntime,
-  args: {
-    tool: 'write_file' | 'edit_file' | 'multi_edit';
-    host: string;
-    path: string;
-    content: string;
-    mode: number;
-    previous: FileSnapshot;
-    started: number;
-    context: ToolContext;
-    sensitivity: PathSensitivity;
-  },
-): Promise<ToolHostResult> {
-  const { options } = runtime;
-  const { tool, host, path, content, mode, previous, started, context, sensitivity } = args;
-  const preview = buildWritePreview(previous.content, content, host, path);
-  const risk = sensitivity === 'critical' ? 'destructive' : 'modifying';
-  let outcome;
-  try {
-    outcome = await executeFileWrite(remoteWriteBackend(runtime, host), {
-      tool,
-      path,
-      content,
-      mode,
-      previous,
-      preview,
-      approve: () => options.approvals.approveWrite(host, path, preview.diff, context.signal, sensitivity),
-      onDenied: async (approval) => {
-        await runtime.writeAudit(
-          toolAuditEntry(context, options.redactor, options.cwd, {
-            host,
-            command: `${tool} ${path} (denied)`,
-            risk,
-            approvalSource: approval.source,
-            exitCode: null,
-            durationMs: Date.now() - started,
-            action: 'write',
-            scope: 'remote',
-            decision: 'deny',
-            path,
-            ...(approval.rule ? { policyRule: approval.rule } : {}),
-            ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
-          }),
-        );
-      },
-      onWritten: async (written, approval) => {
-        const bytes = Buffer.byteLength(content, 'utf8');
-        const backup = written.backupPath ? `, backup ${written.backupPath}` : '';
-        await runtime.writeAudit(
-          toolAuditEntry(context, options.redactor, options.cwd, {
-            host,
-            command: `${tool} ${path} (${bytes} bytes, mode ${mode.toString(8)}${backup})`,
-            risk,
-            approvalSource: approval.source,
-            exitCode: 0,
-            durationMs: Date.now() - started,
-            action: 'write',
-            scope: 'remote',
-            decision: 'allow',
-            path,
-            ...(approval.rule ? { policyRule: approval.rule } : {}),
-            ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
-          }),
-        );
-      },
-    });
-  } catch (error) {
-    return failedHostResult(host, started, error);
-  }
-  if (!outcome.approved) {
-    runtime.emit({ type: 'blocked', name: tool, reason: outcome.approval.reason ?? 'Write denied', hosts: [host] });
-    return {
-      host,
-      status: 'blocked',
-      exitCode: null,
-      durationMs: Date.now() - started,
-      stdout: '',
-      stderr: '',
-      skippedReason: outcome.approval.reason ?? 'Write denied',
-    };
-  }
-  const bytes = Buffer.byteLength(content, 'utf8');
-  return {
-    host,
-    status: 'ok',
-    exitCode: 0,
-    durationMs: Date.now() - started,
-    stdout:
-      tool === 'edit_file'
-        ? `Edited ${path} (${bytes} bytes)`
-        : `Wrote ${bytes} bytes to ${path}`,
-    stderr: '',
-    ...(!preview.abbreviated && preview.diff.length <= TRANSCRIPT_DIFF_CHARS
-      ? { diff: preview.diff }
-      : {}),
-  };
+  return scope.hosts.some(
+    (host) => classifyReadPath(path, targets.profile(host).platform) === 'sensitive',
+  )
+    ? approvals.approveRead(scope.hosts, path, context.signal, 'sensitive')
+    : undefined;
 }
 
 export async function readFile(
@@ -220,493 +133,368 @@ export async function readFile(
   input: Record<string, unknown>,
   context: ToolContext,
 ): Promise<ToolResult> {
-  const { options } = runtime;
-  const attemptedPath = typeof input.path === 'string' ? input.path.trim() : '';
-  const validation = runtime.validateHosts(input.hosts, context);
-  if (validation.blocked) {
-    const malformed = validation.blocked[0]?.startsWith('hosts must') === true;
-    if (!malformed) {
-      await auditContainment(runtime, context, 'read', validation.blocked, attemptedPath);
-    }
-    return runtime.blockedResult(
-      'read_file',
-      validation.blocked,
-      malformed
-        ? validation.blocked[0]!
-        : `BLOCKED: attempted to read outside the current target set: ${validation.blocked.join(', ')}`,
-    );
-  }
-  const path = attemptedPath;
-  if (!path) return runtime.blockedResult('read_file', validation.hosts, 'path must be a non-empty string');
+  const { config, redactor } = runtime.options;
+  const path = textInput(input, 'path');
+  const scope = await openFileScope(runtime, context, input, {
+    tool: 'read_file',
+    action: 'read',
+    verb: 'read',
+    capability: 'read',
+    path,
+  });
+  if ('blocked' in scope) return scope.blocked;
+  if (!path) return scope.refuse('path must be a non-empty string');
   const lineMode = typeof input.line_offset === 'number' || typeof input.line_limit === 'number';
   if (lineMode && (input.offset !== undefined || input.max_bytes !== undefined)) {
-    return runtime.blockedResult('read_file', validation.hosts, 'use either line_offset/line_limit or offset/max_bytes, not both');
+    return scope.refuse('use either line_offset/line_limit or offset/max_bytes, not both');
   }
-  const lineOffset =
-    typeof input.line_offset === 'number' && input.line_offset > 0
-      ? Math.floor(input.line_offset)
-      : 1;
-  const lineLimit =
-    typeof input.line_limit === 'number' && input.line_limit > 0
-      ? Math.min(2_000, Math.floor(input.line_limit))
-      : 200;
-  const resultLimit = Math.max(1_024, (options.config.maxToolResultChars ?? 12_000) - 1_024);
-  const requestedBytes =
-    typeof input.max_bytes === 'number' && input.max_bytes > 0
-      ? Math.min(input.max_bytes, options.config.maxOutputBytes)
-      : options.config.maxOutputBytes;
-  const maxBytes = Math.min(requestedBytes, resultLimit);
-  const offset =
-    typeof input.offset === 'number' && input.offset > 0 ? Math.floor(input.offset) : 0;
+  const lineOffset = positive(input.line_offset, 1);
+  const lineLimit = Math.min(MAX_LINE_LIMIT, positive(input.line_limit, DEFAULT_LINE_LIMIT));
+  const offset = positive(input.offset, 0);
+  const maxBytes = Math.min(
+    positive(input.max_bytes, Infinity),
+    config.maxOutputBytes,
+    // Leave room for the result header, so the model receives the whole slice.
+    Math.max(1_024, (config.maxToolResultChars ?? 12_000) - 1_024),
+  );
 
-  const profiles = validation.hosts.map((host) => options.targets.profile(host));
-  const unsupported = profiles.find((profile) => !profile.supportsSftp);
-  if (unsupported) {
-    return runtime.blockedResult(
-      'read_file',
-      validation.hosts,
-      `Target profile ${profileLabel(unsupported)} has no SFTP file access.`,
-    );
+  let approval: CommandApprovalResult | undefined;
+  try {
+    approval = await approveSensitiveRead(runtime, context, scope, path);
+  } catch (error) {
+    if (!scope.workspace) throw error;
+    return scope.refuse(redactor.redact((error as Error).message));
   }
-  const sensitivity: PathSensitivity = profiles.some(
-    (profile) => classifyReadPath(path, profile.platform) === 'sensitive',
-  )
-    ? 'sensitive'
-    : 'normal';
-  const approval =
-    sensitivity === 'sensitive'
-      ? await options.approvals.approveRead(validation.hosts, path, context.signal, sensitivity)
-      : undefined;
+  const audit = (target: { host: string; scope: 'local' | 'remote' }, entry: object): Promise<void> =>
+    auditTool(runtime, context, {
+      host: target.host,
+      scope: target.scope,
+      command: `read_file ${path}`,
+      risk: 'read-only',
+      approvalSource: approval?.source ?? 'auto',
+      action: 'read',
+      path,
+      policyRule: approval?.rule ?? 'read.allow',
+      capabilities: approval?.capabilities ?? ['read'],
+      ...entry,
+    });
   if (approval && !approval.approved) {
-    for (const host of validation.hosts) {
-      await runtime.writeAudit(
-        toolAuditEntry(context, options.redactor, options.cwd, {
-          host,
-          command: `read_file ${path} (denied)`,
-          risk: 'read-only',
+    const denied = scope.hosts ?? ['local'];
+    for (const host of denied) {
+      await audit({ host, scope: scope.hosts ? 'remote' : 'local' }, { decision: 'deny' });
+    }
+    return scope.refuse(approval.reason ?? 'Sensitive read denied');
+  }
+
+  return onTargets(runtime, scope, {
+    tool: 'read_file',
+    run: async (target, started) => {
+      const file = await (lineMode
+        ? target.read(path, WRITE_LIMIT_BYTES)
+        : target.read(path, maxBytes, offset));
+      // Remote byte reads stay available for NUL-separated files such as /proc/<pid>/cmdline.
+      if ((lineMode || target.scope === 'local') && file.content.includes('\u0000')) {
+        return { status: 'failed', reason: `binary files are not supported by read_file: ${path}` };
+      }
+      let text = file.content;
+      let range = '';
+      let summary: string;
+      if (lineMode) {
+        const slice = sliceLines(file.content, lineOffset, lineLimit);
+        text = slice.text || '(no lines in range)';
+        range = ` lines ${slice.start}-${slice.end}`;
+        const next = slice.next ? `; next line ${slice.next}` : '';
+        const note = file.truncated ? ' (file larger than 1 MiB; only the first 1 MiB was scanned)' : '';
+        summary = `Read ${path}${range} of ${slice.totalLines}${next}${note}`;
+      } else {
+        const from = offset > 0 ? `, offset ${offset}` : '';
+        const next = offset + Buffer.byteLength(file.content, 'utf8');
+        summary = `Read ${path} (${file.size} bytes${from}${file.truncated ? `, truncated; next offset ${next}` : ''})`;
+      }
+      text = redactor.redact(text);
+      if (target.scope === 'remote') {
+        runtime.emit({ type: 'host-data', host: target.host, stream: 'stdout', chunk: text });
+      }
+      await audit(target, {
+        command: `read_file ${path}${range}`,
+        exitCode: 0,
+        durationMs: Date.now() - started,
+        decision: 'allow',
+      });
+      return {
+        status: 'ok',
+        text,
+        summary,
+        ...(file.truncated ? { host: { truncated: true, originalBytes: file.size } } : {}),
+      };
+    },
+    summary: (done, results) => {
+      if (lineMode) return `Read ${path} lines ${lineOffset}-${lineOffset + lineLimit - 1} ${done}`;
+      const from = offset > 0 ? ` from offset ${offset}` : '';
+      return `Read ${path}${from} ${done}${results.some((entry) => entry.truncated) ? ', truncated' : ''}`;
+    },
+  });
+}
+
+/**
+ * Shared flow of every text change: snapshot, compute the new content, show
+ * the diff, ask, write atomically against the approved snapshot, and audit.
+ */
+async function changeFile(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  context: ToolContext,
+  change: {
+    tool: 'write_file' | 'edit_file' | 'multi_edit';
+    verb: 'write' | 'edit';
+    /** Reason the input is unusable, checked before any I/O. */
+    invalid: string | false;
+    mode?: number;
+    /** New content, or why the change does not apply to this file. */
+    apply(previous: string): ApplyEditsResult;
+    summary: string;
+  },
+): Promise<ToolResult> {
+  const path = textInput(input, 'path');
+  const { tool, verb } = change;
+  const scope = await openFileScope(runtime, context, input, {
+    tool,
+    action: 'write',
+    verb,
+    capability: 'write',
+    path,
+  });
+  if ('blocked' in scope) return scope.blocked;
+  if (!path) return scope.refuse('path must be a non-empty string');
+  if (change.invalid) return scope.refuse(change.invalid);
+
+  return onTargets(runtime, scope, {
+    tool,
+    activity: `${verb} ${path}`,
+    run: async (target, started) => {
+      const previous = await target.snapshot(path);
+      if (verb === 'edit' && !previous.exists) {
+        return { status: 'failed', reason: `file ${path} does not exist` };
+      }
+      const next = change.apply(previous.content);
+      if (!next.ok) return { status: 'failed', reason: next.error };
+      const bytes = Buffer.byteLength(next.content, 'utf8');
+      if (bytes > WRITE_LIMIT_BYTES) {
+        return { status: 'failed', reason: 'edited content exceeds the 1 MiB write limit' };
+      }
+      const mode = change.mode ?? previous.mode;
+      const preview = target.preview(path, previous.content, next.content);
+      const approval = await target.approveWrite(path, preview.diff, context.signal);
+      const audit = (entry: { command: string; exitCode: number | null; decision: 'allow' | 'deny' }) =>
+        auditTool(runtime, context, {
+          host: target.host,
+          scope: target.scope,
+          risk: target.writeSensitivity(path) === 'critical' ? 'destructive' : 'modifying',
           approvalSource: approval.source,
-          exitCode: null,
-          action: 'read',
-          scope: 'remote',
-          decision: 'deny',
+          durationMs: Date.now() - started,
+          action: 'write',
           path,
           ...(approval.rule ? { policyRule: approval.rule } : {}),
           ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
-        }),
-      );
-    }
-    return runtime.blockedResult(
-      'read_file',
-      validation.hosts,
-      approval.reason ?? 'Sensitive read denied',
-    );
-  }
-
-  const results = await mapLimit(validation.hosts, options.config.concurrency, async (host): Promise<ToolHostResult> => {
-    if (options.sessions.status(host) !== 'connected') return skippedHostResult(host, 'Host is not connected');
-    runtime.emit({ type: 'host-start', name: 'read_file', host });
-    const started = Date.now();
-    try {
-      if (lineMode) {
-        const file = await options.sessions.readFile(
-          host,
-          path,
-          WRITE_LIMIT_BYTES,
-          options.config.commandTimeoutMs,
-          0,
-        );
-        if (file.content.includes('\u0000')) {
-          return {
-            host,
-            status: 'failed',
-            exitCode: null,
-            durationMs: Date.now() - started,
-            stdout: '',
-            stderr: '',
-            error: 'binary files are not supported by read_file line mode',
-          };
-        }
-        const slice = sliceLines(file.content, lineOffset, lineLimit);
-        const note = file.truncated ? ' (file larger than 1 MiB; only the first 1 MiB was scanned)' : '';
-        const next = slice.next ? `; next line ${slice.next}` : '';
-        const result: ToolHostResult = {
-          host,
-          status: 'ok',
-          exitCode: 0,
-          durationMs: Date.now() - started,
-          stdout: options.redactor.redact(slice.text || '(no lines in range)'),
-          stderr: '',
-          ...(file.truncated ? { truncated: true, originalBytes: file.size } : {}),
-        };
-        runtime.emit({ type: 'host-data', host, stream: 'stdout', chunk: result.stdout });
-        await runtime.writeAudit(
-          toolAuditEntry(context, options.redactor, options.cwd, {
-            host,
-            command: `read_file ${path} lines ${slice.start}-${slice.end}${note}${next}`,
-            risk: 'read-only',
-            approvalSource: approval?.source ?? 'auto',
-            exitCode: 0,
-            durationMs: Date.now() - started,
-            action: 'read',
-            scope: 'remote',
-            decision: 'allow',
-            path,
-            policyRule: approval?.rule ?? 'read.allow',
-            capabilities: approval?.capabilities ?? ['read'],
-          }),
-        );
-        return result;
+          ...entry,
+        });
+      if (!approval.approved) {
+        await audit({ command: `${tool} ${path} (denied)`, exitCode: null, decision: 'deny' });
+        return { status: 'blocked', reason: approval.reason ?? 'Write denied' };
       }
-      const file = await options.sessions.readFile(
-        host,
-        path,
-        maxBytes,
-        options.config.commandTimeoutMs,
-        offset,
-      );
-      const content = options.redactor.redact(file.content);
-      const result: ToolHostResult = {
-        host,
-        status: 'ok',
+      const { backupPath } = await target.writeAtomic(path, next.content, { mode, previous });
+      const backup = backupPath ? `, backup ${backupPath}` : '';
+      await audit({
+        command: `${tool} ${path} (${bytes} bytes, mode ${mode.toString(8)}${backup})`,
         exitCode: 0,
-        durationMs: Date.now() - started,
-        stdout: content,
-        stderr: '',
-        ...(file.truncated ? { truncated: true, originalBytes: file.size } : {}),
+        decision: 'allow',
+      });
+      const written = verb === 'edit' ? change.summary : `Wrote ${bytes} bytes to ${path}`;
+      return {
+        status: 'ok',
+        text: target.scope === 'local' ? '' : written,
+        summary: written,
+        ...(target.scope === 'local'
+          ? { data: { path, size: bytes, mode, ...(backupPath ? { backupPath } : {}) } }
+          : {}),
+        ...(!preview.abbreviated && preview.diff.length <= TRANSCRIPT_DIFF_CHARS
+          ? { host: { diff: preview.diff } }
+          : {}),
       };
-      runtime.emit({ type: 'host-data', host, stream: 'stdout', chunk: content });
-      await runtime.writeAudit(
-        toolAuditEntry(context, options.redactor, options.cwd, {
-          host,
-          command: `read_file ${path}`,
+    },
+    summary: (done) => `${change.summary} ${done}`,
+  });
+}
+
+export function writeFile(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolResult> {
+  const { content, mode } = input;
+  const invalid =
+    typeof content !== 'string'
+      ? 'content must be a string'
+      : Buffer.byteLength(content, 'utf8') > WRITE_LIMIT_BYTES
+        ? 'content exceeds the 1 MiB write limit'
+        : mode !== undefined &&
+            !(typeof mode === 'number' && Number.isInteger(mode) && mode >= 0 && mode <= 0o777)
+          ? 'mode must be an integer between 0 and 0777'
+          : false;
+  return changeFile(runtime, input, context, {
+    tool: 'write_file',
+    verb: 'write',
+    invalid,
+    ...(typeof mode === 'number' ? { mode } : {}),
+    apply: () => ({ ok: true, content: content as string }),
+    summary: `Wrote ${textInput(input, 'path')}`,
+  });
+}
+
+export function editFile(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolResult> {
+  const { old_text: oldText, new_text: newText } = input;
+  const replaceAll = input.replace_all === true;
+  return changeFile(runtime, input, context, {
+    tool: 'edit_file',
+    verb: 'edit',
+    invalid:
+      typeof oldText !== 'string' || !oldText
+        ? 'old_text must be a non-empty string'
+        : typeof newText !== 'string'
+          ? 'new_text must be a string'
+          : false,
+    apply: (previous) =>
+      applyEdit(previous, {
+        old_text: oldText as string,
+        new_text: newText as string,
+        replace_all: replaceAll,
+      }),
+    summary: `Edited ${textInput(input, 'path')}${replaceAll ? ' (all occurrences)' : ''}`,
+  });
+}
+
+export function multiEdit(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolResult> {
+  const edits = Array.isArray(input.edits) ? (input.edits as FileEdit[]) : [];
+  return changeFile(runtime, input, context, {
+    tool: 'multi_edit',
+    verb: 'edit',
+    invalid: edits.length === 0 && 'edits must be a non-empty array',
+    apply: (previous) => applyEdits(previous, edits),
+    summary: `Edited ${textInput(input, 'path')} (${edits.length} edits)`,
+  });
+}
+
+function permissions(mode: number | undefined): string {
+  if (mode === undefined) return '?????????';
+  const chars = ['r', 'w', 'x'];
+  let out = '';
+  for (const shift of [6, 3, 0]) {
+    for (let index = 0; index < 3; index++) {
+      out += (mode >> (shift + (2 - index))) & 1 ? chars[index] : '-';
+    }
+  }
+  return out;
+}
+
+/** Stable, model-readable listing that does not depend on a target `ls`. */
+function formatDirectoryEntries(entries: RemoteDirectoryEntry[]): string {
+  return [...entries]
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((entry) => {
+      const type = entry.isSymbolicLink ? 'l' : entry.isDirectory ? 'd' : '-';
+      const owner = entry.uid !== undefined ? String(entry.uid) : '-';
+      const group = entry.gid !== undefined ? String(entry.gid) : '-';
+      const date = entry.mtimeMs
+        ? new Date(entry.mtimeMs).toISOString().replace('T', ' ').slice(0, 19)
+        : '-';
+      const link = entry.isSymbolicLink && entry.longname.includes(' -> ')
+        ? entry.longname.slice(entry.longname.indexOf(' -> '))
+        : '';
+      return `${type}${permissions(entry.mode)} ${owner} ${group} ${String(entry.size).padStart(10)} ${date} ${entry.name}${link}`;
+    })
+    .join('\n');
+}
+
+export async function listFiles(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolResult> {
+  const path = textInput(input, 'path');
+  const directory = path || '.';
+  const scope = await openFileScope(runtime, context, input, {
+    tool: 'list_files',
+    action: 'read',
+    verb: 'list',
+    capability: 'read',
+    path: directory,
+  });
+  if ('blocked' in scope) return scope.blocked;
+  if (scope.workspace) {
+    const { workspace } = scope;
+    const started = Date.now();
+    return onTargets(runtime, scope, {
+      tool: 'list_files',
+      run: async () => {
+        const entries = await workspace.list(path, { includeFiles: true });
+        await auditTool(runtime, context, {
+          host: 'local',
+          scope: 'local',
+          command: `list ${directory}`,
           risk: 'read-only',
-          approvalSource: approval?.source ?? 'auto',
           exitCode: 0,
           durationMs: Date.now() - started,
           action: 'read',
-          scope: 'remote',
           decision: 'allow',
-          path,
-          policyRule: approval?.rule ?? 'read.allow',
-          capabilities: approval?.capabilities ?? ['read'],
-        }),
-      );
-      return result;
-    } catch (error) {
-      return {
-        host,
-        status: 'failed',
-        exitCode: null,
-        durationMs: Date.now() - started,
-        stdout: '',
-        stderr: '',
-        error: options.redactor.redact((error as Error).message),
-      };
-    }
-  });
-  const result: ToolResult = {
-    tool: 'read_file',
-    ok: results.every((entry) => entry.status === 'ok' || entry.status === 'skipped'),
-    summary: lineMode
-      ? `Read ${options.redactor.redact(path)} lines ${lineOffset}-${lineOffset + lineLimit - 1} on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts`
-      : `Read ${options.redactor.redact(path)}${offset > 0 ? ` from offset ${offset}` : ''} on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts${results.some((entry) => entry.truncated) ? ', truncated' : ''}`,
-    results,
-  };
-  return result;
-}
-
-export async function writeFile(
-  runtime: ToolRuntime,
-  input: Record<string, unknown>,
-  context: ToolContext,
-): Promise<ToolResult> {
-  const { options } = runtime;
-  const attemptedPath = typeof input.path === 'string' ? input.path.trim() : '';
-  const validation = runtime.validateHosts(input.hosts, context);
-  if (validation.blocked) {
-    const malformed = validation.blocked[0]?.startsWith('hosts must') === true;
-    if (!malformed) {
-      await auditContainment(runtime, context, 'write', validation.blocked, attemptedPath);
-    }
-    return runtime.blockedResult(
-      'write_file',
-      validation.blocked,
-      malformed
-        ? validation.blocked[0]!
-        : `BLOCKED: attempted to write outside the current target set: ${validation.blocked.join(', ')}`,
-    );
-  }
-  const path = attemptedPath;
-  const content = typeof input.content === 'string' ? input.content : undefined;
-  if (!path) return runtime.blockedResult('write_file', validation.hosts, 'path must be a non-empty string');
-  if (content === undefined) return runtime.blockedResult('write_file', validation.hosts, 'content must be a string');
-  if (Buffer.byteLength(content, 'utf8') > WRITE_LIMIT_BYTES) {
-    return runtime.blockedResult('write_file', validation.hosts, 'content exceeds the 1 MiB write limit');
-  }
-  const unsupportedWrite = validation.hosts
-    .map((host) => options.targets.profile(host))
-    .find((profile) => !profile.supportsSftp);
-  if (unsupportedWrite) {
-    return runtime.blockedResult(
-      'write_file',
-      validation.hosts,
-      `Target profile ${profileLabel(unsupportedWrite)} has no SFTP file access.`,
-    );
-  }
-  const explicitMode = typeof input.mode === 'number' ? input.mode : undefined;
-  if (explicitMode !== undefined && (!Number.isInteger(explicitMode) || explicitMode < 0 || explicitMode > 0o777)) {
-    return runtime.blockedResult('write_file', validation.hosts, 'mode must be an integer between 0 and 0777');
-  }
-
-  const results = await mapLimit(validation.hosts, options.config.concurrency, async (host): Promise<ToolHostResult> => {
-    if (options.sessions.status(host) !== 'connected') return skippedHostResult(host, 'Host is not connected');
-    const started = Date.now();
-    runtime.emit({ type: 'host-start', name: 'write_file', host, command: `write ${options.redactor.redact(path)}` });
-    let previous: FileSnapshot;
-    try {
-      previous = await readSnapshot(runtime, host, path);
-    } catch (error) {
-      return failedHostResult(host, started, error);
-    }
-    return performWrite(runtime, {
-      tool: 'write_file',
-      host,
-      path,
-      content,
-      mode: explicitMode ?? previous.mode,
-      previous,
-      started,
-      context,
-      sensitivity: classifyWritePath(path, options.targets.profile(host).platform),
+          path: directory,
+          policyRule: 'read.allow',
+          capabilities: ['read'],
+        });
+        const lines = entries.map(
+          (entry) =>
+            `${entry.type === 'directory' ? 'd' : '-'} ${entry.path}${entry.size !== undefined ? ` (${entry.size} bytes)` : ''}`,
+        );
+        return {
+          status: 'ok',
+          text: lines.join('\n') || '(empty)',
+          summary: `Listed ${entries.length} local entries`,
+        };
+      },
+      summary: () => '',
     });
-  });
-  const result: ToolResult = {
-    tool: 'write_file',
-    ok: results.every((entry) => entry.status === 'ok' || entry.status === 'skipped'),
-    summary: `Wrote ${options.redactor.redact(path)} on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts`,
-    results,
-  };
-  return result;
-}
-
-export async function multiEditFile(
-  runtime: ToolRuntime,
-  input: Record<string, unknown>,
-  context: ToolContext,
-): Promise<ToolResult> {
-  const { options } = runtime;
-  const attemptedPath = typeof input.path === 'string' ? input.path.trim() : '';
-  const edits = Array.isArray(input.edits) ? (input.edits as FileEdit[]) : [];
-  const validation = runtime.validateHosts(input.hosts, context);
-  if (validation.blocked) {
-    const malformed = validation.blocked[0]?.startsWith('hosts must') === true;
-    if (!malformed) {
-      await auditContainment(runtime, context, 'write', validation.blocked, attemptedPath);
-    }
-    return runtime.blockedResult(
-      'multi_edit',
-      validation.blocked,
-      malformed
-        ? validation.blocked[0]!
-        : `BLOCKED: attempted to edit outside the current target set: ${validation.blocked.join(', ')}`,
-    );
   }
-  const path = attemptedPath;
-  if (!path) return runtime.blockedResult('multi_edit', validation.hosts, 'path must be a non-empty string');
-  if (edits.length === 0) {
-    return runtime.blockedResult('multi_edit', validation.hosts, 'edits must be a non-empty array');
+  const { sessions } = runtime.options;
+  if (!sessions.listDirectory) {
+    return scope.refuse('This transport does not support SFTP directory listing.');
   }
-  const unsupported = validation.hosts
-    .map((host) => options.targets.profile(host))
-    .find((profile) => !profile.supportsSftp);
-  if (unsupported) {
-    return runtime.blockedResult(
-      'multi_edit',
-      validation.hosts,
-      `Target profile ${profileLabel(unsupported)} has no SFTP file access.`,
-    );
-  }
-
-  const results = await mapLimit(validation.hosts, options.config.concurrency, async (host): Promise<ToolHostResult> => {
-    if (options.sessions.status(host) !== 'connected') return skippedHostResult(host, 'Host is not connected');
-    const started = Date.now();
-    runtime.emit({ type: 'host-start', name: 'multi_edit', host, command: `edit ${options.redactor.redact(path)}` });
-    let previous: FileSnapshot;
-    try {
-      previous = await readSnapshot(runtime, host, path);
-    } catch (error) {
-      return failedHostResult(host, started, error);
-    }
-    if (!previous.exists) {
-      return {
-        host,
-        status: 'failed',
-        exitCode: null,
-        durationMs: Date.now() - started,
-        stdout: '',
-        stderr: '',
-        error: `file ${path} does not exist`,
-      };
-    }
-    const applied = applyEdits(previous.content, edits);
-    if (!applied.ok) {
-      return {
-        host,
-        status: 'failed',
-        exitCode: null,
-        durationMs: Date.now() - started,
-        stdout: '',
-        stderr: '',
-        error: applied.error,
-      };
-    }
-    if (applied.content === previous.content) {
-      return {
-        host,
-        status: 'failed',
-        exitCode: null,
-        durationMs: Date.now() - started,
-        stdout: '',
-        stderr: '',
-        error: 'the edits made no changes',
-      };
-    }
-    if (Buffer.byteLength(applied.content, 'utf8') > WRITE_LIMIT_BYTES) {
-      return {
-        host,
-        status: 'failed',
-        exitCode: null,
-        durationMs: Date.now() - started,
-        stdout: '',
-        stderr: '',
-        error: 'edited content exceeds the 1 MiB write limit',
-      };
-    }
-    return performWrite(runtime, {
-      tool: 'multi_edit',
-      host,
-      path,
-      content: applied.content,
-      mode: previous.mode,
-      previous,
-      started,
-      context,
-      sensitivity: classifyWritePath(path, options.targets.profile(host).platform),
-    });
-  });
-  return {
-    tool: 'multi_edit',
-    ok: results.every((entry) => entry.status === 'ok' || entry.status === 'skipped'),
-    summary: `Edited ${options.redactor.redact(path)} (${edits.length} edits) on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts`,
-    results,
-  };
-}
-
-export async function editFile(
-  runtime: ToolRuntime,
-  input: Record<string, unknown>,
-  context: ToolContext,
-): Promise<ToolResult> {
-  const { options } = runtime;
-  const attemptedPath = typeof input.path === 'string' ? input.path.trim() : '';
-  const validation = runtime.validateHosts(input.hosts, context);
-  if (validation.blocked) {
-    const malformed = validation.blocked[0]?.startsWith('hosts must') === true;
-    if (!malformed) {
-      await auditContainment(runtime, context, 'write', validation.blocked, attemptedPath);
-    }
-    return runtime.blockedResult(
-      'edit_file',
-      validation.blocked,
-      malformed
-        ? validation.blocked[0]!
-        : `BLOCKED: attempted to edit outside the current target set: ${validation.blocked.join(', ')}`,
-    );
-  }
-  const path = attemptedPath;
-  const oldText = typeof input.old_text === 'string' ? input.old_text : undefined;
-  const newText = typeof input.new_text === 'string' ? input.new_text : undefined;
-  const replaceAll = input.replace_all === true;
-  if (!path) return runtime.blockedResult('edit_file', validation.hosts, 'path must be a non-empty string');
-  if (oldText === undefined || oldText.length === 0) {
-    return runtime.blockedResult('edit_file', validation.hosts, 'old_text must be a non-empty string');
-  }
-  if (newText === undefined) {
-    return runtime.blockedResult('edit_file', validation.hosts, 'new_text must be a string');
-  }
-  const unsupportedEdit = validation.hosts
-    .map((host) => options.targets.profile(host))
-    .find((profile) => !profile.supportsSftp);
-  if (unsupportedEdit) {
-    return runtime.blockedResult(
-      'edit_file',
-      validation.hosts,
-      `Target profile ${profileLabel(unsupportedEdit)} has no SFTP file access.`,
-    );
-  }
-
-  const results = await mapLimit(validation.hosts, options.config.concurrency, async (host): Promise<ToolHostResult> => {
-    if (options.sessions.status(host) !== 'connected') return skippedHostResult(host, 'Host is not connected');
-    const started = Date.now();
-    runtime.emit({ type: 'host-start', name: 'edit_file', host, command: `edit ${options.redactor.redact(path)}` });
-    let previous: FileSnapshot;
-    try {
-      previous = await readSnapshot(runtime, host, path);
-    } catch (error) {
-      return failedHostResult(host, started, error);
-    }
-    if (!previous.exists) {
-      return {
-        host,
-        status: 'failed',
-        exitCode: null,
-        durationMs: Date.now() - started,
-        stdout: '',
-        stderr: '',
-        error: `file ${path} does not exist`,
-      };
-    }
-    const applied = applyTextEdit(previous.content, oldText, newText, replaceAll);
-    if (!applied.ok) {
-      return {
-        host,
-        status: 'failed',
-        exitCode: null,
-        durationMs: Date.now() - started,
-        stdout: '',
-        stderr: '',
-        error: applied.error,
-      };
-    }
-    const nextContent = applied.content;
-    if (Buffer.byteLength(nextContent, 'utf8') > WRITE_LIMIT_BYTES) {
-      return {
-        host,
-        status: 'failed',
-        exitCode: null,
-        durationMs: Date.now() - started,
-        stdout: '',
-        stderr: '',
-        error: 'edited content exceeds the 1 MiB write limit',
-      };
-    }
-    return performWrite(runtime, {
-      tool: 'edit_file',
-      host,
-      path,
-      content: nextContent,
-      mode: previous.mode,
-      previous,
-      started,
-      context,
-      sensitivity: classifyWritePath(path, options.targets.profile(host).platform),
-    });
-  });
-  const result: ToolResult = {
-    tool: 'edit_file',
-    ok: results.every((entry) => entry.status === 'ok' || entry.status === 'skipped'),
-    summary: `Edited ${options.redactor.redact(path)}${replaceAll ? ' (all occurrences)' : ''} on ${results.filter((entry) => entry.status === 'ok').length}/${results.length} hosts`,
-    results,
-  };
-  return result;
+  const timeoutMs = operationTimeout(runtime, input);
+  const result = await runCommand(
+    runtime,
+    { hosts: scope.hosts, command: `list ${directory}` },
+    context,
+    {
+      name: 'list_files',
+      action: 'read',
+      capabilities: ['read'],
+      risk: 'read-only',
+      reason: `Lists ${directory} over SFTP.`,
+      path: directory,
+      execute: async (host) => {
+        const started = Date.now();
+        return sftpResult(
+          formatDirectoryEntries(await sessions.listDirectory!(host, directory, timeoutMs)),
+          started,
+        );
+      },
+    },
+  );
+  return { ...result, summary: `Listed ${directory} on ${scope.hosts.length} host(s)` };
 }

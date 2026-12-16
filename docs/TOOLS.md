@@ -25,7 +25,7 @@ approval, and audit rules.
 | `edit_file` | Replaces one exact text block in a workspace file; `replace_all` replaces every occurrence. | Replaces one exact text block on each target host; `replace_all` replaces every occurrence. |
 | `multi_edit` | Applies several ordered edits to one workspace file in one approval and one diff. | Applies several ordered edits to one target file in one approval and one diff. |
 | `delete_file` | Moves the entry to `.opsh/trash` after a destructive approval. | Deletes permanently over SFTP on each target host after a destructive approval; directories need `recursive`. |
-| `move_file` | Renames inside the workspace; an existing destination is refused. | Renames over SFTP on each target host; an existing destination file is replaced. |
+| `move_file` | Renames inside the workspace; an existing destination is refused. | Renames over SFTP on each target host; an existing destination is refused. |
 | `mkdir` | Creates a directory, including parents, in the workspace. | Creates a directory, including parents, over SFTP on each target host. |
 | `run_command` | Runs a shell command in the workspace with your local user privileges. Always asks; not sandboxed. | Runs a shell command on each target host with risk classification and approvals. |
 
@@ -195,8 +195,9 @@ Remote operations keep the existing safety model:
   needs no `ls`, `rm`, `mv`, or `mkdir`; vendor profiles have no SFTP and these
   tools fail closed.
 - `grep` and `glob` use native `grep`/`find` on resolved Linux targets, with
-  exclusions for common build directories. Other profiles, and unresolved
-  targets, use the bounded SFTP walker. With either method, `grep`
+  exclusions for common build directories. Other profiles, unresolved targets,
+  and hosts whose `grep` lacks the needed options use the bounded SFTP walker.
+  Both return the same format as a local search. With either method, `grep`
   applies the sensitive-path rules of `read_file` to each file and returns
   nothing from the sensitive ones; `glob` can still list their names.
 - `move_file` and `mkdir` on a critical path such as `/etc` carry the
@@ -239,11 +240,14 @@ and runbook runs fail closed for local mutations, transfers, and local commands.
 
 ## Architecture
 
-- `src/tools/executor/unified.ts` resolves `scope` and routes the operation.
-- `src/tools/executor/local.ts` implements workspace reads, writes, edits,
-  deletes, moves, mkdir, and local command execution.
-- `src/tools/executor/files.ts` and `src/tools/executor/commands.ts` implement
-  the remote file and command paths.
+- `src/tools/executor/scope.ts` resolves `scope`, checks target containment, and
+  opens the workspace or the hosts for a file tool.
+- `src/tools/executor/files.ts` (read, write, edit, list), `search.ts` (glob,
+  grep), and `pathOps.ts` (delete, move, mkdir) hold one implementation per tool
+  for both scopes. `fileOps.ts` has the two file backends they use.
+- `src/tools/executor/transfer.ts` uploads and downloads files.
+- `src/tools/executor/shell.ts` routes `run_command` and runs local commands;
+  `commands.ts` runs every remote action.
 - `src/tools/executor/edits.ts` applies ordered exact edits for `edit_file` and
   `multi_edit`.
 - `src/tools/executor/outputs.ts` persists redacted output for `read_output`.
@@ -257,8 +261,8 @@ and runbook runs fail closed for local mutations, transfers, and local commands.
 - `src/safety/approval.ts` and `src/safety/policy.ts` map capabilities, scope,
   and risk to `allow`, `ask`, or `deny`.
 - `src/tools/registry.ts` is the single model-facing catalog. Each tool
-  declares a zod input schema, plan/parallel/plan-gate metadata, and one
-  handler. `toolsForMode` hides mutations in plan mode and transfers when a
+  declares a zod input schema, plan/parallel/plan-gate metadata, its transcript
+  label and summary, and one handler. `toolsForMode` hides mutations in plan mode and transfers when a
   workspace or target set is unavailable, and every model call is validated
   before it reaches the executor. Invalid arguments return a repair message
   with the failing paths instead of an opaque tool failure.

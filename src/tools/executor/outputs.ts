@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { outputsDir } from '../../util/paths.js';
+import { auditTool } from './audit.js';
 import type { ToolRuntime } from './runtime.js';
 import type { ToolContext, ToolResult } from './types.js';
 
@@ -89,18 +90,11 @@ export async function readOutput(
     const truncated = offset + slice.length < data.length;
     const text = runtime.options.redactor.redact(slice.toString('utf8'));
     const host = meta?.host ?? 'local';
-    await runtime.writeAudit({
-      ts: new Date().toISOString(),
-      taskId: context.taskId,
+    await auditTool(runtime, context, {
       host,
       command: `read_output ${id} ${stream}`,
       risk: 'read-only',
-      approvalSource: 'auto',
       exitCode: 0,
-      durationMs: 0,
-      timedOut: false,
-      userPrompt: runtime.options.redactor.redact(context.prompt ?? ''),
-      cwd: runtime.options.cwd ?? process.cwd(),
       action: 'read',
       scope: host === 'local' ? 'local' : 'remote',
       decision: 'allow',
