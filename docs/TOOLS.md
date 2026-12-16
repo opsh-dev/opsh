@@ -194,8 +194,12 @@ Remote operations keep the existing safety model:
   needs no `ls`, `rm`, `mv`, or `mkdir`; vendor profiles have no SFTP and these
   tools fail closed.
 - `grep` and `glob` use native `grep`/`find` on resolved Linux targets, with
-  exclusions for sensitive files and common build directories. Other profiles,
-  and unresolved targets, use the bounded SFTP walker.
+  exclusions for common build directories. Other profiles, and unresolved
+  targets, use the bounded SFTP walker. With either method, `grep`
+  applies the sensitive-path rules of `read_file` to each file and returns
+  nothing from the sensitive ones; `glob` can still list their names.
+- `move_file` and `mkdir` on a critical path such as `/etc` carry the
+  destructive risk, like `write_file`. For a move, either path counts.
 - Remote recursive delete walks the tree with `lstat`, removes symlinks instead
   of following them, and refuses more than 10,000 entries or 32 levels below the
   requested path.

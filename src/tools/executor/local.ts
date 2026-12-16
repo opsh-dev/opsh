@@ -29,6 +29,7 @@ import {
   MAX_SEARCH_BYTES,
   normalizeSearchPattern,
   MAX_SEARCH_FILES,
+  searchCommand,
   searchLimit,
   type GrepMatch,
 } from './search.js';
@@ -152,7 +153,7 @@ export async function localGlob(
     }
     const truncated = entries.length > MAX_SEARCH_FILES || paths.length >= limit;
     const text = runtime.options.redactor.redact(formatGlob(paths.slice(0, limit), truncated));
-    await auditLocal(runtime, context, 'read', `glob ${pattern} ${path}`.trim(), 'allow', path || '.');
+    await auditLocal(runtime, context, 'read', searchCommand('glob', input), 'allow', path || '.');
     return localToolResult(
       'glob',
       paths.length > 0 ? `Found ${paths.length} files` : 'No files found',
@@ -207,7 +208,7 @@ export async function localGrep(
       runtime,
       context,
       'read',
-      `grep ${pattern} ${path}`.trim(),
+      searchCommand('grep', input),
       'allow',
       path || '.',
     );
@@ -277,7 +278,7 @@ export async function localRead(
       return localToolResult(
         'read_file',
         `Read ${path} lines ${slice.start}-${slice.end} of ${slice.totalLines}${next}${note}`,
-        slice.text || '(no lines in range)',
+        runtime.options.redactor.redact(slice.text || '(no lines in range)'),
         started,
       );
     }

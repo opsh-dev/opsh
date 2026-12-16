@@ -185,6 +185,22 @@ export function formatGlob(paths: readonly string[], truncated: boolean): string
   return lines.join('\n');
 }
 
+/** Audited description of a search, including every option that changes what it reads. */
+export function searchCommand(tool: 'grep' | 'glob', input: Record<string, unknown>): string {
+  const text = (key: string): string =>
+    typeof input[key] === 'string' ? (input[key] as string).trim() : '';
+  return [
+    tool,
+    text('pattern'),
+    text('path'),
+    ...(tool === 'grep' && text('include') ? [`include=${text('include')}`] : []),
+    ...(tool === 'grep' && input.literal === true ? ['literal'] : []),
+    ...(tool === 'grep' && input.caseSensitive === false ? ['ignore-case'] : []),
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 function joinRemote(directory: string, name: string): string {
   if (!directory || directory === '.') return name;
   return directory.endsWith('/') ? `${directory}${name}` : `${directory}/${name}`;
@@ -240,11 +256,24 @@ function relativeRemote(file: string, root: string): string {
 }
 
 
+/**
+ * Keep a search root an operand. Quoting does not stop `find` or `grep` from
+ * reading a leading `-` as an option, and `find -delete` removes files.
+ */
+function operandPath(value: string): string {
+  return value.startsWith('-') ? `./${value}` : value;
+}
+
 /** Single-quote a POSIX shell argument. Linux-native search only. */
 function quotePosix(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
+/**
+ * Cheap prefilter so common secret files are not opened and do not use up the
+ * line limit. It is not the safety rule: `classifyReadPath` decides per file
+ * on the results.
+ */
 const NATIVE_EXCLUDES = [
   '--exclude-dir=.git',
   '--exclude-dir=.hg',
@@ -266,12 +295,19 @@ const NATIVE_EXCLUDES = [
   '--exclude=*.pfx',
   '--exclude=.env',
   '--exclude=.env.*',
+  '--exclude=ssh_host_*_key',
   '--exclude=credentials',
+  '--exclude=credentials.*',
+  '--exclude=secret',
+  '--exclude=secret.*',
   '--exclude=secrets*',
+  '--exclude=token',
+  '--exclude=token.*',
   '--exclude=tokens*',
   '--exclude=shadow',
   '--exclude=gshadow',
   '--exclude=sudoers',
+  '--exclude-dir=sudoers.d',
   '--exclude=authorized_keys',
   '--exclude=master.passwd',
   '--exclude=passwd.edit',
@@ -357,11 +393,14 @@ async function nativeSearch(
     '-r',
     '-n',
     '-I',
+    // Always print the file name, ended by NUL, so each line maps to one path.
+    '-H',
+    '-Z',
     '-m',
     String(limit),
     ...(literal ? ['-F'] : []),
     ...(caseSensitive ? [] : ['-i']),
-    ...(include ? [`--include=${include}`] : []),
+    ...(include ? [`--include=${quotePosix(include)}`] : []),
     ...NATIVE_EXCLUDES,
     '-e',
     quotePosix(pattern),
@@ -373,10 +412,27 @@ async function nativeSearch(
   if (exec.exitCode !== 0 && exec.exitCode !== 1) return undefined;
   const lines = exec.stdout.split(/\r?\n/).filter(Boolean);
   const truncated = lines.length > limit;
-  const body = lines.slice(0, limit).join('\n');
+  const matches: string[] = [];
+  let skippedSensitive = false;
+  for (const line of lines.slice(0, limit)) {
+    const end = line.indexOf('\0');
+    // Without a file name the line cannot be classified, so it is not returned.
+    if (end < 0) continue;
+    const file = line.slice(0, end);
+    if (classifyReadPath(file, profile.platform) === 'sensitive') {
+      skippedSensitive = true;
+      continue;
+    }
+    matches.push(`${file}:${line.slice(end + 1)}`);
+  }
+  const output = [matches.join('\n') || 'No matches found'];
+  if (truncated) {
+    output.push('', '(Results are truncated; narrow the path, include, or pattern.)');
+  }
+  if (skippedSensitive) output.push('(Sensitive files were skipped.)');
   return {
     exitCode: exec.exitCode,
-    stdout: truncated ? `${body}\n\n(Results are truncated; narrow the path, include, or pattern.)` : body || 'No matches found',
+    stdout: output.join('\n'),
     stderr: '',
     durationMs: Date.now() - started,
     timedOut: exec.timedOut,
@@ -403,7 +459,7 @@ export async function remoteSearch(
   const literal = input.literal === true;
   const caseSensitive = input.caseSensitive !== false;
   const limit = searchLimit(input.limit);
-  const root = path || '.';
+  const root = operandPath(path || '.');
   const effectivePattern = normalizeSearchPattern(pattern, root);
   const effectiveInclude = normalizeSearchPattern(include, root);
   const timeoutMs = runtime.options.config.commandTimeoutMs;

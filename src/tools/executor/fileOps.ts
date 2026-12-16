@@ -8,7 +8,6 @@ export const WRITE_LIMIT_BYTES = 1024 * 1024;
 const DIFF_TIMEOUT_MS = 500;
 const MAX_DIFF_EDIT_LENGTH = 20_000;
 const LARGE_WRITE_PREVIEW_CHARS = 6_000;
-const LOCAL_DIFF_CHARS = 20_000;
 
 export interface FileSnapshot {
   exists: boolean;
@@ -71,10 +70,24 @@ export function buildWritePreview(
   host: string,
   path: string,
 ): WritePreview {
+  return writePreview(`/remote/${host}${path}`, `${path} (${host})`, oldText, newText);
+}
+
+/** Local workspace write preview, with the same limits and fallback as a remote one. */
+export function localWritePreview(path: string, previous: string, next: string): WritePreview {
+  return writePreview(`/${path}`, path, previous, next);
+}
+
+function writePreview(
+  label: string,
+  subject: string,
+  oldText: string,
+  newText: string,
+): WritePreview {
   if (oldText.length <= MAX_DIFF_INPUT_CHARS && newText.length <= MAX_DIFF_INPUT_CHARS) {
     const diff = unifiedDiff({
-      oldLabel: `/remote/${host}${path} (current)`,
-      newLabel: `/remote/${host}${path} (new)`,
+      oldLabel: `${label} (current)`,
+      newLabel: `${label} (new)`,
       oldText,
       newText,
       timeoutMs: DIFF_TIMEOUT_MS,
@@ -82,12 +95,16 @@ export function buildWritePreview(
     });
     if (diff !== undefined) return { diff, abbreviated: false };
   }
+  return { diff: largeChangePreview(subject, oldText, newText), abbreviated: true };
+}
 
+/** Sizes and a bounded view of both versions, for changes too large to diff. */
+function largeChangePreview(subject: string, oldText: string, newText: string): string {
   const oldBytes = Buffer.byteLength(oldText, 'utf8');
   const newBytes = Buffer.byteLength(newText, 'utf8');
   const oldSummary = oldText ? `${lineCount(oldText)} lines, ${oldBytes} bytes` : 'new file';
-  const summary = [
-    `Large change on ${path} (${host})`,
+  return [
+    `Large change on ${subject}`,
     `Current: ${oldSummary}`,
     `New: ${lineCount(newText)} lines, ${newBytes} bytes`,
     '',
@@ -98,31 +115,8 @@ export function buildWritePreview(
     previewText(oldText) || '(empty)',
     '',
     '--- new content (preview) ---',
-    previewText(newText),
+    previewText(newText) || '(empty)',
   ].join('\n');
-  return { diff: summary, abbreviated: true };
-}
-
-/** Local workspace write preview, bounded for the approval dialog. */
-export function localWritePreview(
-  path: string,
-  previous: string,
-  next: string,
-): WritePreview {
-  const diff = unifiedDiff({
-    oldLabel: `/${path} (current)`,
-    newLabel: `/${path} (new)`,
-    oldText: previous,
-    newText: next,
-    timeoutMs: DIFF_TIMEOUT_MS,
-    maxEditLength: LOCAL_DIFF_CHARS,
-  });
-  const text = diff ?? 'No inline diff available; review the new content before approving.';
-  const abbreviated = text.length > LOCAL_DIFF_CHARS;
-  return {
-    diff: abbreviated ? `${text.slice(0, LOCAL_DIFF_CHARS)}\n… diff truncated` : text,
-    abbreviated,
-  };
 }
 
 function countOccurrences(text: string, needle: string): number {

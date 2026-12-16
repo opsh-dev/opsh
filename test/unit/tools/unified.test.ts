@@ -61,7 +61,7 @@ async function setup(profile: 'build' | 'plan' = 'build', target = host('web-01'
       if (command.startsWith('grep ')) {
         return {
           exitCode: 0,
-          stdout: '/srv/a.txt:1:remote content\n',
+          stdout: '/srv/a.txt\0' + '1:remote content\n',
           stderr: '',
           timedOut: false,
           remoteKilled: false,

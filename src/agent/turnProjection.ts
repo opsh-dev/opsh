@@ -267,6 +267,7 @@ export function contextTurnFromTask(
     outcomes: action.outcomes.map((outcome) => redactor.redact(outcome)),
     ...(action.detail ? { detail: redactor.redact(action.detail) } : {}),
     ...(action.output ? { output: redactor.redact(action.output) } : {}),
+    ...(action.results ? { results: redactor.redactObject(action.results) } : {}),
   }));
   const used = new Set<number>();
   const steps: ContextStep[] = [];

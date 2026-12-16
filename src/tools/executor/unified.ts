@@ -1,5 +1,7 @@
-import type { ExecResult, RemoteDirectoryEntry } from '../../core/types.js';
+import type { RiskLevel } from '../../config/types.js';
+import type { Capability, ExecResult, RemoteDirectoryEntry } from '../../core/types.js';
 import { profileLabel } from '../../core/profile.js';
+import { classifyWritePath } from '../../safety/paths.js';
 import type { ToolContext, ToolResult } from './types.js';
 import type { ToolRuntime } from './runtime.js';
 import { runCommand as runRemoteCommand } from './commands.js';
@@ -22,7 +24,7 @@ import {
   moveLocal,
   runLocalCommand,
 } from './local.js';
-import { remoteSearch } from './search.js';
+import { remoteSearch, searchCommand } from './search.js';
 
 type Scope = 'local' | 'remote';
 
@@ -107,6 +109,27 @@ function succeeded(stdout: string, started: number): ExecResult {
     remoteKilled: false,
   };
 }
+
+/** Risk and capabilities of a remote path change, matching `write_file` on critical paths. */
+function pathChangeRisk(
+  runtime: ToolRuntime,
+  hosts: string[],
+  paths: string[],
+  base: 'write' | 'delete',
+): { risk: RiskLevel; capabilities: Capability[]; critical: boolean } {
+  const critical = hosts.some((host) => {
+    const { platform } = runtime.options.targets.profile(host);
+    return paths.some((path) => classifyWritePath(path, platform) === 'critical');
+  });
+  return {
+    risk: critical || base === 'delete' ? 'destructive' : 'modifying',
+    capabilities: critical ? [base, 'fs.write.critical'] : [base],
+    critical,
+  };
+}
+
+const CRITICAL_PATH_REASON =
+  'The path is system configuration, a boot file, an account database, or an executable.';
 
 /** Vendor profiles have no SFTP; file tools fail closed rather than fall back to a shell. */
 function unsupportedSftp(runtime: ToolRuntime, hosts: string[]) {
@@ -200,8 +223,7 @@ export async function glob(
   if ('error' in scope) return scopedError(runtime, 'glob', scope.error);
   const pattern = typeof input.pattern === 'string' ? input.pattern.trim() : '';
   if (!pattern) return scopedError(runtime, 'glob', 'pattern must be a non-empty string');
-  const path = pathOf(input);
-  const command = `glob ${pattern}${path ? ` ${path}` : ''}`;
+  const command = searchCommand('glob', input);
   if (scope.scope === 'local') {
     return runTool('glob', () =>
       localGlob(runtime, input, context),
@@ -228,8 +250,7 @@ export async function grep(
   if ('error' in scope) return scopedError(runtime, 'grep', scope.error);
   const pattern = typeof input.pattern === 'string' ? input.pattern.trim() : '';
   if (!pattern) return scopedError(runtime, 'grep', 'pattern must be a non-empty string');
-  const path = pathOf(input);
-  const command = `grep ${pattern}${path ? ` ${path}` : ''}`;
+  const command = searchCommand('grep', input);
   if (scope.scope === 'local') {
     return runTool('grep', () =>
       localGrep(runtime, input, context),
@@ -339,6 +360,7 @@ export async function deleteFile(
     return scopedError(runtime, 'delete_file', 'This transport does not support SFTP deletion.');
   }
   const timeoutMs = sftpTimeout(runtime, input);
+  const change = pathChangeRisk(runtime, scope.hosts, [path], 'delete');
   return runTool('delete_file', async () => {
     const result = await runRemoteCommand(
       runtime,
@@ -347,9 +369,9 @@ export async function deleteFile(
       {
         name: 'delete_file',
         action: 'delete',
-        capabilities: ['delete'],
-        risk: 'destructive',
-        reason: 'Deletes a file or directory on the target.',
+        capabilities: change.capabilities,
+        risk: change.risk,
+        reason: change.critical ? `Deletes a file or directory on the target. ${CRITICAL_PATH_REASON}` : 'Deletes a file or directory on the target.',
         execute: async (host) => {
           const started = Date.now();
           await sessions.deletePath!(host, path, recursive, timeoutMs);
@@ -389,6 +411,7 @@ export async function moveFile(
     return scopedError(runtime, 'move_file', 'This transport does not support SFTP moves.');
   }
   const timeoutMs = sftpTimeout(runtime, input);
+  const change = pathChangeRisk(runtime, scope.hosts, [from, to], 'write');
   return runTool('move_file', async () => {
     const result = await runRemoteCommand(
       runtime,
@@ -397,9 +420,9 @@ export async function moveFile(
       {
         name: 'move_file',
         action: 'move',
-        capabilities: ['write'],
-        risk: 'modifying',
-        reason: 'Moves or renames a file or directory on the target.',
+        capabilities: change.capabilities,
+        risk: change.risk,
+        reason: change.critical ? `Moves or renames a file or directory on the target. ${CRITICAL_PATH_REASON}` : 'Moves or renames a file or directory on the target.',
         execute: async (host) => {
           const started = Date.now();
           await sessions.movePath!(host, from, to, timeoutMs);
@@ -438,6 +461,7 @@ export async function mkdir(
     return scopedError(runtime, 'mkdir', 'This transport does not support SFTP directory creation.');
   }
   const timeoutMs = sftpTimeout(runtime, input);
+  const change = pathChangeRisk(runtime, scope.hosts, [path], 'write');
   return runTool('mkdir', async () => {
     const result = await runRemoteCommand(
       runtime,
@@ -446,9 +470,9 @@ export async function mkdir(
       {
         name: 'mkdir',
         action: 'mkdir',
-        capabilities: ['write'],
-        risk: 'modifying',
-        reason: 'Creates a directory on the target.',
+        capabilities: change.capabilities,
+        risk: change.risk,
+        reason: change.critical ? `Creates a directory on the target. ${CRITICAL_PATH_REASON}` : 'Creates a directory on the target.',
         execute: async (host) => {
           const started = Date.now();
           await sessions.makeDirectory!(host, path, recursive, timeoutMs);
