@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import { resolveTargetProfile } from '../../core/profile.js';
+import { localReadConcern } from '../../safety/localReads.js';
 import { auditTool } from './audit.js';
 import { runCommand as runRemoteCommand } from './commands.js';
 import { persistOutput } from './outputs.js';
@@ -154,7 +156,12 @@ function runLocalProcess(
   });
 }
 
-/** Run one shell command locally, after explicit approval, with timeout/kill. */
+function localShellPlatform(): 'windows' | 'darwin' | 'freebsd' | 'linux' {
+  if (process.platform === 'win32') return 'windows';
+  return process.platform === 'darwin' || process.platform === 'freebsd' ? process.platform : 'linux';
+}
+
+/** Run one shell command locally, after approval unless it is a contained read, with timeout/kill. */
 async function runLocalCommand(
   runtime: ToolRuntime,
   input: Record<string, unknown>,
@@ -168,13 +175,25 @@ async function runLocalCommand(
     return localBlockedResult('run_command', 'sudo is only supported for remote hosts.');
   }
   const timeoutMs = operationTimeout(runtime, input);
-  const risk = runtime.options.classifier.classify(command);
+  const platform = localShellPlatform();
+  // Windows runs local commands through cmd.exe, which no classifier covers.
+  const risk = runtime.options.classifier.classify(
+    command,
+    resolveTargetProfile(platform === 'windows' ? { platform, shell: 'cmd' } : { platform }),
+  );
   try {
+    const concern =
+      risk.level === 'read-only'
+        ? await localReadConcern(command, workspace.root, platform)
+        : risk.known
+          ? risk.description
+          : (risk.reason ?? risk.description);
     const approval = await runtime.options.approvals.approveLocalExec(
       command,
       workspace.root,
       risk.level,
       context.signal,
+      concern,
     );
     const audit = (entry: Partial<LocalProcessOutcome> & { decision: 'allow' | 'deny' }): Promise<void> =>
       auditTool(runtime, context, {

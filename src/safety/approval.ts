@@ -49,6 +49,8 @@ interface GatedAction {
   scope: OperationScope;
   capabilities: Capability[];
   risk: RiskLevel;
+  /** A local command proven to read only ordinary workspace files. */
+  contained?: boolean;
   /** Hosts shown to the operator; a local action omits them. */
   hosts?: string[];
   title: string;
@@ -170,6 +172,7 @@ export class ApprovalManager {
       capabilities,
       risk,
       scope: action.scope,
+      ...(action.contained ? { contained: true } : {}),
     });
     const decided = { rule: policy.rule, capabilities };
     if (policy.outcome === 'deny') {
@@ -331,14 +334,24 @@ export class ApprovalManager {
     );
   }
 
+  /**
+   * One decision for one change on every host. `changes` lists each distinct
+   * diff with the hosts it applies to; all of them are shown.
+   */
   async approveWrite(
-    host: string,
+    changes: readonly { hosts: readonly string[]; diff: string }[],
     path: string,
-    diff: string,
     signal?: AbortSignal,
     sensitivity: PathSensitivity = classifyWritePath(path),
   ): Promise<CommandApprovalResult> {
-    const safeDiff = this.redactor.redact(diff);
+    const hosts = changes.flatMap((change) => change.hosts);
+    const single = hosts.length === 1;
+    const safeDiff = changes
+      .map((change) => {
+        const diff = this.redactor.redact(change.diff);
+        return changes.length === 1 ? diff : `=== ${change.hosts.join(', ')} ===\n${diff}`;
+      })
+      .join('\n\n');
     return this.authorize(
       {
         kind: 'write-file',
@@ -346,11 +359,11 @@ export class ApprovalManager {
         scope: 'remote',
         capabilities: writeCapabilities(sensitivity),
         risk: sensitivity === 'critical' ? 'destructive' : 'modifying',
-        hosts: [host],
-        title: `Write ${path} on ${host}?`,
+        hosts,
+        title: `Write ${path} on ${single ? hosts[0] : `${hosts.length} hosts`}?`,
         detail: (line) => [
           `Path: ${path}`,
-          `Host: ${host}`,
+          single ? `Host: ${hosts[0]}` : `Hosts (${hosts.length}): ${hosts.join(', ')}`,
           line.capabilities,
           line.policy,
           ...(sensitivity === 'critical'
@@ -359,7 +372,8 @@ export class ApprovalManager {
           '',
           safeDiff,
         ],
-        diff: safeDiff,
+        // A dialog with a diff shows only the diff, which would hide the host list.
+        ...(single ? { diff: safeDiff } : {}),
         denied: 'Write denied by the user.',
         unattended: 'File writes',
       },
@@ -496,13 +510,16 @@ export class ApprovalManager {
 
   /**
    * A local command runs with the operator's own account, not inside the
-   * workspace, so it always asks in build mode regardless of its risk label.
+   * workspace, so it asks in build mode unless it is a proven read for which
+   * the containment check found no concern.
    */
   async approveLocalExec(
     command: string,
     cwd: string,
     risk: RiskLevel,
-    signal?: AbortSignal,
+    signal: AbortSignal | undefined,
+    /** Why the command must ask; undefined only for a contained read. */
+    concern: string | undefined,
   ): Promise<CommandApprovalResult> {
     const safeCommand = this.redactor.redact(command);
     return this.authorize(
@@ -512,11 +529,13 @@ export class ApprovalManager {
         scope: 'local',
         capabilities: ['exec'],
         risk,
+        contained: risk === 'read-only' && concern === undefined,
         title: 'Run local command?',
         detail: (line) => [
           `Command: ${safeCommand}`,
           `Directory: ${cwd}`,
           `Risk: ${risk}`,
+          ...(concern ? [`Reason: ${this.redactor.redact(concern)}`] : []),
           line.capabilities,
           line.policy,
           '',

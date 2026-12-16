@@ -6,21 +6,21 @@ import type { ToolContext } from '../../../src/tools/executor/types.js';
 import { host } from '../../support/fixtures.js';
 import { targetRuntime } from '../../support/targets.js';
 
-function context(): ToolContext {
+function context(hosts = ['web-01']): ToolContext {
   return {
     taskId: 'task-1',
     prompt: 'edit a file',
     targetExpression: 'web-01',
-    targetHosts: ['web-01'],
-    targetSet: new Set(['web-01']),
+    targetHosts: hosts,
+    targetSet: new Set(hosts),
     signal: new AbortController().signal,
   };
 }
 
-function setup(readFile: ReturnType<typeof vi.fn>) {
+function setup(readFile: ReturnType<typeof vi.fn>, hosts = ['web-01']) {
   const approveWrite = vi.fn(async () => ({ approved: true, source: 'user' as const }));
   const approveRead = vi.fn(async () => ({ approved: true, source: 'user' as const }));
-  const writeFileAtomic = vi.fn(async () => ({}));
+  const writeFileAtomic = vi.fn(async (..._args: unknown[]) => ({}));
   const append = vi.fn(async () => {});
   const sessions = {
     status: () => 'connected' as const,
@@ -43,7 +43,7 @@ function setup(readFile: ReturnType<typeof vi.fn>) {
       commandTimeoutMs: 30_000,
       failFast: false,
     },
-    targets: targetRuntime([host('web-01')]),
+    targets: targetRuntime(hosts.map((name) => host(name))),
   });
   return { executor, approveWrite, approveRead, writeFileAtomic, append };
 }
@@ -258,9 +258,8 @@ describe('remote file writes', () => {
 
     expect(result.ok).toBe(true);
     expect(approveWrite).toHaveBeenCalledWith(
-      'web-01',
+      [{ hosts: ['web-01'], diff: expect.stringContaining('-a=1') }],
       '/etc/app.conf',
-      expect.stringContaining('-a=1'),
       expect.anything(),
       'critical',
     );
@@ -272,6 +271,37 @@ describe('remote file writes', () => {
     );
     expect(result.results[0]?.diff).toContain('-a=1');
     expect(result.results[0]?.diff).toContain('+a=3');
+  });
+
+  it('asks once for several hosts and writes only those the edit applies to', async () => {
+    const contents: Record<string, string> = { 'web-01': 'a=1\n', 'web-02': 'a=1\n', 'web-03': 'b=1\n' };
+    const readFile = vi.fn(async (name: string) => ({
+      content: contents[name]!,
+      truncated: false,
+      size: 4,
+      mode: 0o644,
+    }));
+    const names = Object.keys(contents);
+    const { executor, approveWrite, writeFileAtomic } = setup(readFile, names);
+    const call = { hosts: names, path: '/srv/app.conf', old_text: 'a=1', new_text: 'a=2' };
+    const result = await executor.editFile(call, context(names));
+
+    expect(approveWrite).toHaveBeenCalledTimes(1);
+    expect(approveWrite).toHaveBeenCalledWith(
+      [{ hosts: ['web-01', 'web-02'], diff: expect.stringContaining('+a=2') }],
+      '/srv/app.conf',
+      expect.anything(),
+      'normal',
+    );
+    expect(writeFileAtomic.mock.calls.map((args: unknown[]) => args[0])).toEqual(['web-01', 'web-02']);
+    expect(result.ok).toBe(false);
+    expect(result.results.map((entry) => entry.status)).toEqual(['ok', 'ok', 'failed']);
+
+    approveWrite.mockResolvedValueOnce({ approved: false, source: 'user' });
+    writeFileAtomic.mockClear();
+    const denied = await executor.editFile(call, context(names));
+    expect(denied.ok).toBe(false);
+    expect(writeFileAtomic).not.toHaveBeenCalled();
   });
 
   it('refuses an edit whose old_text is not unique', async () => {

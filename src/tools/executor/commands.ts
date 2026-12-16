@@ -12,13 +12,9 @@ import type { ToolContext, ToolResult, ToolHostResult } from './types.js';
 /** Why the operator is asked to approve a command. */
 function approvalReason(
   assessment: RiskAssessment,
-  sudo: boolean,
   sensitivePath: string | undefined,
 ): string {
-  const reasons: string[] = [];
-  if (sudo && assessment.level === 'read-only') reasons.push('Runs with sudo');
-  if (sensitivePath) reasons.push(`Reads a sensitive file: ${sensitivePath}`);
-  if (reasons.length > 0) return reasons.join('; ');
+  if (sensitivePath) return `Reads a sensitive file: ${sensitivePath}`;
   return (assessment.known ? undefined : assessment.reason) ?? assessment.description;
 }
 
@@ -120,9 +116,7 @@ export async function runCommand(
         known: true,
       }
     : maxAssessment(connected.map((_host, index) => options.classifier.classify(command, profiles[index])));
-  const risk: RiskLevel =
-    meta?.risk ??
-    (sudo ? (baseRisk.level === 'read-only' ? 'modifying' : baseRisk.level) : baseRisk.level);
+  const risk: RiskLevel = meta?.risk ?? baseRisk.level;
   const sensitivePath =
     connected.length > 0
       ? connected
@@ -157,7 +151,7 @@ export async function runCommand(
     risk,
     connected,
     context.signal,
-    meta?.reason ?? approvalReason(baseRisk, sudo, sensitivePath),
+    meta?.reason ?? approvalReason(baseRisk, sensitivePath),
     capabilities,
   );
   const audit = (host: string, entry: Partial<ToolAuditOptions>): Promise<void> =>

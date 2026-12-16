@@ -44,7 +44,7 @@ This session is read-only. The engine rejects write_file, edit_file, delete_file
   const local = localOnly
     ? `
 LOCAL-ONLY TASK
-No remote hosts are selected. The launch workspace is ${options.workspaceRoot ?? '(unknown)'}. Use scope "local" with list_files, read_file, write_file, edit_file, multi_edit, delete_file, move_file, mkdir, and run_command. run_command runs with your local user privileges and always asks; it is not sandboxed to the workspace.
+No remote hosts are selected. The launch workspace is ${options.workspaceRoot ?? '(unknown)'}. Use scope "local" with list_files, read_file, write_file, edit_file, multi_edit, delete_file, move_file, mkdir, and run_command. run_command runs with your local user privileges and asks unless it is a plain read of workspace files; it is not sandboxed to the workspace.
 If the task needs a remote host, ask the operator to select one with /target (or Space in the sidebar). Do not attempt remote work.
 `
     : '';
@@ -67,7 +67,7 @@ TARGET PLATFORMS:
     ? options.readOnly
       ? `- Explore with glob and grep using scope "local", then read only the relevant ranges with read_file line_offset and line_limit (or byte offsets for binary-sized ranges). Do not write files; the plan is your answer.
 - Finish with a numbered plan: which files change, what changes, and how the operator can verify them.`
-      : `- Explore with glob and grep using scope "local", then read only the relevant ranges with read_file line_offset and line_limit (or byte offsets for binary-sized ranges). Change files with write_file, edit_file, multi_edit, delete_file, move_file, mkdir, or run_command. Prefer multi_edit for related edits to one file. File changes show a diff and need approval; run_command always asks.
+      : `- Explore with glob and grep using scope "local", then read only the relevant ranges with read_file line_offset and line_limit (or byte offsets for binary-sized ranges). Change files with write_file, edit_file, multi_edit, delete_file, move_file, mkdir, or run_command. Prefer multi_edit for related edits to one file. File changes show a diff and need approval; run_command asks unless it only reads workspace files.
 - Touch only the files the task needs; do not create unrelated files or reformat content you were not asked to change.`
     : options.readOnly
       ? `- Investigate with glob, grep, read_file, and read-only commands using scope "remote". Do not call propose_plan: in plan mode your reply is the plan, not an approval flow.

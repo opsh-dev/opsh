@@ -1,5 +1,4 @@
 import type { Workspace } from '../../core/workspace.js';
-import type { CommandApprovalResult } from '../../safety/approval.js';
 import { classifyWritePath, type PathSensitivity } from '../../safety/paths.js';
 import { hashContent, unifiedDiff } from './diff.js';
 import type { ToolRuntime } from './runtime.js';
@@ -38,7 +37,6 @@ export interface FileTarget {
   snapshot(path: string): Promise<FileSnapshot>;
   preview(path: string, oldText: string, newText: string): WritePreview;
   writeSensitivity(path: string): PathSensitivity;
-  approveWrite(path: string, diff: string, signal: AbortSignal): Promise<CommandApprovalResult>;
   writeAtomic(
     path: string,
     content: string,
@@ -142,10 +140,7 @@ export class WorkspaceTarget implements FileTarget {
   readonly host = 'local';
   readonly scope = 'local';
 
-  constructor(
-    private readonly runtime: ToolRuntime,
-    private readonly workspace: Workspace,
-  ) {}
+  constructor(private readonly workspace: Workspace) {}
 
   read(path: string, maxBytes: number, offset = 0): Promise<RemoteFileInfo> {
     return this.workspace.read(path, maxBytes, offset);
@@ -167,15 +162,6 @@ export class WorkspaceTarget implements FileTarget {
 
   writeSensitivity(path: string): PathSensitivity {
     return classifyWritePath(this.workspace.resolve(path), localPlatform());
-  }
-
-  approveWrite(path: string, diff: string, signal: AbortSignal): Promise<CommandApprovalResult> {
-    return this.runtime.options.approvals.approveLocalWrite(
-      this.workspace.resolve(path),
-      diff,
-      signal,
-      this.writeSensitivity(path),
-    );
   }
 
   writeAtomic(
@@ -238,16 +224,6 @@ export class HostTarget implements FileTarget {
 
   writeSensitivity(path: string): PathSensitivity {
     return classifyWritePath(path, this.runtime.options.targets.profile(this.host).platform);
-  }
-
-  approveWrite(path: string, diff: string, signal: AbortSignal): Promise<CommandApprovalResult> {
-    return this.runtime.options.approvals.approveWrite(
-      this.host,
-      path,
-      diff,
-      signal,
-      this.writeSensitivity(path),
-    );
   }
 
   writeAtomic(

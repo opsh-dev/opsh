@@ -205,7 +205,7 @@ const TOOLS: ToolSpec[] = [
     count: 'commands',
     start: (input, name, risk = 'modifying') => ({ risk, detail: text(input, 'command') || name }),
     description:
-      'Run one shell command. scope "local" runs it in the launch workspace with your local user privileges; it always asks and is not sandboxed. scope "remote" requires hosts from the current target set; commands are risk-classified and modifying or destructive commands need approval. Set background true for a long-running remote command; use job_wait to block for its result, or list_jobs/job_output/job_stop to inspect or stop it. Always set a timeout.',
+      'Run one shell command. scope "local" runs it in the launch workspace with your local user privileges; it asks unless it is a plain read of workspace files, and is not sandboxed. scope "remote" requires hosts from the current target set; commands are risk-classified and modifying or destructive commands need approval. Set background true for a long-running remote command; use job_wait to block for its result, or list_jobs/job_output/job_stop to inspect or stop it. Always set a timeout.',
     input: z
       .object({
         scope,

@@ -54,7 +54,31 @@ describe('capability policy', () => {
     }
   });
 
-  it('always asks before local commands in build mode and denies them in plan mode', () => {
+  it('allows a local command only when it is a contained read in build mode', () => {
+    const evaluate = (mode: 'plan' | 'build', risk: 'read-only' | 'modifying') =>
+      policy.evaluate({ mode, scope: 'local', risk, contained: true, tool: 'run_command', capabilities: ['exec'] });
+    expect(evaluate('build', 'read-only')).toMatchObject({ outcome: 'allow', rule: 'local.exec.readonly.allow' });
+    expect(evaluate('build', 'modifying')).toMatchObject({ outcome: 'ask', rule: 'local.exec.ask' });
+    expect(evaluate('plan', 'read-only')).toMatchObject({ outcome: 'deny', rule: 'plan.local.exec' });
+  });
+
+  it('treats sudo like the command it runs, and still asks for a sensitive path', () => {
+    const evaluate = (risk: 'read-only' | 'modifying', sensitiveRead = false, mode: 'plan' | 'build' = 'build') =>
+      policy.evaluate({
+        mode,
+        scope: 'remote',
+        risk,
+        tool: 'run_command',
+        capabilities: commandCapabilities({ sudo: true, sensitiveRead }),
+      }).outcome;
+    expect(evaluate('read-only')).toBe('allow');
+    expect(evaluate('read-only', false, 'plan')).toBe('allow');
+    expect(evaluate('read-only', true)).toBe('ask');
+    expect(evaluate('modifying')).toBe('ask');
+    expect(evaluate('modifying', false, 'plan')).toBe('deny');
+  });
+
+  it('asks before other local commands in build mode and denies them in plan mode', () => {
     expect(
       policy.evaluate({
         mode: 'build',

@@ -78,7 +78,7 @@ describe('approval policy', () => {
       rule: 'exec.readonly.allow',
       capabilities: ['exec'],
     });
-    const write = await approvals.approveWrite('web-01', '/tmp/x', 'diff');
+    const write = await approvals.approveWrite([{ hosts: ['web-01'], diff: 'diff' }], '/tmp/x');
     expect(write.approved).toBe(false);
     expect(write.source).toBe('policy');
     expect(write.reason).toContain('Plan mode');
@@ -87,7 +87,7 @@ describe('approval policy', () => {
 
   it('asks for writes and multi-host targets in build mode', async () => {
     const { approvals, approver } = manager();
-    expect(await approvals.approveWrite('web-01', '/tmp/x', 'diff')).toMatchObject({
+    expect(await approvals.approveWrite([{ hosts: ['web-01'], diff: 'diff' }], '/tmp/x')).toMatchObject({
       approved: true,
       source: 'user',
     });
@@ -98,6 +98,23 @@ describe('approval policy', () => {
       'write-file',
       'multi-host',
     ]);
+  });
+
+  it('asks once for a multi-host write and shows every host and diff', async () => {
+    const { approvals, approver } = manager();
+    await approvals.approveWrite(
+      [
+        { hosts: ['web-01', 'web-02'], diff: '-a\n+b' },
+        { hosts: ['web-03'], diff: '-c\n+b' },
+      ],
+      '/tmp/x',
+    );
+    expect(approver.requests).toHaveLength(1);
+    const [request] = approver.requests;
+    expect(request).toMatchObject({ title: 'Write /tmp/x on 3 hosts?', hosts: ['web-01', 'web-02', 'web-03'] });
+    // The dialog replaces the detail with `diff` when it is set, which would hide the hosts.
+    expect(request!.diff).toBeUndefined();
+    for (const text of ['web-01, web-02', 'web-03', '-a', '-c']) expect(request!.detail).toContain(text);
   });
 
   it('asks for plan approval only when execution is possible', async () => {
@@ -166,7 +183,7 @@ describe('approval policy', () => {
   it('asks for destructive commands and critical writes', async () => {
     const { approvals, approver } = manager();
     await approvals.approveCommand('rm -rf /tmp/x', 'destructive', ['web-01']);
-    await approvals.approveWrite('web-01', '/etc/ssh/sshd_config', 'diff');
+    await approvals.approveWrite([{ hosts: ['web-01'], diff: 'diff' }], '/etc/ssh/sshd_config');
 
     expect(approver.requests[0]).toMatchObject({ risk: 'destructive' });
     expect('confirmation' in approver.requests[0]!).toBe(false);

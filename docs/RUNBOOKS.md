@@ -134,7 +134,7 @@ Only declared placeholders are replaced. Other `{{...}}` text is left alone, so 
 | `name` | Yes | Short label shown in the preview and transcript. |
 | `command` | Yes | Shell command with optional `{{variable}}` placeholders. |
 | `hosts` | No | Target expression that narrows the current target. It cannot add hosts. |
-| `sudo` | No | Run through sudo. This always prompts for the sudo password and raises the risk to at least `modifying`. |
+| `sudo` | No | Run through sudo. This prompts for the sudo password once per host; the risk is that of the command itself. |
 | `timeout` | No | Timeout in seconds. The configured timeout ceiling still applies. |
 | `continueOnError` | No | Run the remaining steps after this one fails. Defaults to `false`. |
 

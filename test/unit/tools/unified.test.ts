@@ -17,7 +17,7 @@ import { targetRuntime } from '../../support/targets.js';
 
 const dirs: string[] = [];
 
-async function setup(profile: 'build' | 'plan' = 'build', target = host('web-01')) {
+async function setup(profile: 'build' | 'plan' = 'build', target = host('web-01'), approve = true) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-unified-'));
   dirs.push(root);
   await fs.writeFile(path.join(root, 'a.txt'), 'hello\n');
@@ -27,7 +27,7 @@ async function setup(profile: 'build' | 'plan' = 'build', target = host('web-01'
   const approvals = new ApprovalManager({
     config: { profile },
     redactor,
-    approver: new AutoApprover(true),
+    approver: new AutoApprover(approve),
   });
   const commands: string[] = [];
   const audits: AuditEntry[] = [];
@@ -346,6 +346,24 @@ describe('unified scope operations', () => {
     );
     expect(blocked.ok).toBe(false);
     expect(blocked.summary).toMatch(/plan mode/i);
+  });
+
+  it.skipIf(process.platform === 'win32')('runs a contained local read without asking', async () => {
+    const { executor, context, audits } = await setup('build', undefined, false);
+    const result = await executor.runCommand({ scope: 'local', command: 'cat a.txt | wc -l' }, context);
+    expect(result.ok).toBe(true);
+    expect(audits.at(-1)).toMatchObject({ approvalSource: 'auto', policyRule: 'local.exec.readonly.allow' });
+    expect((await executor.runCommand({ scope: 'local', command: 'cat /etc/hosts' }, context)).ok).toBe(false);
+  });
+
+  it('runs a proven read with sudo without asking, and still asks for a change', async () => {
+    const { executor, context, commands } = await setup('build', undefined, false);
+    const call = (command: string) =>
+      executor.runCommand({ scope: 'remote', hosts: ['web-01'], command, sudo: true }, context);
+    expect((await call('journalctl -u nginx -n 5')).ok).toBe(true);
+    expect((await call('systemctl restart nginx')).ok).toBe(false);
+    expect((await call('cat /etc/shadow')).ok).toBe(false);
+    expect(commands).toHaveLength(1);
   });
 
   it('starts a remote command in the background and lists it', async () => {

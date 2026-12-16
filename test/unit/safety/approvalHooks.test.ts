@@ -42,6 +42,6 @@ describe('approval observer hooks', () => {
       approver: new FixedApprover(false),
       hooks,
     });
-    expect((await denied.approveWrite('web-01', '/tmp/x', 'diff')).approved).toBe(false);
+    expect((await denied.approveWrite([{ hosts: ['web-01'], diff: 'diff' }], '/tmp/x')).approved).toBe(false);
   });
 });

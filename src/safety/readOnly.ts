@@ -420,6 +420,7 @@ const git = visible((args) => {
   if (verb === 'branch') return each(/^(-a|-r|-v|-vv|--all|--remotes|--show-current)$/)(rest);
   if (verb === 'remote') return rest.length === 0 || exactly('-v')(rest);
   if (verb === 'stash') return exactly('list')(rest);
+  if (verb === 'tag') return each(/^(-l|--list|--sort=-?[\w:]+)$/)(rest);
   return (
     /^(status|log|show|diff|rev-parse|describe|ls-files|shortlog|blame)$/.test(verb ?? '') &&
     without('', ['output', 'ext-diff', 'textconv', 'show-signature'])(rest)

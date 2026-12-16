@@ -35,6 +35,8 @@ export interface ParsedShell {
   commands: SimpleCommand[];
   /** Redirection targets that create or modify a file. */
   writes: string[];
+  /** Input redirection targets and here-strings. */
+  reads: Word[];
 }
 
 const MAX_DEPTH = 16;
@@ -67,6 +69,7 @@ class Parser {
   private depth = 0;
   private readonly commands: SimpleCommand[] = [];
   private readonly writes: string[] = [];
+  private readonly reads: Word[] = [];
   /** Loop variables that only take literal values. */
   private readonly loopVariables = new Set<string>();
   private readonly assigned = new Set<string>();
@@ -79,7 +82,7 @@ class Parser {
     for (const name of this.loopVariables) {
       if (this.assigned.has(name)) throw new ShellSyntaxError(`loop variable ${name} is reassigned`);
     }
-    return { commands: this.commands, writes: this.writes };
+    return { commands: this.commands, writes: this.writes, reads: this.reads };
   }
 
   private parseList(nested: boolean): void {
@@ -164,10 +167,14 @@ class Parser {
     const next = this.source[this.pos];
     if (next === undefined || '\n;|&()<>'.includes(next)) throw new ShellSyntaxError('missing redirection target');
     const target = this.parseWord();
-    if (operator === '<<<') return;
+    if (operator === '<<<') {
+      this.reads.push(target);
+      return;
+    }
     if ((operator === '>&' || operator === '<&') && target.literal && /^(\d+-?|-)$/.test(target.text)) return;
     if (operator === '<') {
       if (/^\/dev\/(tcp|udp)\b/.test(target.text)) throw new ShellSyntaxError('network redirection');
+      this.reads.push(target);
       return;
     }
     if (operator === '<&') throw new ShellSyntaxError('unsupported redirection');
