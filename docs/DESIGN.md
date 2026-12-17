@@ -164,7 +164,7 @@ A fixed-width session strip below the header, spanning the sidebar and transcrip
 
 The target set is resolved once per task from an expression and copied into the tool context. Every host list from the model is checked against the allowed set before any I/O. A violation rejects the whole call and returns a model-visible error. Disconnected hosts remain in the set and become per-host `skipped` results.
 
-The target set may be empty. A prompt then runs local-only: the engine skips host preparation, multi-host confirmation, and the connected-host check, keeps the unified tools available for scope `local`, rejects remote-scope calls through target containment, hides transfers, and tells the system prompt that no remote host is available. Sessions persist an intentionally empty selection and restore it without falling back to all hosts. `/run`, runbooks, and `opsh exec` still reject an empty target.
+The target set may be empty. A prompt then runs local-only: the engine skips host preparation and the connected-host check, keeps the unified tools available for scope `local`, rejects remote-scope calls through target containment, hides transfers, and tells the system prompt that no remote host is available. Sessions persist an intentionally empty selection and restore it without falling back to all hosts. `/run`, runbooks, and `opsh exec` still reject an empty target.
 
 ### Local workspace
 
@@ -192,16 +192,16 @@ must not weaken safety controls.
 
 For a routine remote command the request carries `taskGrant`, the changes named by `safety/effects.ts`. If the operator allows them for the task, `ApprovalManager` keeps `change × host` pairs under the task id and skips the dialog only when a later command is fully covered; the policy still runs first.
 
-The operator can switch the session between `plan` and `build` with `/policy`. The mode is the single source of truth for approval risk, writes, and target confirmation; configuration does not carry separate switches. Mode selection is operator-only and saved with the session.
+The operator can switch the session between `plan` and `build` with `/policy`. The mode is the single source of truth for approval risk and writes; configuration does not carry separate switches. Mode selection is operator-only and saved with the session.
 
-Each task captures its mode when it is submitted. Changing `/policy` during a running task updates the prompt box for future work without changing the running task; queued prompts keep the mode that was selected when they were sent and apply it when their turn starts. `plan` is a hard ceiling: the system prompt and tool list are rebuilt for the next task, `write_file`, `edit_file`, and `propose_plan` are withheld, and `ApprovalManager` rejects writes and non-read-only commands even if the model attempts them. A failed write is therefore a policy denial, not an approvals prompt. A configured `plan` profile is a hard lock that `/policy` cannot override. `build` keeps the normal approval gates for modifying commands, writes, multi-host targets, sudo, and SSH credentials.
+Each task captures its mode when it is submitted. Changing `/policy` during a running task updates the prompt box for future work without changing the running task; queued prompts keep the mode that was selected when they were sent and apply it when their turn starts. `plan` is a hard ceiling: the system prompt and tool list are rebuilt for the next task, `write_file`, `edit_file`, and `propose_plan` are withheld, and `ApprovalManager` rejects writes and non-read-only commands even if the model attempts them. A failed write is therefore a policy denial, not an approvals prompt. A configured `plan` profile is a hard lock that `/policy` cannot override. `build` keeps the normal approval gates for modifying commands, writes, sudo, and SSH credentials.
 
 ## Agent protocol
 
-1. Confirm the target set if it exceeds the configured threshold.
+1. Resolve and fix the target set. The operator selected it, so it is not confirmed again.
 2. Send the model the fixed target list, host metadata, safety rules, and conversation.
 3. Stream text and structured tool calls.
-4. In build mode, the model may call `propose_plan`; nothing requires it, and multi-host work is gated by the host-list confirmation and per-action approvals. Rejecting a plan ends the task. The operator can edit the plan inline; edits become the approved plan. `propose_plan` may carry exact `commands`; `assessCommand` classifies them as `run_command` would, and `ApprovalManager.approvePlan` keeps one use per `command × sudo × host` for the ordinary changes, which `authorize` consumes (`plan.approved`). An edited plan keeps none. In plan mode, `propose_plan` is not offered: the plan is the assistant's normal final answer, with no approval dialog, because nothing can execute.
+4. In build mode, the model may call `propose_plan`; nothing requires it, and multi-host work is gated by per-action approvals, which show the full host list. Rejecting a plan ends the task. The operator can edit the plan inline; edits become the approved plan. `propose_plan` may carry exact `commands`; `assessCommand` classifies them as `run_command` would, and `ApprovalManager.approvePlan` keeps one use per `command × sudo × host` for the ordinary changes, which `authorize` consumes (`plan.approved`). An edited plan keeps none. In plan mode, `propose_plan` is not offered: the plan is the assistant's normal final answer, with no approval dialog, because nothing can execute.
 5. Execute independent read-only tools in parallel; mutations, commands, plans, and approvals stay serial. A call may also fan out across hosts in parallel (`app.concurrency`, default 10).
 6. Send truncated tool results with omission notes back to the model. Full redacted results stay in `TaskRecord`.
 7. End on `summarize` or a plain final assistant message.
@@ -274,7 +274,6 @@ Defaults live in code. `config.yaml` and `./opsh.yaml` are deep-merged, then val
 
 - Host keys: `strict`.
 - Unknown commands: `modifying`. Recognized changes are judged by the parsed command (`safety/effects.ts`), with the regex rules as a backstop.
-- Multi-host confirmation: on, threshold 1.
 - Approval: everything except read-only prompts by default.
 - Sudo commands: judged by the command they run; passwords never persisted.
 - Disconnected hosts: skipped, never silently executed elsewhere.

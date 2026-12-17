@@ -160,12 +160,10 @@ function approvalKeys(
 
   const { transcriptWidth, contentHeight } = context;
   const options = request.options ?? [];
-  const multiHost = request.kind === 'multi-host';
-  const subtitle = Boolean(interaction.sessionTitle?.trim()) || multiHost;
+  const subtitle = Boolean(interaction.sessionTitle?.trim());
   const answerRows =
     mode === 'answer'
       ? answerChoiceMaxRows(contentHeight, {
-          multiHost,
           choices: options.length,
           subtitle,
           lines: answerChoiceLines(options, transcriptWidth),
@@ -175,7 +173,7 @@ function approvalKeys(
     transcriptWidth,
     contentHeight,
     approvalDetailText(request),
-    { multiHost, answerRows, subtitle },
+    { answerRows, subtitle },
   );
   const scroll = (delta: number): void => controller.dialogs.scrollApprovalDetail(delta, maxScroll);
 

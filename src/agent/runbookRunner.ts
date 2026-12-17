@@ -111,24 +111,6 @@ export async function runRunbook(
       }
     }
 
-    if (
-      !run.confirmRunbook &&
-      options.confirmMultiHost &&
-      run.targetHosts.length > options.confirmThreshold
-    ) {
-      const confirmation = await options.approvals.confirmTargetSet(
-        task.id,
-        run.targetHosts,
-        run.targetExpression,
-        signal,
-      );
-      if (!confirmation.approved) {
-        task.status = 'cancelled';
-        task.summary = `Target set was not approved: ${confirmation.reason ?? 'denied'}`;
-        return runtime.finish(task, signal, run.signal, onAbort);
-      }
-    }
-
     if (run.confirmRunbook) {
       const approval = await options.approvals.approveRunbook(preview, run.targetHosts, signal);
       if (!approval.approved) {

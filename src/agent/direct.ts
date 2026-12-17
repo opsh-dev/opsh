@@ -73,19 +73,6 @@ export async function runDirectCommand(
       runtime.emit({ type: 'error', message: task.summary });
       return runtime.finish(task, signal, run.signal, onAbort);
     }
-    if (options.confirmMultiHost && run.targetHosts.length > options.confirmThreshold) {
-      const confirmation = await options.approvals.confirmTargetSet(
-        task.id,
-        run.targetHosts,
-        run.targetExpression,
-        signal,
-      );
-      if (!confirmation.approved) {
-        task.status = 'cancelled';
-        task.summary = `Target set was not approved: ${confirmation.reason ?? 'denied'}`;
-        return runtime.finish(task, signal, run.signal, onAbort);
-      }
-    }
 
     const input: Record<string, unknown> = {
       hosts: run.targetHosts,

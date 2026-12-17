@@ -71,7 +71,6 @@ interface SetupOptions {
   responses: Array<ReturnType<typeof textResponse>>;
   approver?: Approver;
   sessions?: FakeSessions;
-  confirmThreshold?: number;
   withProvider?: boolean;
   /** Replaces the scripted mock provider. */
   provider?: LLMProvider;
@@ -142,8 +141,6 @@ async function setup(options: SetupOptions) {
     outputCostPerMTok: 0,
     cacheReadCostPerMTok: 0,
     cacheWriteCostPerMTok: 0,
-    confirmThreshold: options.confirmThreshold ?? 1,
-    confirmMultiHost: true,
     tasksDir: path.join(dir, 'tasks'),
     ...options.engine,
   });
@@ -715,7 +712,7 @@ describe('agent loop', () => {
     expect(audit).toContain('"policyRule":"deny.remembered"');
   });
 
-  it('runs multi-host commands without a plan, confirming hosts once and each change', async () => {
+  it('runs multi-host commands without a plan or a target dialog, asking for each change', async () => {
     const approver = new RecordingApprover();
     const setupResult = await setup({
       hosts: [web, db],
@@ -735,9 +732,27 @@ describe('agent loop', () => {
       targetHosts: ['web-01', 'db-01'],
     });
     expect(task.status).toBe('completed');
-    expect(approver.requests.map((request) => request.kind)).toEqual(['multi-host', 'command', 'command']);
+    expect(approver.requests.map((request) => request.kind)).toEqual(['command', 'command']);
     expect(JSON.stringify(setupResult.provider.requests)).not.toContain('BLOCKED');
     expect(setupResult.sessions.calls).toHaveLength(6);
+  });
+
+  it('runs read-only work on several hosts without any dialog', async () => {
+    const approver = new RecordingApprover();
+    const { agent, sessions } = await setup({
+      hosts: [web, db],
+      target: ['web-01', 'db-01'],
+      approver,
+      responses: [
+        toolResponse('run_command', { hosts: ['web-01', 'db-01'], command: 'df -h' }),
+        textResponse('Done.'),
+      ],
+    });
+    const run = { targetExpression: 'tag:prod', targetHosts: ['web-01', 'db-01'] };
+    expect((await agent.runTask({ prompt: 'check disks', ...run })).status).toBe('completed');
+    expect((await agent.runDirectCommand({ command: 'uptime', ...run })).status).toBe('completed');
+    expect(approver.requests).toEqual([]);
+    expect(sessions.calls).toHaveLength(4);
   });
 
   it('still records an optional plan in the audit trail', async () => {
@@ -758,7 +773,7 @@ describe('agent loop', () => {
       targetExpression: 'tag:prod',
       targetHosts: ['web-01', 'db-01'],
     });
-    expect(approver.requests.map((request) => request.kind)).toEqual(['multi-host', 'plan']);
+    expect(approver.requests.map((request) => request.kind)).toEqual(['plan']);
     expect(setupResult.sessions.calls).toHaveLength(2);
     const audit = await fs.readFile(path.join(setupResult.dir, 'audit.jsonl'), 'utf8');
     expect(audit).toContain('"planHash":"');
@@ -849,26 +864,6 @@ describe('agent loop', () => {
     expect(task.activity).toContainEqual({ kind: 'assistant', text: 'Partial answer' });
   });
 
-  it('cancels before calling the model when a multi-host target is denied', async () => {
-    const approver = new RecordingApprover((request) =>
-      request.kind === 'multi-host' ? { approved: false, source: 'user' } : { approved: true, source: 'user' },
-    );
-    const setupResult = await setup({
-      hosts: [web, db],
-      target: ['web-01', 'db-01'],
-      targetExpression: 'tag:prod',
-      approver,
-      responses: [textResponse('should not run')],
-    });
-    const task = await setupResult.agent.runTask({
-      prompt: 'check disks',
-      targetExpression: 'tag:prod',
-      targetHosts: ['web-01', 'db-01'],
-    });
-    expect(task.status).toBe('cancelled');
-    expect(setupResult.provider.requests).toHaveLength(0);
-  });
-
   it('holds a destructive multi-host command until each approval resolves', async () => {
     const sessions = new FakeSessions(['web-01', 'db-01'], true);
     const approver = new RecordingApprover((request) => {
@@ -895,7 +890,6 @@ describe('agent loop', () => {
       targetExpression: 'tag:prod',
       targetHosts: ['web-01', 'db-01'],
     });
-    expect(approver.requests.some((request) => request.kind === 'multi-host')).toBe(true);
     expect(approver.requests.some((request) => request.kind === 'plan')).toBe(true);
     expect(approver.requests.some((request) => request.kind === 'command' && request.risk === 'destructive')).toBe(true);
     expect(sessions.calls).toHaveLength(2);

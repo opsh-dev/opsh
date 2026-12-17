@@ -9,14 +9,13 @@ import {
 describe('answer chooser limits', () => {
   it('reserves space for the answer chooser and custom input', () => {
     expect(answerChoiceMaxRows(30)).toBe(23);
-    expect(answerChoiceMaxRows(30, { multiHost: true })).toBe(22);
     expect(answerChoiceMaxRows(10, { editing: true })).toBe(2);
   });
 
   it('shrinks to the real choice count so the question keeps a readable viewport', () => {
     expect(answerChoiceMaxRows(30, { choices: 4 })).toBe(5);
     expect(answerChoiceMaxRows(30, { choices: 20 })).toBe(12);
-    expect(answerChoiceMaxRows(30, { multiHost: true, choices: 2 })).toBe(3);
+    expect(answerChoiceMaxRows(30, { subtitle: true, choices: 2 })).toBe(3);
   });
 
   it('grows for a wrapped answer without exceeding the dialog cap', () => {
@@ -46,11 +45,6 @@ describe('approval dialog layout', () => {
     expect(layout.viewport).toEqual({ width: 68, rows: 24 });
     expect(layout.totalLines).toBe(40);
     expect(layout.maxScroll).toBe(16);
-  });
-
-  it('reserves rows for the multi-host warning and answer chooser', () => {
-    const text = Array.from({ length: 40 }, (_, index) => `line ${index}`).join('\n');
-    expect(approvalDialogLayout(80, 30, text, { multiHost: true, answerRows: 4 }).viewport.rows).toBe(19);
   });
 
   it('reserves one row for a session subtitle', () => {

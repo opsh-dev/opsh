@@ -19,7 +19,6 @@ export const DEFAULT_CONFIG: OpshConfig = {
   app: {
     connectMode: 'lazy',
     concurrency: 10,
-    confirmThreshold: 1,
     commandTimeoutMs: 60_000,
     // 0 leaves the loop unbounded; stop with /stop or Esc twice, or set a cap.
     maxToolIterations: 0,
@@ -352,7 +351,6 @@ llm:
 app:
   connectMode: lazy          # eager at startup | lazy on first task
   concurrency: 10
-  confirmThreshold: 1        # >1 host requires confirmation
   commandTimeoutMs: 60000
   # Model/tool rounds per task. 0 is unlimited; a positive value wraps up on
   # the last step with no tools instead of failing.

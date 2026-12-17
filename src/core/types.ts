@@ -192,7 +192,6 @@ export interface ApprovalRequest {
   kind:
     | 'command'
     | 'plan'
-    | 'multi-host'
     | 'write-file'
     | 'read-file'
     | 'local-write'

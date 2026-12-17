@@ -114,19 +114,6 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
         return runtime.finish(task, signal, run.signal, onAbort, turnMessages);
       }
     }
-    if (hasTargets && options.confirmMultiHost && run.targetHosts.length > options.confirmThreshold) {
-      const confirmation = await options.approvals.confirmTargetSet(
-        task.id,
-        run.targetHosts,
-        run.targetExpression,
-        signal,
-      );
-      if (!confirmation.approved) {
-        task.status = 'cancelled';
-        task.summary = `Target set was not approved: ${confirmation.reason ?? 'denied'}`;
-        return runtime.finish(task, signal, run.signal, onAbort, turnMessages);
-      }
-    }
 
     const system = buildSystemPrompt({
       targetExpression: run.targetExpression,

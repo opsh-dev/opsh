@@ -213,10 +213,10 @@ Within a task, the agent sends the message/tool loop to the model on each iterat
 
 `/policy` switches the session between `plan` and `build`:
 
-| Mode | Read-only commands | Modifying / destructive | Sensitive read | `write_file` / `edit_file` | Critical write | Target confirmation |
-| --- | --- | --- | --- | --- | --- | --- |
-| `plan` | auto | block | ask | block | block | No |
-| `build` (default) | auto | ask | ask | ask | ask + danger | Yes |
+| Mode | Read-only commands | Modifying / destructive | Sensitive read | `write_file` / `edit_file` | Critical write |
+| --- | --- | --- | --- | --- | --- |
+| `plan` | auto | block | ask | block | block |
+| `build` (default) | auto | ask | ask | ask | ask + danger |
 
 A read-only command that contacts a host outside the inventory or `safety.egressAllowlist` is classified as `modifying`: `plan` blocks it and `build` asks. Loopback is always allowed. This covers network clients such as `curl -I`, `dig`, `ping`, and database clients; see [Configuration](CONFIGURATION.md#safety).
 
@@ -224,7 +224,7 @@ opsh uses a restrained default dark palette with a warm accent for interactive c
 
 The header is flat with a single rule underneath, and the hosts sidebar is unframed apart from its vertical divider. The prompt uses matching top and bottom rules instead of a full box. Every overlay uses the same `OverlayFrame`: one neutral single-line border, a title row, an optional warning line, a scrollable body, and an optional action footer. Titles truncate before the risk badge, tabs, or header `esc`, and every overlay computes its body height from the same row budget. Risk and feedback colors stay in badges, status text, and action buttons; the border itself stays neutral so every dialog reads as the same surface. Every text field (command-menu inputs, host and group forms, answers, and secret prompts) uses the same row: a `›` focus marker, an aligned `Label:` column that turns accent when focused, and the value on the form-field surface. Inline choices under a field, such as SSH auth methods, platforms, shells, and discovered keys, bracket the current value. Approval dialogs, command pickers, the command palette, and the host form are centered, content-sized panels; the pickers and palette float over the transcript; nested data panels such as summaries, audit output, and approval details use `background.raised.high`. Long approval details scroll once the dialog reaches the available height.
 
-`plan` is a hard ceiling: the agent is told not to modify anything, `write_file`, `edit_file`, and `propose_plan` are not offered, and the engine rejects writes and every modifying or destructive command even if the model asks. Read-only diagnostics still run. Plan mode never asks you to approve a plan: since nothing can execute, the plan is written as the assistant's normal reply for review only. Use build to execute it; the plan is kept in agent context, so after switching to `build` with `/policy` you can say “execute the plan.” Each transcript prompt records the mode it was sent in: the label and its rail use the mode color, and the label reads `Plan` or `Build`. Prompts without a recorded mode, such as older transcripts and slash-command output, keep the `You` label. Mode changes are saved with the session; `/new` keeps the current mode, and a fresh launch starts from the configured profile. The prompt status line shows the mode the next prompt will use. `build` still asks for `write_file`, `edit_file`, sudo passwords, SSH secrets, multi-host targets, and plan approval.
+`plan` is a hard ceiling: the agent is told not to modify anything, `write_file`, `edit_file`, and `propose_plan` are not offered, and the engine rejects writes and every modifying or destructive command even if the model asks. Read-only diagnostics still run. Plan mode never asks you to approve a plan: since nothing can execute, the plan is written as the assistant's normal reply for review only. Use build to execute it; the plan is kept in agent context, so after switching to `build` with `/policy` you can say “execute the plan.” Each transcript prompt records the mode it was sent in: the label and its rail use the mode color, and the label reads `Plan` or `Build`. Prompts without a recorded mode, such as older transcripts and slash-command output, keep the `You` label. Mode changes are saved with the session; `/new` keeps the current mode, and a fresh launch starts from the configured profile. The prompt status line shows the mode the next prompt will use. `build` still asks for `write_file`, `edit_file`, sudo passwords, SSH secrets, and plan approval.
 
 The mode can be changed while a task is running with `/policy` or `Shift+Tab`. The running task keeps the mode it started with; the prompt status line shows the mode that will be used for the next prompt. Prompts submitted during a task are queued in that tab: they appear in grey with a `Queued` label, keep the mode that was selected when they were sent, and start in order when the tab's running task ends. Double `Esc` or `/stop` cancels the active tab's running task and clears its queue; any answer already streamed stays in the transcript, followed by a cancellation notice.
 
@@ -269,7 +269,7 @@ Options go at the start of the field, before the command:
 
 A `/run` command is shown as a prompt block containing the command and its per-host results, instead of a separate user message followed by a tool block. Its label is the mode it ran in (`Plan` or `Build`).
 
-`/run` skips the LLM, but not the safety gate. Target containment, risk classification, approvals, multi-host confirmation, sudo prompting, timeout/kill, redaction, audit, and task history still apply.
+`/run` skips the LLM, but not the safety gate. Target containment, risk classification, approvals, sudo prompting, timeout/kill, redaction, audit, and task history still apply.
 
 ## Runbooks
 

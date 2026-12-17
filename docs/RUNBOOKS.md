@@ -224,7 +224,6 @@ opsh runbook run deploy --target tag:web --set "message=hello world"
 | `--allow-modifying` | Modifying commands. |
 | `--allow-destructive` | Destructive commands and writes to critical paths. |
 | `--allow-sensitive-read` | Reads of private keys, credentials, and process secrets. |
-| `--allow-plan` | Multi-host target sets. |
 | `--mode plan` | Read-only mode; change runbooks are refused. |
 
 Sudo and SSH password prompts fail instead of waiting. A configured `plan` profile remains a hard lock. `--json` emits agent events and a final result as JSON lines. Exit status is `0` for completed, `1` for failed, and `130` for cancelled.
@@ -235,7 +234,7 @@ Every step is a normal opsh command:
 
 - target containment is enforced by `ToolExecutor`, not by the runbook file;
 - the risk classifier is authoritative; a runbook cannot lower a command's risk;
-- multi-host confirmation, command approvals, writes, and sudo prompts use the active mode;
+- command approvals, writes, and sudo prompts use the active mode;
 - output and commands are redacted before transcripts, task history, and audit entries;
 - each step writes the normal audit line and run-journal record;
 - the runbook turn is recorded in the session context and task history.

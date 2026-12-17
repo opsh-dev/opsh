@@ -118,7 +118,6 @@ export class ApprovalManager {
   private readonly taskGrants = new Map<string, Set<string>>();
   /** Per task: how often each exact command may still run on a host under the approved plan. */
   private readonly planGrants = new Map<string, Map<string, number>>();
-  private readonly confirmedTargets = new Map<string, boolean>();
   private readonly hooks?: HookRegistry;
   private requestCounter = 0;
 
@@ -157,52 +156,6 @@ export class ApprovalManager {
   resetTask(taskId: string): void {
     this.taskGrants.delete(taskId);
     this.planGrants.delete(taskId);
-    for (const key of this.confirmedTargets.keys()) {
-      if (key.startsWith(`${taskId}:`)) this.confirmedTargets.delete(key);
-    }
-  }
-
-  /** Confirm a target set once per task when the mode asks for it. */
-  async confirmTargetSet(
-    taskId: string,
-    hosts: string[],
-    expression: string,
-    signal?: AbortSignal,
-  ): Promise<CommandApprovalResult> {
-    if (!this.preset.multiHostConfirmation) return { approved: true, source: 'auto' };
-    return this.confirmTargetList(taskId, hosts, expression, signal);
-  }
-
-  private async confirmTargetList(
-    taskId: string,
-    hosts: string[],
-    expression: string,
-    signal?: AbortSignal,
-  ): Promise<CommandApprovalResult> {
-    const key = `${taskId}:${[...hosts].sort().join(',')}`;
-    const existing = this.confirmedTargets.get(key);
-    if (existing === true) return { approved: true, source: 'auto' };
-    if (existing === false) return { approved: false, source: 'user', reason: 'Target set was denied.' };
-    if (!this.approver) {
-      if (hosts.length <= 1) return { approved: true, source: 'auto' };
-      throw new UserError('opsh: approval is required for multi-host execution, but no interactive approver is available.');
-    }
-    const decision = await this.requestApproval(
-      {
-        id: `approval-${++this.requestCounter}`,
-        kind: 'multi-host',
-        title: `Run on ${hosts.length} hosts?`,
-        detail: `Resolved target "${expression}":\n${hosts.map((host) => `  • ${host}`).join('\n')}`,
-        hosts,
-      },
-      signal,
-    );
-    this.confirmedTargets.set(key, decision.approved);
-    return {
-      approved: decision.approved,
-      source: decision.source,
-      ...(decision.approved ? {} : { reason: 'Target set was denied by the user.' }),
-    };
   }
 
   /**

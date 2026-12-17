@@ -72,7 +72,6 @@ interface ReconnectConfig {
 export interface AppConfig {
   connectMode: 'eager' | 'lazy';
   concurrency: number;
-  confirmThreshold: number;
   commandTimeoutMs: number;
   /** Model/tool rounds per task; 0 disables the cap. */
   maxToolIterations: number;

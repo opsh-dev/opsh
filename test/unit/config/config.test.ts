@@ -33,6 +33,15 @@ describe('agent limits config', () => {
     expect(config.llm).not.toHaveProperty('maxTokensPerTask');
   });
 
+  it('accepts and ignores a legacy confirmThreshold value', async () => {
+    const file = configPath();
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, 'app:\n  confirmThreshold: 3\n', { mode: 0o600 });
+
+    const { config } = await loadConfig({ cwd, initialize: false });
+    expect(config.app).not.toHaveProperty('confirmThreshold');
+  });
+
   it('has no default tool-round cap', async () => {
     const { config } = await loadConfig({ cwd, initialize: false });
     expect(config.app.maxToolIterations).toBe(0);

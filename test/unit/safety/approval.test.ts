@@ -85,19 +85,13 @@ describe('approval policy', () => {
     expect(approver.requests).toHaveLength(0);
   });
 
-  it('asks for writes and multi-host targets in build mode', async () => {
+  it('asks for writes in build mode', async () => {
     const { approvals, approver } = manager();
     expect(await approvals.approveWrite([{ hosts: ['web-01'], diff: 'diff' }], '/tmp/x')).toMatchObject({
       approved: true,
       source: 'user',
     });
-    expect(
-      await approvals.confirmTargetSet('t', ['web-01', 'web-02'], 'tag:web'),
-    ).toMatchObject({ approved: true, source: 'user' });
-    expect(approver.requests.map((request) => request.kind)).toEqual([
-      'write-file',
-      'multi-host',
-    ]);
+    expect(approver.requests.map((request) => request.kind)).toEqual(['write-file']);
   });
 
   it('asks once for a multi-host write and shows every host and diff', async () => {
@@ -168,15 +162,6 @@ describe('approval policy', () => {
     const second = await approvals.approveCommand('rm -rf /tmp/x', 'destructive', ['web-01']);
     expect(second.approved).toBe(false);
     expect(second.source).toBe('policy');
-    expect(approver.requests).toHaveLength(1);
-  });
-
-  it('requires confirmation for a multi-host target and caches the answer per task', async () => {
-    const { approvals, approver } = manager();
-    const first = await approvals.confirmTargetSet('t', ['web-01', 'web-02'], 'tag:web');
-    const second = await approvals.confirmTargetSet('t', ['web-02', 'web-01'], 'tag:web');
-    expect(first.approved).toBe(true);
-    expect(second.approved).toBe(true);
     expect(approver.requests).toHaveLength(1);
   });
 
