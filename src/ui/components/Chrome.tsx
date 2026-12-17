@@ -5,6 +5,8 @@ import { stableSuggestionWindow, type Suggestion } from '../input/slash.js';
 import { wheelScrollStart } from '../menu/listModel.js';
 import { wheelRows } from '../input/mouse.js';
 import { formatStatus } from '../format.js';
+import { serverStatusStyle } from '../remote/serverStatus.js';
+import type { ServerStatus } from '../remote/types.js';
 import type { UpdateState } from '../state.js';
 import { policyColor } from '../theme.js';
 import { updateBadge } from '../updates.js';
@@ -12,19 +14,19 @@ import { textAttributes } from './style.js';
 import { useTheme } from './ThemeProvider.js';
 
 /**
- * Flat top bar: brand and secondary labels on the left, connection state on
- * the right. A single rule underneath separates it from the body.
+ * Flat top bar: brand and secondary labels on the left, task server status on
+ * the right once a server is connected. A single rule underneath separates it from the body.
  */
 export const Header = React.memo(function Header(props: {
   width: number;
-  connected: number;
-  total: number;
+  server?: ServerStatus;
   update?: UpdateState;
   opacity?: number;
 }): React.ReactNode {
   const theme = useTheme();
   const compact = props.width < BREAKPOINTS.compact;
   const minimal = props.width < BREAKPOINTS.minimal;
+  const server = props.server ? serverStatusStyle(theme, props.server) : undefined;
   const badge = minimal ? undefined : updateBadge(props.update, props.width);
   return (
     <box
@@ -63,16 +65,14 @@ export const Header = React.memo(function Header(props: {
           {compact ? null : <span fg={theme.text.muted}> · operator shell</span>}
         </text>
       </box>
-      <box flexShrink={0}>
-        <text selectable={false} wrapMode="none" truncate>
-          <span fg={props.connected > 0 ? theme.text.feedback.success.base : theme.text.faint}>
-            {props.connected > 0 ? GLYPHS.connected : GLYPHS.idle}
-          </span>
-          <span fg={theme.text.base}> {props.connected}</span>
-          <span fg={theme.text.muted}>/{props.total}</span>
-          {minimal ? null : <span fg={theme.text.muted}> connected</span>}
-        </text>
-      </box>
+      {server ? (
+        <box flexShrink={0}>
+          <text selectable={false} wrapMode="none" truncate>
+            <span fg={server.color}>{server.icon}</span>
+            <span fg={props.server === 'private' ? theme.text.faint : theme.text.muted}> {server.label}</span>
+          </text>
+        </box>
+      ) : null}
     </box>
   );
 });

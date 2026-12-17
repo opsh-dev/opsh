@@ -17,9 +17,14 @@ export interface DaemonControllerDeps {
   notice: (text: string, tone?: Tone) => void;
   /** A host's status changed in the daemon. */
   onHostView: (view: HostView) => void;
+  /** The connection has been down long enough to show (`true`), or is back (`false`). */
+  onReconnecting: (reconnecting: boolean) => void;
   /** The connection dropped unexpectedly; the app falls back to in-process runs. */
   onDisconnect: () => void;
 }
+
+/** Shorter drops are not shown, so a brief reconnect does not flicker. */
+const RECONNECT_NOTICE_MS = 1_000;
 
 /**
  * The TUI's side of the daemon: it starts and attaches to runs, answers their
@@ -31,6 +36,8 @@ export class DaemonController implements HostConnections, RemoteRuns {
   private readonly activeRuns = new Map<string, RunInfo>();
   private readonly interactions = new Map<string, AbortController>();
   private closing = false;
+  private reconnectTimer?: ReturnType<typeof setTimeout>;
+  private reconnecting = false;
 
   constructor(
     private readonly client: DaemonClient,
@@ -43,10 +50,27 @@ export class DaemonController implements HostConnections, RemoteRuns {
     client.onInteractionResolved((id) => this.interactions.get(id)?.abort());
     client.onNotice((text, tone) => deps.notice(text, tone));
     client.onRunStatus((run) => this.trackRun(run));
+    client.onConnection((connected) => this.connectionChanged(connected));
     client.onClose(() => {
+      clearTimeout(this.reconnectTimer);
       for (const controller of this.interactions.values()) controller.abort();
       if (!this.closing) deps.onDisconnect();
     });
+  }
+
+  private connectionChanged(connected: boolean): void {
+    clearTimeout(this.reconnectTimer);
+    if (this.closing) return;
+    if (!connected) {
+      this.reconnectTimer = setTimeout(() => {
+        this.reconnecting = true;
+        this.deps.onReconnecting(true);
+      }, RECONNECT_NOTICE_MS);
+      this.reconnectTimer.unref?.();
+    } else if (this.reconnecting) {
+      this.reconnecting = false;
+      this.deps.onReconnecting(false);
+    }
   }
 
   get connected(): boolean {
@@ -81,6 +105,7 @@ export class DaemonController implements HostConnections, RemoteRuns {
   /** Detach: runs keep going in the daemon. */
   close(): void {
     this.closing = true;
+    clearTimeout(this.reconnectTimer);
     for (const controller of this.interactions.values()) controller.abort();
     this.client.close();
   }

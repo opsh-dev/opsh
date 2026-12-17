@@ -8,6 +8,7 @@ import { sessionTabWindow } from '../../../src/ui/session/sessionTabs.js';
 import { nativeTuiAvailable, renderTuiStory } from '../../support/tuiHarness.js';
 
 const surfaceSnippets: Record<NonNullable<TuiStory['surface']>, string> = {
+  header: 'daemon lost',
   report: 'Session context',
   btw: 'Why is disk usage high?',
   upgrade: 'New version',

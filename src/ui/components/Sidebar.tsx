@@ -4,7 +4,7 @@ import type { HostView } from '../../core/types.js';
 import { hostGroup, UNGROUPED } from '../../core/group.js';
 import { GLYPHS, KEY_LABELS, SPACING } from '../design.js';
 import { hostStatusStyle } from '../hosts/hostStatus.js';
-import { buildSidebarEntries, windowSidebar } from '../hosts/sidebarModel.js';
+import { buildSidebarEntries, sidebarHeading, windowSidebar } from '../hosts/sidebarModel.js';
 import { runningColor } from '../theme.js';
 import { textAttributes } from './style.js';
 import { useTheme } from './ThemeProvider.js';
@@ -188,7 +188,14 @@ export const Sidebar = React.memo(function Sidebar(props: {
   // add information when the target set is a subset.
   const allTargeted =
     props.hosts.length > 0 && props.targetHosts.length === props.hosts.length;
-  const showTargetLabel = props.hosts.length > 0 && props.width >= 24;
+  const connected = props.hosts.filter((view) => view.status === 'connected').length;
+  const connectedStyle = hostStatusStyle(theme, 'connected');
+  const { showConnected, showTargetLabel } = sidebarHeading(
+    ruleWidth,
+    connected,
+    props.targetHosts.length,
+    props.hosts.length,
+  );
 
   return (
     <box
@@ -233,6 +240,13 @@ export const Sidebar = React.memo(function Sidebar(props: {
       <box flexDirection="row" justifyContent="space-between">
         <text attributes={textAttributes({ bold: true })} fg={theme.text.muted}>
           HOSTS
+          {showConnected ? (
+            <span fg={connectedStyle.color}>
+              {' '}
+              {connectedStyle.icon}
+              {connected}
+            </span>
+          ) : null}
         </text>
         <text>
           <span fg={theme.text.base}>{props.targetHosts.length}</span>

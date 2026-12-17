@@ -30,11 +30,11 @@ The daemon is local and per user. It listens on `127.0.0.1` on an ephemeral port
 | `opsh exec`, `opsh runbook run` | Use a running daemon when one is available, and a private server otherwise. `--daemon` starts the daemon first, `--no-daemon` always uses a private server, and `opsh exec --detach` starts the run in the daemon, prints its id, and exits. `--dry-run` executes nothing and stays in the command. |
 | `opsh daemon follow` | Replays a run from the start and streams it live. It can answer the run's approvals unless `--no-input` is given. `Ctrl+C` detaches; the run keeps going. |
 
-When the TUI is connected to the shared daemon, it says so at startup. Quitting the TUI detaches: a running task keeps going in the daemon. Reopen its session, with `opsh --continue`, `opsh --session <id>`, or `/sessions`, to follow it again. Its earlier output is replayed. A replay buffer of 32 MiB is kept per run; when a run exceeds it, the oldest host output is dropped first, and the TUI says so.
+When the TUI is connected to the shared daemon, it says so at startup and shows `● daemon` in the header. Quitting the TUI detaches: a running task keeps going in the daemon. Reopen its session, with `opsh --continue`, `opsh --session <id>`, or `/sessions`, to follow it again. Its earlier output is replayed. A replay buffer of 32 MiB is kept per run; when a run exceeds it, the oldest host output is dropped first, and the TUI says so.
 
-If the connection to the daemon drops, the TUI starts a private server for new tasks; a task that was running continues in the daemon.
+If the connection to the daemon drops, the TUI starts a private server for new tasks; a task that was running continues in the daemon. The header shows `◌ reconnecting` while it retries, then `○ daemon lost`.
 
-With a private server, quitting the TUI or interrupting the command cancels its tasks and stops their remote commands, as opsh always did.
+With a private server, the header shows `○ no daemon`. Quitting the TUI or interrupting the command cancels its tasks and stops their remote commands, as opsh always did.
 
 ## Approvals and secrets
 
