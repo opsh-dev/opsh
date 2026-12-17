@@ -181,7 +181,7 @@ export interface SecretInteraction {
 export type Interaction = ApprovalInteraction | SecretInteraction;
 
 export type InteractionReply =
-  | { kind: 'approval'; decision: Pick<ApprovalDecision, 'approved' | 'editedText' | 'answer'> }
+  | { kind: 'approval'; decision: Pick<ApprovalDecision, 'approved' | 'forTask' | 'editedText' | 'answer'> }
   | { kind: 'secret'; secret: string }
   | { kind: 'cancel' };
 

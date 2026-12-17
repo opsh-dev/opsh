@@ -75,7 +75,6 @@ function harness(options: {
     getMode: () => options.mode ?? 'build',
     planRequiresApproval: () => (options.mode ?? 'build') === 'build',
     resetTask: vi.fn(),
-    confirmTargetSet: vi.fn(async () => ({ approved: true, source: 'auto' as const })),
     approveRunbook: vi.fn(async (preview: string, hosts: string[]) => {
       requests.push({
         id: 'approval-1',
@@ -108,8 +107,6 @@ function harness(options: {
           })),
         { ...(options.probe ? { probe: options.probe } : {}) },
       ),
-      confirmMultiHost: true,
-      confirmThreshold: 1,
       confirmRunbook: false,
     },
     currentTask: undefined as TaskRecord | undefined,
@@ -140,7 +137,6 @@ describe('runbook runner', () => {
       sudo: true,
     });
     expect(h.requests).toHaveLength(1);
-    expect(h.approvals.confirmTargetSet).not.toHaveBeenCalled();
     expect(task.status).toBe('completed');
     expect(task.summary).toContain('completed 2 steps');
     expect(task.toolCalls).toHaveLength(2);

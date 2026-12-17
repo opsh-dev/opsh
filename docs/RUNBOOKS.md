@@ -134,7 +134,7 @@ Only declared placeholders are replaced. Other `{{...}}` text is left alone, so 
 | `name` | Yes | Short label shown in the preview and transcript. |
 | `command` | Yes | Shell command with optional `{{variable}}` placeholders. |
 | `hosts` | No | Target expression that narrows the current target. It cannot add hosts. |
-| `sudo` | No | Run through sudo. This always prompts for the sudo password and raises the risk to at least `modifying`. |
+| `sudo` | No | Run through sudo. This prompts for the sudo password once per host; the risk is that of the command itself. |
 | `timeout` | No | Timeout in seconds. The configured timeout ceiling still applies. |
 | `continueOnError` | No | Run the remaining steps after this one fails. Defaults to `false`. |
 
@@ -181,7 +181,7 @@ service=nginx health_url="http://127.0.0.1/health"
 
 Leave the field empty to use the declared defaults. Values with spaces must be quoted. Required variables without defaults are listed as a warning and must be supplied.
 
-Before the first step, a **Run runbook?** dialog shows every resolved command, its risk, and its host set. Approve it to start. Each modifying or destructive command still goes through the normal approval dialog. `Esc` twice or `/stop` cancels the run and in-flight commands.
+Before the first step, a **Run runbook?** dialog shows every resolved command, its risk, and its host set. Approve it to start. Each modifying or destructive command still goes through the normal approval dialog; a routine change can be allowed for the rest of the run. `Esc` twice or `/stop` cancels the run and in-flight commands.
 
 During the run:
 
@@ -224,7 +224,6 @@ opsh runbook run deploy --target tag:web --set "message=hello world"
 | `--allow-modifying` | Modifying commands. |
 | `--allow-destructive` | Destructive commands and writes to critical paths. |
 | `--allow-sensitive-read` | Reads of private keys, credentials, and process secrets. |
-| `--allow-plan` | Multi-host target sets. |
 | `--mode plan` | Read-only mode; change runbooks are refused. |
 
 Sudo and SSH password prompts fail instead of waiting. A configured `plan` profile remains a hard lock. `--json` emits agent events and a final result as JSON lines. Exit status is `0` for completed, `1` for failed, and `130` for cancelled.
@@ -235,7 +234,7 @@ Every step is a normal opsh command:
 
 - target containment is enforced by `ToolExecutor`, not by the runbook file;
 - the risk classifier is authoritative; a runbook cannot lower a command's risk;
-- multi-host confirmation, command approvals, writes, and sudo prompts use the active mode;
+- command approvals, writes, and sudo prompts use the active mode;
 - output and commands are redacted before transcripts, task history, and audit entries;
 - each step writes the normal audit line and run-journal record;
 - the runbook turn is recorded in the session context and task history.

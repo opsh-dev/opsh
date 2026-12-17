@@ -140,7 +140,8 @@ export class InteractionController {
   ): Promise<ApprovalDecision> {
     if (signal?.aborted) return { approved: false, source: 'user' };
     return new Promise<ApprovalDecision>((resolve) => {
-      const draft = request.kind === 'plan' ? request.detail : '';
+      // The detail also lists the checked commands, which are not part of the plan's text.
+      const draft = request.kind === 'plan' ? (request.command ?? request.detail) : '';
       const publicInteraction: Interaction = {
         type: 'approval',
         request,
@@ -172,6 +173,7 @@ export class InteractionController {
           resolve({
             approved: result.approved ?? false,
             source: 'user',
+            ...(result.forTask ? { forTask: true } : {}),
             ...(result.editedText ? { editedText: result.editedText } : {}),
             ...(result.answer !== undefined ? { answer: result.answer } : {}),
           });
@@ -181,14 +183,24 @@ export class InteractionController {
     });
   }
 
+  /** Approve and stop asking for the same changes until the task ends. */
+  approveForTask(): void {
+    const interaction = this.deps.getState().interaction;
+    if (interaction?.type !== 'approval' || interaction.mode !== 'decide' || !interaction.request.taskGrant) return;
+    this.finishInteraction({ approved: true, forTask: true });
+  }
+
   respondApproval(approved: boolean): void {
     const interaction = this.deps.getState().interaction;
     if (!interaction || interaction.type !== 'approval') {
       this.deps.notice('No pending approval.', 'warn');
       return;
     }
+    // Approving an unedited plan approves the commands its dialog lists.
+    const plan = interaction.request.kind === 'plan' && interaction.mode === 'decide';
     this.finishInteraction({
       approved,
+      ...(approved && plan && interaction.request.taskGrant ? { forTask: true } : {}),
       ...(interaction.mode === 'edit-plan' ? { editedText: interaction.draft } : {}),
       ...(interaction.mode === 'answer' ? { answer: interaction.answer } : {}),
     });

@@ -7,7 +7,7 @@ import { modelPricing } from '../llm/registry.js';
 import { retryConfigFor } from '../llm/retry.js';
 import type { LLMProvider } from '../llm/types.js';
 import type { ApprovalManager } from '../safety/approval.js';
-import { APPROVAL_MODES, type ApprovalMode } from '../safety/modes.js';
+import type { ApprovalMode } from '../safety/modes.js';
 import type { Redactor } from '../safety/redaction.js';
 import type { ToolExecutor } from '../tools/executor.js';
 import { tasksDir } from '../util/paths.js';
@@ -43,7 +43,6 @@ export function createEngine(options: EngineFactoryOptions): AgentEngine {
   const contextWindow =
     model?.contextWindow && model.contextWindow > 0 ? model.contextWindow : options.contextWindow;
   const effort = toReasoningEffort(options.effort ?? 'default');
-  const preset = APPROVAL_MODES[options.mode];
   options.approvals.setMode(options.mode);
   return new AgentEngine({
     ...(options.provider ? { provider: options.provider } : {}),
@@ -65,8 +64,6 @@ export function createEngine(options: EngineFactoryOptions): AgentEngine {
     outputCostPerMTok: pricing.outputPerMTok,
     cacheReadCostPerMTok: pricing.cacheReadPerMTok,
     cacheWriteCostPerMTok: pricing.cacheWritePerMTok,
-    confirmThreshold: config.app.confirmThreshold,
-    confirmMultiHost: preset.multiHostConfirmation,
     tasksDir: tasksDir(),
     ...(options.onEvent ? { onEvent: options.onEvent } : {}),
     ...(options.hooks ? { hooks: options.hooks } : {}),

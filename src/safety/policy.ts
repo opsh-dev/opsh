@@ -24,6 +24,8 @@ export interface PolicyRequest {
   hosts?: readonly string[];
   path?: string;
   scope: OperationScope;
+  /** A local command proven to read only ordinary workspace files. */
+  contained?: boolean;
 }
 
 export interface PolicyDecision {
@@ -43,6 +45,9 @@ interface CapabilityRule {
 }
 
 type StaticCapability = Exclude<Capability, 'exec'>;
+
+/** Root changes what a proven read can see, not what it does; sensitive paths still ask. */
+const SUDO_READ: CapabilityRule = { outcome: 'allow', rule: 'privilege.readonly.allow' };
 
 const ALLOW_READ: CapabilityRule = { outcome: 'allow', rule: 'read.allow' };
 
@@ -149,6 +154,9 @@ function execRule(request: PolicyRequest): CapabilityRule {
     return { outcome: 'deny', rule: 'plan.mutation', reason: PLAN_BLOCKS };
   }
   if (request.scope === 'local') {
+    if (risk === 'read-only' && request.contained) {
+      return { outcome: 'allow', rule: 'local.exec.readonly.allow' };
+    }
     return {
       outcome: 'ask',
       rule: 'local.exec.ask',
@@ -192,7 +200,9 @@ export class PolicyEngine {
       const candidate =
         capability === 'exec'
           ? execRule(request)
-          : rules[capability as StaticCapability];
+          : capability === 'priv.escalate' && request.scope === 'remote' && request.risk === 'read-only'
+            ? SUDO_READ
+            : rules[capability as StaticCapability];
       if (!candidate) continue;
       const candidateObligations = candidate.obligations ?? [];
       const stricter =

@@ -77,7 +77,7 @@ opsh
 - Saves repeatable procedures as runbooks: reviewed steps, variables, optional per-step host subsets, and `--dry-run`, all through the same safety gates.
 - Optionally keeps tasks running in a local, per-user daemon after you close the terminal; reopen the session or `opsh daemon follow` a run to see its output and answer its approvals.
 - Answers side questions with `/btw <question>` using the session context, without adding them to the conversation.
-- Unifies file and command tools under an explicit `scope`: `local` for the launch workspace and `remote` for the selected hosts. A prompt with no host selected runs local-only. Local file changes and commands ask for approval; local commands run with your user privileges and are not sandboxed.
+- Unifies file and command tools under an explicit `scope`: `local` for the launch workspace and `remote` for the selected hosts. A prompt with no host selected runs local-only. Local file changes and commands ask for approval, except proven reads inside the workspace; local commands run with your user privileges and are not sandboxed.
 - Constrains every tool call to the selected target set and classifies command risk before execution.
 - Turns risk into composable capabilities (`fs.write.critical`, `net.egress`, `priv.escalate`, `fs.read.sensitive`, and more) and evaluates them with one capability policy.
 - Keeps read-only network probes (`curl -I`, `dig`, `ping`, database clients) on inventory hosts, loopback, or an explicit allowlist; other destinations need approval.

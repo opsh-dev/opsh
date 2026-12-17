@@ -494,7 +494,7 @@ export class RunManager {
       run.audience,
       signal,
     );
-    const decision = approvalDecision(outcome);
+    const decision = approvalDecision(outcome, request);
     if (request.kind !== 'question') await this.auditApproval(run, request, outcome, decision);
     return decision;
   }
@@ -528,6 +528,7 @@ export class RunManager {
               ? 'daemon.unattended-timeout'
               : 'daemon.cancelled',
         ...(request.capabilities ? { capabilities: request.capabilities } : {}),
+        ...(decision.forTask && request.taskGrant ? { taskGrant: request.taskGrant } : {}),
         ...(outcome.kind === 'reply' ? { client: outcome.by.label } : {}),
       });
     } catch (error) {
@@ -628,7 +629,7 @@ export class RunManager {
   }
 }
 
-function approvalDecision(outcome: InteractionOutcome): ApprovalDecision {
+function approvalDecision(outcome: InteractionOutcome, request: ApprovalRequest): ApprovalDecision {
   if (outcome.kind === 'timeout') return { approved: false, source: 'policy' };
   if (outcome.kind === 'aborted') return { approved: false, source: 'user' };
   const { reply } = outcome;
@@ -637,6 +638,8 @@ function approvalDecision(outcome: InteractionOutcome): ApprovalDecision {
   return {
     approved: reply.decision.approved,
     source: 'user',
+    // Only a request that offered a task grant can be answered with one.
+    ...(reply.decision.approved && reply.decision.forTask === true && request.taskGrant ? { forTask: true } : {}),
     ...(reply.decision.editedText !== undefined ? { editedText: reply.decision.editedText } : {}),
     ...(reply.decision.answer !== undefined ? { answer: reply.decision.answer } : {}),
   };

@@ -42,6 +42,34 @@ export interface CommandApprovalResult {
   capabilities?: Capability[];
 }
 
+/** One command listed in a plan, assessed by the engine rather than the model. */
+export interface PlannedCommand {
+  command: string;
+  hosts: string[];
+  sudo: boolean;
+  risk: RiskLevel;
+  /** False when no rule recognizes the command. */
+  known: boolean;
+  description: string;
+  capabilities: Capability[];
+}
+
+export interface PlanApprovalResult extends ApprovalDecision {
+  /** Indexes of the commands this approval lets run without another dialog. */
+  authorized: number[];
+}
+
+/** Only an ordinary change can be allowed ahead of time: no data exposure, egress, or destructive risk. */
+const isOrdinaryChange = (risk: RiskLevel, capabilities: readonly Capability[]): boolean =>
+  risk === 'modifying' &&
+  capabilities.every((capability) => capability === 'exec' || capability === 'priv.escalate');
+
+/** Characters that can make a command look different from what runs. */
+const DECEPTIVE = /[\0-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
+
+const plannedKey = (command: string, sudo: boolean, host: string): string =>
+  JSON.stringify([command.trim(), sudo, host]);
+
 /** One gated action, described for the policy, the operator, and the audit log. */
 interface GatedAction {
   kind: ApprovalRequest['kind'];
@@ -49,19 +77,33 @@ interface GatedAction {
   scope: OperationScope;
   capabilities: Capability[];
   risk: RiskLevel;
+  /** A local command proven to read only ordinary workspace files. */
+  contained?: boolean;
   /** Hosts shown to the operator; a local action omits them. */
   hosts?: string[];
   title: string;
   /** Dialog body. `line` holds the rendered capability and policy lines. */
-  detail: (line: { capabilities: string; policy: string }) => string[];
+  detail: (line: { capabilities: string; policy: string; grant: string[] }) => string[];
   /** Already redacted. */
   command?: string;
   /** Already redacted. */
   diff?: string;
   /** Reason reported when the operator refuses. */
   denied: string;
+  /** The task, the changes the operator may allow for the rest of it, and the exact command a plan may list. */
+  task?: TaskGrantRequest;
   /** Subject of the refusal without an approver; when absent the call throws. */
   unattended?: string;
+}
+
+export interface TaskGrantRequest {
+  taskId: string;
+  /** Every change the command makes, when all of them are routine. */
+  changes: readonly string[];
+  /** The dialog may offer to allow the changes for the task. */
+  offer: boolean;
+  /** The command exactly as it will run. */
+  command: string;
 }
 
 /** Central policy gate. Every command and file write must pass through this class. */
@@ -72,7 +114,10 @@ export class ApprovalManager {
   private mode: ApprovalMode;
   private preset: ApprovalModePreset;
   private readonly deniedCommands = new Set<string>();
-  private readonly confirmedTargets = new Map<string, boolean>();
+  /** Per task: `change` + host pairs the operator allowed. Never persisted. */
+  private readonly taskGrants = new Map<string, Set<string>>();
+  /** Per task: how often each exact command may still run on a host under the approved plan. */
+  private readonly planGrants = new Map<string, Map<string, number>>();
   private readonly hooks?: HookRegistry;
   private requestCounter = 0;
 
@@ -109,52 +154,8 @@ export class ApprovalManager {
   }
 
   resetTask(taskId: string): void {
-    for (const key of this.confirmedTargets.keys()) {
-      if (key.startsWith(`${taskId}:`)) this.confirmedTargets.delete(key);
-    }
-  }
-
-  /** Confirm a target set once per task when the mode asks for it. */
-  async confirmTargetSet(
-    taskId: string,
-    hosts: string[],
-    expression: string,
-    signal?: AbortSignal,
-  ): Promise<CommandApprovalResult> {
-    if (!this.preset.multiHostConfirmation) return { approved: true, source: 'auto' };
-    return this.confirmTargetList(taskId, hosts, expression, signal);
-  }
-
-  private async confirmTargetList(
-    taskId: string,
-    hosts: string[],
-    expression: string,
-    signal?: AbortSignal,
-  ): Promise<CommandApprovalResult> {
-    const key = `${taskId}:${[...hosts].sort().join(',')}`;
-    const existing = this.confirmedTargets.get(key);
-    if (existing === true) return { approved: true, source: 'auto' };
-    if (existing === false) return { approved: false, source: 'user', reason: 'Target set was denied.' };
-    if (!this.approver) {
-      if (hosts.length <= 1) return { approved: true, source: 'auto' };
-      throw new UserError('opsh: approval is required for multi-host execution, but no interactive approver is available.');
-    }
-    const decision = await this.requestApproval(
-      {
-        id: `approval-${++this.requestCounter}`,
-        kind: 'multi-host',
-        title: `Run on ${hosts.length} hosts?`,
-        detail: `Resolved target "${expression}":\n${hosts.map((host) => `  • ${host}`).join('\n')}`,
-        hosts,
-      },
-      signal,
-    );
-    this.confirmedTargets.set(key, decision.approved);
-    return {
-      approved: decision.approved,
-      source: decision.source,
-      ...(decision.approved ? {} : { reason: 'Target set was denied by the user.' }),
-    };
+    this.taskGrants.delete(taskId);
+    this.planGrants.delete(taskId);
   }
 
   /**
@@ -170,6 +171,7 @@ export class ApprovalManager {
       capabilities,
       risk,
       scope: action.scope,
+      ...(action.contained ? { contained: true } : {}),
     });
     const decided = { rule: policy.rule, capabilities };
     if (policy.outcome === 'deny') {
@@ -199,6 +201,13 @@ export class ApprovalManager {
         ...decided,
       };
     }
+    const grant = this.grantFor(action);
+    if (grant && grant.keys.every((key) => this.taskGrants.get(grant.taskId)?.has(key))) {
+      return { approved: true, source: 'auto', reason: 'Allowed by the user for this task.', ...decided, rule: 'grant.task' };
+    }
+    if (this.claimPlanned(action)) {
+      return { approved: true, source: 'auto', reason: 'Listed in the approved plan.', ...decided, rule: 'plan.approved' };
+    }
     if (!this.approver) {
       if (!action.unattended) {
         throw new UserError('opsh: approval is required, but no interactive approver is available.');
@@ -210,6 +219,7 @@ export class ApprovalManager {
         ...decided,
       };
     }
+    const offered = grant?.offer ? grant : undefined;
     const decision = await this.requestApproval(
       {
         id: `approval-${++this.requestCounter}`,
@@ -219,6 +229,9 @@ export class ApprovalManager {
           .detail({
             capabilities: `Capabilities: ${capabilities.join(', ')}`,
             policy: `Policy: ${policy.rule}`,
+            grant: offered
+              ? ['', 'Allowing for this task stops asking, on these hosts, to:', ...offered.changes.map((change) => `  • ${change}`)]
+              : [],
           })
           .join('\n'),
         hosts: action.hosts ?? ['local'],
@@ -226,14 +239,51 @@ export class ApprovalManager {
         ...(action.command !== undefined ? { command: action.command } : {}),
         ...(action.diff ? { diff: action.diff } : {}),
         capabilities,
+        ...(offered ? { taskGrant: offered.changes } : {}),
       },
       signal,
     );
+    if (decision.approved && decision.forTask === true && offered) {
+      const granted = this.taskGrants.get(offered.taskId) ?? new Set<string>();
+      for (const key of offered.keys) granted.add(key);
+      this.taskGrants.set(offered.taskId, granted);
+    }
     return {
       approved: decision.approved,
       source: decision.approved ? decision.source : 'user',
       ...(decision.approved ? {} : { reason: action.denied }),
       ...decided,
+    };
+  }
+
+  /** Use up one plan entry per host when the approved plan lists this exact command for all of them. */
+  private claimPlanned({ task, hosts = [], capabilities, risk }: GatedAction): boolean {
+    const planned = task && this.planGrants.get(task.taskId);
+    if (!planned || hosts.length === 0 || !isOrdinaryChange(risk, capabilities)) return false;
+    const keys = hosts.map((host) => plannedKey(task.command, capabilities.includes('priv.escalate'), host));
+    if (!keys.every((key) => (planned.get(key) ?? 0) > 0)) return false;
+    for (const key of keys) planned.set(key, planned.get(key)! - 1);
+    return true;
+  }
+
+  /**
+   * The grant an action qualifies for. Only an ordinary change does: any
+   * capability beyond execution and sudo, or a destructive risk, always asks.
+   */
+  private grantFor(
+    action: GatedAction,
+  ): { taskId: string; changes: string[]; keys: string[]; offer: boolean } | undefined {
+    const { task: grant, hosts = [], capabilities, risk } = action;
+    if (!grant || grant.changes.length === 0 || hosts.length === 0) return undefined;
+    if (!isOrdinaryChange(risk, capabilities)) return undefined;
+    const changes = grant.changes.map((change) => this.redactor.redact(change));
+    // A redacted change cannot be shown exactly, so it cannot be allowed ahead of time.
+    if (changes.some((change, index) => change !== grant.changes[index])) return undefined;
+    return {
+      taskId: grant.taskId,
+      changes,
+      keys: changes.flatMap((change) => hosts.map((host) => JSON.stringify([change, host]))),
+      offer: grant.offer,
     };
   }
 
@@ -246,6 +296,8 @@ export class ApprovalManager {
     reason?: string,
     /** Capabilities derived by the caller; defaults to the risk mapping. */
     capabilities: Capability[] = commandCapabilities(),
+    /** The running task; without it nothing can be allowed ahead of time. */
+    task?: TaskGrantRequest,
   ): Promise<CommandApprovalResult> {
     const key = normalizeCommandKey(command);
     if (this.deniedCommands.has(key)) {
@@ -281,9 +333,11 @@ export class ApprovalManager {
           `Hosts (${hosts.length}): ${hosts.join(', ')}`,
           '',
           `$ ${safeCommand}`,
+          ...line.grant,
         ],
         command: safeCommand,
         denied: 'Denied by the user.',
+        ...(task ? { task } : {}),
       },
       signal,
     );
@@ -296,19 +350,87 @@ export class ApprovalManager {
     return !this.preset.readOnly;
   }
 
-  async approvePlan(plan: string, signal?: AbortSignal): Promise<ApprovalDecision> {
+  /**
+   * Approve a plan. `commands` are the exact commands the model says it will
+   * run, already assessed. An ordinary change among them then runs once on each
+   * of its hosts without another dialog; everything else still asks when it
+   * runs. Each new plan replaces the previous one, and an edited plan allows
+   * nothing, because the commands may no longer match it.
+   */
+  async approvePlan(
+    plan: string,
+    signal?: AbortSignal,
+    planned?: { taskId: string; commands: readonly PlannedCommand[] },
+  ): Promise<PlanApprovalResult> {
     if (!this.approver) throw new UserError('opsh: plan approval requires an interactive approver.');
-    return this.requestApproval(
+    const safePlan = this.redactor.redact(plan);
+    const commands = planned?.commands ?? [];
+    if (planned) this.planGrants.delete(planned.taskId);
+    const authorized: number[] = [];
+    const runs: string[] = [];
+    const asks: string[] = [];
+    const reads: string[] = [];
+    const refused: string[] = [];
+    commands.forEach((entry, index) => {
+      const text = this.redactor.redact(entry.command);
+      const where = `on ${entry.hosts.join(', ')}${entry.sudo ? ', with sudo' : ''}`;
+      const line = (note?: string): string =>
+        `  ${index + 1}. $ ${text.replaceAll('\n', '\n       ')}\n     ${where}${note ? ` — ${note}` : ''}`;
+      const ordinary = isOrdinaryChange(entry.risk, entry.capabilities);
+      if (this.deniedCommands.has(normalizeCommandKey(entry.command))) refused.push(line());
+      else if (entry.risk === 'read-only' && !entry.capabilities.includes('fs.read.sensitive')) reads.push(line());
+      else if (!ordinary) asks.push(line(entry.risk === 'read-only' ? 'reads a sensitive file' : `${entry.risk}: ${entry.description}`));
+      else if (text !== entry.command) asks.push(line('contains a redacted value'));
+      else if (DECEPTIVE.test(entry.command)) asks.push(line('contains invisible characters'));
+      else {
+        authorized.push(index);
+        runs.push(line(entry.known ? undefined : 'not recognized by opsh, review it closely'));
+      }
+    });
+    // The checked commands come first, so text the model wrote cannot pose as this list.
+    const section = (title: string, lines: string[]): string[] => (lines.length > 0 ? [title, ...lines, ''] : []);
+    const detail = [
+      ...section('Approving runs these once on each host without asking again:', runs),
+      ...section('These still ask when they run:', asks),
+      ...section('You denied these earlier in this session, so they will not run:', refused),
+      ...section('Read-only, no approval needed:', reads),
+      ...(authorized.length > 0 ? ['If you edit the plan, every change asks again.', ''] : []),
+      ...(commands.length > 0 ? ['Plan:'] : []),
+      safePlan,
+    ].join('\n');
+    const decision = await this.requestApproval(
       {
         id: `approval-${++this.requestCounter}`,
         kind: 'plan',
         title: 'Approve plan?',
-        detail: this.redactor.redact(plan),
+        detail,
         hosts: [],
-        command: this.redactor.redact(plan),
+        command: safePlan,
+        ...(authorized.length > 0
+          ? {
+              taskGrant: authorized.map((index) => {
+                const { command, hosts, sudo } = commands[index]!;
+                return `${sudo ? 'sudo: ' : ''}${command} (${hosts.join(', ')})`;
+              }),
+            }
+          : {}),
       },
       signal,
     );
+    // `forTask` is the operator's answer to the list above; a headless or older client never sends it.
+    if (!planned || !decision.approved || decision.forTask !== true || decision.editedText !== undefined) {
+      return { ...decision, authorized: [] };
+    }
+    const grants = new Map<string, number>();
+    for (const index of authorized) {
+      const { command, hosts, sudo } = commands[index]!;
+      for (const host of hosts) {
+        const key = plannedKey(command, sudo, host);
+        grants.set(key, (grants.get(key) ?? 0) + 1);
+      }
+    }
+    this.planGrants.set(planned.taskId, grants);
+    return { ...decision, authorized };
   }
 
   /** Whole-runbook preview before the first step runs. */
@@ -331,14 +453,24 @@ export class ApprovalManager {
     );
   }
 
+  /**
+   * One decision for one change on every host. `changes` lists each distinct
+   * diff with the hosts it applies to; all of them are shown.
+   */
   async approveWrite(
-    host: string,
+    changes: readonly { hosts: readonly string[]; diff: string }[],
     path: string,
-    diff: string,
     signal?: AbortSignal,
     sensitivity: PathSensitivity = classifyWritePath(path),
   ): Promise<CommandApprovalResult> {
-    const safeDiff = this.redactor.redact(diff);
+    const hosts = changes.flatMap((change) => change.hosts);
+    const single = hosts.length === 1;
+    const safeDiff = changes
+      .map((change) => {
+        const diff = this.redactor.redact(change.diff);
+        return changes.length === 1 ? diff : `=== ${change.hosts.join(', ')} ===\n${diff}`;
+      })
+      .join('\n\n');
     return this.authorize(
       {
         kind: 'write-file',
@@ -346,11 +478,11 @@ export class ApprovalManager {
         scope: 'remote',
         capabilities: writeCapabilities(sensitivity),
         risk: sensitivity === 'critical' ? 'destructive' : 'modifying',
-        hosts: [host],
-        title: `Write ${path} on ${host}?`,
+        hosts,
+        title: `Write ${path} on ${single ? hosts[0] : `${hosts.length} hosts`}?`,
         detail: (line) => [
           `Path: ${path}`,
-          `Host: ${host}`,
+          single ? `Host: ${hosts[0]}` : `Hosts (${hosts.length}): ${hosts.join(', ')}`,
           line.capabilities,
           line.policy,
           ...(sensitivity === 'critical'
@@ -359,7 +491,8 @@ export class ApprovalManager {
           '',
           safeDiff,
         ],
-        diff: safeDiff,
+        // A dialog with a diff shows only the diff, which would hide the host list.
+        ...(single ? { diff: safeDiff } : {}),
         denied: 'Write denied by the user.',
         unattended: 'File writes',
       },
@@ -496,13 +629,16 @@ export class ApprovalManager {
 
   /**
    * A local command runs with the operator's own account, not inside the
-   * workspace, so it always asks in build mode regardless of its risk label.
+   * workspace, so it asks in build mode unless it is a proven read for which
+   * the containment check found no concern.
    */
   async approveLocalExec(
     command: string,
     cwd: string,
     risk: RiskLevel,
-    signal?: AbortSignal,
+    signal: AbortSignal | undefined,
+    /** Why the command must ask; undefined only for a contained read. */
+    concern: string | undefined,
   ): Promise<CommandApprovalResult> {
     const safeCommand = this.redactor.redact(command);
     return this.authorize(
@@ -512,11 +648,13 @@ export class ApprovalManager {
         scope: 'local',
         capabilities: ['exec'],
         risk,
+        contained: risk === 'read-only' && concern === undefined,
         title: 'Run local command?',
         detail: (line) => [
           `Command: ${safeCommand}`,
           `Directory: ${cwd}`,
           `Risk: ${risk}`,
+          ...(concern ? [`Reason: ${this.redactor.redact(concern)}`] : []),
           line.capabilities,
           line.policy,
           '',

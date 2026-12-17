@@ -93,6 +93,19 @@ describe('session-bound interactions', () => {
     expect(harness.setSessionAttention).toHaveBeenLastCalledWith('ses_b', false);
   });
 
+  it('answers for the task only when the request offers a grant', async () => {
+    const harness = setup();
+    const plain = harness.controller.requestApproval(approval('a'), undefined, 'ses_a');
+    harness.controller.approveForTask();
+    expect(harness.interaction).toBeDefined();
+    harness.controller.respondApproval(true);
+    expect(await plain).toEqual({ approved: true, source: 'user' });
+
+    const offered = harness.controller.requestApproval({ ...approval('b'), taskGrant: ['x'] }, undefined, 'ses_a');
+    harness.controller.approveForTask();
+    expect(await offered).toEqual({ approved: true, source: 'user', forTask: true });
+  });
+
   it('hides and restores a session dialog when switching tabs', async () => {
     const harness = setup();
     harness.titles.ses_a = 'Fix nginx';

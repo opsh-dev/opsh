@@ -25,7 +25,6 @@ export class HeadlessApprover implements Approver {
           answer: request.options?.[0] ?? 'No interactive user is available.',
         };
       case 'plan':
-      case 'multi-host':
       case 'runbook':
         return this.decide(this.allow.allowPlan);
       case 'read-file':

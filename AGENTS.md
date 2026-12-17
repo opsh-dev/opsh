@@ -20,8 +20,8 @@ Do not weaken safety to simplify code; read `SECURITY.md` before changing policy
 
 - All remote actions, including every runbook step, go through `ToolExecutor` and `ApprovalManager`. Target containment is enforced in the engine.
 - `plan`/`build` mode is the single source of truth for approvals; configured `plan` is a hard lock. Never bypass audit, redaction, target checks, sudo/SSH prompts, host-key verification, or timeout/kill behavior. `opsh attach` is operator-only.
-- File and command tools share one catalog with explicit `scope` (`local` workspace or `remote` hosts); do not add a second `local_*` tool family. Local commands always ask in build, are blocked in plan, and are not sandboxed.
-- `plan` allows only proven read-only remote commands; `build` asks before mutations, writes, multi-host targets, and unknown commands. Unknown commands default to `modifying`.
+- File and command tools share one catalog with explicit `scope` (`local` workspace or `remote` hosts); do not add a second `local_*` tool family. Local commands ask in build unless `src/safety/localReads.ts` proves a read contained in the workspace, are blocked in plan, and are not sandboxed.
+- `plan` allows only proven read-only remote commands; `build` asks before mutations, writes, and unknown commands. Unknown commands default to `modifying`.
 - Internal hooks (`src/core/hooks.ts`) are observer-only: they must never alter decisions, results, records, or outcomes, or block execution.
 
 ## TUI rules

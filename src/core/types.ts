@@ -192,7 +192,6 @@ export interface ApprovalRequest {
   kind:
     | 'command'
     | 'plan'
-    | 'multi-host'
     | 'write-file'
     | 'read-file'
     | 'local-write'
@@ -215,10 +214,18 @@ export interface ApprovalRequest {
   defaultValue?: string;
   /** Capabilities the policy attached to this request. */
   capabilities?: Capability[];
+  /**
+   * What the operator may allow ahead of time with `forTask`. For a command,
+   * the changes that stop asking on these hosts for the rest of the task. For
+   * a plan, the exact commands that then run once on each listed host.
+   */
+  taskGrant?: string[];
 }
 
 export interface ApprovalDecision {
   approved: boolean;
+  /** Allow the request's `taskGrant` until the task ends. Ignored without one. */
+  forTask?: boolean;
   source: ApprovalSource;
   editedText?: string;
   answer?: string;
@@ -335,6 +342,8 @@ export interface AuditEntry {
   planHash?: string;
   /** File path for read/write actions. */
   path?: string;
+  /** Changes the operator allowed for the rest of the task with this answer. */
+  taskGrant?: string[];
   /** Daemon client that answered an approval, for example `tui pid 4242`. */
   client?: string;
   /** Hash of the previous record, or an empty string for the first signed record. */

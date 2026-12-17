@@ -32,6 +32,21 @@ describe('plan editing', () => {
     await pending;
   });
 
+  it('approves the listed commands only when the plan is not edited', async () => {
+    const controller = new AppController();
+    const request = { ...planRequest, command: 'one', detail: 'commands\n\nPlan:\none', taskGrant: ['id (web-01)'] };
+    const approved = controller.dialogs.requestApproval(request);
+    expect(approvalForm(controller).draft).toBe('one');
+    controller.dialogs.respondApproval(true);
+    expect(await approved).toEqual({ approved: true, source: 'user', forTask: true });
+
+    const edited = controller.dialogs.requestApproval(request);
+    controller.dialogs.setApprovalMode('edit-plan');
+    controller.dialogs.setApprovalDraft('two');
+    controller.dialogs.submitApprovalAnswer();
+    expect(await edited).toEqual({ approved: true, source: 'user', editedText: 'two' });
+  });
+
   it('scrolls the decide view within bounds', async () => {
     const controller = new AppController();
     const pending = controller.dialogs.requestApproval(planRequest);

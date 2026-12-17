@@ -162,6 +162,7 @@ export class DaemonController implements HostConnections, RemoteRuns {
           kind: 'approval',
           decision: {
             approved: decision.approved,
+            ...(decision.forTask ? { forTask: true } : {}),
             ...(decision.editedText !== undefined ? { editedText: decision.editedText } : {}),
             ...(decision.answer !== undefined ? { answer: decision.answer } : {}),
           },

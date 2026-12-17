@@ -120,7 +120,9 @@ const configSchema = z
       .object({
         connectMode: z.enum(['eager', 'lazy']),
         concurrency: z.number().int().min(1).max(200),
-        confirmThreshold: z.number().int().min(0),
+        // Accepted for configs written before the multi-host confirmation was
+        // removed; ignored.
+        confirmThreshold: z.number().int().min(0).optional(),
         commandTimeoutMs: z.number().int().min(1000),
         maxToolIterations: z.number().int().min(0).max(200),
         maxOutputBytes: z.number().int().min(1024),
@@ -343,6 +345,7 @@ export async function loadConfig(options: { cwd?: string; initialize?: boolean }
   // The cumulative token cap was removed. Drop a value from an older config
   // instead of letting it look like a supported setting.
   delete (config.llm as { maxTokensPerTask?: number }).maxTokensPerTask;
+  delete (config.app as { confirmThreshold?: number }).confirmThreshold;
   const modelIds = new Set<string>();
   for (const model of config.llm.models) {
     if (modelIds.has(model.id)) {

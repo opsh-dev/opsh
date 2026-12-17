@@ -98,6 +98,8 @@ export interface ToolContext {
   plan?: TaskPlan;
   /** SHA-256 of the approved plan, when the task has one. */
   planHash?: string;
+  /** The task is this one action, so allowing it for the task would mean nothing. */
+  singleAction?: boolean;
   /** Local workspace available to local-only tools. */
   workspace?: Workspace;
 }

@@ -82,6 +82,7 @@ export function Modal(props: {
   onSubmitText?: () => void;
   onSubmitSecret?: () => void;
   onApprove?: () => void;
+  onApproveForTask?: () => void;
   onDeny?: () => void;
   onEditPlan?: () => void;
   onBack?: () => void;
@@ -108,10 +109,9 @@ export function Modal(props: {
     // risk field for them; never paint a write as a safe action.
     const risk =
       request.risk ?? (request.kind === 'write-file' ? 'modifying' : undefined);
-    // Plans are operator edits; questions and target-set confirmations carry
-    // no command risk and read as informational.
+    // Plans are operator edits; questions carry no command risk and
+    // read as informational.
     const editing = interaction.mode === 'edit-plan';
-    const multiHost = request.kind === 'multi-host';
     const answer = interaction.mode === 'answer';
     const options = request.options ?? [];
     const answerSelecting = answer && !interaction.answerCustom && options.length > 0;
@@ -119,13 +119,12 @@ export function Modal(props: {
     const sessionLabel = sessionTitle ? `Session "${sessionTitle}"` : undefined;
     const subtitleNotes = [
       sessionLabel,
-      multiHost ? 'Applies to the whole target set' : editing ? 'Edit the plan inline' : undefined,
+      editing ? 'Edit the plan inline' : undefined,
     ].filter((value): value is string => Boolean(value));
     const subtitle =
       subtitleNotes.length > 0 ? subtitleNotes.join(` ${GLYPHS.separator} `) : undefined;
     const answerRows = answer
       ? answerChoiceMaxRows(props.height, {
-          multiHost,
           choices: options.length,
           subtitle: Boolean(subtitle),
           lines: answerChoiceLines(options, props.width),
@@ -134,7 +133,6 @@ export function Modal(props: {
     const detailText = editing ? interaction.draft : approvalDetailText(request);
     const layout = approvalDialogLayout(props.width, props.height, detailText, {
       editing,
-      multiHost,
       answerRows,
       subtitle: Boolean(subtitle),
     });
@@ -173,7 +171,13 @@ export function Modal(props: {
                   : []),
                 { label: 'deny', key: 'n', onTrigger: props.onDeny },
               ],
-              primary: [{ label: 'approve', key: 'y', onTrigger: props.onApprove }],
+              // Primary actions are never dropped, so the wider grant stays visible on narrow terminals.
+              primary: [
+                ...(request.taskGrant && request.kind !== 'plan'
+                  ? [{ label: 'allow for task', key: 'a', onTrigger: props.onApproveForTask }]
+                  : []),
+                { label: 'approve', key: 'y', onTrigger: props.onApprove },
+              ],
             };
     const onClose =
       editing || (answer && !answerSelecting && options.length > 0)

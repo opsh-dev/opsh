@@ -160,12 +160,10 @@ function approvalKeys(
 
   const { transcriptWidth, contentHeight } = context;
   const options = request.options ?? [];
-  const multiHost = request.kind === 'multi-host';
-  const subtitle = Boolean(interaction.sessionTitle?.trim()) || multiHost;
+  const subtitle = Boolean(interaction.sessionTitle?.trim());
   const answerRows =
     mode === 'answer'
       ? answerChoiceMaxRows(contentHeight, {
-          multiHost,
           choices: options.length,
           subtitle,
           lines: answerChoiceLines(options, transcriptWidth),
@@ -175,7 +173,7 @@ function approvalKeys(
     transcriptWidth,
     contentHeight,
     approvalDetailText(request),
-    { multiHost, answerRows, subtitle },
+    { answerRows, subtitle },
   );
   const scroll = (delta: number): void => controller.dialogs.scrollApprovalDetail(delta, maxScroll);
 
@@ -213,6 +211,7 @@ function approvalKeys(
     approve: () => controller.dialogs.respondApproval(true),
     deny,
     escape: deny,
+    ...(request.taskGrant && request.kind !== 'plan' ? { approveForTask: () => controller.dialogs.approveForTask() } : {}),
     ...(request.kind === 'plan' ? { editPlan: () => controller.dialogs.setApprovalMode('edit-plan') } : {}),
   };
 }

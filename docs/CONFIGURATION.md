@@ -63,7 +63,6 @@ llm:
 app:
   connectMode: lazy
   concurrency: 10
-  confirmThreshold: 1
   commandTimeoutMs: 60000
   maxToolIterations: 0
   maxOutputBytes: 16384
@@ -148,7 +147,6 @@ Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, and op
 | --- | --- | --- |
 | `connectMode` | `lazy` | `eager` connects at startup; `lazy` connects target hosts on first use. A host entry can override this with `connect:`. |
 | `concurrency` | `10` | Maximum parallel host operations, 1–200. |
-| `confirmThreshold` | `1` | Targets with more hosts than this require confirmation. `0` means any non-empty target needs confirmation. |
 | `commandTimeoutMs` | `60000` | Default per-command timeout. |
 | `maxToolIterations` | `0` | Maximum agent tool rounds per task, 0–200. `0` disables the cap; stop with `/stop` or Esc twice. A positive value asks the model to wrap up with no tools on the final round instead of failing the task. |
 | `maxOutputBytes` | `16384` | Maximum bytes per stdout/stderr stream and per file read sent to the model. |
@@ -180,16 +178,16 @@ Legacy single-model fields (`llm.provider`, `llm.model`, `llm.apiKeyEnv`, and op
 | --- | --- | --- |
 | `profile` | `build` | `plan` or `build`. |
 
-The mode is the single source of truth. There are no separate switches for command approval or multi-host confirmation. In `build`, the model may propose a plan for review, but no command or write requires one.
+The mode is the single source of truth. There are no separate switches for command approval, and selecting several hosts does not ask by itself: each change shows its full host list when it asks. A legacy `app.confirmThreshold` value is accepted and ignored. In `build`, the model may propose a plan for review, but no command or write requires one.
 
-| Mode | Read-only commands | Modifying / destructive | Sensitive read | `write_file` / `edit_file` | Critical write | Multi-host confirmation |
-| --- | --- | --- | --- | --- | --- | --- |
-| `plan` | auto | block | ask | block | block | off |
-| `build` | auto | ask | ask | ask | ask + danger | on |
+| Mode | Read-only commands | Modifying / destructive | Sensitive read | `write_file` / `edit_file` | Critical write |
+| --- | --- | --- | --- | --- | --- |
+| `plan` | auto | block | ask | block | block |
+| `build` | auto | ask | ask | ask | ask + danger |
 
-- `build` is the default. It asks before modifying or destructive commands, file writes, sensitive reads, and multi-host targets. Destructive commands and writes to `/etc`, `/boot`, system executables, account databases, or SSH trust files use the same explicit `y`/`n` approval dialog with a destructive danger badge.
+- `build` is the default. It asks before modifying or destructive commands, file writes, and sensitive reads. Destructive commands and writes to `/etc`, `/boot`, system executables, account databases, or SSH trust files use the same explicit `y`/`n` approval dialog with a destructive danger badge.
 - `plan` is a hard read-only ceiling. The model is told not to modify anything, `write_file`, `edit_file`, and `propose_plan` are removed from the offered tools, and `ApprovalManager` rejects every write and modifying/destructive command even if the model still attempts them. Read-only diagnostics run normally. Plans are informational in this mode: the model writes the plan as its normal reply, and opsh does not ask the operator to approve it, because nothing can execute.
-- Plans are retained in agent context, so switching to `build` and asking to execute the plan works without repeating the investigation. An approved plan is hashed into the task and every later audit record.
+- Plans are retained in agent context, so switching to `build` and asking to execute the plan works without repeating the investigation. In `build`, approving a plan also covers the [exact commands it lists](../SECURITY.md#approving-the-commands-of-a-plan). An approved plan is hashed into the task and every later audit record.
 - A read-only command that mentions a private key, credential file, account database, or process secret asks for approval even though it cannot modify the host. This includes `read_file` and commands such as `cat /etc/shadow` or `grep x /root/.ssh/id_ed25519`.
 
 In the TUI, `/policy` switches between `plan` and `build`. The prompt box shows the mode for the next prompt, so it can differ from the mode of a running task. Mode changes are operator-only and saved with the session; a fresh launch uses the configured profile.

@@ -12,14 +12,37 @@ import type { ToolContext, ToolResult, ToolHostResult } from './types.js';
 /** Why the operator is asked to approve a command. */
 function approvalReason(
   assessment: RiskAssessment,
-  sudo: boolean,
   sensitivePath: string | undefined,
 ): string {
-  const reasons: string[] = [];
-  if (sudo && assessment.level === 'read-only') reasons.push('Runs with sudo');
-  if (sensitivePath) reasons.push(`Reads a sensitive file: ${sensitivePath}`);
-  if (reasons.length > 0) return reasons.join('; ');
+  if (sensitivePath) return `Reads a sensitive file: ${sensitivePath}`;
   return (assessment.known ? undefined : assessment.reason) ?? assessment.description;
+}
+
+/** Classify one command for the hosts it would run on. Execution and plans share this. */
+export function assessCommand(
+  runtime: ToolRuntime,
+  command: string,
+  hosts: readonly string[],
+  sudo: boolean,
+): { assessment: RiskAssessment; sensitivePath: string | undefined; capabilities: Capability[] } {
+  const { classifier, targets } = runtime.options;
+  const profiles = hosts.map((host) => targets.profile(host));
+  const assessment = maxAssessment(profiles.map((profile) => classifier.classify(command, profile)));
+  const sensitivePath =
+    profiles.length > 0
+      ? profiles
+          .map((profile) => findSensitiveReadPath(command, profile.platform))
+          .find((value): value is string => value !== undefined)
+      : findSensitiveReadPath(command);
+  return {
+    assessment,
+    sensitivePath,
+    capabilities: commandCapabilities({
+      sudo,
+      egress: assessment.ruleId === 'egress',
+      sensitiveRead: sensitivePath !== undefined,
+    }),
+  };
 }
 
 export async function runCommand(
@@ -112,6 +135,8 @@ export async function runCommand(
     }
   }
 
+  const assessed = assessCommand(runtime, command, connected, sudo);
+  const { sensitivePath } = assessed;
   const baseRisk: RiskAssessment = meta?.risk
     ? {
         level: meta.risk,
@@ -119,23 +144,9 @@ export async function runCommand(
         ruleId: 'explicit',
         known: true,
       }
-    : maxAssessment(connected.map((_host, index) => options.classifier.classify(command, profiles[index])));
-  const risk: RiskLevel =
-    meta?.risk ??
-    (sudo ? (baseRisk.level === 'read-only' ? 'modifying' : baseRisk.level) : baseRisk.level);
-  const sensitivePath =
-    connected.length > 0
-      ? connected
-          .map((_host, index) => findSensitiveReadPath(command, profiles[index]!.platform))
-          .find((value): value is string => value !== undefined)
-      : findSensitiveReadPath(command);
-  const capabilities =
-    meta?.capabilities ??
-    commandCapabilities({
-      sudo,
-      egress: baseRisk.ruleId === 'egress',
-      sensitiveRead: sensitivePath !== undefined,
-    });
+    : assessed.assessment;
+  const risk: RiskLevel = meta?.risk ?? baseRisk.level;
+  const capabilities = meta?.capabilities ?? assessed.capabilities;
   if (connected.length === 0) {
     const skippedResults = runtime.skippedResults(validation.hosts, 'Host is not connected');
     for (const skippedResult of skippedResults) {
@@ -157,8 +168,17 @@ export async function runCommand(
     risk,
     connected,
     context.signal,
-    meta?.reason ?? approvalReason(baseRisk, sudo, sensitivePath),
+    meta?.reason ?? approvalReason(baseRisk, sensitivePath),
     capabilities,
+    // File tools pass a label instead of a shell command, so they are never allowed ahead of time.
+    meta
+      ? undefined
+      : {
+          taskId: context.taskId,
+          changes: baseRisk.grants ?? [],
+          offer: context.singleAction !== true,
+          command,
+        },
   );
   const audit = (host: string, entry: Partial<ToolAuditOptions>): Promise<void> =>
     auditTool(runtime, context, {

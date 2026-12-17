@@ -1,4 +1,6 @@
 import type { TaskPlan } from '../../core/types.js';
+import type { PlannedCommand } from '../../safety/approval.js';
+import { assessCommand } from './commands.js';
 import { isStringArray, type ToolRuntime } from './runtime.js';
 import type { ToolContext, ToolResult } from './types.js';
 
@@ -20,6 +22,37 @@ export async function askUser(
     data: { answer: answer.answer ?? '' },
   };
 }
+
+const MAX_PLAN_COMMANDS = 30;
+
+/** Validate and assess the commands of a plan; a string is the reason to refuse it. */
+function plannedCommands(runtime: ToolRuntime, input: unknown, context: ToolContext): PlannedCommand[] | string {
+  if (input === undefined) return [];
+  if (!Array.isArray(input)) return 'commands must be an array';
+  if (input.length > MAX_PLAN_COMMANDS) return `a plan may list at most ${MAX_PLAN_COMMANDS} commands`;
+  const planned: PlannedCommand[] = [];
+  for (const [index, item] of input.entries()) {
+    const entry = (item ?? {}) as { command?: unknown; hosts?: unknown; sudo?: unknown };
+    const command = typeof entry.command === 'string' ? entry.command.trim() : '';
+    if (!command) return `command ${index + 1} must be a non-empty string`;
+    const { hosts, blocked } = runtime.validateHosts(entry.hosts, context);
+    if (blocked) return `command ${index + 1} names hosts outside the current target set: ${blocked.join(', ')}`;
+    const sudo = entry.sudo === true;
+    const { assessment, capabilities } = assessCommand(runtime, command, hosts, sudo);
+    planned.push({
+      command,
+      hosts,
+      sudo,
+      risk: assessment.level,
+      known: assessment.known,
+      description: assessment.description,
+      capabilities,
+    });
+  }
+  return planned;
+}
+
+const numbers = (indexes: number[]): string => indexes.map((index) => index + 1).join(', ');
 
 export async function proposePlan(
   runtime: ToolRuntime,
@@ -43,7 +76,9 @@ export async function proposePlan(
       data: { plan },
     };
   }
-  const decision = await options.approvals.approvePlan(text, context.signal);
+  const commands = plannedCommands(runtime, input.commands, context);
+  if (typeof commands === 'string') return runtime.blockedResult('propose_plan', context.targetHosts, commands);
+  const decision = await options.approvals.approvePlan(text, context.signal, { taskId: context.taskId, commands });
   if (!decision.approved) {
     const plan: TaskPlan = { text, status: 'rejected' };
     runtime.emit({ type: 'plan', plan });
@@ -57,12 +92,30 @@ export async function proposePlan(
   }
   const edited = decision.editedText?.trim();
   const safeEdited = edited ? options.redactor.redact(edited) : undefined;
-  const plan: TaskPlan = { text: safeEdited || text, status: safeEdited ? 'edited' : 'approved' };
+  // The recorded text, and so the plan hash in the audit log, covers the commands that were approved.
+  const listed = commands.map(
+    ({ command, hosts, sudo }, index) =>
+      `${index + 1}. ${sudo ? '(sudo) ' : ''}${options.redactor.redact(command)} [${hosts.join(', ')}]`,
+  );
+  const fullText = listed.length > 0 ? `${text}\n\nCommands:\n${listed.join('\n')}` : text;
+  const plan: TaskPlan = { text: safeEdited || fullText, status: safeEdited ? 'edited' : 'approved' };
+  const { authorized } = decision;
+  const asking = commands.flatMap((entry, index) =>
+    entry.risk === 'read-only' || authorized.includes(index) ? [] : [index],
+  );
+  const permissions = [
+    ...(authorized.length > 0
+      ? [
+          ` Approved to run once per host without asking: ${numbers(authorized)}. Send each with exactly the listed command, hosts, and sudo; anything different asks.`,
+        ]
+      : []),
+    ...(asking.length > 0 ? [` Not covered by this approval: ${numbers(asking)}.`] : []),
+  ].join('');
   runtime.emit({ type: 'plan', plan });
   return {
     tool: 'propose_plan',
     ok: true,
-    summary: `Plan ${safeEdited ? 'edited and ' : ''}approved by the user. Execute it step by step.`,
+    summary: `Plan ${safeEdited ? 'edited and ' : ''}approved by the user. Execute it step by step.${permissions}`,
     results: [],
     data: { plan },
   };

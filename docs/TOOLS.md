@@ -27,7 +27,7 @@ approval, and audit rules.
 | `delete_file` | Moves the entry to `.opsh/trash` after a destructive approval. | Deletes permanently over SFTP on each target host after a destructive approval; directories need `recursive`. |
 | `move_file` | Renames inside the workspace; an existing destination is refused. | Renames over SFTP on each target host; an existing destination is refused. |
 | `mkdir` | Creates a directory, including parents, in the workspace. | Creates a directory, including parents, over SFTP on each target host. |
-| `run_command` | Runs a shell command in the workspace with your local user privileges. Always asks; not sandboxed. | Runs a shell command on each target host with risk classification and approvals. |
+| `run_command` | Runs a shell command in the workspace with your local user privileges. Asks, except for reads proven to stay in the workspace; not sandboxed. | Runs a shell command on each target host with risk classification and approvals. |
 
 Two transfer tools remain deliberately cross-scope:
 
@@ -148,7 +148,8 @@ decide the outcome:
 | `fs.read.sensitive` | ask | ask |
 | `write` | ask | deny |
 | `delete` | ask, destructive | deny |
-| `exec` scope `local` | ask on every call | deny |
+| `exec` scope `local`, contained read | allow | deny |
+| `exec` scope `local`, anything else | ask | deny |
 | `exec` scope `remote`, read-only | allow | allow |
 | `exec` scope `remote`, modifying or destructive | ask | deny |
 | `fs.write.critical` | ask + danger | deny |
@@ -163,8 +164,10 @@ the trash directory is refused.
 runs in the workspace directory but with the operator's full local user
 privileges: it can read and write outside the workspace, use the network, and
 start processes. It also inherits the operator's environment, including any
-secrets in environment variables. Every local command asks in build mode, even
-when the risk classifier labels it read-only, and plan mode blocks it. Local
+secrets in environment variables. In build mode a local command asks
+unless it is a proven read of ordinary workspace files (see
+[Contained local reads](../SECURITY.md#contained-local-reads)); plan mode blocks
+every local command. Local
 `sudo` is not supported; use a remote host or run the command yourself.
 
 The model does not get a local shell by accident: the tool is `run_command`
@@ -188,7 +191,7 @@ Remote operations keep the existing safety model:
   [Hosts and targets](HOSTS.md#target-platforms).
 - `read_file` and remote `list_files` are read-only; sensitive paths still ask.
   Windows paths use drive-letter-aware sensitivity rules.
-- `write_file` and `edit_file` show a diff. POSIX targets preserve mode and
+- `write_file` and `edit_file` show a diff, and ask once for all hosts in the call. POSIX targets preserve mode and
   ownership; Windows targets write through SFTP without POSIX metadata.
 - `list_files`, `delete_file`, `move_file`, and `mkdir` use SFTP
   (`readdir`, `unlink`/`rmdir`, `rename`, `mkdir`) on every profile. The target
@@ -224,7 +227,7 @@ The approval mode remains the single operator-facing switch:
   commands. It blocks writes, edits, deletes, moves, mkdir, transfers, and every
   local command.
 - **`build`** asks before every write, edit, delete, move, mkdir, transfer, and
-  local command. Remote commands ask according to risk; proven read-only
+  local command that is not a contained read. Remote commands ask according to risk; proven read-only
   commands run normally, on one host or several.
 
 Local approvals still use scope-specific request kinds (`local-read`,
@@ -235,7 +238,8 @@ risk are what drive the policy decision. New audit entries use one action
 vocabulary (`read`, `write`, `delete`, `move`, `mkdir`, `exec`, `upload`,
 `download`, plus `plan`/`target`) and a `scope` field. Older logs may still
 contain `command` or `local-*` actions and remain readable. Headless `opsh exec`
-and runbook runs fail closed for local mutations, transfers, and local commands.
+and runbook runs fail closed for local mutations, transfers, and local commands
+that are not contained reads.
 
 ## Architecture
 

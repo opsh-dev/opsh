@@ -87,8 +87,6 @@ describe.skipIf(!sshdAvailable)('real SSH + agent loop', () => {
       maxCostUsd: 10,
       inputCostPerMTok: 0,
       outputCostPerMTok: 0,
-      confirmThreshold: 1,
-      confirmMultiHost: true,
       tasksDir: path.join(dir, 'tasks'),
     });
     const task = await agent.runTask({

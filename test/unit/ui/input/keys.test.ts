@@ -114,6 +114,14 @@ describe('approval keys', () => {
     expect(press('escape', approval()).calls).toEqual(['dialogs.respondApproval(false)']);
   });
 
+  it('allows for the task only when the request offers it', () => {
+    expect(press('a', approval()).calls).toEqual([]);
+    const { interaction } = approval();
+    const offered = { interaction: { ...interaction, request: { ...(interaction as never as { request: object }).request, taskGrant: ['x'] } } as never as Interaction };
+    expect(press('a', offered).calls).toEqual(['dialogs.approveForTask()']);
+    expect(press('ctrl+a', offered).calls).toEqual([]);
+  });
+
   it('never approves with a modifier held', () => {
     for (const chord of ['ctrl+y', 'alt+y', 'ctrl+alt+y']) {
       expect(press(chord, approval()).calls, chord).toEqual([]);

@@ -1,16 +1,19 @@
 import type { RemoteDirectoryEntry } from '../../core/types.js';
 import type { CommandApprovalResult } from '../../safety/approval.js';
-import { classifyReadPath } from '../../safety/paths.js';
+import { classifyReadPath, classifyWritePath } from '../../safety/paths.js';
 import { mapLimit } from '../../util/mapLimit.js';
 import { auditTool } from './audit.js';
 import { runCommand } from './commands.js';
+import { hashContent } from './diff.js';
 import { applyEdit, applyEdits, type ApplyEditsResult, type FileEdit } from './edits.js';
 import {
   HostTarget,
   localPlatform,
   WorkspaceTarget,
   WRITE_LIMIT_BYTES,
+  type FileSnapshot,
   type FileTarget,
+  type WritePreview,
 } from './fileOps.js';
 import { sliceLines } from './lines.js';
 import {
@@ -68,7 +71,7 @@ async function onTargets(
 
   if (scope.workspace) {
     const started = Date.now();
-    const outcome = await attempt(new WorkspaceTarget(runtime, scope.workspace), started);
+    const outcome = await attempt(new WorkspaceTarget(scope.workspace), started);
     if (outcome.status !== 'ok') return localBlockedResult(call.tool, outcome.reason);
     return {
       ...localToolResult(call.tool, outcome.summary, outcome.text, started),
@@ -236,9 +239,48 @@ export async function readFile(
   });
 }
 
+interface PreparedChange {
+  previous: FileSnapshot;
+  content: string;
+  preview: WritePreview;
+}
+
+/** Ask once for every prepared host. Hosts with the same old and new content share one diff. */
+async function approveChanges(
+  runtime: ToolRuntime,
+  context: ToolContext,
+  scope: FileScope,
+  path: string,
+  prepared: ReadonlyMap<string, PreparedChange>,
+): Promise<CommandApprovalResult> {
+  const { approvals } = runtime.options;
+  if (scope.workspace) {
+    const absolute = scope.workspace.resolve(path);
+    const { preview } = [...prepared.values()][0]!;
+    return approvals.approveLocalWrite(
+      absolute,
+      preview.diff,
+      context.signal,
+      classifyWritePath(absolute, localPlatform()),
+    );
+  }
+  const changes = new Map<string, { hosts: string[]; diff: string }>();
+  for (const [host, { previous, content, preview }] of prepared) {
+    const key = JSON.stringify([previous.exists, previous.hash, hashContent(content)]);
+    const same = changes.get(key);
+    if (same) same.hosts.push(host);
+    else changes.set(key, { hosts: [host], diff: preview.diff });
+  }
+  const critical = [...prepared.keys()].some(
+    (host) => new HostTarget(runtime, host).writeSensitivity(path) === 'critical',
+  );
+  return approvals.approveWrite([...changes.values()], path, context.signal, critical ? 'critical' : 'normal');
+}
+
 /**
- * Shared flow of every text change: snapshot, compute the new content, show
- * the diff, ask, write atomically against the approved snapshot, and audit.
+ * Shared flow of every text change: snapshot every target, compute the new
+ * content, ask once with every diff, then write each target atomically against
+ * its approved snapshot, and audit.
  */
 async function changeFile(
   runtime: ToolRuntime,
@@ -268,41 +310,76 @@ async function changeFile(
   if (!path) return scope.refuse('path must be a non-empty string');
   if (change.invalid) return scope.refuse(change.invalid);
 
+  const prepare = async (target: FileTarget): Promise<PreparedChange | string> => {
+    try {
+      const previous = await target.snapshot(path);
+      if (verb === 'edit' && !previous.exists) return `file ${path} does not exist`;
+      const next = change.apply(previous.content);
+      if (!next.ok) return next.error;
+      if (Buffer.byteLength(next.content, 'utf8') > WRITE_LIMIT_BYTES) {
+        return 'edited content exceeds the 1 MiB write limit';
+      }
+      return { previous, content: next.content, preview: target.preview(path, previous.content, next.content) };
+    } catch (error) {
+      return runtime.options.redactor.redact((error as Error).message);
+    }
+  };
+  const { sessions, config } = runtime.options;
+  const targets: FileTarget[] = scope.workspace
+    ? [new WorkspaceTarget(scope.workspace)]
+    : scope.hosts
+        .filter((host) => sessions.status(host) === 'connected')
+        .map((host) => new HostTarget(runtime, host));
+  const outcomes = await mapLimit(targets, config.concurrency, prepare);
+  const prepared = new Map<string, PreparedChange>();
+  const failures = new Map<string, string>();
+  targets.forEach((target, index) => {
+    const outcome = outcomes[index]!;
+    if (typeof outcome === 'string') failures.set(target.host, outcome);
+    else prepared.set(target.host, outcome);
+  });
+  let approval: CommandApprovalResult | undefined;
+  if (prepared.size > 0) {
+    try {
+      approval = await approveChanges(runtime, context, scope, path, prepared);
+    } catch (error) {
+      const reason = runtime.options.redactor.redact((error as Error).message);
+      for (const host of prepared.keys()) failures.set(host, reason);
+    }
+  }
+
   return onTargets(runtime, scope, {
     tool,
     activity: `${verb} ${path}`,
     run: async (target, started) => {
-      const previous = await target.snapshot(path);
-      if (verb === 'edit' && !previous.exists) {
-        return { status: 'failed', reason: `file ${path} does not exist` };
+      const ready = prepared.get(target.host);
+      const failure = failures.get(target.host);
+      if (failure !== undefined || !ready || !approval) {
+        // A host that connected while the operator was deciding was never approved.
+        return { status: 'failed', reason: failure ?? 'The host was not connected when the change was approved' };
       }
-      const next = change.apply(previous.content);
-      if (!next.ok) return { status: 'failed', reason: next.error };
-      const bytes = Buffer.byteLength(next.content, 'utf8');
-      if (bytes > WRITE_LIMIT_BYTES) {
-        return { status: 'failed', reason: 'edited content exceeds the 1 MiB write limit' };
-      }
+      const { previous, content, preview } = ready;
+      const { rule, capabilities, source } = approval;
+      const bytes = Buffer.byteLength(content, 'utf8');
       const mode = change.mode ?? previous.mode;
-      const preview = target.preview(path, previous.content, next.content);
-      const approval = await target.approveWrite(path, preview.diff, context.signal);
       const audit = (entry: { command: string; exitCode: number | null; decision: 'allow' | 'deny' }) =>
         auditTool(runtime, context, {
           host: target.host,
           scope: target.scope,
           risk: target.writeSensitivity(path) === 'critical' ? 'destructive' : 'modifying',
-          approvalSource: approval.source,
+          approvalSource: source,
           durationMs: Date.now() - started,
           action: 'write',
           path,
-          ...(approval.rule ? { policyRule: approval.rule } : {}),
-          ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
+          ...(rule ? { policyRule: rule } : {}),
+          ...(capabilities ? { capabilities } : {}),
           ...entry,
         });
       if (!approval.approved) {
         await audit({ command: `${tool} ${path} (denied)`, exitCode: null, decision: 'deny' });
         return { status: 'blocked', reason: approval.reason ?? 'Write denied' };
       }
-      const { backupPath } = await target.writeAtomic(path, next.content, { mode, previous });
+      const { backupPath } = await target.writeAtomic(path, content, { mode, previous });
       const backup = backupPath ? `, backup ${backupPath}` : '';
       await audit({
         command: `${tool} ${path} (${bytes} bytes, mode ${mode.toString(8)}${backup})`,

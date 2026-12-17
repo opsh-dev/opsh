@@ -25,7 +25,6 @@ export function approvalDialogLayout(
   detailText: string,
   options: {
     editing?: boolean;
-    multiHost?: boolean;
     answerRows?: number;
     subtitle?: boolean;
   } = {},
@@ -37,7 +36,9 @@ export function approvalDialogLayout(
       ? options.subtitle
         ? 1
         : 0
-      : (options.editing ? 1 : 0) + (options.multiHost ? 1 : 0);
+      : options.editing
+        ? 1
+        : 0;
   const extraRows = subtitleRows + (options.answerRows ?? 0);
   const maxRows = Math.max(1, modalHeight - 6 - extraRows);
   const totalLines = Math.max(1, wrappedWordLineCount(detailText, viewportWidth));
@@ -74,7 +75,6 @@ export function answerChoiceMaxRows(
   modalHeight: number,
   options: {
     editing?: boolean;
-    multiHost?: boolean;
     choices?: number;
     subtitle?: boolean;
     lines?: number;
@@ -85,7 +85,9 @@ export function answerChoiceMaxRows(
       ? options.subtitle
         ? 1
         : 0
-      : (options.editing ? 1 : 0) + (options.multiHost ? 1 : 0);
+      : options.editing
+        ? 1
+        : 0;
   const available = Math.max(1, modalHeight - 7 - subtitleRows);
   if (options.choices === undefined) return available;
   const requested = Math.max(1, options.choices + 1, options.lines ?? 0);

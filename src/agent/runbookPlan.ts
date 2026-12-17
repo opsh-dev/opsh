@@ -61,12 +61,11 @@ export function classifyRunbookSteps(options: {
     const command = renderCommand(step.command, variables, shell);
     const hosts = resolveStepHosts(step, targets.hosts, targetHosts);
     const assessments = hosts.map((host) => classifier.classify(command, targets.profile(host)));
-    const base = maxAssessment(assessments);
     return {
       name: step.name,
       command,
       hosts,
-      risk: step.sudo === true && base.level === 'read-only' ? 'modifying' : base.level,
+      risk: maxAssessment(assessments).level,
       sudo: step.sudo === true,
     };
   });

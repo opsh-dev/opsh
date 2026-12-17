@@ -412,6 +412,28 @@ const kubectl = visible((args) =>
   )(skipValues(args, /^(-n|--namespace|--context)$/)),
 );
 
+/** Repository reads. `-c` and the denied options can name a program or an output file. */
+const git = visible((args) => {
+  let start = 0;
+  while (args[start] === '-C' || args[start] === '--no-pager') start += args[start] === '-C' ? 2 : 1;
+  const [verb, ...rest] = args.slice(start);
+  if (verb === 'branch') return each(/^(-a|-r|-v|-vv|--all|--remotes|--show-current)$/)(rest);
+  if (verb === 'remote') return rest.length === 0 || exactly('-v')(rest);
+  if (verb === 'stash') return exactly('list')(rest);
+  if (verb === 'tag') return each(/^(-l|--list|--sort=-?[\w:]+)$/)(rest);
+  return (
+    /^(status|log|show|diff|rev-parse|describe|ls-files|shortlog|blame)$/.test(verb ?? '') &&
+    without('', ['output', 'ext-diff', 'textconv', 'show-signature'])(rest)
+  );
+});
+
+/** Release listings. `get` and `show` are left out because values often hold secrets. */
+const helm = literal((args) =>
+  allOf(verbs(['list', 'ls', 'status', 'history', 'version']), options(/^(-[nAaoq]|--(namespace|output|all|all-namespaces|short)(=[\w-]+)?)$/))(
+    skipValues(args, /^(-n|--namespace)$/),
+  ),
+);
+
 const tar = literal(
   (args) =>
     /^-?[vzjJfa]*t[vzjJfa]*$/.test(args[0] ?? '') &&
@@ -440,7 +462,7 @@ const openssl = network((args) => {
 });
 
 const VERSION_ONLY =
-  'python python3 node npm go php ruby perl gcc bash git helm terraform ansible redis-server postgres mysqld'.split(' ');
+  'python python3 node npm go php ruby perl gcc bash terraform ansible redis-server postgres mysqld'.split(' ');
 
 // --- the command table ----------------------------------------------------
 
@@ -526,6 +548,8 @@ define('chronyc', literal((args) => /^(-n )?(tracking|sources|sourcestats|activi
 define('ntpq', literal(exactly('-p', '-pn', '-np')));
 define('sysctl', literal((args) => args.length > 0 && options(/^(-[aAnNe]+|--(all|values|names|pattern))$/)(args) && operands(args).every((arg) => !arg.includes('=')) && !args.includes('-')));
 
+define('git', git);
+define('helm', helm);
 define('docker podman', container);
 define('kubectl', kubectl);
 define('mysql mariadb', sqlClient('e', 'NBstAqEr', 'uhPDp', /^--(user|host|port|database|password|batch|skip-column-names|table|silent)(=.*)?$/));
@@ -545,6 +569,11 @@ define('unzip', literal((args) => /^-(l|v|Z|Z1)$/.test(args[0] ?? '') && !args.s
 define('dpkg', visible((args) => /^(-[lLsSpV]|--(list|listfiles|status|search|print-avail|get-selections|audit|verify|print-architecture))$/.test(args[0] ?? '') && !args.slice(1).some(isOption)));
 define('dpkg-query', visible((args) => options(/^(-[lLsSpW]|--(list|listfiles|status|search|show)|(-f|--showformat).*)$/)(args)));
 define('apt', visible(allOf(verbs(['list', 'show', 'search', 'policy', 'depends', 'rdepends']), options(/^(--(installed|upgrad(e)?able|all-versions|names-only|full)|-[anq]+)$/))));
+define('apt-get', literal((args) =>
+  args.some((arg) => /^(-s|--simulate|--dry-run)$/.test(arg)) &&
+  options(/^(-s|-y|-V|-q+|--simulate|--dry-run|--no-install-recommends)$/)(args) &&
+  /^(upgrade|dist-upgrade|install)$/.test(operands(args)[0] ?? ''),
+));
 define('apt-cache', visible(allOf(verbs(['policy', 'show', 'search', 'depends', 'rdepends', 'madison', 'showpkg', 'stats', 'pkgnames']), options(/^(--(names-only|full|installed)|-[anq]+)$/))));
 define('apt-mark', literal((args) => /^(showhold|showmanual|showauto)$/.test(args[0] ?? '') && args.length === 1));
 define('rpm', visible((args) => /^(-q[aicdlfRsv]*|--query)$/.test(args[0] ?? '') && options(/^(-[qaicdlfRsv]+|--(query|all|info|list|last|changelog|whatprovides|requires|provides))$/)(args)));
@@ -569,6 +598,11 @@ define('fdisk', literal((args) => args[0] === '-l' && !args.slice(1).some(isOpti
 define('swapon', literal((args) => args.length > 0 && each(/^(--show(=[\w,]+)?|-s|--summary|--noheadings|--bytes)$/)(args)));
 define('blkid', literal((args) => options(/^(-[osp]|-[os]\w+)$/)(args)));
 define('dmidecode', literal(without('', ['dump-bin'])));
+define('aa-status apparmor_status', literal(each(/^--(enabled|profiled|enforced|complaining|verbose|json|pretty-json)$/)));
+define('haproxy', literal((args) => /^(-vv?|-c( -f [^\s-]\S*)+)$/.test(args.join(' '))));
+define('postconf', literal(each(/^(-[ndh]+|[a-z][a-z0-9_]*)$/)));
+define('certbot', literal(exactly('certificates')));
+define('ceph', literal((args) => /^(-s|status|health( detail)?|df|versions|osd (tree|df|stat)|mon stat|pg stat)$/.test(args.join(' '))));
 define('supervisorctl', literal((args) => args[0] === 'status'));
 define('openssl', openssl);
 
@@ -582,7 +616,7 @@ const LINUX_ONLY = new Set(
   (
     'systemctl timedatectl hostnamectl localectl loginctl resolvectl networkctl systemd-analyze ' +
     'systemd-detect-virt sensors atq lsns lslocks dmesg journalctl getenforce sestatus getfacl ' +
-    'lsattr dpkg dpkg-query apt apt-cache apt-mark rpm dnf yum pacman snap nvidia-smi dmidecode ' +
+    'lsattr dpkg dpkg-query apt apt-get aa-status apparmor_status apt-cache apt-mark rpm dnf yum pacman snap nvidia-smi dmidecode ' +
     'supervisorctl chronyc ntpq iptables ip6tables iptables-save ip6tables-save nft ufw ' +
     'firewall-cmd fail2ban-client sar iostat mpstat pidof pmap lsblk lscpu lsusb lspci lsmod ' +
     'modinfo free vmstat lastb runlevel namei ip ss ethtool nproc systemd-run'
@@ -650,6 +684,17 @@ function isReadOnlyCommand(words: Word[], depth: number): boolean {
   const check = platformCommands?.get(name) ?? COMMANDS.get(name);
   if (!check) return false;
   return check(args, depth) || (args.length === 1 && args[0]!.literal && args[0]!.text === '--version');
+}
+
+/** Whether one parsed command is proven read-only. Assignments and redirections are the caller's concern. */
+export function isReadOnlyWords(words: Word[], platform: TargetPlatform): boolean {
+  const previousPlatform = currentPlatform;
+  currentPlatform = platform;
+  try {
+    return isReadOnlyCommand(words, 0);
+  } finally {
+    currentPlatform = previousPlatform;
+  }
 }
 
 /** Why a command line is not proven read-only, or undefined when it is. */

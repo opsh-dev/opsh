@@ -105,6 +105,7 @@ export interface PendingInteraction {
 
 export interface InteractionResult {
   approved?: boolean;
+  forTask?: boolean;
   editedText?: string;
   answer?: string;
   secret?: string;

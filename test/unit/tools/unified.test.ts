@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AuditEntry, ConnectionStatus, ExecOptions, ExecResult } from '../../../src/core/types.js';
+import type { ApprovalRequest, Approver, AuditEntry, ConnectionStatus, ExecOptions, ExecResult } from '../../../src/core/types.js';
 import { Workspace } from '../../../src/core/workspace.js';
 import { DEFAULT_RISK_RULES } from '../../../src/config/defaults.js';
 import { ApprovalManager, AutoApprover } from '../../../src/safety/approval.js';
@@ -17,7 +17,7 @@ import { targetRuntime } from '../../support/targets.js';
 
 const dirs: string[] = [];
 
-async function setup(profile: 'build' | 'plan' = 'build', target = host('web-01')) {
+async function setup(profile: 'build' | 'plan' = 'build', target = host('web-01'), approve: boolean | Approver = true) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-unified-'));
   dirs.push(root);
   await fs.writeFile(path.join(root, 'a.txt'), 'hello\n');
@@ -27,7 +27,7 @@ async function setup(profile: 'build' | 'plan' = 'build', target = host('web-01'
   const approvals = new ApprovalManager({
     config: { profile },
     redactor,
-    approver: new AutoApprover(true),
+    approver: typeof approve === 'boolean' ? new AutoApprover(approve) : approve,
   });
   const commands: string[] = [];
   const audits: AuditEntry[] = [];
@@ -346,6 +346,82 @@ describe('unified scope operations', () => {
     );
     expect(blocked.ok).toBe(false);
     expect(blocked.summary).toMatch(/plan mode/i);
+  });
+
+  it.skipIf(process.platform === 'win32')('runs a contained local read without asking', async () => {
+    const { executor, context, audits } = await setup('build', undefined, false);
+    const result = await executor.runCommand({ scope: 'local', command: 'cat a.txt | wc -l' }, context);
+    expect(result.ok).toBe(true);
+    expect(audits.at(-1)).toMatchObject({ approvalSource: 'auto', policyRule: 'local.exec.readonly.allow' });
+    expect((await executor.runCommand({ scope: 'local', command: 'cat /etc/hosts' }, context)).ok).toBe(false);
+  });
+
+  it('runs a proven read with sudo without asking, and still asks for a change', async () => {
+    const { executor, context, commands } = await setup('build', undefined, false);
+    const call = (command: string) =>
+      executor.runCommand({ scope: 'remote', hosts: ['web-01'], command, sudo: true }, context);
+    expect((await call('journalctl -u nginx -n 5')).ok).toBe(true);
+    expect((await call('systemctl restart nginx')).ok).toBe(false);
+    expect((await call('cat /etc/shadow')).ok).toBe(false);
+    expect(commands).toHaveLength(1);
+  });
+
+  it('asks once for a change allowed for the task and audits the rest as granted', async () => {
+    const requestApproval = vi.fn(async () => ({ approved: true, source: 'user' as const, forTask: true }));
+    const { executor, context, audits, commands } = await setup('build', undefined, { requestApproval });
+    const run = (command: string) =>
+      executor.runCommand({ scope: 'remote', hosts: ['web-01'], command }, context);
+    await run('systemctl restart nginx');
+    await run('nginx -t && systemctl reload nginx.service');
+    expect(requestApproval).toHaveBeenCalledTimes(1);
+    expect(audits.at(-1)).toMatchObject({ approvalSource: 'auto', policyRule: 'grant.task', decision: 'allow' });
+    await run('systemctl restart nginx; rm -rf /srv/app');
+    expect(requestApproval).toHaveBeenCalledTimes(2);
+    expect(commands).toHaveLength(3);
+  });
+
+  it('runs the commands of an approved plan once and audits them as planned', async () => {
+    const requestApproval = vi.fn(async (_request: ApprovalRequest) => ({
+      approved: true,
+      source: 'user' as const,
+      forTask: true,
+    }));
+    const { executor, context, audits } = await setup('build', undefined, { requestApproval });
+    const hosts = ['web-01'];
+    const proposed = await executor.proposePlan(
+      {
+        plan: '1. Apply the change.',
+        commands: [
+          { command: 'frobnicate --apply', hosts },
+          { command: 'systemctl restart nginx', hosts, sudo: true },
+          { command: 'rm -rf /srv/app', hosts },
+        ],
+      },
+      context,
+    );
+    expect(proposed.summary).toContain('without asking: 1, 2.');
+    expect(proposed.summary).toContain('Not covered by this approval: 3.');
+    expect((proposed.data as { plan: { text: string } }).plan.text).toContain('frobnicate --apply [web-01]');
+    expect(requestApproval).toHaveBeenCalledTimes(1);
+
+    await executor.runCommand({ scope: 'remote', hosts, command: 'frobnicate --apply' }, context);
+    expect(audits.at(-1)).toMatchObject({ approvalSource: 'auto', policyRule: 'plan.approved' });
+    await executor.runCommand({ scope: 'remote', hosts, command: 'systemctl restart nginx', sudo: true }, context);
+    expect(audits.at(-1)).toMatchObject({ approvalSource: 'auto', policyRule: 'plan.approved' });
+    expect(requestApproval).toHaveBeenCalledTimes(1);
+    await executor.runCommand({ scope: 'remote', hosts, command: 'rm -rf /srv/app' }, context);
+    expect(requestApproval).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuses a plan that names a host outside the target set', async () => {
+    const requestApproval = vi.fn();
+    const { executor, context } = await setup('build', undefined, { requestApproval });
+    const result = await executor.proposePlan(
+      { plan: '1. x', commands: [{ command: 'id', hosts: ['db-99'] }] },
+      context,
+    );
+    expect(result.ok).toBe(false);
+    expect(requestApproval).not.toHaveBeenCalled();
   });
 
   it('starts a remote command in the background and lists it', async () => {

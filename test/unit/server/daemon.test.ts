@@ -260,7 +260,8 @@ describe('daemon runs and approvals', () => {
     expect(interaction).toMatchObject({ kind: 'approval', runId: run.id });
     const reply = await client.request('interaction.reply', {
       interactionId: interaction.id,
-      reply: { kind: 'approval', decision: { approved: true } },
+      // A write never offers a task grant, so asking for one is ignored.
+      reply: { kind: 'approval', decision: { approved: true, forTask: true } },
     });
     expect(reply.accepted).toBe(true);
 
@@ -281,6 +282,7 @@ describe('daemon runs and approvals', () => {
       rule: 'daemon.client',
       cwd: workspace,
     });
+    expect(approval).not.toHaveProperty('taskGrant');
   });
 
   it('refuses an answer from a client that is not attached to the run', async () => {
