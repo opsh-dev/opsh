@@ -83,6 +83,9 @@ export class DaemonClient {
   private readonly noticeListeners = new Set<(text: string, tone: 'info' | 'warn' | 'error') => void>();
   private readonly runStatusListeners = new Set<(run: RunInfo) => void>();
   private readonly closeListeners = new Set<(error?: Error) => void>();
+  private readonly connectionListeners = new Set<(connected: boolean) => void>();
+  /** Whether the global event stream is delivering; undefined until it first opens or fails. */
+  private streaming?: boolean;
   private ended = false;
   private closeError?: Error;
 
@@ -242,6 +245,21 @@ export class DaemonClient {
     return () => this.closeListeners.delete(listener);
   }
 
+  /**
+   * The global event stream dropped and is being retried (`false`), or is
+   * delivering again (`true`). Giving up is reported by `onClose` instead.
+   */
+  onConnection(listener: (connected: boolean) => void): () => void {
+    this.connectionListeners.add(listener);
+    return () => this.connectionListeners.delete(listener);
+  }
+
+  private setStreaming(connected: boolean): void {
+    if (this.streaming === connected) return;
+    this.streaming = connected;
+    for (const listener of this.connectionListeners) listener(connected);
+  }
+
   close(): void {
     if (this.ended) return;
     // Best effort: the daemon removes the client and its watcher entries now.
@@ -296,7 +314,11 @@ export class DaemonClient {
    * One SSE subscription with reconnect. `path` is re-evaluated for every
    * attempt so a run stream can resume from the last delivered sequence.
    */
-  private stream(path: () => string, onMessage: (message: SseMessage) => void): StreamHandle {
+  private stream(
+    path: () => string,
+    onMessage: (message: SseMessage) => void,
+    onConnection?: (connected: boolean) => void,
+  ): StreamHandle {
     let current: ReturnType<typeof openHttpStream> | undefined;
     let stopped = false;
     const loop = async (): Promise<void> => {
@@ -314,6 +336,8 @@ export class DaemonClient {
               accept: 'text/event-stream',
             },
             (chunk) => {
+              // The server writes a preamble at once, so data proves the stream is open.
+              if (!stopped && !this.ended) onConnection?.(true);
               for (const message of decoder.push(text.decode(chunk, { stream: true }))) onMessage(message);
             },
           );
@@ -347,6 +371,7 @@ export class DaemonClient {
           this.end(new DaemonTransportError('opsh: lost the connection to the daemon'));
           return;
         }
+        onConnection?.(false);
         attempt += 1;
         await delay(Math.min(RECONNECT_BASE_MS * attempt, RECONNECT_MAX_MS));
       }
@@ -365,6 +390,7 @@ export class DaemonClient {
     this.global = this.stream(
       () => globalEventPath(),
       (message) => this.dispatchGlobal(message),
+      (connected) => this.setStreaming(connected),
     );
   }
 

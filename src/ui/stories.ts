@@ -2,7 +2,7 @@ import type { HostView } from '../core/types.js';
 import type { UIState } from './state.js';
 import { initialUIState } from './state.js';
 
-export type StorySurface = 'report' | 'btw' | 'upgrade' | 'tabs' | 'toast';
+export type StorySurface = 'header' | 'report' | 'btw' | 'upgrade' | 'tabs' | 'toast';
 
 export interface TuiStory {
   id: string;
@@ -312,6 +312,13 @@ export const TUI_STORIES: readonly TuiStory[] = [
     state: {
       upgradeDialog: { phase: 'available', current: '0.2.4', latest: '0.3.0' },
     },
+  },
+  {
+    id: 'header-daemon-lost',
+    title: 'Header after losing the daemon',
+    description: 'Task server status on the right of the header.',
+    surface: 'header',
+    state: { serverStatus: 'lost' },
   },
   {
     id: 'session-tabs',

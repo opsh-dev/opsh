@@ -524,6 +524,12 @@ export class AppController {
       requestSecret: (title, label, host, signal) => this.dialogs.requestSecret(title, label, host, signal),
       notice: (text, tone) => this.notice(text, tone),
       onHostView: (view) => this.hostStatusChanged(view),
+      onReconnecting: (reconnecting) => {
+        // A private server is in this process, so only the daemon is worth reporting.
+        if (server.shared && this.daemonUi === controller) {
+          this.update({ serverStatus: reconnecting ? 'reconnecting' : 'daemon' });
+        }
+      },
       onDisconnect: () => void this.serverLost(),
     });
     try {
@@ -535,6 +541,9 @@ export class AppController {
     }
     this.server = server;
     this.daemonUi = controller;
+    // A private server that replaces a lost daemon keeps the `lost` status.
+    if (server.shared) this.update({ serverStatus: 'daemon' });
+    else if (this.state.serverStatus !== 'lost') this.update({ serverStatus: 'private' });
     this.syncHosts();
   }
 
@@ -548,13 +557,16 @@ export class AppController {
     this.server = undefined;
     this.syncHosts();
     if (!lost?.shared || !this.servers) {
+      this.update({ serverStatus: 'offline' });
       this.error('The task server stopped. Restart opsh.');
       return;
     }
+    this.update({ serverStatus: 'lost' });
     try {
       await this.useServer(await this.servers.startPrivate());
       this.notice('Lost the connection to the opsh daemon. New tasks run in a private server in this process.', 'warn');
     } catch (error) {
+      this.update({ serverStatus: 'offline' });
       this.error(`Lost the connection to the opsh daemon and could not start a private server: ${(error as Error).message}`);
     }
   }

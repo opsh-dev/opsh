@@ -49,3 +49,10 @@ export interface RemoteRuns {
   start(request: RunRequest, handlers: RemoteRunHandlers, signal: AbortSignal): Promise<RunInfo | undefined>;
   attach(run: RunInfo, handlers: RemoteRunHandlers, signal: AbortSignal): Promise<RunInfo | undefined>;
 }
+
+/**
+ * Where this TUI's tasks run. `private` is the normal case, a server inside
+ * this process. `lost` means the daemon went away and new tasks run in a
+ * private server; `offline` means no server can run tasks.
+ */
+export type ServerStatus = 'private' | 'daemon' | 'reconnecting' | 'lost' | 'offline';

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { HostView } from '../../../../src/core/types.js';
-import { buildSidebarEntries, windowSidebar } from '../../../../src/ui/hosts/sidebarModel.js';
+import { buildSidebarEntries, sidebarHeading, windowSidebar } from '../../../../src/ui/hosts/sidebarModel.js';
 
 function host(name: string, group?: string, tags: string[] = []): HostView {
   return {
@@ -154,5 +154,19 @@ describe('sidebar model', () => {
     expect(result.start).toBe(3);
     expect(result.hiddenAbove).toBe(2);
     expect(result.hiddenBelow).toBe(0);
+  });
+});
+
+describe('sidebar heading', () => {
+  it('drops the target label, then the connected count, instead of wrapping', () => {
+    const both = { showConnected: true, showTargetLabel: true };
+    expect(sidebarHeading(28, 120, 120, 120)).toEqual(both);
+    expect(sidebarHeading(21, 12, 12, 12)).toEqual({ showConnected: true, showTargetLabel: false });
+    expect(sidebarHeading(15, 120, 120, 120)).toEqual({ showConnected: false, showTargetLabel: false });
+  });
+
+  it('shows no count while nothing is connected, and no label without hosts', () => {
+    expect(sidebarHeading(28, 0, 2, 2)).toEqual({ showConnected: false, showTargetLabel: true });
+    expect(sidebarHeading(28, 0, 0, 0)).toEqual({ showConnected: false, showTargetLabel: false });
   });
 });

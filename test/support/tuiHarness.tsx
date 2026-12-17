@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import React from 'react';
 import type { TestRendererSetup } from '@opentui/core/testing';
 import { BtwDialog } from '../../src/ui/components/BtwDialog.js';
+import { Header } from '../../src/ui/components/Chrome.js';
 import { ReportDialog } from '../../src/ui/components/ReportDialog.js';
 import { SessionTabs } from '../../src/ui/components/SessionTabs.js';
 import { ThemeProvider } from '../../src/ui/components/ThemeProvider.js';
@@ -34,6 +35,8 @@ function storyComponent(story: TuiStory): React.ReactNode {
   const height = story.viewport?.height ?? 24;
   const noop = (): void => {};
   switch (story.surface) {
+    case 'header':
+      return React.createElement(Header, { width, server: state.serverStatus });
     case 'report':
       return React.createElement(ReportDialog, {
         report: state.report!,
