@@ -693,7 +693,6 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     if (editor.plainText !== state.input) controller.nav.setInput(editor.plainText);
   };
 
-  const connected = state.hosts.filter((host) => host.status === 'connected').length;
   const targetExpression =
     state.targetExpression.length > 24
       ? `${state.targetExpression.slice(0, 23)}${GLYPHS.ellipsis}`
@@ -733,8 +732,7 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       >
       <Header
         width={appWidth}
-        connected={connected}
-        total={state.hosts.length}
+        server={state.serverStatus}
         update={state.update}
         opacity={dimOpacity}
       />

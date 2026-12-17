@@ -23,7 +23,8 @@ import type {
 import { startDaemon, type RunningDaemon } from '../../../src/server/daemon.js';
 import { auditPath, configPath, hostsPath } from '../../../src/util/paths.js';
 import { runExec } from '../../../src/cli/commands/execRun.js';
-import { startPrivateServer } from '../../../src/cli/taskServer.js';
+import { startPrivateServer, type TaskServer } from '../../../src/cli/taskServer.js';
+import { AppController } from '../../../src/ui/AppController.js';
 import { exitCodeFor } from '../../../src/cli/daemonRun.js';
 import { DaemonController } from '../../../src/ui/remote/daemonController.js';
 import type { HostConnections } from '../../../src/ui/remote/types.js';
@@ -516,6 +517,7 @@ describe('TUI daemon controller', () => {
       requestSecret: async () => 'secret',
       notice: () => {},
       onHostView: () => {},
+      onReconnecting: () => {},
       onDisconnect: () => {},
     });
   }
@@ -589,6 +591,7 @@ describe('TUI daemon controller', () => {
       requestSecret: async () => 'secret',
       notice: () => {},
       onHostView: () => {},
+      onReconnecting: () => {},
       onDisconnect: () => {},
     });
     const cancelled = await waiting.start(promptRequest(), { event: () => {}, end: () => {} }, stop.signal);
@@ -674,4 +677,51 @@ describe('private task server', () => {
     expect(await readRegistration()).toBeUndefined();
   });
 
+});
+
+describe('task server status', () => {
+  it('follows the daemon from connected to lost, then falls back to a private server', async () => {
+    const running = await start();
+    const client = await connect();
+    let fallback: TaskServer | undefined;
+    const ui = new AppController();
+    const seen: Array<string | undefined> = [];
+    ui.subscribe(() => {
+      const status = ui.getSnapshot().serverStatus;
+      if (seen.at(-1) !== status) seen.push(status);
+    });
+    try {
+      await ui.init({
+        servers: {
+          connect: async () => ({ client, shared: true, close: async () => client.close() }),
+          startPrivate: async () => (fallback = await startPrivateServer('tui')),
+        },
+      });
+      expect(ui.getSnapshot().serverStatus).toBe('daemon');
+      await running.stop('test');
+      await until(() => fallback, 15_000);
+      expect(ui.getSnapshot().serverStatus).toBe('lost');
+      // Subscribers are notified at most once per frame.
+      await until(() => (seen.at(-1) === 'lost' ? true : undefined));
+      expect(seen.filter(Boolean)).toEqual(['daemon', 'reconnecting', 'lost']);
+    } finally {
+      await ui.shutdown();
+    }
+  }, 20_000);
+
+  it('reports a private server as running without a daemon', async () => {
+    const ui = new AppController();
+    try {
+      await ui.init({
+        servers: {
+          connect: () => startPrivateServer('tui'),
+          startPrivate: () => startPrivateServer('tui'),
+        },
+      });
+      expect(ui.getSnapshot().startupError).toBeUndefined();
+      expect(ui.getSnapshot().serverStatus).toBe('private');
+    } finally {
+      await ui.shutdown();
+    }
+  });
 });

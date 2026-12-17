@@ -4,6 +4,7 @@ import type { HostView } from '../core/types.js';
 import type { Tone } from './format.js';
 import type { Interaction } from './interaction/types.js';
 import type { MenuState } from './menu/types.js';
+import type { ServerStatus } from './remote/types.js';
 import { DEFAULT_THEME_ID } from './theme.js';
 import type { AgentTurnState, TranscriptItem } from './transcript/types.js';
 
@@ -113,6 +114,8 @@ export interface UpgradeDialogState {
 export interface UIState {
   ready: boolean;
   startupError?: string;
+  /** Task server status for the header; undefined until a server is connected. */
+  serverStatus?: ServerStatus;
   hosts: HostView[];
   /** Persisted group order, including empty groups. */
   groups: string[];
