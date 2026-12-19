@@ -79,6 +79,7 @@ export const DEFAULT_CONFIG: OpshConfig = {
   audit: {
     enabled: true,
     path: auditPath(),
+    fsync: false,
   },
   ui: {
     color: true,
@@ -405,6 +406,7 @@ safety:
 audit:
   enabled: true
   path: ~/.local/share/opsh/audit.jsonl
+  fsync: false               # flush each record to disk before the action continues
 
 ui:
   color: true

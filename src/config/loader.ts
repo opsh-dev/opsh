@@ -168,6 +168,7 @@ const configSchema = z
       .object({
         enabled: z.literal(true),
         path: z.string().min(1),
+        fsync: z.boolean(),
       })
       .strict(),
     ui: z

@@ -114,6 +114,8 @@ export interface SafetyConfig {
 export interface AuditConfig {
   enabled: boolean;
   path: string;
+  /** Flush each record to disk before the append resolves. */
+  fsync?: boolean;
 }
 
 interface UiConfig {

@@ -1,9 +1,12 @@
+import { execFile, spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AuditEntry } from '../../../src/core/types.js';
-import { AuditLog, verifyAuditFile } from '../../../src/safety/audit.js';
+import { AuditLog, verifyAuditFile, withFileLock } from '../../../src/safety/audit.js';
 import { Redactor } from '../../../src/safety/redaction.js';
 
 const dirs: string[] = [];
@@ -122,5 +125,88 @@ describe('audit hash chain', () => {
       ok: true,
       entries: 0,
     });
+  });
+});
+
+describe('audit file lock', () => {
+  const writer = fileURLToPath(new URL('../../support/auditWriter.ts', import.meta.url));
+
+  it('keeps one chain when separate processes append at the same time', async () => {
+    const { file } = await tempAudit();
+    const run = promisify(execFile);
+    await Promise.all(
+      ['a', 'b', 'c', 'd'].map((name) =>
+        run(process.execPath, ['--import', 'tsx', writer, file, name, '25'], { timeout: 60_000 }),
+      ),
+    );
+    const result = await verifyAuditFile(file);
+    expect(result.errors).toEqual([]);
+    expect(result).toMatchObject({ ok: true, entries: 100 });
+    await expect(fs.access(`${file}.lock`)).rejects.toThrow();
+  }, 90_000);
+
+  it('removes its lock after an append, also when the append fails', async () => {
+    const { file, log } = await tempAudit();
+    await log.append(entry());
+    await expect(fs.access(`${file}.lock`)).rejects.toThrow();
+    await expect(withFileLock(file, async () => Promise.reject(new Error('boom')))).rejects.toThrow('boom');
+    await expect(fs.access(`${file}.lock`)).rejects.toThrow();
+  });
+
+  it('breaks a lock whose owner has exited', async () => {
+    const { file, log } = await tempAudit();
+    const dead = spawnSync(process.execPath, ['-e', '']).pid;
+    await fs.writeFile(`${file}.lock`, `${dead} stale\n`);
+    await log.append(entry());
+    expect((await verifyAuditFile(file)).entries).toBe(1);
+    await expect(fs.access(`${file}.lock`)).rejects.toThrow();
+  });
+
+  it('breaks a lock older than the stale age even if its pid is alive', async () => {
+    const { file } = await tempAudit();
+    await fs.writeFile(`${file}.lock`, `${process.ppid} old\n`);
+    const old = new Date(Date.now() - 60_000);
+    await fs.utimes(`${file}.lock`, old, old);
+    await expect(withFileLock(file, async () => 'ran', { staleMs: 1_000, timeoutMs: 5_000 })).resolves.toBe('ran');
+    await expect(fs.access(`${file}.lock`)).rejects.toThrow();
+  });
+
+  it('waits for a live lock, and appends anyway after the timeout without removing it', async () => {
+    const { file } = await tempAudit();
+    const foreign = `${process.ppid} live\n`;
+    await fs.writeFile(`${file}.lock`, foreign);
+    const started = Date.now();
+    await expect(withFileLock(file, async () => 'ran', { staleMs: 60_000, timeoutMs: 200 })).resolves.toBe('ran');
+    expect(Date.now() - started).toBeGreaterThanOrEqual(200);
+    expect(await fs.readFile(`${file}.lock`, 'utf8')).toBe(foreign);
+  });
+
+  it('runs a waiting writer as soon as the holder releases', async () => {
+    const { file } = await tempAudit();
+    const order: string[] = [];
+    let release!: () => void;
+    const holding = withFileLock(file, () => {
+      order.push('first');
+      return new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const waiting = withFileLock(file, async () => {
+      order.push('second');
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(order).toEqual(['first']);
+    release();
+    await Promise.all([holding, waiting]);
+    expect(order).toEqual(['first', 'second']);
+  });
+
+  it('flushes each record when fsync is on', async () => {
+    const { file } = await tempAudit();
+    const log = new AuditLog({ enabled: true, path: file, fsync: true }, new Redactor());
+    await log.append(entry());
+    await log.append(entry({ command: 'df -h' }));
+    expect(await verifyAuditFile(file)).toMatchObject({ ok: true, entries: 2 });
   });
 });

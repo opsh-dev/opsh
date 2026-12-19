@@ -104,6 +104,7 @@ safety:
 audit:
   enabled: true
   path: ~/.local/share/opsh/audit.jsonl
+  fsync: false
 
 daemon:
   use: auto
@@ -227,6 +228,9 @@ Path sensitivity is separate from destination policy. Reads of private keys, cre
 | --- | --- | --- |
 | `enabled` | `true` | Must be `true`; auditing cannot be disabled. |
 | `path` | `~/.local/share/opsh/audit.jsonl` | Append-only JSON Lines audit log. Relative paths resolve from the config directory. |
+| `fsync` | `false` | Flush each record to disk before the audited action continues, so a power loss or kernel crash cannot drop the most recent records. Costs one disk sync per record. |
+
+Writers in different processes (the daemon, the TUI, `opsh exec`) take an exclusive `<path>.lock` file while they append, so their records form one chain. A lock left by a process that exited, or older than 10 seconds, is removed automatically. If a live process holds it for more than 15 seconds, opsh appends anyway rather than drop the record, and `opsh audit verify` reports any link that raced.
 
 Each line is standalone JSON. Gated actions are recorded, including denials and file reads:
 

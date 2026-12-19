@@ -153,3 +153,14 @@ describe('hosts file format version', () => {
     expect(YAML.parse(await fs.readFile(hostsPath(), 'utf8')).version).toBe(HOSTS_FORMAT.current);
   });
 });
+
+describe('audit config', () => {
+  it('defaults fsync off and accepts it on', async () => {
+    expect((await loadConfig({ cwd, initialize: false })).config.audit.fsync).toBe(false);
+    await fs.mkdir(path.dirname(configPath()), { recursive: true });
+    await fs.writeFile(configPath(), 'audit:\n  fsync: true\n', { mode: 0o600 });
+    expect((await loadConfig({ cwd, initialize: false })).config.audit.fsync).toBe(true);
+    await fs.writeFile(configPath(), 'audit:\n  fsync: yes please\n', { mode: 0o600 });
+    await expect(loadConfig({ cwd, initialize: false })).rejects.toThrow(/audit\.fsync/);
+  });
+});
