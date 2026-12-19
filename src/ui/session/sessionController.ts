@@ -432,6 +432,11 @@ export class SessionController {
     return this.activeTab?.file.context.turns.find((turn) => turn.id === turnId)?.prompt;
   }
 
+  /** A stored turn from the active session, for turn-level actions. */
+  turnFor(turnId: string): ContextTurn | undefined {
+    return this.activeTab?.file.context.turns.find((turn) => turn.id === turnId);
+  }
+
   /** Move the current tab to another turn without executing anything. */
   async switchLeaf(turnId: string): Promise<boolean> {
     const tab = this.activeTab;

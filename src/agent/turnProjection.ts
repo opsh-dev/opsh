@@ -64,6 +64,14 @@ function actionFromToolCall(call: TaskRecord['toolCalls'][number]): ContextActio
     call.name === 'run_command' && typeof input?.command === 'string'
       ? clipText(input.command.trim(), 500)
       : undefined;
+  const sudo = call.name === 'run_command' && input?.sudo === true ? true : undefined;
+  const timeout =
+    call.name === 'run_command' &&
+    typeof input?.timeout === 'number' &&
+    Number.isInteger(input.timeout) &&
+    input.timeout > 0
+      ? input.timeout
+      : undefined;
   // For task files saved before start labels were kept.
   const label = input && toolStartInfo(call.name, input).label;
   if (!result || typeof result !== 'object') {
@@ -109,6 +117,8 @@ function actionFromToolCall(call: TaskRecord['toolCalls'][number]): ContextActio
     ...(detail ? { detail } : {}),
     ...(hosts && hosts.length > 0 ? { hosts } : {}),
     ...(command ? { command } : {}),
+    ...(sudo ? { sudo: true } : {}),
+    ...(timeout ? { timeout } : {}),
     outcomes: (result.results ?? []).map(outcomeOf),
     ...(resultOutput(result) ? { output: resultOutput(result) } : {}),
     ...(results.length > 0 ? { results } : {}),

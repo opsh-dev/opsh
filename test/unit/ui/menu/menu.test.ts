@@ -70,11 +70,13 @@ describe('minimal menu chrome', () => {
   it('offers switch and fork actions for a non-current turn', () => {
     expect(buildTurnActionsMenu(false).items.map((item) => item.label)).toEqual([
       'Copy prompt',
+      'Save as runbook',
       'Switch to this turn',
       'Fork from this turn',
     ]);
     expect(buildTurnActionsMenu(true).items.map((item) => item.label)).toEqual([
       'Copy prompt',
+      'Save as runbook',
       'Fork from this turn',
     ]);
   });

@@ -112,6 +112,7 @@ export function Modal(props: {
     // Plans are operator edits; questions carry no command risk and
     // read as informational.
     const editing = interaction.mode === 'edit-plan';
+    const editable = request.kind === 'plan' || request.kind === 'runbook-save';
     const answer = interaction.mode === 'answer';
     const options = request.options ?? [];
     const answerSelecting = answer && !interaction.answerCustom && options.length > 0;
@@ -119,7 +120,11 @@ export function Modal(props: {
     const sessionLabel = sessionTitle ? `Session "${sessionTitle}"` : undefined;
     const subtitleNotes = [
       sessionLabel,
-      editing ? 'Edit the plan inline' : undefined,
+      editing
+        ? request.kind === 'runbook-save'
+          ? 'Edit the runbook YAML inline'
+          : 'Edit the plan inline'
+        : undefined,
     ].filter((value): value is string => Boolean(value));
     const subtitle =
       subtitleNotes.length > 0 ? subtitleNotes.join(` ${GLYPHS.separator} `) : undefined;
@@ -166,7 +171,7 @@ export function Modal(props: {
             }
           : {
               secondary: [
-                ...(request.kind === 'plan'
+                ...(editable
                   ? [{ label: 'edit', key: 'e', onTrigger: props.onEditPlan }]
                   : []),
                 { label: 'deny', key: 'n', onTrigger: props.onDeny },

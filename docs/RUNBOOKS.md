@@ -232,6 +232,19 @@ During the run:
 
 `plan` mode is a hard ceiling. A runbook that contains any modifying or destructive step is refused as a whole before its first step, rather than partially executing its read-only prefix. A runbook containing only read-only steps can run in `plan` mode.
 
+## Saving a session turn as a runbook
+
+Right-click a prompt in the TUI and choose **Save as runbook**. The draft is built from successful `run_command` actions in that stored turn, in order:
+
+- unsupported actions (file writes, edits, transfers, and other tools) are skipped and listed in the review;
+- failed or partially failed commands are skipped rather than guessed at;
+- host narrowing is preserved when a command ran on a subset of the turn's target hosts;
+- `sudo` and `timeout` are preserved when recorded;
+- commands are already redacted; any `[REDACTED]` or `{{placeholder}}` text is flagged for review and shown as a YAML warning comment;
+- no target, output, reasoning, plan, or transcript text is copied into the runbook.
+
+Choose **User runbooks** or **Project runbooks**, enter the runbook id and name, then review the generated YAML in the **Save runbook?** dialog. Press `e` to edit the YAML inline; invalid YAML is rejected with the validation error and reopened for editing. Approving validates the document with the same loader as `runbook validate`, writes it atomically with mode `0600`, and refreshes the runbook list. If the file already exists, the dialog becomes **Overwrite runbook?** and requires explicit approval. A warning is also shown when the same id exists in the other layer, because project runbooks take precedence over user runbooks.
+
 ## Running from the CLI
 
 ```bash

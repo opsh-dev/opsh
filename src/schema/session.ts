@@ -47,6 +47,8 @@ export const contextActionSchema = z.object({
   detail: z.string().max(2_000).optional(),
   hosts: z.array(z.string().max(200)).max(1_000).optional(),
   command: z.string().max(2_000).optional(),
+  sudo: z.boolean().optional(),
+  timeout: z.number().int().positive().optional(),
   outcomes: z.array(z.string().max(20_000)).max(200),
   output: z.string().max(200_000).optional(),
   results: z.array(contextHostResultSchema).max(200).optional(),

@@ -465,8 +465,24 @@ export function buildTreeMenu(
 export function buildTurnActionsMenu(isCurrent: boolean): MenuState {
   return buildMenu('turn-actions', 'Turn', [
     { id: 'copy-prompt', label: 'Copy prompt' },
+    { id: 'save-runbook', label: 'Save as runbook' },
     ...(isCurrent ? [] : [{ id: 'switch-turn', label: 'Switch to this turn' }]),
     { id: 'fork-turn', label: 'Fork from this turn' },
+  ]);
+}
+
+export function buildRunbookSaveMenu(): MenuState {
+  return buildMenu('runbook-save', 'Save as runbook', [
+    {
+      id: 'user',
+      label: 'User runbooks',
+      description: '~/.config/opsh/runbooks/',
+    },
+    {
+      id: 'project',
+      label: 'Project runbooks',
+      description: '.opsh/runbooks/',
+    },
   ]);
 }
 

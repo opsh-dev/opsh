@@ -141,7 +141,10 @@ export class InteractionController {
     if (signal?.aborted) return { approved: false, source: 'user' };
     return new Promise<ApprovalDecision>((resolve) => {
       // The detail also lists the checked commands, which are not part of the plan's text.
-      const draft = request.kind === 'plan' ? (request.command ?? request.detail) : '';
+      const draft =
+        request.kind === 'plan' || request.kind === 'runbook-save'
+          ? (request.command ?? request.detail)
+          : '';
       const publicInteraction: Interaction = {
         type: 'approval',
         request,
@@ -174,7 +177,7 @@ export class InteractionController {
             approved: result.approved ?? false,
             source: 'user',
             ...(result.forTask ? { forTask: true } : {}),
-            ...(result.editedText ? { editedText: result.editedText } : {}),
+            ...(result.editedText !== undefined ? { editedText: result.editedText } : {}),
             ...(result.answer !== undefined ? { answer: result.answer } : {}),
           });
         },
@@ -327,6 +330,7 @@ export class InteractionController {
     label: string,
     signal?: AbortSignal,
     sessionId?: string,
+    initialValue = '',
   ): Promise<string> {
     if (signal?.aborted) throw new Error('opsh: prompt cancelled');
     return new Promise<string>((resolve, reject) => {
@@ -334,7 +338,7 @@ export class InteractionController {
         type: 'text-prompt',
         title,
         label,
-        value: '',
+        value: initialValue,
       };
       const onAbort = (): void => {
         signal?.removeEventListener('abort', onAbort);
