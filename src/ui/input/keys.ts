@@ -122,6 +122,11 @@ function menuKeys(controller: AppController, menu: MenuState): KeyHandlers {
           renameSession: () => controller.sessionShortcuts.sessionRenameShortcut(),
         }
       : {}),
+    ...(menu.kind === 'runbook'
+      ? {
+          deleteSession: () => controller.runbookShortcuts.runbookDeleteShortcut(),
+        }
+      : {}),
     ...(!typing || menu.search
       ? {
           up: () => controller.menu.move(-1),

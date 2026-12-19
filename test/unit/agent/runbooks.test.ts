@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  deleteRunbook,
   formatRunbookPreview,
   loadRunbooks,
   parseRunbook,
@@ -452,6 +453,31 @@ describe('runbook loading', () => {
     expect(preview).toContain('vault_secret: command: op read op://prod/db/password');
     expect(preview).toContain('api_token: hidden prompt');
     expect(preview).toContain('app --password {{db_password}}');
+  });
+});
+
+describe('runbook deletion', () => {
+  it('deletes the effective file, project before user', async () => {
+    const fixture = await withRunbookDirs(
+      { 'deploy.yaml': 'steps:\n  - name: user\n    command: uptime\n' },
+      { 'deploy.yaml': 'steps:\n  - name: project\n    command: uptime\n' },
+    );
+    try {
+      const first = await deleteRunbook('deploy', fixture.project);
+      expect(first).toMatchObject({
+        source: 'project',
+        path: path.join(fixture.projectDir, 'deploy.yaml'),
+      });
+      expect((await loadRunbooks(fixture.project)).runbooks[0]).toMatchObject({ source: 'user' });
+      const second = await deleteRunbook('deploy', fixture.project);
+      expect(second).toMatchObject({
+        source: 'user',
+        path: path.join(fixture.userDir, 'deploy.yaml'),
+      });
+      expect((await loadRunbooks(fixture.project)).runbooks).toEqual([]);
+    } finally {
+      await fixture.cleanup();
+    }
   });
 });
 

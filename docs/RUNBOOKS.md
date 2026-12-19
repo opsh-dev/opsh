@@ -214,7 +214,7 @@ If you have an older runbook with a top-level `target:`, remove that line and se
 
 ## Running from the TUI
 
-Type `/runbooks` and choose a runbook by name. The run uses the session's current target, so select it with `/target` or the sidebar first. The full description and resolved commands appear in the **Run runbook?** preview. If the runbook declares variables, a **Variables** field opens:
+Type `/runbooks` and choose a runbook by name. The run uses the session's current target, so select it with `/target` or the sidebar first. In the runbook picker, press `Ctrl+D` twice within two seconds to delete the selected runbook's effective file; the picker stays open. If a project runbook shadows a user runbook with the same id, deleting removes the project file and the user runbook becomes effective. The full description and resolved commands appear in the **Run runbook?** preview. If the runbook declares variables, a **Variables** field opens:
 
 ```text
 service=nginx health_url="http://127.0.0.1/health"

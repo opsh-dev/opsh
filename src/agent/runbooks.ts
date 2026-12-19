@@ -361,6 +361,20 @@ export async function loadRunbook(id: string, cwd = process.cwd()): Promise<Runb
   return parseRunbook(raw, { id, path: file.path, source: file.source });
 }
 
+/** Delete the effective runbook file for one id (project copy first, else user). */
+export async function deleteRunbook(
+  id: string,
+  cwd = process.cwd(),
+): Promise<{ path: string; source: RunbookSource }> {
+  const file = await findRunbookFile(id, cwd);
+  try {
+    await fs.unlink(file.path);
+  } catch (error) {
+    throw new UserError(`could not delete ${file.path}: ${(error as Error).message}`);
+  }
+  return file;
+}
+
 /** Validate every runbook file, reporting invalid files instead of skipping them silently. */
 export async function validateRunbooks(cwd = process.cwd()): Promise<RunbookValidation> {
   const loaded = await loadRunbooks(cwd);

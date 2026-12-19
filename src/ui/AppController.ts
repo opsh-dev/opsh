@@ -24,6 +24,7 @@ import { MenuController } from './menu/menuController.js';
 import { ModelController } from './models/modelController.js';
 import { DialogViewController } from './dialogViewController.js';
 import { SessionShortcuts } from './session/sessionShortcuts.js';
+import { RunbookShortcuts } from './runbooks/runbookShortcuts.js';
 import { UpdateController } from './updateController.js';
 import { UiPreferences } from './preferences.js';
 import { loadCustomThemes } from './theme.js';
@@ -33,6 +34,7 @@ import { DaemonController } from './remote/daemonController.js';
 import { LocalHostInventory } from './remote/hostInventory.js';
 import type { HostConnections, TaskServerSource } from './remote/types.js';
 import {
+  deleteRunbook,
   formatSecretCommand,
   isRunbookId,
   loadRunbook,
@@ -253,6 +255,14 @@ export class AppController {
   readonly sessionShortcuts = new SessionShortcuts({
     ...this.uiDeps,
     sessions: () => this.sessions,
+    menu: () => this.menu,
+    showToast: (text, tone, durationMs) => this.showToast(text, tone, durationMs),
+  });
+  readonly runbookShortcuts = new RunbookShortcuts({
+    ...this.uiDeps,
+    runbooks: () => ({
+      remove: (id, name) => this.removeRunbook(id, name),
+    }),
     menu: () => this.menu,
     showToast: (text, tone, durationMs) => this.showToast(text, tone, durationMs),
   });
@@ -671,6 +681,7 @@ export class AppController {
 
   openMenu(kind: MenuKind, args?: MenuArgs, anchor?: { x: number; y: number }): void {
     if (this.state.menu?.kind === 'sessions') this.sessionShortcuts.clearDeleteArm();
+    if (this.state.menu?.kind === 'runbook') this.runbookShortcuts.clearDeleteArm();
     if (kind === 'sessions') {
       void this.sessionShortcuts.openSessionsMenu();
       return;
@@ -702,6 +713,28 @@ export class AppController {
       this.menu.open('runbook');
     } catch (error) {
       this.error(`Could not load runbooks: ${(error as Error).message}`);
+    }
+  }
+
+  private async removeRunbook(id: string, name?: string): Promise<boolean> {
+    const cwd = this.state.workspaceRoot || process.cwd();
+    try {
+      const removed = await deleteRunbook(id, cwd);
+      const loaded = await loadRunbooks(cwd);
+      this.runbooks = loaded.runbooks;
+      for (const warning of loaded.warnings) this.notice(warning, 'warn');
+      const still = loaded.runbooks.find((entry) => entry.id === id);
+      const label = name ?? id;
+      this.notice(
+        still
+          ? `Deleted ${removed.source} runbook "${label}" (${removed.path}); another runbook with this id is now active.`
+          : `Deleted runbook "${label}" (${removed.path}).`,
+        'info',
+      );
+      return true;
+    } catch (error) {
+      this.error(`Could not delete runbook: ${(error as Error).message}`);
+      return false;
     }
   }
 
@@ -880,16 +913,19 @@ export class AppController {
 
   backMenu(): void {
     this.sessionShortcuts.clearDeleteArm();
+    if (this.state.menu?.kind === 'runbook') this.runbookShortcuts.clearDeleteArm();
     this.menu.back();
   }
 
   closeMenu(): void {
     this.sessionShortcuts.clearDeleteArm();
+    if (this.state.menu?.kind === 'runbook') this.runbookShortcuts.clearDeleteArm();
     this.menu.close();
   }
 
   chooseMenuItem(): void {
     if (this.state.menu?.kind === 'sessions') this.sessionShortcuts.clearDeleteArm();
+    if (this.state.menu?.kind === 'runbook') this.runbookShortcuts.clearDeleteArm();
     this.menu.choose();
   }
 

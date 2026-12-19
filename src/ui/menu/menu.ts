@@ -127,6 +127,9 @@ export function menuActions(menu: MenuState): MenuAction[] {
       ];
     }
   }
+  if (menu.kind === 'runbook' && menu.items.length > 0) {
+    return [{ id: 'delete', label: 'delete', key: KEY_LABELS.ctrlD }];
+  }
   if (menu.search || menu.listHidden) return [];
   const actions: MenuAction[] = [];
   if (menu.multiple) actions.push({ id: 'toggle', label: 'toggle', key: KEY_LABELS.space });

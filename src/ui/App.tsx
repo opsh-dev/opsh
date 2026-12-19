@@ -659,7 +659,10 @@ export function App(props: { controller: AppController; onExit: () => void }): R
     onTab: (tab) => controller.menu.switchTab(tab),
     onBack: () => controller.backMenu(),
     onRename: () => controller.sessionShortcuts.sessionRenameShortcut(),
-    onDelete: () => controller.sessionShortcuts.sessionDeleteShortcut(),
+    onDelete: () =>
+      state.menu?.kind === 'runbook'
+        ? controller.runbookShortcuts.runbookDeleteShortcut()
+        : controller.sessionShortcuts.sessionDeleteShortcut(),
   };
   const hostsForm =
     hostsInteraction && interaction && interaction.type !== 'approval'

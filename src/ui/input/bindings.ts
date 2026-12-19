@@ -93,7 +93,7 @@ export const KEY_BINDINGS = [
   { keys: 'Ctrl+P', description: 'Open or close this palette', chords: { palette: 'ctrl+p' } },
   {
     keys: 'Ctrl+D / Ctrl+R',
-    description: 'Delete / rename in /sessions',
+    description: 'Delete in /sessions or /runbooks; rename in /sessions',
     chords: { deleteSession: 'ctrl+d', renameSession: 'ctrl+r' },
   },
   { keys: 'e', description: 'Edit a menu field', chords: { editField: 'e' } },
