@@ -4,6 +4,7 @@ import type { ConversationContextSnapshot } from '../schema/session.js';
 import { createEngine } from '../agent/engineFactory.js';
 import { HeadlessApprover } from '../agent/headless.js';
 import { parseRunbook } from '../agent/runbooks.js';
+import { secretRedactionValues, validateSecretVariables } from '../agent/runbookSecrets.js';
 import { isSessionId } from '../schema/session.js';
 import type { AgentEvent } from '../agent/types.js';
 import { loadState } from '../config/state.js';
@@ -21,6 +22,7 @@ import type {
   RunStatus,
 } from '../protocol/types.js';
 import { ApprovalManager } from '../safety/approval.js';
+import type { Redactor } from '../safety/redaction.js';
 import type { ToolExecutor } from '../tools/executor.js';
 import type { WorkspaceContext, WorkspaceContexts } from './contexts.js';
 import type { Audience, InteractionBroker, InteractionOutcome } from './interactions.js';
@@ -266,6 +268,21 @@ export class RunManager {
             }
           })()
         : undefined;
+    let secretVariables: Record<string, string> = {};
+    if (runbook) {
+      try {
+        secretVariables = validateSecretVariables(
+          runbook,
+          request.kind === 'runbook' ? (request.secretVariables ?? {}) : {},
+        );
+      } catch (error) {
+        throw new RunError('bad-request', (error as Error).message);
+      }
+    }
+    const runRedactor =
+      Object.keys(secretVariables).length > 0
+        ? services.redactor.withSecrets(secretRedactionValues(secretVariables))
+        : services.redactor;
 
     let model: LlmModelConfig | undefined;
     if (request.modelId) {
@@ -304,13 +321,13 @@ export class RunManager {
       pending: 0,
       startedBy: client.label,
     });
-    const bundle = this.bundleFor(run);
+    const bundle = this.bundleFor(run, runRedactor);
     bundle.route.run = run;
     const engine = createEngine({
       config,
       executor: bundle.executor,
       approvals: bundle.approvals,
-      redactor: services.redactor,
+      redactor: runRedactor,
       targets: services.targets,
       mode: request.mode,
       ...(model ? { model } : {}),
@@ -366,6 +383,7 @@ export class RunManager {
             return engine.runRunbook({
               runbook: runbook!,
               variables: request.variables,
+              secretVariables,
               targetExpression: request.targetExpression,
               targetHosts: request.targetHosts,
               ...(request.confirmRunbook ? { confirmRunbook: true } : {}),
@@ -376,7 +394,7 @@ export class RunManager {
           .then(
             (task: TaskRecord) => this.finish(run, bundle, task.status === 'running' ? 'completed' : task.status),
             (error: unknown) =>
-              this.finish(run, bundle, signal.aborted ? 'cancelled' : 'failed', services.redactor.redact((error as Error).message)),
+              this.finish(run, bundle, signal.aborted ? 'cancelled' : 'failed', runRedactor.redact((error as Error).message)),
           )
           .finally(resolve);
       });
@@ -536,18 +554,22 @@ export class RunManager {
     }
   }
 
-  private bundleFor(run: DaemonRun): ApprovalBundle {
+  private bundleFor(run: DaemonRun, redactor: Redactor): ApprovalBundle {
     const { request, context } = run;
-    const create = (approver: Approver, route: RoutingApprover): ApprovalBundle => {
+    const create = (
+      approver: Approver,
+      route: RoutingApprover,
+      runRedactor: Redactor = redactor,
+    ): ApprovalBundle => {
       const approvals = new ApprovalManager({
         config: context.services.config.approval,
-        redactor: context.services.redactor,
+        redactor: runRedactor,
         approver,
         hooks: context.services.hooks,
       });
       return {
         approvals,
-        executor: context.services.createExecutor(approvals),
+        executor: context.services.createExecutor(approvals, runRedactor),
         route,
         generation: context.generation,
       };
@@ -555,6 +577,11 @@ export class RunManager {
     const route = new RoutingApprover((target, approval, signal) => this.askApproval(target, approval, signal));
     if (request.approvals.kind === 'headless') {
       return create(new HeadlessApprover(request.approvals), route);
+    }
+    // A secret runbook gets one-off approvals/executor with its run-scoped
+    // redactor; never cache that redactor in a session bundle.
+    if (redactor !== context.services.redactor) {
+      return create(route, route);
     }
     if (!request.sessionId) return create(route, route);
     // One approval manager per session, as a TUI tab has, so remembered

@@ -185,6 +185,25 @@ describe('minimal menu chrome', () => {
     const variables = buildRunbookVariablesMenu(runbooks[0]!);
     expect(variables.warning).toContain('env');
     expect(variables.input?.placeholder).toContain('service=nginx');
+    const withSecret = buildRunbookVariablesMenu({
+      id: 'deploy',
+      name: 'Deploy',
+      variables: [
+        { name: 'service', default: 'nginx', required: false },
+        {
+          name: 'db_password',
+          required: true,
+          secret: true,
+          source: 'env',
+          env: 'OPSH_DB_PASSWORD',
+        },
+        { name: 'api_token', required: true, secret: true, source: 'prompt' },
+      ],
+    });
+    expect(withSecret.warning).toContain('db_password (env OPSH_DB_PASSWORD)');
+    expect(withSecret.warning).toContain('api_token (hidden prompt)');
+    expect(withSecret.input?.placeholder).toContain('service=nginx');
+    expect(withSecret.input?.placeholder).not.toContain('db_password');
     expect(menuEmptyMessage({ kind: 'runbook' })).toBe('No runbooks available');
   });
 

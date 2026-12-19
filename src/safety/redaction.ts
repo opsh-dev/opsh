@@ -19,10 +19,16 @@ function isSecretKey(key: string): boolean {
   return SECRET_KEY.test(key) || SECRET_KEY_SUFFIX.test(key) || SECRET_KEY_CAMEL.test(key);
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 export class Redactor {
+  private readonly sourcePatterns: string[];
   private readonly patterns: RegExp[];
 
   constructor(patterns: string[] = DEFAULT_REDACTION_PATTERNS) {
+    this.sourcePatterns = [...patterns];
     this.patterns = patterns.map((input) => {
       // JavaScript does not support the common PCRE inline flag form "(?i)" at the start.
       // Accept it in config files for convenience and apply the i flag instead.
@@ -33,6 +39,15 @@ export class Redactor {
         throw new UserError(`opsh: invalid redaction pattern "${input}": ${(error as Error).message}`);
       }
     });
+  }
+
+  /** Return a run-scoped redactor that also masks exact secret values. */
+  withSecrets(values: readonly string[]): Redactor {
+    const literals = [...new Set(values.filter((value) => value.length > 0))]
+      .sort((left, right) => right.length - left.length)
+      .map(escapeRegExp);
+    if (literals.length === 0) return this;
+    return new Redactor([...this.sourcePatterns, ...literals]);
   }
 
   redact(text: string): string {

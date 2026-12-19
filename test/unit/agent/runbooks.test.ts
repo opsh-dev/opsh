@@ -199,6 +199,50 @@ describe('runbook documents', () => {
     ).toThrow(/steps/);
   });
 
+  it('accepts and validates secret variable sources', () => {
+    const meta = { id: 'secret', path: '/tmp/secret.yaml', source: 'user' as const };
+    const parsed = parseRunbook(
+      document({
+        variables: {
+          service: 'nginx',
+          db_password: { secret: true, source: 'env', env: 'OPSH_DB_PASSWORD' },
+          api_token: { secret: true, source: 'prompt', description: 'API token' },
+          vault_secret: {
+            secret: true,
+            source: 'command',
+            command: ['op', 'read', 'op://prod/db/password'],
+          },
+        },
+      }),
+      meta,
+    );
+    expect(parsed.variables).toMatchObject({
+      service: { default: 'nginx' },
+      db_password: { secret: true, source: 'env', env: 'OPSH_DB_PASSWORD' },
+      api_token: { secret: true, source: 'prompt', description: 'API token' },
+      vault_secret: {
+        secret: true,
+        source: 'command',
+        command: ['op', 'read', 'op://prod/db/password'],
+      },
+    });
+    const invalid = [
+      { secret: true },
+      { secret: true, source: 'env' },
+      { secret: true, source: 'env', env: 'not-valid' },
+      { secret: true, source: 'env', env: 'OK', default: 'plain' },
+      { secret: true, source: 'env', env: 'OK', required: false },
+      { secret: true, source: 'prompt', command: ['op', 'read', 'x'] },
+      { secret: true, source: 'command' },
+      { source: 'env', env: 'OPSH_DB_PASSWORD' },
+    ];
+    for (const variable of invalid) {
+      expect(() => parseRunbook(document({ variables: { bad: variable } }), meta)).toThrow(
+        /invalid runbook|secret/,
+      );
+    }
+  });
+
   it('rejects unsafe variable defaults', () => {
     expect(() =>
       parseRunbook(
@@ -241,6 +285,18 @@ describe('runbook variables', () => {
       resolveVariables({ id: 'deploy', variables: { env: { default: undefined } } }),
     ).toThrow(/requires variable "env"/);
     expect(() => resolveVariables(runbook, { nope: 'x' })).toThrow(/no variable "nope"/);
+  });
+
+  it('skips secret variables in non-secret resolution and rejects --set for them', () => {
+    const runbook = {
+      id: 'deploy',
+      variables: {
+        service: { default: 'nginx' },
+        db_password: { secret: true, source: 'env' as const, env: 'OPSH_DB_PASSWORD' },
+      },
+    };
+    expect(resolveVariables(runbook)).toEqual({ service: 'nginx' });
+    expect(() => resolveVariables(runbook, { db_password: 'plaintext' })).toThrow(/is secret/);
   });
 
   it('parses quoted assignments for the TUI and one value for --set', () => {
@@ -355,6 +411,47 @@ describe('runbook loading', () => {
     expect(preview).toContain(
       '2. rollback  modifying  sudo  when: failure  on_failure: continue  [web-01]',
     );
+  });
+
+  it('shows secret variable sources in the preview without values', () => {
+    const preview = formatRunbookPreview(
+      {
+        id: 'deploy',
+        name: 'Deploy',
+        variables: {
+          db_password: {
+            secret: true,
+            source: 'env',
+            env: 'OPSH_DB_PASSWORD',
+            description: 'Database password',
+          },
+          vault_secret: {
+            secret: true,
+            source: 'command',
+            command: ['op', 'read', 'op://prod/db/password'],
+          },
+          api_token: { secret: true, source: 'prompt' },
+        },
+      },
+      'tag:web',
+      ['web-01'],
+      [
+        {
+          name: 'deploy',
+          command: 'app --password {{db_password}}',
+          hosts: ['web-01'],
+          risk: 'modifying',
+          sudo: false,
+          when: 'always',
+          on_failure: 'stop',
+        },
+      ],
+    );
+    expect(preview).toContain('Secret variables:');
+    expect(preview).toContain('db_password: env OPSH_DB_PASSWORD — Database password');
+    expect(preview).toContain('vault_secret: command: op read op://prod/db/password');
+    expect(preview).toContain('api_token: hidden prompt');
+    expect(preview).toContain('app --password {{db_password}}');
   });
 });
 

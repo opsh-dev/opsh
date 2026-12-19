@@ -82,12 +82,12 @@ export async function settleToolCall(
     const message = redactor.redact(error instanceof Error ? error.message : String(error));
     result = { tool: call.name, ok: false, summary: message, results: [] };
     if (options.rethrow) {
-      result = {
+      result = redactor.redactObject({
         ...result,
         ...(call.risk ? { risk: call.risk } : {}),
         ...(detail !== undefined ? { detail } : {}),
         ...(call.hosts.length > 0 ? { hosts: call.hosts } : {}),
-      };
+      });
       executor.emit({
         type: 'tool-result',
         name: call.name,
@@ -97,12 +97,12 @@ export async function settleToolCall(
       throw error;
     }
   }
-  result = {
+  result = redactor.redactObject({
     ...result,
     ...(call.risk ? { risk: call.risk } : {}),
     ...(detail !== undefined ? { detail } : {}),
     ...(call.hosts.length > 0 ? { hosts: call.hosts } : {}),
-  };
+  });
   executor.emit({
     type: 'tool-result',
     name: call.name,

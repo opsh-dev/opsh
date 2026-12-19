@@ -99,6 +99,7 @@ export const COMMAND_SPECS: readonly CliCommandSpec[] = [
         options: [
           { flags: '--target <expr>', description: 'hosts to act on (required)' },
           { flags: '--set name=value', description: 'set a runbook variable (repeatable)' },
+          { flags: '--allow-secret-command', description: 'allow local secret-source commands from the runbook' },
           { flags: '--mode plan|build', description: 'approval mode (defaults to approval.profile)' },
           { flags: '--dry-run', description: 'print resolved steps and risks without executing' },
           { flags: '--allow-modifying', description: 'approve modifying commands' },

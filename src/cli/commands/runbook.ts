@@ -14,6 +14,7 @@ import {
   type RunbookValidation,
 } from '../../agent/runbooks.js';
 import { classifyRunbookSteps, checkRunbookTargets } from '../../agent/runbookPlan.js';
+import { resolveSecretVariables } from '../../agent/runbookSecrets.js';
 import { createServices } from '../../agent/services.js';
 import { detectionFailureMessage } from '../../core/targetRuntime.js';
 import { isApprovalMode } from '../../safety/modes.js';
@@ -206,6 +207,19 @@ export async function cmdRunbook(args: string[]): Promise<void> {
     assignments[name] = value;
   }
   const variables = resolveVariables(runbook, assignments);
+  let secretVariables: Record<string, string> = {};
+  if (!flags.has('dry-run')) {
+    try {
+      secretVariables = await resolveSecretVariables(runbook, {
+        env: process.env,
+        ...(flags.has('allow-secret-command')
+          ? { authorizeCommand: async () => true }
+          : {}),
+      });
+    } catch (error) {
+      fail((error as Error).message);
+    }
+  }
   const allow = {
     allowModifying: flags.has('allow-modifying'),
     allowDestructive: flags.has('allow-destructive'),
@@ -222,7 +236,12 @@ export async function cmdRunbook(args: string[]): Promise<void> {
     ]);
     await runExec(
       {
-        task: { kind: 'runbook', runbook, variables },
+        task: {
+          kind: 'runbook',
+          runbook,
+          variables,
+          ...(Object.keys(secretVariables).length > 0 ? { secretVariables } : {}),
+        },
         target: targetFlag,
         ...(typeof modeFlag === 'string' ? { mode: modeFlag } : {}),
         approvals: { kind: 'headless', ...allow },

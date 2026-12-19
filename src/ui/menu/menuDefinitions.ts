@@ -464,7 +464,7 @@ export function menuDefinitions(
       choose: (item) => {
         const runbook = deps.runbooks().find((entry) => entry.id === item.id);
         if (!runbook) return;
-        if (runbook.variables.length > 0) {
+        if (runbook.variables.some((variable) => variable.secret !== true)) {
           nav.push('runbook-vars', { runbookId: runbook.id });
           return;
         }

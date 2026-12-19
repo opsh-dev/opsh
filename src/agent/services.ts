@@ -56,7 +56,7 @@ export interface Services extends LoadedWorkspace {
   sudo: InMemorySudo;
   executor: ToolExecutor;
   /** A fresh executor with isolated task events and approval state, for one tab. */
-  createExecutor: (approvals: ApprovalManager) => ToolExecutor;
+  createExecutor: (approvals: ApprovalManager, redactor?: Redactor) => ToolExecutor;
   /** Session target inventory, connection status, and resolved profiles. */
   targets: TargetRuntime;
   /** Internal observer hooks shared by approval, tool, and task layers. */
@@ -207,14 +207,14 @@ export async function createServices(options: ServiceOptions): Promise<Services>
       void journal.record(record);
     },
   });
-  const createExecutor = (tabApprovals: ApprovalManager): ToolExecutor =>
+  const createExecutor = (tabApprovals: ApprovalManager, executorRedactor: Redactor = redactor): ToolExecutor =>
     new ToolExecutor({
       sessions: manager,
       runs,
       classifier,
       approvals: tabApprovals,
       audit,
-      redactor,
+      redactor: executorRedactor,
       sudo,
       config: {
         concurrency: config.app.concurrency,

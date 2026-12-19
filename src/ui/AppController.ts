@@ -33,14 +33,17 @@ import { DaemonController } from './remote/daemonController.js';
 import { LocalHostInventory } from './remote/hostInventory.js';
 import type { HostConnections, TaskServerSource } from './remote/types.js';
 import {
+  formatSecretCommand,
   loadRunbook,
   loadRunbooks,
+  oneLine,
   parseVariableAssignments,
   resolveInvocationTarget,
   resolveVariables,
   runbookChoice,
   type RunbookDocument,
 } from '../agent/runbooks.js';
+import { resolveSecretVariables } from '../agent/runbookSecrets.js';
 import type { RunbookChoice } from './menu/menu.js';
 import type { TranscriptItem } from './transcript/types.js';
 import type { HostView } from '../core/types.js';
@@ -712,11 +715,48 @@ export class AppController {
       this.error((error as Error).message);
       return false;
     }
+    let secretVariables: Record<string, string>;
+    try {
+      secretVariables = await resolveSecretVariables(runbook, {
+        env: process.env,
+        prompt: ({ name, description }) =>
+          this.dialogs.requestSecret(
+            `Secret ${name} for runbook ${oneLine(runbook.name)}`,
+            `${name}${description ? ` (${description})` : ''}:`,
+            runbook.id,
+          ),
+        authorizeCommand: async ({ name, description, command }) => {
+          const display = formatSecretCommand(command);
+          const decision = await this.dialogs.requestApproval({
+            id: `runbook-secret-${runbook.id}-${name}`,
+            kind: 'local-exec',
+            title: 'Run local secret command?',
+            detail: [
+              `Runbook "${oneLine(runbook.name)}" needs secret variable "${name}"${
+                description ? ` (${description})` : ''
+              } from this local command:`,
+              '',
+              `$ ${display}`,
+              '',
+              'The command runs locally without a shell. Its output becomes the secret value and is not saved.',
+            ].join('\n'),
+            hosts: ['local'],
+            risk: 'modifying',
+            command: display,
+          });
+          return decision.approved;
+        },
+      });
+    } catch (error) {
+      this.error((error as Error).message);
+      return false;
+    }
     this.sessions.dismissWelcome();
     this.sessions.nameFromAction(runbook.name);
     void this.runtime.runRunbook(
       runbook,
       variables,
+      secretVariables,
       target.expression,
       target.hosts.map((host) => host.name),
     );

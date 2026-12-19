@@ -15,7 +15,7 @@ import type { EffortSetting } from '../llm/effort.js';
  * at the health check; bump it whenever a request or event shape changes
  * incompatibly.
  */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 /** Largest request body or SSE frame either side accepts. */
 export const MAX_BODY_BYTES = 16 * 1024 * 1024;
@@ -119,6 +119,8 @@ export interface RunbookRunRequest extends RunRequestBase {
   kind: 'runbook';
   runbook: RunbookDocument;
   variables: Record<string, string>;
+  /** Resolved secret variable values, carried separately from ordinary variables. */
+  secretVariables?: Record<string, string>;
   /** Ask for a whole-runbook preview before executing any step. */
   confirmRunbook?: boolean;
 }

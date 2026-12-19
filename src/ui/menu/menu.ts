@@ -54,7 +54,15 @@ export interface ProviderChoice {
 export interface RunbookChoice {
   id: string;
   name: string;
-  variables: Array<{ name: string; default?: string; required: boolean }>;
+  variables: Array<{
+    name: string;
+    default?: string;
+    required: boolean;
+    secret?: boolean;
+    source?: 'env' | 'prompt' | 'command';
+    env?: string;
+    description?: string;
+  }>;
 }
 
 /** Section heading for models declared under `llm.models`. */
@@ -565,23 +573,42 @@ export function buildRunbooksMenu(runbooks: readonly RunbookChoice[]): MenuState
   );
 }
 
+function secretSourceLabel(variable: RunbookChoice['variables'][number]): string {
+  if (variable.source === 'env') return `env ${variable.env ?? ''}`.trim();
+  if (variable.source === 'command') return 'local command';
+  if (variable.source === 'prompt') return 'hidden prompt';
+  return 'secret';
+}
+
 /** One free-form field for `name=value` overrides, with defaults in the hint. */
 export function buildRunbookVariablesMenu(runbook: RunbookChoice): MenuState {
-  const hint = runbook.variables
+  const visible = runbook.variables.filter((variable) => variable.secret !== true);
+  const secrets = runbook.variables.filter((variable) => variable.secret === true);
+  const hint = visible
     .map((variable) =>
       variable.default !== undefined
         ? `${variable.name}=${variable.default}`
         : `${variable.name}=…`,
     )
     .join(' ');
-  const required = runbook.variables.filter(
+  const required = visible.filter(
     (variable) => variable.required && variable.default === undefined,
   );
+  const notes = [
+    ...(required.length > 0
+      ? [`Required: ${required.map((variable) => variable.name).join(', ')}`]
+      : []),
+    ...(secrets.length > 0
+      ? [
+          `Secrets: ${secrets
+            .map((variable) => `${variable.name} (${secretSourceLabel(variable)})`)
+            .join(', ')}`,
+        ]
+      : []),
+  ];
   return buildMenu('runbook-vars', runbook.name, [], {
     listHidden: true,
-    ...(required.length > 0
-      ? { warning: `Required: ${required.map((variable) => variable.name).join(', ')}` }
-      : {}),
+    ...(notes.length > 0 ? { warning: notes.join(' · ') } : {}),
     input: {
       label: 'Variables',
       value: '',

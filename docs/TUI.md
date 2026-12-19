@@ -285,9 +285,9 @@ A `/run` command is shown as a prompt block containing the command and its per-h
 
 ## Runbooks
 
-`/runbooks` lists the names of YAML procedures from `~/.config/opsh/runbooks/` and `.opsh/runbooks/`. Choosing one opens a **Variables** field when the runbook declares variables; leave it empty to use defaults, or enter `name=value` pairs with quotes around values that contain spaces. The operator then sees a **Run runbook?** preview with the description, every resolved command, risk level, and host set.
+`/runbooks` lists the names of YAML procedures from `~/.config/opsh/runbooks/` and `.opsh/runbooks/`. Choosing one opens a **Variables** field when the runbook declares non-secret variables; leave it empty to use defaults, or enter `name=value` pairs with quotes around values that contain spaces. Secret variables are not entered in that field: `source: prompt` opens a hidden **Secret** dialog, `source: env` reads the invoking process environment, and `source: command` asks for confirmation before running its local argv command. The operator then sees a **Run runbook?** preview with the description, every resolved command, risk level, host set, and each secret's source without its value.
 
-Steps execute sequentially on the current target set. Each step appears as a normal tool block, and a modifying or destructive command still asks for approval unless you allowed the same change for the task. A step's `hosts` expression can narrow the current target but never expand it. `plan` mode refuses a runbook containing any change before the first step runs.
+Steps execute sequentially on the current target set. Each step appears as a normal tool block, and a modifying or destructive command still asks for approval unless you allowed the same change for the task. A step's `hosts` expression can narrow the current target but never expand it. `when` runs a step only on hosts matching the previous step's result, and `on_failure` decides whether the run stops or continues after a failed step. `plan` mode refuses a runbook containing any change before the first step runs.
 
 The full schema, variable rules, CLI commands, and safety model are in [Runbooks](RUNBOOKS.md).
 

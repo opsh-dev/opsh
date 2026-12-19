@@ -6,6 +6,7 @@ import type { AgentEvent } from '../../../src/agent/types.js';
 import type { HostConfig, RiskLevel, TargetPlatform } from '../../../src/config/types.js';
 import type { ApprovalRequest, TaskRecord } from '../../../src/core/types.js';
 import type { ToolResult } from '../../../src/tools/executor.js';
+import { Redactor } from '../../../src/safety/redaction.js';
 import { host } from '../../support/fixtures.js';
 import { targetRuntime } from '../../support/targets.js';
 
@@ -98,7 +99,7 @@ function harness(options: {
     options: {
       executor,
       approvals,
-      redactor: { redact: (text: string) => text, redactObject: (value: unknown) => value },
+      redactor: new Redactor(),
       targets: targetRuntime(
         options.hosts ??
           ['web-01', 'web-02'].map((name) => ({
@@ -149,6 +150,33 @@ describe('runbook runner', () => {
     expect(task.status).toBe('completed');
     expect(task.summary).toContain('completed 2 steps');
     expect(task.toolCalls).toHaveLength(2);
+  });
+
+  it('renders secret variables but masks them in previews, events, and task records', async () => {
+    const h = harness({ responses: [result()] });
+    const secret = "s3cr3t-'quoted'";
+    const task = await runRunbook(h.runtime, {
+      runbook: runbook({
+        variables: { password: { secret: true, source: 'prompt' } },
+        steps: [
+          {
+            name: 'login',
+            command: 'curl -u admin:{{password}} https://example.test',
+          },
+        ],
+      }),
+      variables: {},
+      secretVariables: { password: secret },
+      targetExpression: 'tag:web',
+      targetHosts: ['web-01'],
+      confirmRunbook: true,
+    });
+    expect(h.calls).toHaveLength(1);
+    expect(String(h.calls[0]!.input.command)).toContain('s3cr3t');
+    expect(h.requests[0]!.detail).not.toContain('s3cr3t');
+    expect(JSON.stringify(h.events)).not.toContain('s3cr3t');
+    expect(JSON.stringify(task)).not.toContain('s3cr3t');
+    expect(task.status).toBe('completed');
   });
 
   it('refuses to run when auto platform detection fails', async () => {

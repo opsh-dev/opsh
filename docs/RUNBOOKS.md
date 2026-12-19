@@ -117,6 +117,42 @@ variables:
 | `description` | Operator-facing help. |
 | `required` | Defaults to `true` when there is no default, `false` otherwise. A required variable without a value fails before anything runs. |
 
+### Secret variables
+
+Variables can be marked `secret: true` and resolved from an environment variable, a hidden prompt, or a local password-manager command:
+
+```yaml
+variables:
+  db_password:
+    secret: true
+    source: env
+    env: OPSH_DB_PASSWORD
+    description: Database password
+
+  api_token:
+    secret: true
+    source: prompt
+    description: API token
+
+  vault_secret:
+    secret: true
+    source: command
+    command: ["op", "read", "op://prod/db/password"]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `secret` | Must be `true` to use a secret source. Secret variables cannot have a `default` and are always required. |
+| `source` | `env`, `prompt`, or `command`. |
+| `env` | Environment variable name when `source: env`. Read from the invoking TUI or CLI process, not the daemon's environment. |
+| `command` | Non-empty argv array when `source: command`. It runs locally without a shell, has a 10-second timeout, and its trimmed stdout becomes the value. |
+
+Secret values are resolved on the invoking client before the run starts, then carried separately to the task server. They are never written to runbooks, sessions, task history, audit entries, transcripts, or approval dialogs. The runbook preview shows each secret's source and description, not its value, and step commands show secret placeholders masked.
+
+`source: prompt` uses the TUI's hidden secret dialog; headless CLI runs fail closed. `source: command` shows the exact argv in the runbook preview and asks for interactive confirmation in the TUI; headless CLI runs require the explicit `--allow-secret-command` flag. `source: env` works in headless runs when the variable is set in the invoking process. `--set name=value` and the visible Variables field reject secret variable names. `runbook validate` and `runbook run --dry-run` do not resolve secret sources.
+
+Secrets substituted into shell commands can still be visible in a remote process list; prefer providers that read credentials from the environment or a file when that matters.
+
 Variables are **literal values**. They are quoted for the target's shell language before substitution. A POSIX target uses single quotes:
 
 ```yaml
@@ -208,6 +244,7 @@ opsh runbook run restart-nginx --target tag:web
 opsh runbook run restart-nginx --target tag:web --set service=nginx
 opsh runbook run restart-nginx --target tag:web --set service=nginx --set health_url=http://127.0.0.1/health
 opsh runbook run restart-nginx --target tag:web --dry-run
+opsh runbook run rotate-secret --target tag:web --allow-secret-command
 ```
 
 `opsh runbook validate` checks every runbook file under both directories. With an id, it checks the effective file — the project copy when one exists, otherwise the user copy, matching `opsh runbook run`. It verifies the schema, variable declarations and defaults, and step fields, but does not connect to hosts or resolve `hosts` expressions; use `runbook run --dry-run` for resolved commands and risks.
@@ -229,9 +266,10 @@ opsh runbook run deploy --target tag:web --set "message=hello world"
 | `--allow-modifying` | Modifying commands. |
 | `--allow-destructive` | Destructive commands and writes to critical paths. |
 | `--allow-sensitive-read` | Reads of private keys, credentials, and process secrets. |
+| `--allow-secret-command` | Run local `source: command` secret-source commands declared by the runbook. |
 | `--mode plan` | Read-only mode; change runbooks are refused. |
 
-Sudo and SSH password prompts fail instead of waiting. A configured `plan` profile remains a hard lock. `--json` emits agent events and a final result as JSON lines. Exit status is `0` for completed, `1` for failed, and `130` for cancelled.
+Sudo, SSH password, and `source: prompt` secret prompts fail instead of waiting in headless CLI runs. A configured `plan` profile remains a hard lock. `--json` emits agent events and a final result as JSON lines. Exit status is `0` for completed, `1` for failed, and `130` for cancelled.
 
 ## Safety and audit
 
@@ -241,6 +279,7 @@ Every step is a normal opsh command:
 - the risk classifier is authoritative; a runbook cannot lower a command's risk;
 - command approvals, writes, and sudo prompts use the active mode;
 - output and commands are redacted before transcripts, task history, and audit entries;
+- resolved secret variables are masked as exact values in every display, persistence, and audit path;
 - each step writes the normal audit line and run-journal record;
 - the runbook turn is recorded in the session context and task history.
 

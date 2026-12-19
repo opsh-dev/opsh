@@ -14,7 +14,12 @@ import type { TaskServer } from '../taskServer.js';
 
 export type ExecTask =
   | { kind: 'prompt'; prompt: string }
-  | { kind: 'runbook'; runbook: RunbookDocument; variables: Record<string, string> };
+  | {
+      kind: 'runbook';
+      runbook: RunbookDocument;
+      variables: Record<string, string>;
+      secretVariables?: Record<string, string>;
+    };
 
 export interface ExecOptions {
   task: ExecTask;
@@ -81,7 +86,16 @@ export async function runExec(options: ExecOptions, connect: () => Promise<TaskS
     const request: RunRequest =
       task.kind === 'prompt'
         ? { ...base, kind: 'prompt', prompt: task.prompt }
-        : { ...base, kind: 'runbook', runbook: task.runbook, variables: task.variables, confirmRunbook: false };
+        : {
+            ...base,
+            kind: 'runbook',
+            runbook: task.runbook,
+            variables: task.variables,
+            ...(task.secretVariables && Object.keys(task.secretVariables).length > 0
+              ? { secretVariables: task.secretVariables }
+              : {}),
+            confirmRunbook: false,
+          };
     run = await client.request('run.start', request);
   } catch (error) {
     await server.close();
