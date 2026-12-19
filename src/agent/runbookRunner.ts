@@ -122,11 +122,24 @@ export async function runRunbook(
 
     let failedStep: RenderedRunbookStep | undefined;
     const outcomes: string[] = [];
+    let previousOutcomes = new Map<string, 'success' | 'failure' | 'skipped'>();
+    let executed = 0;
     for (const [index, step] of steps.entries()) {
       if (signal.aborted) throw new Error('cancelled');
+      const activeHosts = step.hosts.filter((host) => {
+        if (step.when === 'always') return true;
+        const previous = previousOutcomes.get(host);
+        return step.when === 'success' ? previous === 'success' : previous === 'failure';
+      });
+      if (activeHosts.length === 0) {
+        previousOutcomes = new Map(step.hosts.map((host) => [host, 'skipped'] as const));
+        outcomes.push(`${step.name}: skipped (when ${step.when})`);
+        continue;
+      }
       task.iterations++;
+      executed++;
       const input: Record<string, unknown> = {
-        hosts: step.hosts,
+        hosts: activeHosts,
         command: step.command,
         ...(step.sudo ? { sudo: true } : {}),
         ...(runbook.steps[index]?.timeout ? { timeout: runbook.steps[index]!.timeout } : {}),
@@ -152,10 +165,19 @@ export async function runRunbook(
         input: options.redactor.redactObject(input),
         result,
       });
+      const resultByHost = new Map((result.results ?? []).map((entry) => [entry.host, entry]));
+      const stepOutcomes = new Map<string, 'success' | 'failure'>();
+      for (const host of activeHosts) {
+        stepOutcomes.set(host, resultByHost.get(host)?.status === 'ok' ? 'success' : 'failure');
+      }
+      previousOutcomes = new Map(
+        step.hosts.map((host) => [host, stepOutcomes.get(host) ?? 'skipped'] as const),
+      );
       outcomes.push(`${step.name}: ${result.summary}`);
-      if (!result.ok) {
+      const failed = !result.ok || activeHosts.some((host) => stepOutcomes.get(host) !== 'success');
+      if (failed) {
         failedStep ??= step;
-        if (!runbook.steps[index]?.continueOnError) break;
+        if (step.on_failure !== 'continue') break;
       }
     }
 
@@ -166,12 +188,15 @@ export async function runRunbook(
       );
     } else {
       task.status = 'completed';
+      const skipped = steps.length - executed;
+      const progress =
+        skipped > 0
+          ? `completed ${executed} of ${steps.length} steps`
+          : `completed ${steps.length} step${steps.length === 1 ? '' : 's'}`;
       task.summary = options.redactor.redact(
-        `Runbook "${runbook.id}" completed ${steps.length} step${
-          steps.length === 1 ? '' : 's'
-        } on ${run.targetHosts.length} host${run.targetHosts.length === 1 ? '' : 's'}. ${outcomes.join(
-          ' | ',
-        )}`,
+        `Runbook "${runbook.id}" ${progress} on ${run.targetHosts.length} host${
+          run.targetHosts.length === 1 ? '' : 's'
+        }. ${outcomes.join(' | ')}`,
       );
     }
     task.endedAt = new Date().toISOString();

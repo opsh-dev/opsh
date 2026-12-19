@@ -123,11 +123,62 @@ describe('runbook documents', () => {
     expect(() => resolveVariables(runbook)).toThrow(/requires variable "version"/);
   });
 
-  it('accepts version 1 and refuses a newer runbook format', () => {
+  it('migrates version 1 continueOnError to on_failure and fills defaults', () => {
     const meta = { id: 'v', path: '/tmp/v.yaml', source: 'user' as const };
-    expect(parseRunbook(document({ version: 1 }), meta).steps).toHaveLength(1);
-    expect(() => parseRunbook(document({ version: 2 }), meta)).toThrow(
-      /\/tmp\/v\.yaml is runbook version 2, but this opsh reads up to version 1/,
+    const runbook = parseRunbook(
+      document({
+        version: 1,
+        steps: [
+          { name: 'keep going', command: 'uptime', continueOnError: true },
+          { name: 'stop', command: 'df -h', continueOnError: false },
+          { name: 'default', command: 'free -m' },
+        ],
+      }),
+      meta,
+    );
+    expect(runbook.steps).toEqual([
+      { name: 'keep going', command: 'uptime', when: 'always', on_failure: 'continue' },
+      { name: 'stop', command: 'df -h', when: 'always', on_failure: 'stop' },
+      { name: 'default', command: 'free -m', when: 'always', on_failure: 'stop' },
+    ]);
+    expect(() =>
+      parseRunbook(
+        document({
+          version: 1,
+          steps: [{ name: 'bad', command: 'uptime', continueOnError: 'yes' }],
+        }),
+        meta,
+      ),
+    ).toThrow(/invalid runbook/);
+  });
+
+  it('accepts version 2 conditions and rejects the legacy field in version 2', () => {
+    const meta = { id: 'v', path: '/tmp/v.yaml', source: 'user' as const };
+    const runbook = parseRunbook(
+      document({
+        version: 2,
+        steps: [
+          { name: 'check', command: 'uptime', when: 'failure', on_failure: 'continue' },
+        ],
+      }),
+      meta,
+    );
+    expect(runbook.steps[0]).toMatchObject({ when: 'failure', on_failure: 'continue' });
+    expect(() =>
+      parseRunbook(
+        document({
+          version: 2,
+          steps: [{ name: 'legacy', command: 'uptime', continueOnError: true }],
+        }),
+        meta,
+      ),
+    ).toThrow(/invalid runbook/);
+  });
+
+  it('refuses a newer runbook format', () => {
+    const meta = { id: 'v', path: '/tmp/v.yaml', source: 'user' as const };
+    expect(() => parseRunbook(document({ version: 3 }), meta)).toThrow(
+      /\/tmp\/v\.yaml is runbook version 3, but this opsh reads up to version 2/,
     );
   });
 
@@ -284,12 +335,26 @@ describe('runbook loading', () => {
           hosts: ['web-01', 'web-02'],
           risk: 'read-only',
           sudo: false,
+          when: 'always',
+          on_failure: 'stop',
+        },
+        {
+          name: 'rollback',
+          command: 'systemctl restart nginx',
+          hosts: ['web-01'],
+          risk: 'modifying',
+          sudo: true,
+          when: 'failure',
+          on_failure: 'continue',
         },
       ],
     );
     expect(preview).toContain('Runbook: Restart nginx (restart)');
     expect(preview).toContain('Target: tag:web -> web-01, web-02');
     expect(preview).toContain('1. validate  read-only  [web-01, web-02]');
+    expect(preview).toContain(
+      '2. rollback  modifying  sudo  when: failure  on_failure: continue  [web-01]',
+    );
   });
 });
 

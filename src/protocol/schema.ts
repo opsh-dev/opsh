@@ -120,7 +120,8 @@ const runbookStepSchema = z
     hosts: z.string().min(1).optional(),
     sudo: z.boolean().optional(),
     timeout: z.number().int().positive().optional(),
-    continueOnError: z.boolean().optional(),
+    when: z.enum(['always', 'success', 'failure']).optional(),
+    on_failure: z.enum(['stop', 'continue']).optional(),
   })
   .strict();
 const runbookSchema = z

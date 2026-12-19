@@ -24,22 +24,26 @@ function runbook(patch: Partial<RunbookDocument> = {}): RunbookDocument {
   };
 }
 
-function result(ok = true): ToolResult {
+function resultFor(entries: Array<[string, boolean]>): ToolResult {
+  const okCount = entries.filter(([, ok]) => ok).length;
+  const failedCount = entries.length - okCount;
   return {
     tool: 'run_command',
-    ok,
-    summary: ok ? '1 host(s): 1 ok, 0 failed, 0 skipped' : '1 host(s): 0 ok, 1 failed, 0 skipped',
-    results: [
-      {
-        host: 'web-01',
-        status: ok ? 'ok' : 'failed',
-        exitCode: ok ? 0 : 1,
-        durationMs: 5,
-        stdout: '',
-        stderr: '',
-      },
-    ],
+    ok: failedCount === 0,
+    summary: `${entries.length} host(s): ${okCount} ok, ${failedCount} failed, 0 skipped`,
+    results: entries.map(([host, ok]) => ({
+      host,
+      status: ok ? 'ok' : 'failed',
+      exitCode: ok ? 0 : 1,
+      durationMs: 5,
+      stdout: '',
+      stderr: '',
+    })),
   };
+}
+
+function result(ok = true, hosts = ['web-01']): ToolResult {
+  return resultFor(hosts.map((host) => [host, ok] as [string, boolean]));
 }
 
 function harness(options: {
@@ -122,7 +126,12 @@ function harness(options: {
 
 describe('runbook runner', () => {
   it('executes steps in order through the executor', async () => {
-    const h = harness();
+    const h = harness({
+      responses: [
+        result(true, ['web-01', 'web-02']),
+        result(true, ['web-01', 'web-02']),
+      ],
+    });
     const task = await runRunbook(h.runtime, {
       runbook: runbook(),
       variables: { service: 'nginx' },
@@ -173,12 +182,12 @@ describe('runbook runner', () => {
     expect(task.summary).toContain('failed at step "check"');
   });
 
-  it('continues after a failure when the step asks for it', async () => {
+  it('continues after a failure when on_failure is continue', async () => {
     const h = harness({ responses: [result(false), result()] });
     const task = await runRunbook(h.runtime, {
       runbook: runbook({
         steps: [
-          { name: 'check', command: 'nginx -t', continueOnError: true },
+          { name: 'check', command: 'nginx -t', on_failure: 'continue' },
           { name: 'restart', command: 'systemctl restart nginx' },
         ],
       }),
@@ -191,10 +200,113 @@ describe('runbook runner', () => {
     expect(task.status).toBe('failed');
   });
 
+  it('evaluates when success per host against the previous step outcome', async () => {
+    const h = harness({
+      responses: [
+        resultFor([
+          ['web-01', false],
+          ['web-02', true],
+        ]),
+        resultFor([['web-02', true]]),
+      ],
+    });
+    const task = await runRunbook(h.runtime, {
+      runbook: runbook({
+        steps: [
+          { name: 'check', command: 'nginx -t', on_failure: 'continue' },
+          { name: 'reload', command: 'systemctl reload nginx', when: 'success' },
+        ],
+      }),
+      variables: {},
+      targetExpression: 'tag:web',
+      targetHosts: ['web-01', 'web-02'],
+      confirmRunbook: false,
+    });
+    expect(h.calls.map((call) => call.input.hosts)).toEqual([
+      ['web-01', 'web-02'],
+      ['web-02'],
+    ]);
+    expect(task.status).toBe('failed');
+    expect(task.summary).toContain('failed at step "check"');
+  });
+
+  it('evaluates when failure per host against the previous step outcome', async () => {
+    const h = harness({
+      responses: [
+        resultFor([
+          ['web-01', false],
+          ['web-02', true],
+        ]),
+        resultFor([['web-01', true]]),
+      ],
+    });
+    const task = await runRunbook(h.runtime, {
+      runbook: runbook({
+        steps: [
+          { name: 'check', command: 'nginx -t', on_failure: 'continue' },
+          { name: 'rollback', command: 'systemctl restart nginx', when: 'failure' },
+        ],
+      }),
+      variables: {},
+      targetExpression: 'tag:web',
+      targetHosts: ['web-01', 'web-02'],
+      confirmRunbook: false,
+    });
+    expect(h.calls.map((call) => call.input.hosts)).toEqual([
+      ['web-01', 'web-02'],
+      ['web-01'],
+    ]);
+    expect(task.status).toBe('failed');
+  });
+
+  it('skips a step with no matching hosts and reports it in the summary', async () => {
+    const h = harness();
+    const task = await runRunbook(h.runtime, {
+      runbook: runbook({
+        steps: [{ name: 'rollback', command: 'systemctl restart nginx', when: 'failure' }],
+      }),
+      variables: {},
+      targetExpression: 'tag:web',
+      targetHosts: ['web-01'],
+      confirmRunbook: false,
+    });
+    expect(h.calls).toHaveLength(0);
+    expect(task.status).toBe('completed');
+    expect(task.summary).toContain('completed 0 of 1 steps');
+    expect(task.summary).toContain('rollback: skipped (when failure)');
+  });
+
+  it('does not apply success or failure conditions to hosts outside the previous step', async () => {
+    const h = harness({
+      responses: [
+        resultFor([['web-01', true]]),
+        resultFor([['web-01', true]]),
+      ],
+    });
+    const task = await runRunbook(h.runtime, {
+      runbook: runbook({
+        steps: [
+          { name: 'check', command: 'uptime', hosts: 'web-01' },
+          { name: 'reload', command: 'systemctl reload nginx', when: 'success' },
+        ],
+      }),
+      variables: {},
+      targetExpression: 'tag:web',
+      targetHosts: ['web-01', 'web-02'],
+      confirmRunbook: false,
+    });
+    expect(h.calls.map((call) => call.input.hosts)).toEqual([['web-01'], ['web-01']]);
+    expect(task.status).toBe('completed');
+  });
+
   it('refuses a change runbook in plan mode before any step runs', async () => {
     const h = harness({ mode: 'plan', risk: 'modifying' });
     const task = await runRunbook(h.runtime, {
-      runbook: runbook({ steps: [{ name: 'restart', command: 'systemctl restart nginx' }] }),
+      runbook: runbook({
+        steps: [
+          { name: 'restart', command: 'systemctl restart nginx', when: 'failure', on_failure: 'continue' },
+        ],
+      }),
       variables: {},
       targetExpression: 'tag:web',
       targetHosts: ['web-01'],

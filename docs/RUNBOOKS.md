@@ -31,7 +31,7 @@ Invalid files are skipped by `/runbooks` and `opsh runbook list` with a warning.
 `~/.config/opsh/runbooks/restart-nginx.yaml`:
 
 ```yaml
-version: 1
+version: 2
 
 name: Restart nginx
 description: Validate the config, restart nginx, and verify it responds
@@ -59,7 +59,7 @@ steps:
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `version` | No | File format version. Missing means `1`; a newer version than this opsh supports is refused. |
+| `version` | No | File format version. Missing means `1` (migrated in memory to `2`); a newer version than this opsh supports is refused. |
 | `name` | No | Display name. Defaults to the id. |
 | `description` | No | One-line summary shown in the runbook preview. The picker lists names only. |
 | `variables` | No | Map of variable name to variable settings. |
@@ -136,9 +136,14 @@ Only declared placeholders are replaced. Other `{{...}}` text is left alone, so 
 | `hosts` | No | Target expression that narrows the current target. It cannot add hosts. |
 | `sudo` | No | Run through sudo. This prompts for the sudo password once per host; the risk is that of the command itself. |
 | `timeout` | No | Timeout in seconds. The configured timeout ceiling still applies. |
-| `continueOnError` | No | Run the remaining steps after this one fails. Defaults to `false`. |
+| `when` | No | Run the step based on the previous step's result on the same host: `always` (default), `success`, or `failure`. |
+| `on_failure` | No | What to do when the step fails: `stop` (default) or `continue`. |
 
 Steps run sequentially, in file order.
+
+`when` is evaluated per host against the previous step's outcome on that host. `success` runs only on hosts where the previous step succeeded and `failure` only on hosts where it failed; a host that was not in the previous step, or whose previous step was skipped, matches neither. If no hosts remain, the step is skipped without running a command and is listed as skipped in the run summary. `on_failure: continue` runs the remaining steps after a failed step, but the overall run is still marked failed if any executed step failed. A failure-handling step with `when: failure` only runs when the preceding step has `on_failure: continue`; otherwise the run stops at the failed step.
+
+Runbook format version `1` files that use `continueOnError: true` are migrated in memory to `on_failure: continue`; `continueOnError: false` becomes the default `stop`. Explicit version `2` files reject `continueOnError`.
 
 ## Targets
 
