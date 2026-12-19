@@ -513,3 +513,25 @@ describe('live and restored tool calls', () => {
     expect(normalize(store.getSnapshot().transcript)).toEqual(normalize(restored.items));
   });
 });
+
+describe('session history terminal safety', () => {
+  it('rebuilds a stored session without terminal control sequences', () => {
+    const context: ConversationContextSnapshot = {
+      summary: '',
+      turns: [
+        {
+          prompt: 'check',
+          steps: [{ kind: 'assistant', text: 'ok\x1b]0;pwned\x07' }],
+          summary: 'done\x1b[2J',
+          status: 'completed',
+          actions: [],
+        },
+      ],
+    };
+    const { items } = buildSessionHistory(context, nextIds());
+    const shown = JSON.stringify(items);
+    expect(shown).not.toMatch(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
+    expect(shown).toContain('ok␛]0;pwned␇');
+    expect(context.turns[0]!.summary).toBe('done\x1b[2J');
+  });
+});

@@ -286,6 +286,35 @@ describe('daemon runs and approvals', () => {
     expect(approval).not.toHaveProperty('taskGrant');
   });
 
+  it('delivers terminal-safe events and prompts, and keeps the context raw', async () => {
+    const hostile = '\x1b]52;c;cGF3bmVk\x07\x1b[2J';
+    responder = (_request, index) =>
+      index === 0
+        ? toolResponse('write_file', { scope: 'local', path: 'out.txt', content: `x${hostile}\n` }, 'call-1')
+        : textResponse(`done${hostile}`);
+    await start();
+    const client = await connect();
+    const run = await client.request('run.start', promptRequest());
+    const followed = follow(client, run.id);
+
+    const interaction = await until(() => followed.interactions[0]);
+    if (interaction.kind !== 'approval') throw new Error('expected an approval');
+    expect(interaction.request.diff).toContain('␛]52;c;cGF3bmVk␇␛[2J');
+    await client.request('interaction.reply', {
+      interactionId: interaction.id,
+      reply: { kind: 'approval', decision: { approved: true } },
+    });
+    await followed.ended;
+
+    // The approved bytes are written unchanged; only the display is filtered.
+    expect(await fs.readFile(path.join(workspace, 'out.txt'), 'utf8')).toBe(`x${hostile}\n`);
+    const shown = JSON.stringify(followed.events.map((envelope) => envelope.event));
+    expect(shown).not.toMatch(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
+    expect(shown).toContain('done␛]52;c;cGF3bmVk␇␛[2J');
+    const end = followed.events.find((envelope) => envelope.event.type === 'task-end');
+    expect(JSON.stringify(end?.context)).toContain('\\u001b]52;c;cGF3bmVk');
+  });
+
   it('refuses an answer from a client that is not attached to the run', async () => {
     await start();
     const owner = await connect();

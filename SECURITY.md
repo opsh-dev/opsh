@@ -147,6 +147,14 @@ Redaction is applied to:
 
 Secret prompts render only a masked length, never the value.
 
+### Terminal output
+
+Host output, file contents, model text, errors, and notices can carry terminal control sequences that clear the screen, move the cursor over an approval, set the window title, write the clipboard (OSC 52), or hide text. Every task server message is made terminal-safe in the client before the TUI, `opsh exec`, or `opsh daemon follow` displays it (`src/util/terminalText.ts`, applied in `src/client/client.ts`); restored sessions and `/btw` answers get the same treatment.
+
+- Output views drop color (SGR) sequences, turn carriage returns into line breaks, and show every other C0, DEL, and C1 control character as a visible symbol such as `␛`, `␇`, or `\x9b`. Nothing reaches the terminal as a control byte.
+- Approval and secret prompts remove nothing: every control character, including color sequences and a lone carriage return, is shown, so the dialog displays exactly what will run or be written. `opsh runs list` and `opsh audit tail` show recorded commands the same way.
+- This is a display filter. Commands, file writes, and the model-facing conversation context keep the exact bytes, and `opsh exec --json` events carry the filtered text.
+
 ### Remote timeout kill
 
 Commands run in a new remote session/process group and print their remote PID. On timeout or an explicit stop, `opsh` opens a separate SSH channel and sends TERM then KILL to the group, so a remote `sleep` or build process is not merely abandoned. Integration tests verify the PID disappears.
@@ -219,7 +227,7 @@ Prebuilt binaries are published on GitHub Releases with a `SHA256SUMS` file. The
 8. **Host identity changes on legitimate rebuilds.** Strict mode refuses until the operator verifies the new fingerprint and updates `known_hosts`. That friction is intentional.
 9. **Audit integrity.** The log is hash-chained and `opsh audit verify` detects modified or reordered records, but it is not signed, not fsynced per line, and not protected from a local attacker who rewrites the whole chain. Rotate and ship it externally.
 10. **Task history and transcripts.** Redacted output is stored in task JSON files up to `app.maxCaptureBytes` per stream; the transcript keeps a smaller head/tail preview. Both may contain sensitive infrastructure details that are not recognized as secrets.
-11. **Terminal output.** Remote output is displayed as text, but `opsh` does not sanitize every possible terminal control sequence. Use a modern terminal and avoid commands that emit hostile escape sequences.
+11. **Terminal output.** Control characters are [made visible](#terminal-output) before display, but Unicode bidirectional overrides and zero-width characters are still shown as-is, and terminals differ in how they render them. The approval dialog flags such characters in planned commands. `opsh attach` is a raw PTY and passes the remote terminal through unchanged by design.
 12. **Provider support.** Anthropic, OpenAI, and OpenAI-compatible endpoints are implemented. Other APIs need a new `LLMProvider` implementation and a security review.
 13. **Local inference trust.** A local or remote model server sees the same prompts, host metadata, command text, and redacted output as a hosted provider. If it is untrusted, it can log or leak that data.
 14. **Denylist lifetime.** A denied command is remembered for the current process only, under a parsed and whitespace-normalized key. Restarting `opsh` clears it. In the daemon it is remembered per session until the daemon stops. This keeps policy operator-controlled.

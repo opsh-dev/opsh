@@ -1,6 +1,7 @@
 import process from 'node:process';
 import { ensureInitialConfigFiles } from '../../config/loader.js';
 import { auditPath } from '../../util/paths.js';
+import { terminalVisible } from '../../util/terminalText.js';
 import { tailAuditFile, verifyAuditFile } from '../../safety/audit.js';
 import { fail } from '../../startup.js';
 
@@ -36,12 +37,14 @@ export async function cmdAudit(args: string[]): Promise<void> {
       try {
         const entry = JSON.parse(line) as Record<string, unknown>;
         process.stdout.write(
-          `${String(entry.ts)}  ${String(entry.host).padEnd(16)} ${String(entry.risk).padEnd(12)} exit=${String(entry.exitCode)} ${String(
-            entry.durationMs,
-          )}ms  task=${String(entry.taskId)}\n    $ ${String(entry.command)}\n`,
+          terminalVisible(
+            `${String(entry.ts)}  ${String(entry.host).padEnd(16)} ${String(entry.risk).padEnd(12)} exit=${String(entry.exitCode)} ${String(
+              entry.durationMs,
+            )}ms  task=${String(entry.taskId)}\n    $ ${String(entry.command)}`,
+          ) + '\n',
         );
       } catch {
-        process.stdout.write(`${line}\n`);
+        process.stdout.write(`${terminalVisible(line)}\n`);
       }
     }
   }

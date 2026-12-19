@@ -7,6 +7,7 @@ import { isEffortSetting, toReasoningEffort, type EffortSetting } from '../llm/e
 import { createProvider, findAnyModel, modelDisplay, pickInitialModel } from '../llm/registry.js';
 import type { LLMMessage, LLMProvider } from '../llm/types.js';
 import type { Redactor } from '../safety/redaction.js';
+import { terminalSafe } from '../util/terminalText.js';
 import type { Tone } from './format.js';
 import type { UiPreferences } from './preferences.js';
 import type { UIState } from './state.js';
@@ -154,7 +155,7 @@ export class ModelSession {
           const state = this.deps.getState().btw;
           if (!state) return;
           this.deps.update({
-            btw: { ...state, answer: redactor.redact(raw), status: 'streaming' },
+            btw: { ...state, answer: terminalSafe(redactor.redact(raw)), status: 'streaming' },
           });
         },
         controller.signal,
@@ -168,7 +169,7 @@ export class ModelSession {
       this.deps.update({
         btw: {
           ...state,
-          answer: redactor.redact(raw || responseText || '(The model returned no text.)'),
+          answer: terminalSafe(redactor.redact(raw || responseText || '(The model returned no text.)')),
           status: 'done',
         },
       });
@@ -180,7 +181,7 @@ export class ModelSession {
         btw: {
           ...state,
           status: 'error',
-          error: redactor.redact(error instanceof Error ? error.message : String(error)),
+          error: terminalSafe(redactor.redact(error instanceof Error ? error.message : String(error))),
         },
       });
     } finally {
