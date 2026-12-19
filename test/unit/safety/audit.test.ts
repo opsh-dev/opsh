@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuditEntry } from '../../../src/core/types.js';
 import { AuditLog, verifyAuditFile, withFileLock } from '../../../src/safety/audit.js';
 import { Redactor } from '../../../src/safety/redaction.js';
@@ -181,6 +181,27 @@ describe('audit file lock', () => {
     expect(await fs.readFile(`${file}.lock`, 'utf8')).toBe(foreign);
   });
 
+  it('still times out when a stale lock cannot be renamed', async () => {
+    const { file } = await tempAudit();
+    const foreign = `${process.ppid} old\n`;
+    await fs.writeFile(`${file}.lock`, foreign);
+    const old = new Date(Date.now() - 60_000);
+    await fs.utimes(`${file}.lock`, old, old);
+    const rename = vi.spyOn(fs, 'rename').mockRejectedValue(
+      Object.assign(new Error('denied'), { code: 'EACCES' }),
+    );
+    try {
+      const started = Date.now();
+      await expect(
+        withFileLock(file, async () => 'ran', { staleMs: 1_000, timeoutMs: 100 }),
+      ).resolves.toBe('ran');
+      expect(Date.now() - started).toBeGreaterThanOrEqual(100);
+      expect(await fs.readFile(`${file}.lock`, 'utf8')).toBe(foreign);
+    } finally {
+      rename.mockRestore();
+    }
+  });
+
   it('runs a waiting writer as soon as the holder releases', async () => {
     const { file } = await tempAudit();
     const order: string[] = [];
@@ -204,9 +225,25 @@ describe('audit file lock', () => {
 
   it('flushes each record when fsync is on', async () => {
     const { file } = await tempAudit();
-    const log = new AuditLog({ enabled: true, path: file, fsync: true }, new Redactor());
-    await log.append(entry());
-    await log.append(entry({ command: 'df -h' }));
-    expect(await verifyAuditFile(file)).toMatchObject({ ok: true, entries: 2 });
+    const realOpen = fs.open;
+    let syncCalls = 0;
+    const open = vi.spyOn(fs, 'open').mockImplementation((async (...args: unknown[]) => {
+      const handle = await (realOpen as (...input: unknown[]) => Promise<object>)(...args);
+      Object.defineProperty(handle, 'sync', {
+        value: async () => {
+          syncCalls += 1;
+        },
+      });
+      return handle;
+    }) as unknown as typeof fs.open);
+    try {
+      const log = new AuditLog({ enabled: true, path: file, fsync: true }, new Redactor());
+      await log.append(entry());
+      await log.append(entry({ command: 'df -h' }));
+      expect(syncCalls).toBe(2);
+      expect(await verifyAuditFile(file)).toMatchObject({ ok: true, entries: 2 });
+    } finally {
+      open.mockRestore();
+    }
   });
 });

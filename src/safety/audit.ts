@@ -171,8 +171,8 @@ async function breakStaleLock(lock: string, staleMs: number): Promise<boolean> {
   const aside = `${lock}.${randomUUID()}.stale`;
   try {
     await fs.rename(lock, aside);
-  } catch {
-    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT';
   }
   const moved = await fs.readFile(aside, 'utf8').catch(() => content);
   // Another waiter broke the stale lock and a new owner took it in between:

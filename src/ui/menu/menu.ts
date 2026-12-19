@@ -485,7 +485,7 @@ export function buildTabActionsMenu(title: string): MenuState {
 const TAB_MENU_TITLE_COLUMNS = OVERLAY.menuMinWidth - OVERLAY_CHROME_COLUMNS;
 
 function tabMenuTitle(title: string): string {
-  const clean = title.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const clean = title.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!clean) return 'Session';
   return clean.length <= TAB_MENU_TITLE_COLUMNS
     ? clean

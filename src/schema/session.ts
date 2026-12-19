@@ -215,7 +215,7 @@ export function isSessionId(value: string): boolean {
 /** One line, no control characters, bounded. Used for automatic titles. */
 export function titleFromPrompt(prompt: string, maxChars = 72): string {
   const clean = prompt
-    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   if (!clean) return DEFAULT_SESSION_TITLE;

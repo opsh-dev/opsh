@@ -76,4 +76,14 @@ describe('terminalSafeDeep', () => {
     });
     expect(input.text).toBe('ok\x1b[31m!');
   });
+
+  it('keeps a JSON __proto__ key as an own property without changing the prototype', () => {
+    const input = JSON.parse('{"__proto__":{"admin":true},"text":"ok\\u001b"}') as Record<string, unknown>;
+    const out = terminalSafeDeep(input);
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
+    expect(Object.hasOwn(out, '__proto__')).toBe(true);
+    expect((out as { admin?: boolean }).admin).toBeUndefined();
+    expect((out.__proto__ as { admin?: boolean }).admin).toBe(true);
+    expect(out.text).toBe('ok␛');
+  });
 });

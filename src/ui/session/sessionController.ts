@@ -50,7 +50,7 @@ export interface TabRuntimeBundle {
 /** One-line operator label for a turn/branch. */
 function normalizeLabel(value: string): string | undefined {
   const clean = value
-    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   if (!clean) return undefined;

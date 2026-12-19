@@ -13,7 +13,7 @@ const TITLE_SYSTEM_PROMPT =
 /** Keep the first request small and free of control characters. */
 export function buildTitlePrompt(prompt: string): string {
   const clean = prompt
-    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   const text = Array.from(clean).slice(0, MAX_PROMPT_CHARS).join('');
@@ -39,7 +39,7 @@ export function cleanSessionTitle(
     .replace(/^[\s#>*_`"'“”‘’]+/, '')
     .replace(/^(?:title|session(?:\s+name)?)\s*[:—-]\s*/i, '')
     .replace(/[\s*_`"'“”‘’]+$/, '')
-    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/[.,;:!]+$/, '')

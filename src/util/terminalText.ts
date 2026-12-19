@@ -66,9 +66,16 @@ export function terminalSafeDeep<T>(value: T, options: TerminalSafeOptions = {})
     if (inner && typeof inner === 'object') {
       const out: Record<string, unknown> = {};
       for (const [key, item] of Object.entries(inner as Record<string, unknown>)) {
-        out[key] = options.keep?.has(key)
+        const value = options.keep?.has(key)
           ? item
           : walk(item, asVisible || options.visibleKeys?.has(key) === true);
+        // Define keys so a JSON "__proto__" entry stays an own property.
+        Object.defineProperty(out, key, {
+          value,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
       }
       return out;
     }

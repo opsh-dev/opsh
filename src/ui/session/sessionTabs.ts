@@ -22,7 +22,7 @@ export const SESSION_TAB_HOVER_LABEL_WIDTH = SESSION_TAB_WIDTH - 3;
 
 /** One line, no control characters, with the shared untitled fallback. */
 export function sessionTitleText(title: string): string {
-  const clean = title.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const clean = title.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim();
   return clean || 'Untitled';
 }
 
