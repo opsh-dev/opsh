@@ -1,5 +1,6 @@
 import process from 'node:process';
 import { runsDir } from '../../util/paths.js';
+import { terminalVisible } from '../../util/terminalText.js';
 import { fail } from '../../startup.js';
 import { parseArgs } from '../args.js';
 import { loadCliHostContext, nonInteractivePrompts } from '../services.js';
@@ -20,7 +21,7 @@ export async function cmdRuns(args: string[]): Promise<void> {
       const when = record.startedAt.slice(0, 19).replace('T', ' ');
       const pid = record.pid === undefined ? '-' : String(record.pid);
       process.stdout.write(
-        `${record.id.padEnd(28)} ${when}  ${record.status.padEnd(11)} ${record.host.padEnd(16)} pid=${pid.padEnd(7)} ${record.command}\n`,
+        `${record.id.padEnd(28)} ${when}  ${record.status.padEnd(11)} ${terminalVisible(record.host).padEnd(16)} pid=${pid.padEnd(7)} ${terminalVisible(record.command)}\n`,
       );
     }
     process.stdout.write(`opsh: ${records.length} run${records.length === 1 ? '' : 's'} in ${runsDir()}\n`);

@@ -14,6 +14,7 @@ describe('session tabs', () => {
     expect(sessionTabLabel('Check disk')).toBe(' Check disk');
     expect(sessionTabLabel('x'.repeat(100)).length).toBe(SESSION_TAB_WIDTH);
     expect(sessionTabLabel('  two\nlines  ')).toBe(' two lines');
+    expect(sessionTabLabel('Check \u009bdisk')).toBe(' Check disk');
     expect(sessionTabLabel('')).toBe(' Untitled');
   });
 

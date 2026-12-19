@@ -59,7 +59,7 @@ steps:
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `version` | No | Must be `1` when present. |
+| `version` | No | File format version. Missing means `1`; a newer version than this opsh supports is refused. |
 | `name` | No | Display name. Defaults to the id. |
 | `description` | No | One-line summary shown in the runbook preview. The picker lists names only. |
 | `variables` | No | Map of variable name to variable settings. |

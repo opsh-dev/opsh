@@ -48,6 +48,7 @@ describe('session titles', () => {
     const prompt = buildTitlePrompt('x'.repeat(3_000));
     expect(prompt).toContain('x'.repeat(1_000));
     expect(prompt.length).toBeLessThan(2_100);
+    expect(buildTitlePrompt('check\u009bdisk')).not.toContain('\u009b');
   });
 
   it('takes the first usable line and strips framing', () => {
@@ -56,6 +57,8 @@ describe('session titles', () => {
     expect(cleanSessionTitle('"Rotate logs"')).toBe('Rotate logs');
     expect(cleanSessionTitle('   ')).toBeUndefined();
     expect(cleanSessionTitle('Title:')).toBeUndefined();
+    expect(cleanSessionTitle('Fix \u009b2Jnginx')).toBe('Fix 2Jnginx');
+    expect(cleanSessionTitle('\u0080\u009f')).toBeUndefined();
   });
 
   it('caps a title without splitting characters', () => {

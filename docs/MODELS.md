@@ -66,6 +66,7 @@ llm:
 | `maxOutputTokens` | no | Per-model output cap; `maxTokens` is clamped to this. |
 | `contextWindow` | no | Context size used for prompt budgeting. When omitted on an `openai-compatible` endpoint, opsh tries to read `max_model_len` (or a common equivalent) from `/v1/models` and falls back to the character budget if that request fails. |
 | `supportsThinking` / `supportsVision` | no | Capability hints passed to the provider. |
+| `supportsTools` | no | Informational: filled from the model catalog and accepted in config, but opsh always sends its tools, so the model must support tool calls. |
 | `promptCaching` | no | Anthropic prompt caching; defaults to `llm.promptCaching`. |
 | `requestTimeoutMs`, `streamIdleTimeoutMs`, `maxRetries`, `retryBaseDelayMs`, `retryMaxDelayMs`, `retryMaxElapsedMs` | no | Per-model overrides for the global transport and retry settings. |
 | `streamUsage` | no | Set `false` if the server rejects `stream_options`. |
@@ -89,7 +90,7 @@ llm:
       model: deepseek-chat
 ```
 
-Available presets: `openrouter`, `deepseek`, `groq`, `mistral`, `xai`, `together`, `fireworks`, `cerebras`, `ollama`, `vllm`, `lmstudio`, `gemini`, `gemini-compatible`, `azure-openai`, `azure-openai-responses`.
+Available presets: `openrouter`, `deepseek`, `groq`, `mistral`, `xai`, `together`, `deepinfra`, `perplexity`, `fireworks`, `cerebras`, `ollama`, `vllm`, `lmstudio`, `gemini`, `gemini-compatible`, `azure-openai`, `azure-openai-responses`.
 
 For presets with local defaults (`ollama`, `vllm`, `lmstudio`), override `baseURL` when the server is not on localhost.
 

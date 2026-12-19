@@ -11,6 +11,7 @@ import {
 import { probeDaemon } from '../protocol/health.js';
 import { openHttpStream, requestHttp } from '../protocol/transport.js';
 import { SseDecoder, type SseMessage } from '../protocol/sse.js';
+import { terminalSafe, terminalSafeDeep } from '../util/terminalText.js';
 import {
   PROTOCOL_VERSION,
   type ClientIdentity,
@@ -304,7 +305,7 @@ export class DaemonClient {
     }
     if (response.status === 204 || response.body.length === 0) return {};
     try {
-      return JSON.parse(response.body.toString('utf8')) as unknown;
+      return displaySafe(JSON.parse(response.body.toString('utf8')) as unknown);
     } catch {
       throw new DaemonRequestError('internal', 'opsh: the daemon returned invalid JSON');
     }
@@ -338,7 +339,9 @@ export class DaemonClient {
             (chunk) => {
               // The server writes a preamble at once, so data proves the stream is open.
               if (!stopped && !this.ended) onConnection?.(true);
-              for (const message of decoder.push(text.decode(chunk, { stream: true }))) onMessage(message);
+              for (const message of decoder.push(text.decode(chunk, { stream: true }))) {
+                onMessage({ ...message, data: displaySafe(message.data, message.event === 'interaction') });
+              }
             },
           );
           current = subscription;
@@ -457,12 +460,25 @@ export class DaemonClient {
   }
 }
 
+/** The conversation snapshot is model context, restored as-is; it is not displayed from here. */
+const KEEP_RAW = new Set(['context']);
+/** Approval and secret prompts show every control character instead of dropping any. */
+const SHOW_CONTROLS = new Set(['interaction', 'interactions']);
+
+/**
+ * Everything the daemon sends is displayed: host output, model text, notices,
+ * host errors, and prompts. Make it terminal-safe once, at the boundary.
+ */
+function displaySafe(data: unknown, prompt = false): unknown {
+  return terminalSafeDeep(data, { keep: KEEP_RAW, visibleKeys: SHOW_CONTROLS, visible: prompt });
+}
+
 function readError(status: number, body?: Buffer): DaemonRequestError {
   try {
     const parsed = JSON.parse(body?.toString('utf8') ?? '') as { error?: { code?: ErrorCode; message?: string } };
     return new DaemonRequestError(
       parsed.error?.code ?? 'internal',
-      parsed.error?.message ?? `opsh: the daemon answered HTTP ${status}`,
+      terminalSafe(parsed.error?.message ?? `opsh: the daemon answered HTTP ${status}`),
     );
   } catch {
     return new DaemonRequestError('internal', `opsh: the daemon answered HTTP ${status}`);

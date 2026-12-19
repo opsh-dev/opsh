@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -9,6 +9,10 @@ import type { AuditEntry } from '../core/types.js';
 import { Redactor } from './redaction.js';
 
 const TAIL_BYTES = 16 * 1024;
+/** An append holds the lock for milliseconds; an older lock was left by a crash. */
+const LOCK_STALE_MS = 10_000;
+/** Give up waiting after this and append unlocked: a lost record is worse than a broken link. */
+const LOCK_TIMEOUT_MS = 15_000;
 
 /**
  * SHA-256 over the unsigned record. `prevHash` is part of the hashed object, so
@@ -27,12 +31,12 @@ const fileWrites = new Map<string, Promise<void>>();
 
 /**
  * Append-only JSON Lines audit log with a hash chain. Writes to one file are
- * serialized within the process, and the cached last hash is re-read whenever
- * the file size differs from what this instance last wrote, so appends by
- * another instance or process extend the chain instead of forking it. Two
- * processes appending at the same instant can still race, so the verifier
- * treats a broken chain as a signal to investigate rather than proof of local
- * tampering.
+ * serialized within the process and, across processes (daemon, TUI, `opsh
+ * exec`), by an exclusive `<file>.lock` held while the last hash is read and
+ * the record is appended. The cached last hash is re-read whenever the file
+ * size differs from what this instance last wrote, so appends by another
+ * instance or process extend the chain instead of forking it. With
+ * `fsync: true`, each record is flushed to disk before the append resolves.
  */
 export class AuditLog {
   private lastHash?: string;
@@ -64,6 +68,10 @@ export class AuditLog {
 
   private async appendOne(entry: AuditEntry): Promise<void> {
     await fs.mkdir(path.dirname(this.config.path), { recursive: true });
+    await withFileLock(this.config.path, () => this.appendLocked(entry));
+  }
+
+  private async appendLocked(entry: AuditEntry): Promise<void> {
     const size = await fileSize(this.config.path);
     if (this.lastHash === undefined || size !== this.lastSize) {
       this.lastHash = await readLastHash(this.config.path);
@@ -73,11 +81,105 @@ export class AuditLog {
     const record = { ...safe, prevHash };
     const hash = auditRecordHash(record);
     const line = `${JSON.stringify({ ...record, hash })}\n`;
-    await fs.appendFile(this.config.path, line, { mode: 0o600 });
+    const handle = await fs.open(this.config.path, 'a', 0o600);
+    try {
+      await handle.appendFile(line);
+      if (this.config.fsync) await handle.sync();
+    } finally {
+      await handle.close();
+    }
     this.lastHash = hash;
     this.lastSize = size + Buffer.byteLength(line, 'utf8');
     this.hooks?.emit('audit.appended', { entry: { ...record, hash } });
   }
+}
+
+/**
+ * Run `fn` while holding `<file>.lock`, created exclusively so it works the
+ * same on POSIX and Windows. The lock holds the owner's pid and a random
+ * token. A lock whose owner has exited or that is older than
+ * `LOCK_STALE_MS` is broken; if the lock is still held after
+ * `LOCK_TIMEOUT_MS`, `fn` runs anyway so no record is dropped, and
+ * `opsh audit verify` reports any link that raced.
+ */
+export async function withFileLock<T>(
+  file: string,
+  fn: () => Promise<T>,
+  timing: { staleMs?: number; timeoutMs?: number } = {},
+): Promise<T> {
+  const lock = `${file}.lock`;
+  const token = `${process.pid} ${randomUUID()}\n`;
+  const staleMs = timing.staleMs ?? LOCK_STALE_MS;
+  const deadline = Date.now() + (timing.timeoutMs ?? LOCK_TIMEOUT_MS);
+  let held = false;
+  let wait = 2;
+  while (!held) {
+    try {
+      await fs.writeFile(lock, token, { flag: 'wx', mode: 0o600 });
+      held = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      if (await breakStaleLock(lock, staleMs)) continue;
+      if (Date.now() >= deadline) break;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      wait = Math.min(wait * 2, 50);
+    }
+  }
+  try {
+    return await fn();
+  } finally {
+    if (held) await releaseLock(lock, token);
+  }
+}
+
+/** Remove the lock only if it is still ours. */
+async function releaseLock(lock: string, token: string): Promise<void> {
+  try {
+    if ((await fs.readFile(lock, 'utf8')) === token) await fs.unlink(lock);
+  } catch {
+    // Already gone.
+  }
+}
+
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM: the process exists but belongs to someone else.
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/** True when the lock is gone or was removed as stale, so the caller should retry at once. */
+async function breakStaleLock(lock: string, staleMs: number): Promise<boolean> {
+  let content: string;
+  let modified: number;
+  try {
+    [content, modified] = await Promise.all([
+      fs.readFile(lock, 'utf8'),
+      fs.stat(lock).then((stat) => stat.mtimeMs),
+    ]);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+  const pid = Number.parseInt(content, 10);
+  // An empty lock is being written right now; only its age can make it stale.
+  const ownerGone = pid > 0 && pid !== process.pid && !processAlive(pid);
+  if (!ownerGone && Date.now() - modified <= staleMs) return false;
+  // Move the lock aside atomically so only one waiter breaks it.
+  const aside = `${lock}.${randomUUID()}.stale`;
+  try {
+    await fs.rename(lock, aside);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+  const moved = await fs.readFile(aside, 'utf8').catch(() => content);
+  // Another waiter broke the stale lock and a new owner took it in between:
+  // put the fresh lock back unless someone already holds the path.
+  if (moved !== content) await fs.link(aside, lock).catch(() => undefined);
+  await fs.unlink(aside).catch(() => undefined);
+  return true;
 }
 
 async function fileSize(file: string): Promise<number> {

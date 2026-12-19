@@ -2,6 +2,8 @@
 
 Host inventory lives in `~/.config/opsh/hosts.yaml`. It contains connection metadata only; passwords and passphrases are never stored there.
 
+`version` is the file format version; a missing version is read as `1`, and a newer version than this opsh supports is refused. See [file format versions](CONFIGURATION.md#file-format-versions).
+
 ## Host file
 
 ```yaml

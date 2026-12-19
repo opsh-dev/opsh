@@ -56,8 +56,8 @@ src/
     taskServer.ts picks the shared daemon or starts a private task server
     daemonRun.ts  terminal rendering and approval prompts for daemon runs
     commands/     hosts, models, audit, config, sessions, runs, runbook (list/show/validate/run),
-                  exec, attach, daemon, audit, upgrade, uninstall
-  util/           XDG paths, errors, tones, small shared helpers
+                  exec, attach, daemon, upgrade, uninstall
+  util/           XDG paths, errors, tones, file-format versions, terminal-safe text, small shared helpers
   schema/         canonical Zod schemas and inferred types for sessions, messages, approvals, targets
   llm/            provider interface, metadata registry, model config, catalog, transport helpers
   config/         config/hosts validation, SSH import, rules

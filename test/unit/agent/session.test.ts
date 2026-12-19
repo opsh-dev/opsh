@@ -53,6 +53,9 @@ describe('session store', () => {
     expect(titleFromPrompt('  check\n\tdisk  ', 20)).toBe('check disk');
     expect(titleFromPrompt('x'.repeat(200), 20)).toHaveLength(20);
     expect(titleFromPrompt('\u0000\u0001', 20)).toBe(DEFAULT_SESSION_TITLE);
+    expect(titleFromPrompt('\u009b2J', 20)).toBe('2J');
+    expect(titleFromPrompt('\u0080\u009f', 20)).toBe(DEFAULT_SESSION_TITLE);
+    expect(titleFromPrompt('check\u009bdisk', 20)).toBe('check disk');
   });
 
   it('round-trips context and UI with mode 0600', async () => {

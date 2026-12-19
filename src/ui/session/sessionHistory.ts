@@ -2,6 +2,7 @@ import type {
   ContextAction,
   ConversationContextSnapshot,
 } from '../../schema/session.js';
+import { terminalSafeDeep } from '../../util/terminalText.js';
 import type { ToolItem } from '../transcript/blocks.js';
 import type { AgentTurnState, TranscriptItem } from '../transcript/types.js';
 
@@ -194,9 +195,11 @@ function actionItems(
  * plans, actions, reasoning, and turn summaries the model already uses.
  */
 export function buildSessionHistory(
-  context: ConversationContextSnapshot,
+  stored: ConversationContextSnapshot,
   nextId: () => string,
 ): SessionHistory {
+  // Saved turns hold model text and bounded host output; display them terminal-safe.
+  const context = terminalSafeDeep(stored);
   const items: TranscriptItem[] = [];
   const turns: Record<string, AgentTurnState> = {};
   const base = Date.now();
