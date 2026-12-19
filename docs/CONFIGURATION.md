@@ -23,7 +23,7 @@ Merge behavior:
 - `app.redactionPatterns` are additive. A project file can extend the built-in patterns but cannot weaken them.
 - Arrays such as `llm.models` replace the lower-precedence array.
 
-Use `opsh config validate` to see the effective files, model count, active model, egress policy, and any validation error with its key path.
+`opsh config init` creates `config.yaml`, `hosts.yaml`, and the built-in rules file when they are missing; opsh also does this on first launch. Use `opsh config validate` to see the effective files, model count, active model, egress policy, and any validation error with its key path.
 
 ## File format versions
 

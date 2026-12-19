@@ -60,6 +60,14 @@ operator-controlled through `opsh runs`.
 list on each update; the task record keeps the latest one. It is progress
 reporting, not an approval or a target mutation.
 
+Three tools act on the conversation rather than a host. `ask_user` asks the
+operator a question when a decision or missing information blocks safe
+execution; headless runs answer with the first offered option, or say that no
+one is available. `propose_plan` (build mode only) submits a numbered plan for
+approval and can list the [exact commands it covers](../SECURITY.md#approving-the-commands-of-a-plan).
+`summarize` ends the task with a report; a plain final assistant message also
+ends it.
+
 `webfetch` fetches an HTTP or HTTPS URL and reduces HTML to text. It is build
 mode only. The destination follows `safety.egress`: inventory and loopback are
 allowed, the egress allowlist can add hosts, and any other destination asks for
