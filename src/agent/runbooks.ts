@@ -6,6 +6,10 @@ import type { HostConfig, RiskLevel } from '../config/types.js';
 import { resolveTarget } from '../core/target.js';
 import { projectRunbooksDir, runbooksDir } from '../util/paths.js';
 import { UserError } from '../util/errors.js';
+import { migrateVersioned, type VersionedFormat } from '../util/formatVersion.js';
+
+/** Runbook YAML documents. */
+export const RUNBOOK_FORMAT: VersionedFormat = { name: 'runbook', current: 1 };
 
 export type RunbookSource = 'user' | 'project';
 
@@ -118,7 +122,6 @@ const stepSchema = z
 
 const documentSchema = z
   .object({
-    version: z.literal(1).optional(),
     name: z.string().min(1).optional(),
     description: z.string().min(1).optional(),
     variables: z.record(z.string(), variableSchema).optional(),
@@ -149,7 +152,7 @@ export function parseRunbook(
       `${meta.path}: "target" is not supported in runbooks; select the target in the session or pass --target <expr> to "opsh runbook run"`,
     );
   }
-  const parsed = documentSchema.safeParse(raw);
+  const parsed = documentSchema.safeParse(migrateVersioned(raw, RUNBOOK_FORMAT, meta.path));
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     const at = issue?.path.length ? ` at ${issue.path.join('.')}` : '';

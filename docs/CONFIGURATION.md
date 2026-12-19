@@ -25,9 +25,14 @@ Merge behavior:
 
 Use `opsh config validate` to see the effective files, model count, active model, egress policy, and any validation error with its key path.
 
+## File format versions
+
+`config.yaml`, project `opsh.yaml`, `hosts.yaml`, and runbook files carry a top-level `version`. The current version of each is `1`, and a file without `version` is read as version `1`. When a later opsh changes a format, it migrates older files in memory as it reads them and keeps your file unchanged; `hosts.yaml` is written with the current version the next time opsh saves it. A file with a newer version than this opsh supports is refused with an error that asks you to upgrade, instead of being read with the wrong meaning.
+
 ## Full example
 
 ```yaml
+version: 1
 llm:
   active: local
   models:

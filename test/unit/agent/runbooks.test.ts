@@ -123,6 +123,14 @@ describe('runbook documents', () => {
     expect(() => resolveVariables(runbook)).toThrow(/requires variable "version"/);
   });
 
+  it('accepts version 1 and refuses a newer runbook format', () => {
+    const meta = { id: 'v', path: '/tmp/v.yaml', source: 'user' as const };
+    expect(parseRunbook(document({ version: 1 }), meta).steps).toHaveLength(1);
+    expect(() => parseRunbook(document({ version: 2 }), meta)).toThrow(
+      /\/tmp\/v\.yaml is runbook version 2, but this opsh reads up to version 1/,
+    );
+  });
+
   it('rejects unknown keys and invalid steps', () => {
     expect(() =>
       parseRunbook(document({ unexpected: true }), {

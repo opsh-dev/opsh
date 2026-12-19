@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import YAML from 'yaml';
 import { z } from 'zod';
-import { DEFAULT_CONFIG, DEFAULT_RISK_RULES, CONFIG_TEMPLATE } from './defaults.js';
+import { DEFAULT_CONFIG, DEFAULT_RISK_RULES, CONFIG_TEMPLATE, CONFIG_FORMAT, HOSTS_FORMAT } from './defaults.js';
 import {
   configDir,
   configPath,
@@ -24,6 +24,7 @@ import {
 } from './types.js';
 import { deepMerge } from '../util/deepMerge.js';
 import { UserError } from '../util/errors.js';
+import { migrateVersioned } from '../util/formatVersion.js';
 import { LLM_PROVIDER_KINDS } from '../llm/config.js';
 import { PROVIDER_PRESETS } from '../llm/presets.js';
 import { findCatalogModel } from '../llm/catalog.js';
@@ -208,7 +209,6 @@ const hostSchema = z
 
 const hostsFileSchema = z
   .object({
-    version: z.number().int().min(1),
     hosts: z.array(hostSchema),
     groups: z.array(z.string().min(1)).optional(),
   })
@@ -264,7 +264,7 @@ export async function ensureInitialConfigFiles(): Promise<void> {
 # Auth types: agent, key, password, keyboard-interactive.
 # Optional per host: platform (auto|linux|darwin|freebsd|windows|esxi|ios|junos|generic),
 # shell (sh|bash|powershell|cmd|vendor), and commandAllowlist (vendor profiles).
-version: 1
+version: ${HOSTS_FORMAT.current}
 hosts: []
 `,
       { mode: 0o600 },
@@ -309,6 +309,7 @@ export async function loadConfig(options: { cwd?: string; initialize?: boolean }
       throw new UserError(`opsh: could not read ${userFile}: ${(error as Error).message}`);
     }
   }
+  raw = migrateVersioned(raw, CONFIG_FORMAT, userFile);
 
   const warnings: string[] = [];
   const projectFile = projectConfigPath(cwd);
@@ -320,6 +321,7 @@ export async function loadConfig(options: { cwd?: string; initialize?: boolean }
       throw new UserError(`opsh: could not read ${projectFile}: ${(error as Error).message}`);
     }
   }
+  if (projectRaw !== undefined) projectRaw = migrateVersioned(projectRaw, CONFIG_FORMAT, projectFile);
 
   let merged = deepMerge(DEFAULT_CONFIG, raw);
   if (projectRaw !== undefined) {
@@ -372,14 +374,14 @@ export async function loadConfig(options: { cwd?: string; initialize?: boolean }
 export async function loadHostsFile(): Promise<HostsFile> {
   let raw: unknown;
   try {
-    raw = YAML.parse(await fs.readFile(hostsPath(), 'utf8')) ?? { version: 1, hosts: [], groups: [] };
+    raw = YAML.parse(await fs.readFile(hostsPath(), 'utf8')) ?? { hosts: [], groups: [] };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return { version: 1, hosts: [], groups: [] };
+      return { version: HOSTS_FORMAT.current, hosts: [], groups: [] };
     }
     throw new UserError(`opsh: could not read ${hostsPath()}: ${(error as Error).message}`);
   }
-  const parsed = hostsFileSchema.safeParse(raw);
+  const parsed = hostsFileSchema.safeParse(migrateVersioned(raw, HOSTS_FORMAT, hostsPath()));
   if (!parsed.success) throw formatZodError(parsed.error, hostsPath());
   const seen = new Set<string>();
   for (const host of parsed.data.hosts) {
@@ -395,13 +397,13 @@ export async function loadHostsFile(): Promise<HostsFile> {
     }
     seenGroups.add(group);
   }
-  return { ...parsed.data, groups: parsed.data.groups ?? [] };
+  return { version: HOSTS_FORMAT.current, ...parsed.data, groups: parsed.data.groups ?? [] };
 }
 
 export async function saveHostsFile(hosts: HostConfig[], groups: string[] = []): Promise<void> {
   const trimmed = groups.map((group) => group.trim()).filter(Boolean);
   const body = YAML.stringify({
-    version: 1,
+    version: HOSTS_FORMAT.current,
     ...(trimmed.length > 0 ? { groups: trimmed } : {}),
     hosts,
   });
@@ -433,6 +435,7 @@ export async function loadProjectHosts(cwd = process.cwd()): Promise<HostConfig[
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw new UserError(`opsh: could not read ${file}: ${(error as Error).message}`);
   }
+  raw = migrateVersioned(raw, CONFIG_FORMAT, file);
   const hosts = (raw as { hosts?: unknown }).hosts;
   if (hosts === undefined) return [];
   const parsed = z.array(hostSchema).safeParse(hosts);

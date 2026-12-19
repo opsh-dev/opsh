@@ -2,8 +2,16 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { loadConfig } from '../../../src/config/loader.js';
-import { configPath } from '../../../src/util/paths.js';
+import YAML from 'yaml';
+import { CONFIG_FORMAT, HOSTS_FORMAT } from '../../../src/config/defaults.js';
+import {
+  ensureInitialConfigFiles,
+  loadConfig,
+  loadHostsFile,
+  loadProjectHosts,
+  saveHostsFile,
+} from '../../../src/config/loader.js';
+import { configPath, hostsPath, projectConfigPath } from '../../../src/util/paths.js';
 
 let previousConfigHome: string | undefined;
 let root: string;
@@ -87,5 +95,61 @@ describe('daemon config', () => {
     await expect(loadConfig({ cwd, initialize: false })).rejects.toThrow(/daemon/);
     await write('daemon:\n  autoApprove: true\n');
     await expect(loadConfig({ cwd, initialize: false })).rejects.toThrow(/daemon/);
+  });
+});
+
+describe('config format version', () => {
+  async function write(file: string, text: string): Promise<void> {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, text, { mode: 0o600 });
+  }
+
+  it('accepts version 1 and an unversioned config', async () => {
+    await write(configPath(), 'version: 1\napp:\n  concurrency: 4\n');
+    const { config } = await loadConfig({ cwd, initialize: false });
+    expect(config.app.concurrency).toBe(4);
+    expect(config).not.toHaveProperty('version');
+    await write(configPath(), 'app:\n  concurrency: 5\n');
+    expect((await loadConfig({ cwd, initialize: false })).config.app.concurrency).toBe(5);
+  });
+
+  it('refuses a config written by a newer opsh', async () => {
+    await write(configPath(), `version: ${CONFIG_FORMAT.current + 1}\n`);
+    await expect(loadConfig({ cwd, initialize: false })).rejects.toThrow(/config version 2, but this opsh reads up to version 1/);
+  });
+
+  it('refuses a newer project opsh.yaml', async () => {
+    await write(projectConfigPath(cwd), 'version: 2\n');
+    await expect(loadConfig({ cwd, initialize: false })).rejects.toThrow(/opsh\.yaml is config version 2/);
+    await expect(loadProjectHosts(cwd)).rejects.toThrow(/opsh\.yaml is config version 2/);
+  });
+
+  it('writes the current version into new config and hosts files', async () => {
+    const previousDataHome = process.env.XDG_DATA_HOME;
+    process.env.XDG_DATA_HOME = path.join(root, 'data');
+    try {
+      await ensureInitialConfigFiles();
+    } finally {
+      if (previousDataHome === undefined) delete process.env.XDG_DATA_HOME;
+      else process.env.XDG_DATA_HOME = previousDataHome;
+    }
+    expect(YAML.parse(await fs.readFile(configPath(), 'utf8')).version).toBe(CONFIG_FORMAT.current);
+    expect(YAML.parse(await fs.readFile(hostsPath(), 'utf8')).version).toBe(HOSTS_FORMAT.current);
+  });
+});
+
+describe('hosts file format version', () => {
+  it('reads version 1 and unversioned files, and refuses newer ones', async () => {
+    await fs.mkdir(path.dirname(hostsPath()), { recursive: true });
+    await fs.writeFile(hostsPath(), 'hosts: []\n');
+    expect(await loadHostsFile()).toEqual({ version: 1, hosts: [], groups: [] });
+    await fs.writeFile(hostsPath(), 'version: 2\nhosts: []\n');
+    await expect(loadHostsFile()).rejects.toThrow(/hosts file version 2, but this opsh reads up to version 1/);
+  });
+
+  it('saves the current version', async () => {
+    await fs.mkdir(path.dirname(hostsPath()), { recursive: true });
+    await saveHostsFile([]);
+    expect(YAML.parse(await fs.readFile(hostsPath(), 'utf8')).version).toBe(HOSTS_FORMAT.current);
   });
 });

@@ -1,7 +1,13 @@
 import type { OpshConfig, RiskRule } from './types.js';
 import { auditPath, defaultKnownHostsPath } from '../util/paths.js';
+import type { VersionedFormat } from '../util/formatVersion.js';
 
 export const OPSH_VERSION = '0.2.5';
+
+/** `config.yaml` and project `opsh.yaml`. */
+export const CONFIG_FORMAT: VersionedFormat = { name: 'config', current: 1 };
+/** `hosts.yaml`. */
+export const HOSTS_FORMAT: VersionedFormat = { name: 'hosts file', current: 1 };
 
 export const DEFAULT_REDACTION_PATTERNS: string[] = [
   "(?i)(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|authorization)[\"']?\\s*[:=]\\s*(?:bearer\\s+)?(\"[^\"]*\"|'[^']*'|[^\\s,;]+)",
@@ -291,6 +297,9 @@ export const DEFAULT_RISK_RULES: RiskRule[] = [
 
 export const CONFIG_TEMPLATE = `# opsh configuration. Environment variables are used for API keys only.
 # This file is merged with ./opsh.yaml from the current directory (project wins).
+
+# File format version. A missing version is read as 1.
+version: ${CONFIG_FORMAT.current}
 
 llm:
   # Select the default model id. /models in the TUI switches at runtime
