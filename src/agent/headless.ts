@@ -28,6 +28,7 @@ export class HeadlessApprover implements Approver {
       case 'runbook':
         return this.decide(this.allow.allowPlan);
       case 'read-file':
+      case 'runbook-save':
       case 'local-read':
       case 'local-write':
       case 'local-delete':

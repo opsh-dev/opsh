@@ -31,7 +31,7 @@ Invalid files are skipped by `/runbooks` and `opsh runbook list` with a warning.
 `~/.config/opsh/runbooks/restart-nginx.yaml`:
 
 ```yaml
-version: 1
+version: 2
 
 name: Restart nginx
 description: Validate the config, restart nginx, and verify it responds
@@ -59,7 +59,7 @@ steps:
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `version` | No | File format version. Missing means `1`; a newer version than this opsh supports is refused. |
+| `version` | No | File format version. Missing means `1` (migrated in memory to `2`); a newer version than this opsh supports is refused. |
 | `name` | No | Display name. Defaults to the id. |
 | `description` | No | One-line summary shown in the runbook preview. The picker lists names only. |
 | `variables` | No | Map of variable name to variable settings. |
@@ -117,6 +117,42 @@ variables:
 | `description` | Operator-facing help. |
 | `required` | Defaults to `true` when there is no default, `false` otherwise. A required variable without a value fails before anything runs. |
 
+### Secret variables
+
+Variables can be marked `secret: true` and resolved from an environment variable, a hidden prompt, or a local password-manager command:
+
+```yaml
+variables:
+  db_password:
+    secret: true
+    source: env
+    env: OPSH_DB_PASSWORD
+    description: Database password
+
+  api_token:
+    secret: true
+    source: prompt
+    description: API token
+
+  vault_secret:
+    secret: true
+    source: command
+    command: ["op", "read", "op://prod/db/password"]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `secret` | Must be `true` to use a secret source. Secret variables cannot have a `default` and are always required. |
+| `source` | `env`, `prompt`, or `command`. |
+| `env` | Environment variable name when `source: env`. Read from the invoking TUI or CLI process, not the daemon's environment. |
+| `command` | Non-empty argv array when `source: command`. It runs locally without a shell, has a 10-second timeout, and its trimmed stdout becomes the value. |
+
+Secret values are resolved on the invoking client before the run starts, then carried separately to the task server. They are never written to runbooks, sessions, task history, audit entries, transcripts, or approval dialogs. The runbook preview shows each secret's source and description, not its value, and step commands show secret placeholders masked.
+
+`source: prompt` uses the TUI's hidden secret dialog; headless CLI runs fail closed. `source: command` shows the exact argv in the runbook preview and asks for interactive confirmation in the TUI; headless CLI runs require the explicit `--allow-secret-command` flag. `source: env` works in headless runs when the variable is set in the invoking process. `--set name=value` and the visible Variables field reject secret variable names. `runbook validate` and `runbook run --dry-run` do not resolve secret sources.
+
+Secrets substituted into shell commands can still be visible in a remote process list; prefer providers that read credentials from the environment or a file when that matters.
+
 Variables are **literal values**. They are quoted for the target's shell language before substitution. A POSIX target uses single quotes:
 
 ```yaml
@@ -136,9 +172,14 @@ Only declared placeholders are replaced. Other `{{...}}` text is left alone, so 
 | `hosts` | No | Target expression that narrows the current target. It cannot add hosts. |
 | `sudo` | No | Run through sudo. This prompts for the sudo password once per host; the risk is that of the command itself. |
 | `timeout` | No | Timeout in seconds. The configured timeout ceiling still applies. |
-| `continueOnError` | No | Run the remaining steps after this one fails. Defaults to `false`. |
+| `when` | No | Run the step based on the previous step's result on the same host: `always` (default), `success`, or `failure`. |
+| `on_failure` | No | What to do when the step fails: `stop` (default) or `continue`. |
 
 Steps run sequentially, in file order.
+
+`when` is evaluated per host against the previous step's outcome on that host. `success` runs only on hosts where the previous step succeeded and `failure` only on hosts where it failed; a host that was not in the previous step, or whose previous step was skipped, matches neither. If no hosts remain, the step is skipped without running a command and is listed as skipped in the run summary. `on_failure: continue` runs the remaining steps after a failed step, but the overall run is still marked failed if any executed step failed. A failure-handling step with `when: failure` only runs when the preceding step has `on_failure: continue`; otherwise the run stops at the failed step.
+
+Runbook format version `1` files that use `continueOnError: true` are migrated in memory to `on_failure: continue`; `continueOnError: false` becomes the default `stop`. Explicit version `2` files reject `continueOnError`.
 
 ## Targets
 
@@ -173,7 +214,7 @@ If you have an older runbook with a top-level `target:`, remove that line and se
 
 ## Running from the TUI
 
-Type `/runbooks` and choose a runbook by name. The run uses the session's current target, so select it with `/target` or the sidebar first. The full description and resolved commands appear in the **Run runbook?** preview. If the runbook declares variables, a **Variables** field opens:
+Type `/runbooks` and choose a runbook by name. The run uses the session's current target, so select it with `/target` or the sidebar first. In the runbook picker, press `Ctrl+D` twice within two seconds to delete the selected runbook's effective file; the picker stays open. If a project runbook shadows a user runbook with the same id, deleting removes the project file and the user runbook becomes effective. The full description and resolved commands appear in the **Run runbook?** preview. If the runbook declares variables, a **Variables** field opens:
 
 ```text
 service=nginx health_url="http://127.0.0.1/health"
@@ -191,6 +232,19 @@ During the run:
 
 `plan` mode is a hard ceiling. A runbook that contains any modifying or destructive step is refused as a whole before its first step, rather than partially executing its read-only prefix. A runbook containing only read-only steps can run in `plan` mode.
 
+## Saving a session turn as a runbook
+
+Right-click a prompt in the TUI and choose **Save as runbook**. The draft is built from successful `run_command` actions in that stored turn, in order:
+
+- unsupported actions (file writes, edits, transfers, and other tools) are skipped and listed in the review;
+- failed or partially failed commands are skipped rather than guessed at;
+- host narrowing is preserved when a command ran on a subset of the turn's target hosts;
+- `sudo` and `timeout` are preserved when recorded;
+- commands are already redacted; any `[REDACTED]` or `{{placeholder}}` text is flagged for review and shown as a YAML warning comment;
+- no target, output, reasoning, plan, or transcript text is copied into the runbook.
+
+Choose **User runbooks** or **Project runbooks**, enter the runbook id and name, then review the generated YAML in the **Save runbook?** dialog. Press `e` to edit the YAML inline; invalid YAML is rejected with the validation error and reopened for editing. Approving validates the document with the same loader as `runbook validate`, writes it atomically with mode `0600`, and refreshes the runbook list. If the file already exists, the dialog becomes **Overwrite runbook?** and requires explicit approval. A warning is also shown when the same id exists in the other layer, because project runbooks take precedence over user runbooks.
+
 ## Running from the CLI
 
 ```bash
@@ -203,6 +257,7 @@ opsh runbook run restart-nginx --target tag:web
 opsh runbook run restart-nginx --target tag:web --set service=nginx
 opsh runbook run restart-nginx --target tag:web --set service=nginx --set health_url=http://127.0.0.1/health
 opsh runbook run restart-nginx --target tag:web --dry-run
+opsh runbook run rotate-secret --target tag:web --allow-secret-command
 ```
 
 `opsh runbook validate` checks every runbook file under both directories. With an id, it checks the effective file — the project copy when one exists, otherwise the user copy, matching `opsh runbook run`. It verifies the schema, variable declarations and defaults, and step fields, but does not connect to hosts or resolve `hosts` expressions; use `runbook run --dry-run` for resolved commands and risks.
@@ -224,9 +279,10 @@ opsh runbook run deploy --target tag:web --set "message=hello world"
 | `--allow-modifying` | Modifying commands. |
 | `--allow-destructive` | Destructive commands and writes to critical paths. |
 | `--allow-sensitive-read` | Reads of private keys, credentials, and process secrets. |
+| `--allow-secret-command` | Run local `source: command` secret-source commands declared by the runbook. |
 | `--mode plan` | Read-only mode; change runbooks are refused. |
 
-Sudo and SSH password prompts fail instead of waiting. A configured `plan` profile remains a hard lock. `--json` emits agent events and a final result as JSON lines. Exit status is `0` for completed, `1` for failed, and `130` for cancelled.
+Sudo, SSH password, and `source: prompt` secret prompts fail instead of waiting in headless CLI runs. A configured `plan` profile remains a hard lock. `--json` emits agent events and a final result as JSON lines. Exit status is `0` for completed, `1` for failed, and `130` for cancelled.
 
 ## Safety and audit
 
@@ -236,6 +292,7 @@ Every step is a normal opsh command:
 - the risk classifier is authoritative; a runbook cannot lower a command's risk;
 - command approvals, writes, and sudo prompts use the active mode;
 - output and commands are redacted before transcripts, task history, and audit entries;
+- resolved secret variables are masked as exact values in every display, persistence, and audit path;
 - each step writes the normal audit line and run-journal record;
 - the runbook turn is recorded in the session context and task history.
 

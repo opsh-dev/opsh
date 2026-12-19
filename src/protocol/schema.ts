@@ -111,6 +111,10 @@ const runbookVariableSchema = z
     default: z.string().optional(),
     description: z.string().min(1).optional(),
     required: z.boolean().optional(),
+    secret: z.boolean().optional(),
+    source: z.enum(['env', 'prompt', 'command']).optional(),
+    env: z.string().min(1).max(256).optional(),
+    command: z.array(z.string().min(1).max(4_096)).min(1).max(100).optional(),
   })
   .strict();
 const runbookStepSchema = z
@@ -120,7 +124,8 @@ const runbookStepSchema = z
     hosts: z.string().min(1).optional(),
     sudo: z.boolean().optional(),
     timeout: z.number().int().positive().optional(),
-    continueOnError: z.boolean().optional(),
+    when: z.enum(['always', 'success', 'failure']).optional(),
+    on_failure: z.enum(['stop', 'continue']).optional(),
   })
   .strict();
 const runbookSchema = z
@@ -160,6 +165,7 @@ export const runRequestSchema = z.discriminatedUnion('kind', [
       kind: z.literal('runbook'),
       runbook: runbookSchema,
       variables: z.record(z.string().max(256), lineText),
+      secretVariables: z.record(z.string().max(256), lineText).optional(),
       confirmRunbook: z.boolean().optional(),
     })
     .strict(),

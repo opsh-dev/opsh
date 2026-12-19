@@ -47,6 +47,27 @@ describe('plan editing', () => {
     expect(await edited).toEqual({ approved: true, source: 'user', editedText: 'two' });
   });
 
+  it('edits and returns runbook-save review YAML', async () => {
+    const controller = new AppController();
+    const pending = controller.dialogs.requestApproval({
+      id: 'runbook-save-test',
+      kind: 'runbook-save',
+      title: 'Save runbook?',
+      detail: 'Review\n\nversion: 2',
+      hosts: ['local'],
+      command: 'version: 2\nsteps: []',
+    });
+    expect(approvalForm(controller).draft).toBe('version: 2\nsteps: []');
+    controller.dialogs.setApprovalMode('edit-plan');
+    controller.dialogs.setApprovalDraft('version: 2\nname: Edited');
+    controller.dialogs.submitApprovalAnswer();
+    expect(await pending).toEqual({
+      approved: true,
+      source: 'user',
+      editedText: 'version: 2\nname: Edited',
+    });
+  });
+
   it('scrolls the decide view within bounds', async () => {
     const controller = new AppController();
     const pending = controller.dialogs.requestApproval(planRequest);

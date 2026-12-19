@@ -102,8 +102,10 @@ export interface DirectCommandOptions {
 
 export interface RunbookRunOptions {
   runbook: RunbookDocument;
-  /** Resolved variable values, including defaults. */
+  /** Resolved non-secret variable values, including defaults. */
   variables: Record<string, string>;
+  /** Resolved secret variable values, kept separate and masked in all output. */
+  secretVariables?: Record<string, string>;
   targetExpression: string;
   targetHosts: string[];
   signal?: AbortSignal;

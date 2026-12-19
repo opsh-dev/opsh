@@ -8,10 +8,38 @@ import { projectRunbooksDir, runbooksDir } from '../util/paths.js';
 import { UserError } from '../util/errors.js';
 import { migrateVersioned, type VersionedFormat } from '../util/formatVersion.js';
 
+export type RunbookStepCondition = 'always' | 'success' | 'failure';
+export type RunbookStepFailure = 'stop' | 'continue';
+
+/** v1 used continueOnError; v2 uses when/on_failure. */
+function migrateRunbookV1ToV2(doc: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(doc.steps)) return doc;
+  return {
+    ...doc,
+    steps: doc.steps.map((candidate) => {
+      if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return candidate;
+      const step = candidate as Record<string, unknown>;
+      if (!Object.hasOwn(step, 'continueOnError')) return step;
+      const { continueOnError, ...rest } = step;
+      if (continueOnError === false || continueOnError === undefined) return rest;
+      if (continueOnError === true) {
+        return { ...rest, on_failure: rest.on_failure ?? 'continue' };
+      }
+      // Keep an invalid legacy value in the new field so strict validation rejects it.
+      return { ...rest, on_failure: rest.on_failure ?? continueOnError };
+    }),
+  };
+}
+
 /** Runbook YAML documents. */
-export const RUNBOOK_FORMAT: VersionedFormat = { name: 'runbook', current: 1 };
+export const RUNBOOK_FORMAT: VersionedFormat = {
+  name: 'runbook',
+  current: 2,
+  migrations: [{ from: 1, migrate: migrateRunbookV1ToV2 }],
+};
 
 export type RunbookSource = 'user' | 'project';
+export type RunbookSecretSource = 'env' | 'prompt' | 'command';
 
 export interface RunbookVariable {
   /** Value used when the operator does not pass `--set name=value`. */
@@ -19,6 +47,14 @@ export interface RunbookVariable {
   description?: string;
   /** Defaults to true when there is no default value. */
   required?: boolean;
+  /** Resolve this variable from a secret source instead of a literal value. */
+  secret?: boolean;
+  /** Where a secret variable comes from. Required when secret is true. */
+  source?: RunbookSecretSource;
+  /** Environment variable name for source: env. */
+  env?: string;
+  /** Local argv command (no shell) for source: command. */
+  command?: string[];
 }
 
 export interface RunbookStep {
@@ -29,8 +65,10 @@ export interface RunbookStep {
   sudo?: boolean;
   /** Step timeout in seconds. */
   timeout?: number;
-  /** Keep going after this step fails. Defaults to false. */
-  continueOnError?: boolean;
+  /** Run this step based on the previous step's result on the same host. Defaults to always. */
+  when?: RunbookStepCondition;
+  /** What to do when this step fails. Defaults to stop. */
+  on_failure?: RunbookStepFailure;
 }
 
 export interface RunbookDocument {
@@ -77,23 +115,38 @@ export interface RenderedRunbookStep {
   hosts: string[];
   risk: RiskLevel;
   sudo: boolean;
+  when: RunbookStepCondition;
+  on_failure: RunbookStepFailure;
 }
 
 export interface RunbookChoice {
   id: string;
   name: string;
-  variables: Array<{ name: string; default?: string; required: boolean }>;
+  variables: Array<{
+    name: string;
+    default?: string;
+    required: boolean;
+    secret?: boolean;
+    source?: RunbookSecretSource;
+    env?: string;
+    description?: string;
+  }>;
 }
 
 const RUNBOOK_ID = /^[A-Za-z0-9._-]+$/;
 const PLACEHOLDER = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
-const SHELL_UNSAFE = /[\u0000\r\n]/;
+export const SHELL_UNSAFE = /[\u0000\r\n]/;
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 const variableDetailsSchema = z
   .object({
     default: z.string().optional(),
     description: z.string().min(1).optional(),
     required: z.boolean().optional(),
+    secret: z.boolean().optional(),
+    source: z.enum(['env', 'prompt', 'command']).optional(),
+    env: z.string().min(1).max(256).optional(),
+    command: z.array(z.string().min(1).max(4_096)).min(1).max(100).optional(),
   })
   .strict();
 
@@ -116,7 +169,8 @@ const stepSchema = z
     hosts: z.string().min(1).optional(),
     sudo: z.boolean().optional(),
     timeout: z.number().int().positive().optional(),
-    continueOnError: z.boolean().optional(),
+    when: z.enum(['always', 'success', 'failure']).default('always'),
+    on_failure: z.enum(['stop', 'continue']).default('stop'),
   })
   .strict();
 
@@ -174,6 +228,38 @@ export function parseRunbook(
         : typeof rawVariable === 'object'
           ? rawVariable
           : { default: String(rawVariable) };
+    if (variable.secret === true) {
+      if (variable.default !== undefined) {
+        throw new UserError(`${meta.path}: secret variable "${name}" cannot have a default`);
+      }
+      if (variable.required === false) {
+        throw new UserError(`${meta.path}: secret variable "${name}" is always required`);
+      }
+      if (!variable.source) {
+        throw new UserError(`${meta.path}: secret variable "${name}" needs source env, prompt, or command`);
+      }
+      if (variable.source === 'env') {
+        if (!variable.env || !ENV_NAME.test(variable.env)) {
+          throw new UserError(`${meta.path}: secret variable "${name}" needs a valid environment variable name`);
+        }
+        if (variable.command !== undefined) {
+          throw new UserError(`${meta.path}: secret variable "${name}" cannot combine env and command`);
+        }
+      } else if (variable.source === 'prompt') {
+        if (variable.env !== undefined || variable.command !== undefined) {
+          throw new UserError(`${meta.path}: secret variable "${name}" with source prompt cannot set env or command`);
+        }
+      } else {
+        if (!variable.command || variable.command.length === 0) {
+          throw new UserError(`${meta.path}: secret variable "${name}" with source command needs command`);
+        }
+        if (variable.env !== undefined) {
+          throw new UserError(`${meta.path}: secret variable "${name}" cannot combine env and command`);
+        }
+      }
+    } else if (variable.source !== undefined || variable.env !== undefined || variable.command !== undefined) {
+      throw new UserError(`${meta.path}: variable "${name}" has secret source fields but is not marked secret: true`);
+    }
     if (variable.default !== undefined && SHELL_UNSAFE.test(variable.default)) {
       throw new UserError(`${meta.path}: variable "${name}" default contains a newline or NUL`);
     }
@@ -275,6 +361,20 @@ export async function loadRunbook(id: string, cwd = process.cwd()): Promise<Runb
   return parseRunbook(raw, { id, path: file.path, source: file.source });
 }
 
+/** Delete the effective runbook file for one id (project copy first, else user). */
+export async function deleteRunbook(
+  id: string,
+  cwd = process.cwd(),
+): Promise<{ path: string; source: RunbookSource }> {
+  const file = await findRunbookFile(id, cwd);
+  try {
+    await fs.unlink(file.path);
+  } catch (error) {
+    throw new UserError(`could not delete ${file.path}: ${(error as Error).message}`);
+  }
+  return file;
+}
+
 /** Validate every runbook file, reporting invalid files instead of skipping them silently. */
 export async function validateRunbooks(cwd = process.cwd()): Promise<RunbookValidation> {
   const loaded = await loadRunbooks(cwd);
@@ -326,9 +426,33 @@ export function runbookChoice(runbook: RunbookDocument): RunbookChoice {
     variables: Object.entries(runbook.variables).map(([name, variable]) => ({
       name,
       ...(variable.default !== undefined ? { default: variable.default } : {}),
-      required: variable.required ?? variable.default === undefined,
+      required: variable.secret === true || (variable.required ?? variable.default === undefined),
+      ...(variable.secret === true ? { secret: true } : {}),
+      ...(variable.source !== undefined ? { source: variable.source } : {}),
+      ...(variable.env !== undefined ? { env: variable.env } : {}),
+      ...(variable.description !== undefined ? { description: variable.description } : {}),
     })),
   };
+}
+
+/** Human-readable local secret command; argv is never passed through a shell. */
+export function formatSecretCommand(command: readonly string[]): string {
+  return command
+    .map((arg) => (/^[A-Za-z0-9_./:@%+=,-]+$/.test(arg) ? arg : JSON.stringify(arg)))
+    .join(' ');
+}
+
+export function describeSecretSource(variable: RunbookVariable): string {
+  switch (variable.source) {
+    case 'env':
+      return `env ${variable.env ?? ''}`;
+    case 'prompt':
+      return 'hidden prompt';
+    case 'command':
+      return `command: ${formatSecretCommand(variable.command ?? [])}`;
+    default:
+      return 'unset';
+  }
 }
 
 /** Shell-quote one literal value. Variables are values, never command fragments. */
@@ -381,9 +505,15 @@ export function resolveVariables(
         }`,
       );
     }
+    if (runbook.variables[name]?.secret === true) {
+      throw new UserError(
+        `runbook "${runbook.id}" variable "${name}" is secret; it comes from its declared source, not --set`,
+      );
+    }
   }
   const values: Record<string, string> = {};
   for (const [name, variable] of Object.entries(runbook.variables)) {
+    if (variable.secret === true) continue;
     const value = overrides[name] ?? variable.default;
     const required = variable.required ?? variable.default === undefined;
     if (value === undefined) {
@@ -547,7 +677,9 @@ export function resolveStepHosts(
 
 /** Text shown in the runbook confirmation and in `--dry-run` output. */
 export function formatRunbookPreview(
-  runbook: Pick<RunbookDocument, 'id' | 'name' | 'description'>,
+  runbook: Pick<RunbookDocument, 'id' | 'name' | 'description'> & {
+    variables?: RunbookDocument['variables'];
+  },
   targetExpression: string,
   targetHosts: readonly string[],
   steps: readonly RenderedRunbookStep[],
@@ -556,11 +688,21 @@ export function formatRunbookPreview(
     `Runbook: ${oneLine(runbook.name)}${runbook.name === runbook.id ? '' : ` (${runbook.id})`}`,
     ...(runbook.description ? [`Description: ${oneLine(runbook.description)}`] : []),
     `Target: ${targetExpression} -> ${targetHosts.join(', ') || '(none)'}`,
-    '',
   ];
+  const secrets = Object.entries(runbook.variables ?? {}).filter(([, variable]) => variable.secret === true);
+  if (secrets.length > 0) {
+    lines.push('Secret variables:');
+    for (const [name, variable] of secrets) {
+      const description = variable.description ? ` — ${oneLine(variable.description)}` : '';
+      lines.push(`  ${name}: ${describeSecretSource(variable)}${description}`);
+    }
+  }
+  lines.push('');
   steps.forEach((step, index) => {
     const flags = [`${index + 1}. ${oneLine(step.name)}`, step.risk];
     if (step.sudo) flags.push('sudo');
+    if (step.when !== 'always') flags.push(`when: ${step.when}`);
+    if (step.on_failure === 'continue') flags.push('on_failure: continue');
     lines.push(`${flags.join('  ')}  [${step.hosts.join(', ')}]`);
     lines.push(`   $ ${step.command}`);
   });

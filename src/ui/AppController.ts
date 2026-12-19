@@ -24,6 +24,7 @@ import { MenuController } from './menu/menuController.js';
 import { ModelController } from './models/modelController.js';
 import { DialogViewController } from './dialogViewController.js';
 import { SessionShortcuts } from './session/sessionShortcuts.js';
+import { RunbookShortcuts } from './runbooks/runbookShortcuts.js';
 import { UpdateController } from './updateController.js';
 import { UiPreferences } from './preferences.js';
 import { loadCustomThemes } from './theme.js';
@@ -33,14 +34,30 @@ import { DaemonController } from './remote/daemonController.js';
 import { LocalHostInventory } from './remote/hostInventory.js';
 import type { HostConnections, TaskServerSource } from './remote/types.js';
 import {
+  deleteRunbook,
+  formatSecretCommand,
+  isRunbookId,
   loadRunbook,
   loadRunbooks,
+  oneLine,
   parseVariableAssignments,
   resolveInvocationTarget,
   resolveVariables,
   runbookChoice,
   type RunbookDocument,
 } from '../agent/runbooks.js';
+import { resolveSecretVariables } from '../agent/runbookSecrets.js';
+import {
+  buildRunbookDraftFromTurn,
+  formatRunbookDraftReview,
+  formatRunbookDraftYaml,
+  runbookFilePath,
+  runbookPathExists,
+  saveRunbookYaml,
+  suggestRunbookId,
+  type RunbookDraft,
+  type RunbookSaveLocation,
+} from '../agent/runbookSave.js';
 import type { RunbookChoice } from './menu/menu.js';
 import type { TranscriptItem } from './transcript/types.js';
 import type { HostView } from '../core/types.js';
@@ -184,6 +201,8 @@ export class AppController {
     removableModels: () => this.models.removable(),
     runbooks: () => this.runbookChoices(),
     runRunbook: (id, variables) => this.runRunbook(id, variables),
+    saveRunbookFromTurn: (turnId) => this.saveRunbookFromTurn(turnId),
+    chooseRunbookSaveLocation: (location) => this.chooseRunbookSaveLocation(location),
     providers: () => this.models.providers(),
     sessions: () => [...this.sessions.choices()],
     currentSessionId: () => this.sessions.currentId(),
@@ -239,6 +258,14 @@ export class AppController {
     menu: () => this.menu,
     showToast: (text, tone, durationMs) => this.showToast(text, tone, durationMs),
   });
+  readonly runbookShortcuts = new RunbookShortcuts({
+    ...this.uiDeps,
+    runbooks: () => ({
+      remove: (id, name) => this.removeRunbook(id, name),
+    }),
+    menu: () => this.menu,
+    showToast: (text, tone, durationMs) => this.showToast(text, tone, durationMs),
+  });
 
   private get state(): UIState {
     return this.store.getSnapshot();
@@ -258,6 +285,7 @@ export class AppController {
   private hostConfigs: HostConfig[] = [];
   private groups: string[] = [];
   private runbooks: RunbookDocument[] = [];
+  private pendingRunbookSave?: { draft: RunbookDraft; suggestedId: string };
   private privateKeys: string[] = [];
   private projectHostNames = new Set<string>();
   private seenHostErrors = new Set<string>();
@@ -653,6 +681,7 @@ export class AppController {
 
   openMenu(kind: MenuKind, args?: MenuArgs, anchor?: { x: number; y: number }): void {
     if (this.state.menu?.kind === 'sessions') this.sessionShortcuts.clearDeleteArm();
+    if (this.state.menu?.kind === 'runbook') this.runbookShortcuts.clearDeleteArm();
     if (kind === 'sessions') {
       void this.sessionShortcuts.openSessionsMenu();
       return;
@@ -687,6 +716,28 @@ export class AppController {
     }
   }
 
+  private async removeRunbook(id: string, name?: string): Promise<boolean> {
+    const cwd = this.state.workspaceRoot || process.cwd();
+    try {
+      const removed = await deleteRunbook(id, cwd);
+      const loaded = await loadRunbooks(cwd);
+      this.runbooks = loaded.runbooks;
+      for (const warning of loaded.warnings) this.notice(warning, 'warn');
+      const still = loaded.runbooks.find((entry) => entry.id === id);
+      const label = name ?? id;
+      this.notice(
+        still
+          ? `Deleted ${removed.source} runbook "${label}" (${removed.path}); another runbook with this id is now active.`
+          : `Deleted runbook "${label}" (${removed.path}).`,
+        'info',
+      );
+      return true;
+    } catch (error) {
+      this.error(`Could not delete runbook: ${(error as Error).message}`);
+      return false;
+    }
+  }
+
   private async runRunbook(id: string, rawVariables: string): Promise<boolean> {
     let runbook = this.runbooks.find((entry) => entry.id === id);
     try {
@@ -712,29 +763,169 @@ export class AppController {
       this.error((error as Error).message);
       return false;
     }
+    let secretVariables: Record<string, string>;
+    try {
+      secretVariables = await resolveSecretVariables(runbook, {
+        env: process.env,
+        prompt: ({ name, description }) =>
+          this.dialogs.requestSecret(
+            `Secret ${name} for runbook ${oneLine(runbook.name)}`,
+            `${name}${description ? ` (${description})` : ''}:`,
+            runbook.id,
+          ),
+        authorizeCommand: async ({ name, description, command }) => {
+          const display = formatSecretCommand(command);
+          const decision = await this.dialogs.requestApproval({
+            id: `runbook-secret-${runbook.id}-${name}`,
+            kind: 'local-exec',
+            title: 'Run local secret command?',
+            detail: [
+              `Runbook "${oneLine(runbook.name)}" needs secret variable "${name}"${
+                description ? ` (${description})` : ''
+              } from this local command:`,
+              '',
+              `$ ${display}`,
+              '',
+              'The command runs locally without a shell. Its output becomes the secret value and is not saved.',
+            ].join('\n'),
+            hosts: ['local'],
+            risk: 'modifying',
+            command: display,
+          });
+          return decision.approved;
+        },
+      });
+    } catch (error) {
+      this.error((error as Error).message);
+      return false;
+    }
     this.sessions.dismissWelcome();
     this.sessions.nameFromAction(runbook.name);
     void this.runtime.runRunbook(
       runbook,
       variables,
+      secretVariables,
       target.expression,
       target.hosts.map((host) => host.name),
     );
     return true;
   }
 
+  private async saveRunbookFromTurn(turnId: string): Promise<void> {
+    const turn = this.sessions.turnFor(turnId);
+    if (!turn) {
+      this.error('That turn is no longer in this session.');
+      return;
+    }
+    const draft = buildRunbookDraftFromTurn(turn);
+    if (draft.steps.length === 0) {
+      const detail =
+        draft.skipped.length > 0
+          ? ` ${draft.skipped.map((entry) => `${entry.tool}: ${entry.reason}`).join('; ')}`
+          : '';
+      this.error(`This turn has no successful run_command steps to save as a runbook.${detail}`);
+      return;
+    }
+    this.pendingRunbookSave = { draft, suggestedId: suggestRunbookId(turn) };
+    this.menu.open('runbook-save');
+  }
+
+  private async chooseRunbookSaveLocation(location: RunbookSaveLocation): Promise<void> {
+    const initial = this.pendingRunbookSave;
+    if (!initial) {
+      this.error('No runbook draft is waiting to be saved.');
+      return;
+    }
+    const cwd = this.state.workspaceRoot || process.cwd();
+    try {
+      let id = initial.suggestedId;
+      for (;;) {
+        id = await this.dialogs.requestText(
+          'Save as runbook',
+          'Runbook id',
+          undefined,
+          this.state.sessionId,
+          id,
+        );
+        if (isRunbookId(id)) break;
+        this.error('Runbook id must contain only letters, numbers, dot, underscore, or dash.');
+      }
+      const name = await this.dialogs.requestText(
+        'Save as runbook',
+        'Runbook name',
+        undefined,
+        this.state.sessionId,
+        initial.draft.name,
+      );
+      const draft: RunbookDraft = { ...initial.draft, name };
+      const file = runbookFilePath(location, id, cwd);
+      const otherLocation: RunbookSaveLocation = location === 'project' ? 'user' : 'project';
+      const other = runbookFilePath(otherLocation, id, cwd);
+      const overwrite = await runbookPathExists(file);
+      const otherExists = await runbookPathExists(other);
+      let yaml = formatRunbookDraftYaml(draft);
+      let note: string | undefined;
+      let attempt = 0;
+      for (;;) {
+        const target = {
+          location,
+          id,
+          path: file,
+          overwrite,
+          ...(otherExists ? { otherPath: other } : {}),
+        };
+        const decision = await this.dialogs.requestApproval({
+          id: `runbook-save-${id}-${++attempt}`,
+          kind: 'runbook-save',
+          title: overwrite ? 'Overwrite runbook?' : 'Save runbook?',
+          detail: formatRunbookDraftReview(draft, target, yaml, note),
+          hosts: ['local'],
+          command: yaml,
+        });
+        if (!decision.approved) return;
+        const selected = decision.editedText ?? yaml;
+        try {
+          await saveRunbookYaml({
+            location,
+            id,
+            yaml: selected,
+            cwd,
+            overwrite,
+          });
+          const loaded = await loadRunbooks(cwd);
+          this.runbooks = loaded.runbooks;
+          for (const warning of loaded.warnings) this.notice(warning, 'warn');
+          this.notice(`Saved runbook "${id}" to ${file}.`, 'info');
+          return;
+        } catch (error) {
+          yaml = selected;
+          note = (error as Error).message;
+        }
+      }
+    } catch (error) {
+      if ((error as Error).message !== 'opsh: prompt cancelled') {
+        this.error((error as Error).message);
+      }
+    } finally {
+      this.pendingRunbookSave = undefined;
+    }
+  }
+
   backMenu(): void {
     this.sessionShortcuts.clearDeleteArm();
+    if (this.state.menu?.kind === 'runbook') this.runbookShortcuts.clearDeleteArm();
     this.menu.back();
   }
 
   closeMenu(): void {
     this.sessionShortcuts.clearDeleteArm();
+    if (this.state.menu?.kind === 'runbook') this.runbookShortcuts.clearDeleteArm();
     this.menu.close();
   }
 
   chooseMenuItem(): void {
     if (this.state.menu?.kind === 'sessions') this.sessionShortcuts.clearDeleteArm();
+    if (this.state.menu?.kind === 'runbook') this.runbookShortcuts.clearDeleteArm();
     this.menu.choose();
   }
 

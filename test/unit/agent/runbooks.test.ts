@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  deleteRunbook,
   formatRunbookPreview,
   loadRunbooks,
   parseRunbook,
@@ -123,11 +124,62 @@ describe('runbook documents', () => {
     expect(() => resolveVariables(runbook)).toThrow(/requires variable "version"/);
   });
 
-  it('accepts version 1 and refuses a newer runbook format', () => {
+  it('migrates version 1 continueOnError to on_failure and fills defaults', () => {
     const meta = { id: 'v', path: '/tmp/v.yaml', source: 'user' as const };
-    expect(parseRunbook(document({ version: 1 }), meta).steps).toHaveLength(1);
-    expect(() => parseRunbook(document({ version: 2 }), meta)).toThrow(
-      /\/tmp\/v\.yaml is runbook version 2, but this opsh reads up to version 1/,
+    const runbook = parseRunbook(
+      document({
+        version: 1,
+        steps: [
+          { name: 'keep going', command: 'uptime', continueOnError: true },
+          { name: 'stop', command: 'df -h', continueOnError: false },
+          { name: 'default', command: 'free -m' },
+        ],
+      }),
+      meta,
+    );
+    expect(runbook.steps).toEqual([
+      { name: 'keep going', command: 'uptime', when: 'always', on_failure: 'continue' },
+      { name: 'stop', command: 'df -h', when: 'always', on_failure: 'stop' },
+      { name: 'default', command: 'free -m', when: 'always', on_failure: 'stop' },
+    ]);
+    expect(() =>
+      parseRunbook(
+        document({
+          version: 1,
+          steps: [{ name: 'bad', command: 'uptime', continueOnError: 'yes' }],
+        }),
+        meta,
+      ),
+    ).toThrow(/invalid runbook/);
+  });
+
+  it('accepts version 2 conditions and rejects the legacy field in version 2', () => {
+    const meta = { id: 'v', path: '/tmp/v.yaml', source: 'user' as const };
+    const runbook = parseRunbook(
+      document({
+        version: 2,
+        steps: [
+          { name: 'check', command: 'uptime', when: 'failure', on_failure: 'continue' },
+        ],
+      }),
+      meta,
+    );
+    expect(runbook.steps[0]).toMatchObject({ when: 'failure', on_failure: 'continue' });
+    expect(() =>
+      parseRunbook(
+        document({
+          version: 2,
+          steps: [{ name: 'legacy', command: 'uptime', continueOnError: true }],
+        }),
+        meta,
+      ),
+    ).toThrow(/invalid runbook/);
+  });
+
+  it('refuses a newer runbook format', () => {
+    const meta = { id: 'v', path: '/tmp/v.yaml', source: 'user' as const };
+    expect(() => parseRunbook(document({ version: 3 }), meta)).toThrow(
+      /\/tmp\/v\.yaml is runbook version 3, but this opsh reads up to version 2/,
     );
   });
 
@@ -146,6 +198,50 @@ describe('runbook documents', () => {
         source: 'user',
       }),
     ).toThrow(/steps/);
+  });
+
+  it('accepts and validates secret variable sources', () => {
+    const meta = { id: 'secret', path: '/tmp/secret.yaml', source: 'user' as const };
+    const parsed = parseRunbook(
+      document({
+        variables: {
+          service: 'nginx',
+          db_password: { secret: true, source: 'env', env: 'OPSH_DB_PASSWORD' },
+          api_token: { secret: true, source: 'prompt', description: 'API token' },
+          vault_secret: {
+            secret: true,
+            source: 'command',
+            command: ['op', 'read', 'op://prod/db/password'],
+          },
+        },
+      }),
+      meta,
+    );
+    expect(parsed.variables).toMatchObject({
+      service: { default: 'nginx' },
+      db_password: { secret: true, source: 'env', env: 'OPSH_DB_PASSWORD' },
+      api_token: { secret: true, source: 'prompt', description: 'API token' },
+      vault_secret: {
+        secret: true,
+        source: 'command',
+        command: ['op', 'read', 'op://prod/db/password'],
+      },
+    });
+    const invalid = [
+      { secret: true },
+      { secret: true, source: 'env' },
+      { secret: true, source: 'env', env: 'not-valid' },
+      { secret: true, source: 'env', env: 'OK', default: 'plain' },
+      { secret: true, source: 'env', env: 'OK', required: false },
+      { secret: true, source: 'prompt', command: ['op', 'read', 'x'] },
+      { secret: true, source: 'command' },
+      { source: 'env', env: 'OPSH_DB_PASSWORD' },
+    ];
+    for (const variable of invalid) {
+      expect(() => parseRunbook(document({ variables: { bad: variable } }), meta)).toThrow(
+        /invalid runbook|secret/,
+      );
+    }
   });
 
   it('rejects unsafe variable defaults', () => {
@@ -190,6 +286,18 @@ describe('runbook variables', () => {
       resolveVariables({ id: 'deploy', variables: { env: { default: undefined } } }),
     ).toThrow(/requires variable "env"/);
     expect(() => resolveVariables(runbook, { nope: 'x' })).toThrow(/no variable "nope"/);
+  });
+
+  it('skips secret variables in non-secret resolution and rejects --set for them', () => {
+    const runbook = {
+      id: 'deploy',
+      variables: {
+        service: { default: 'nginx' },
+        db_password: { secret: true, source: 'env' as const, env: 'OPSH_DB_PASSWORD' },
+      },
+    };
+    expect(resolveVariables(runbook)).toEqual({ service: 'nginx' });
+    expect(() => resolveVariables(runbook, { db_password: 'plaintext' })).toThrow(/is secret/);
   });
 
   it('parses quoted assignments for the TUI and one value for --set', () => {
@@ -284,12 +392,92 @@ describe('runbook loading', () => {
           hosts: ['web-01', 'web-02'],
           risk: 'read-only',
           sudo: false,
+          when: 'always',
+          on_failure: 'stop',
+        },
+        {
+          name: 'rollback',
+          command: 'systemctl restart nginx',
+          hosts: ['web-01'],
+          risk: 'modifying',
+          sudo: true,
+          when: 'failure',
+          on_failure: 'continue',
         },
       ],
     );
     expect(preview).toContain('Runbook: Restart nginx (restart)');
     expect(preview).toContain('Target: tag:web -> web-01, web-02');
     expect(preview).toContain('1. validate  read-only  [web-01, web-02]');
+    expect(preview).toContain(
+      '2. rollback  modifying  sudo  when: failure  on_failure: continue  [web-01]',
+    );
+  });
+
+  it('shows secret variable sources in the preview without values', () => {
+    const preview = formatRunbookPreview(
+      {
+        id: 'deploy',
+        name: 'Deploy',
+        variables: {
+          db_password: {
+            secret: true,
+            source: 'env',
+            env: 'OPSH_DB_PASSWORD',
+            description: 'Database password',
+          },
+          vault_secret: {
+            secret: true,
+            source: 'command',
+            command: ['op', 'read', 'op://prod/db/password'],
+          },
+          api_token: { secret: true, source: 'prompt' },
+        },
+      },
+      'tag:web',
+      ['web-01'],
+      [
+        {
+          name: 'deploy',
+          command: 'app --password {{db_password}}',
+          hosts: ['web-01'],
+          risk: 'modifying',
+          sudo: false,
+          when: 'always',
+          on_failure: 'stop',
+        },
+      ],
+    );
+    expect(preview).toContain('Secret variables:');
+    expect(preview).toContain('db_password: env OPSH_DB_PASSWORD — Database password');
+    expect(preview).toContain('vault_secret: command: op read op://prod/db/password');
+    expect(preview).toContain('api_token: hidden prompt');
+    expect(preview).toContain('app --password {{db_password}}');
+  });
+});
+
+describe('runbook deletion', () => {
+  it('deletes the effective file, project before user', async () => {
+    const fixture = await withRunbookDirs(
+      { 'deploy.yaml': 'steps:\n  - name: user\n    command: uptime\n' },
+      { 'deploy.yaml': 'steps:\n  - name: project\n    command: uptime\n' },
+    );
+    try {
+      const first = await deleteRunbook('deploy', fixture.project);
+      expect(first).toMatchObject({
+        source: 'project',
+        path: path.join(fixture.projectDir, 'deploy.yaml'),
+      });
+      expect((await loadRunbooks(fixture.project)).runbooks[0]).toMatchObject({ source: 'user' });
+      const second = await deleteRunbook('deploy', fixture.project);
+      expect(second).toMatchObject({
+        source: 'user',
+        path: path.join(fixture.userDir, 'deploy.yaml'),
+      });
+      expect((await loadRunbooks(fixture.project)).runbooks).toEqual([]);
+    } finally {
+      await fixture.cleanup();
+    }
   });
 });
 

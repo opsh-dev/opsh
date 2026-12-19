@@ -11,6 +11,7 @@ import { newTaskId } from './taskId.js';
 import { detectionFailureMessage } from '../core/targetRuntime.js';
 import type { RunbookRunOptions } from './types.js';
 import { settleToolCall, toolCallDescriptor } from './tools.js';
+import { secretRedactionValues, validateSecretVariables } from './runbookSecrets.js';
 
 /**
  * Execute a runbook sequentially without the LLM. Every step goes through
@@ -55,10 +56,16 @@ export async function runRunbook(
     return runtime.finish(task, signal, run.signal, onAbort);
   }
 
+  let runRedactor = options.redactor;
   try {
     // A caller may pass only overrides. Resolve defaults and reject missing
     // required values before any host is touched.
     const variables = resolveVariables(runbook, run.variables);
+    const secretVariables = validateSecretVariables(runbook, run.secretVariables ?? {});
+    if (Object.keys(secretVariables).length > 0) {
+      runRedactor = options.redactor.withSecrets(secretRedactionValues(secretVariables));
+    }
+    const resolvedVariables = { ...variables, ...secretVariables };
     const detection = await options.targets.prepare(
       run.targetHosts,
       { taskId: task.id, prompt: task.prompt },
@@ -88,7 +95,7 @@ export async function runRunbook(
         ...runbook,
         steps: runbook.steps.map((step) => ({ ...step, name: oneLine(step.name) })),
       },
-      variables,
+      variables: resolvedVariables,
       targets: options.targets,
       targetHosts: run.targetHosts,
       shell: targetCheck.shell,
@@ -98,7 +105,7 @@ export async function runRunbook(
       runbook,
       run.targetExpression,
       run.targetHosts,
-      steps,
+      steps.map((step) => ({ ...step, command: runRedactor.redact(step.command) })),
     );
 
     if (options.approvals.getMode() === 'plan') {
@@ -122,11 +129,24 @@ export async function runRunbook(
 
     let failedStep: RenderedRunbookStep | undefined;
     const outcomes: string[] = [];
+    let previousOutcomes = new Map<string, 'success' | 'failure' | 'skipped'>();
+    let executed = 0;
     for (const [index, step] of steps.entries()) {
       if (signal.aborted) throw new Error('cancelled');
+      const activeHosts = step.hosts.filter((host) => {
+        if (step.when === 'always') return true;
+        const previous = previousOutcomes.get(host);
+        return step.when === 'success' ? previous === 'success' : previous === 'failure';
+      });
+      if (activeHosts.length === 0) {
+        previousOutcomes = new Map(step.hosts.map((host) => [host, 'skipped'] as const));
+        outcomes.push(`${step.name}: skipped (when ${step.when})`);
+        continue;
+      }
       task.iterations++;
+      executed++;
       const input: Record<string, unknown> = {
-        hosts: step.hosts,
+        hosts: activeHosts,
         command: step.command,
         ...(step.sudo ? { sudo: true } : {}),
         ...(runbook.steps[index]?.timeout ? { timeout: runbook.steps[index]!.timeout } : {}),
@@ -141,7 +161,7 @@ export async function runRunbook(
       };
       const result = await settleToolCall(
         options.executor,
-        options.redactor,
+        runRedactor,
         toolCallDescriptor(options.executor, 'run_command', input, context),
         () => options.executor.runCommand(input, context),
         { rethrow: true },
@@ -149,29 +169,41 @@ export async function runRunbook(
       task.toolCalls.push({
         id: `runbook-${index + 1}-${Date.now()}`,
         name: 'run_command',
-        input: options.redactor.redactObject(input),
+        input: runRedactor.redactObject(input),
         result,
       });
+      const resultByHost = new Map((result.results ?? []).map((entry) => [entry.host, entry]));
+      const stepOutcomes = new Map<string, 'success' | 'failure'>();
+      for (const host of activeHosts) {
+        stepOutcomes.set(host, resultByHost.get(host)?.status === 'ok' ? 'success' : 'failure');
+      }
+      previousOutcomes = new Map(
+        step.hosts.map((host) => [host, stepOutcomes.get(host) ?? 'skipped'] as const),
+      );
       outcomes.push(`${step.name}: ${result.summary}`);
-      if (!result.ok) {
+      const failed = !result.ok || activeHosts.some((host) => stepOutcomes.get(host) !== 'success');
+      if (failed) {
         failedStep ??= step;
-        if (!runbook.steps[index]?.continueOnError) break;
+        if (step.on_failure !== 'continue') break;
       }
     }
 
     if (failedStep) {
       task.status = 'failed';
-      task.summary = options.redactor.redact(
+      task.summary = runRedactor.redact(
         `Runbook "${runbook.id}" failed at step "${failedStep.name}". ${outcomes.join(' | ')}`,
       );
     } else {
       task.status = 'completed';
-      task.summary = options.redactor.redact(
-        `Runbook "${runbook.id}" completed ${steps.length} step${
-          steps.length === 1 ? '' : 's'
-        } on ${run.targetHosts.length} host${run.targetHosts.length === 1 ? '' : 's'}. ${outcomes.join(
-          ' | ',
-        )}`,
+      const skipped = steps.length - executed;
+      const progress =
+        skipped > 0
+          ? `completed ${executed} of ${steps.length} steps`
+          : `completed ${steps.length} step${steps.length === 1 ? '' : 's'}`;
+      task.summary = runRedactor.redact(
+        `Runbook "${runbook.id}" ${progress} on ${run.targetHosts.length} host${
+          run.targetHosts.length === 1 ? '' : 's'
+        }. ${outcomes.join(' | ')}`,
       );
     }
     task.endedAt = new Date().toISOString();
@@ -179,7 +211,7 @@ export async function runRunbook(
     task.status = signal.aborted ? 'cancelled' : 'failed';
     task.summary = signal.aborted
       ? 'Runbook cancelled by the operator.'
-      : options.redactor.redact(error instanceof Error ? error.message : String(error));
+      : runRedactor.redact(error instanceof Error ? error.message : String(error));
     runtime.emit({ type: 'error', message: task.summary });
   }
 

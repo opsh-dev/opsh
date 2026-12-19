@@ -41,6 +41,35 @@ describe('protocol schema', () => {
     expect(() => parseParams('run.start', { ...base, approvals: { kind: 'auto' } })).toThrow();
   });
 
+  it('accepts runbook secret sources and separates secret values', () => {
+    const runbook = {
+      kind: 'runbook',
+      runbook: {
+        id: 'deploy',
+        name: 'Deploy',
+        path: '/tmp/deploy.yaml',
+        source: 'user',
+        variables: {
+          db_password: { secret: true, source: 'env', env: 'OPSH_DB_PASSWORD' },
+        },
+        steps: [{ name: 'run', command: 'true' }],
+      },
+      variables: {},
+      secretVariables: { db_password: 's3cr3t' },
+      cwd: '/srv',
+      targetExpression: 'web',
+      targetHosts: ['web1'],
+      mode: 'build',
+      approvals: { kind: 'interactive' },
+    };
+    expect(parseParams('run.start', runbook)).toMatchObject({
+      secretVariables: { db_password: 's3cr3t' },
+    });
+    expect(() =>
+      parseParams('run.start', { ...runbook, secretVariables: { db_password: 'line\nbreak' } }),
+    ).toThrow(/newline or NUL/);
+  });
+
   it('accepts only well-formed interaction replies', () => {
     expect(
       parseParams('interaction.reply', {

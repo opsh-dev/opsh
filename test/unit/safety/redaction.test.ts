@@ -48,4 +48,14 @@ describe('secret redaction', () => {
     const custom = new Redactor(['CUSTOMSECRET-[0-9]+']);
     expect(custom.redact('value CUSTOMSECRET-12345')).toBe('value [REDACTED]');
   });
+
+  it('masks exact secret values in a run-scoped redactor without changing the base', () => {
+    const scoped = redactor.withSecrets(['p@ss(1)', "it's", "'it'\\''s'"]);
+    expect(scoped.redact('echo p@ss(1)')).toBe('echo [REDACTED]');
+    expect(scoped.redact("echo 'it'\\''s'")).toBe('echo [REDACTED]');
+    expect(scoped.redactObject({ command: 'value p@ss(1)' })).toEqual({
+      command: 'value [REDACTED]',
+    });
+    expect(redactor.redact('literal p@ss(1)')).toContain('p@ss(1)');
+  });
 });

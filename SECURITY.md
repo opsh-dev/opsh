@@ -157,6 +157,12 @@ Host output, file contents, model text, errors, and notices can carry terminal c
 - Approval and secret prompts remove nothing: every control character, including color sequences and a lone carriage return, is shown, so the dialog displays exactly what will run or be written. `opsh runs list` and `opsh audit tail` show recorded commands the same way.
 - This is a display filter. Commands, file writes, and the model-facing conversation context keep the exact bytes, and `opsh exec --json` events carry the filtered text.
 
+### Runbook secret variables
+
+Runbook variables marked `secret: true` resolve from `source: env`, `source: prompt`, or `source: command`. Resolution happens in the invoking TUI or CLI process, not in an older daemon environment. Prompt source uses the hidden dialog; command source runs an argv array locally with no shell, a 10-second timeout, and explicit confirmation in the TUI or `--allow-secret-command` in the CLI. `validate` and `dry-run` never execute secret sources.
+
+Resolved secret values are carried separately from ordinary runbook variables and masked as exact literal values (including shell-quoted forms) by a run-scoped redactor. They are excluded from previews, approvals, transcripts, session checkpoints, task history, audit records, run journals, and persisted command output. The redactor is discarded after the run and is not shared with other concurrent runs. Secret substitution still places the value in the remote shell command, so it can be visible in a remote process list; this is documented as a residual risk.
+
 ### Remote timeout kill
 
 Commands run in a new remote session/process group and print their remote PID. On timeout or an explicit stop, `opsh` opens a separate SSH channel and sends TERM then KILL to the group, so a remote `sleep` or build process is not merely abandoned. Integration tests verify the PID disappears.

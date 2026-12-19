@@ -252,6 +252,7 @@ export async function runCommand(
         host,
         command,
         displayCommand: options.redactor.redact(command),
+        redact: (text: string) => options.redactor.redact(text),
         risk,
         platform: profile.platform,
         timeoutMs,

@@ -61,6 +61,7 @@ interface QueuedRunbookRun {
   id: string;
   runbook: RunbookDocument;
   variables: Record<string, string>;
+  secretVariables: Record<string, string>;
   targetExpression: string;
   targetHosts: string[];
   mode: ApprovalMode;
@@ -174,6 +175,7 @@ export class AgentRuntime {
   async runRunbook(
     runbook: RunbookDocument,
     variables: Record<string, string>,
+    secretVariables: Record<string, string>,
     targetExpression: string,
     targetHosts: string[],
   ): Promise<void> {
@@ -189,6 +191,7 @@ export class AgentRuntime {
       id,
       runbook,
       variables,
+      secretVariables,
       targetExpression,
       targetHosts: [...targetHosts],
       mode: state.approvalMode,
@@ -329,7 +332,16 @@ export class AgentRuntime {
               ...(run.sudo ? { sudo: true } : {}),
               ...(run.timeout ? { timeout: run.timeout } : {}),
             }
-          : { ...base, kind: 'runbook', runbook: run.runbook, variables: run.variables, confirmRunbook: true };
+          : {
+              ...base,
+              kind: 'runbook',
+              runbook: run.runbook,
+              variables: run.variables,
+              ...(Object.keys(run.secretVariables).length > 0
+                ? { secretVariables: run.secretVariables }
+                : {}),
+              confirmRunbook: true,
+            };
     await this.followRemote(run.id, run.kind, (handlers, signal) => remote.start(request, handlers, signal));
   }
 

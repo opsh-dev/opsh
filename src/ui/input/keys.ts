@@ -122,6 +122,11 @@ function menuKeys(controller: AppController, menu: MenuState): KeyHandlers {
           renameSession: () => controller.sessionShortcuts.sessionRenameShortcut(),
         }
       : {}),
+    ...(menu.kind === 'runbook'
+      ? {
+          deleteSession: () => controller.runbookShortcuts.runbookDeleteShortcut(),
+        }
+      : {}),
     ...(!typing || menu.search
       ? {
           up: () => controller.menu.move(-1),
@@ -212,7 +217,9 @@ function approvalKeys(
     deny,
     escape: deny,
     ...(request.taskGrant && request.kind !== 'plan' ? { approveForTask: () => controller.dialogs.approveForTask() } : {}),
-    ...(request.kind === 'plan' ? { editPlan: () => controller.dialogs.setApprovalMode('edit-plan') } : {}),
+    ...(request.kind === 'plan' || request.kind === 'runbook-save'
+      ? { editPlan: () => controller.dialogs.setApprovalMode('edit-plan') }
+      : {}),
   };
 }
 

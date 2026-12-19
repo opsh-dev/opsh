@@ -34,6 +34,8 @@ export interface RunSpec {
   signal: AbortSignal;
   /** A transport-level operation (SFTP) that replaces the SSH exec. */
   execute?: (options: ExecOptions) => Promise<ExecResult>;
+  /** Per-run redactor for retained output; falls back to the supervisor's. */
+  redact?: (text: string) => string;
   onStdout?: (chunk: string) => void;
   onStderr?: (chunk: string) => void;
 }
@@ -44,6 +46,7 @@ export interface RunSupervisorOptions {
   now?: () => number;
   /** Redact streamed output before it is retained for job_output. */
   redact?: (text: string) => string;
+
   onStart?: (record: RunRecord) => void;
   /** Fired when a running record gains its remote pid. */
   onUpdate?: (record: RunRecord) => void;
@@ -144,11 +147,11 @@ export class RunSupervisor {
         this.emitUpdate(record);
       },
       onStdout: (chunk) => {
-        output.stdout.append(this.options.redact?.(chunk) ?? chunk);
+        output.stdout.append((spec.redact ?? this.options.redact)?.(chunk) ?? chunk);
         spec.onStdout?.(chunk);
       },
       onStderr: (chunk) => {
-        output.stderr.append(this.options.redact?.(chunk) ?? chunk);
+        output.stderr.append((spec.redact ?? this.options.redact)?.(chunk) ?? chunk);
         spec.onStderr?.(chunk);
       },
     };
@@ -179,10 +182,10 @@ export class RunSupervisor {
         result = await this.sessions.exec(spec.host, spec.command, execOptions);
       }
       if (output.stdout.totalBytes === 0 && result.stdout) {
-        output.stdout.append(this.options.redact?.(result.stdout) ?? result.stdout);
+        output.stdout.append((spec.redact ?? this.options.redact)?.(result.stdout) ?? result.stdout);
       }
       if (output.stderr.totalBytes === 0 && result.stderr) {
-        output.stderr.append(this.options.redact?.(result.stderr) ?? result.stderr);
+        output.stderr.append((spec.redact ?? this.options.redact)?.(result.stderr) ?? result.stderr);
       }
       this.complete(record, result);
       return { ...result, runId: id };

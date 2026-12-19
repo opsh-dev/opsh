@@ -67,6 +67,8 @@ export function classifyRunbookSteps(options: {
       hosts,
       risk: maxAssessment(assessments).level,
       sudo: step.sudo === true,
+      when: step.when ?? 'always',
+      on_failure: step.on_failure ?? 'stop',
     };
   });
 }

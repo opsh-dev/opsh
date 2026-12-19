@@ -18,6 +18,7 @@ import {
   buildProviderModelMenu,
   buildRemoveConfiguredModelMenu,
   buildRunMenu,
+  buildRunbookSaveMenu,
   buildRunbookVariablesMenu,
   buildRunbooksMenu,
   buildLabelTurnMenu,
@@ -47,6 +48,8 @@ export interface MenuDeps extends UiStateDeps, UiNoticeDeps, UiErrorDeps {
   removableModels: () => ModelChoice[];
   runbooks: () => readonly RunbookChoice[];
   runRunbook: (id: string, variables: string) => Promise<boolean>;
+  saveRunbookFromTurn: (turnId: string) => Promise<void>;
+  chooseRunbookSaveLocation: (location: 'user' | 'project') => Promise<void>;
   sessions: () => SessionSummary[];
   treeTurns: () => readonly ContextTurn[];
   leafId: () => string | undefined;
@@ -376,8 +379,16 @@ export function menuDefinitions(
         if (!turnId) return;
         nav.close();
         if (item.id === 'copy-prompt') deps.copyTurnPrompt(turnId);
+        else if (item.id === 'save-runbook') void deps.saveRunbookFromTurn(turnId);
         else if (item.id === 'switch-turn') void deps.switchLeaf(turnId);
         else if (item.id === 'fork-turn') void deps.forkFrom(turnId);
+      },
+    },
+    'runbook-save': {
+      build: () => buildRunbookSaveMenu(),
+      choose: (item) => {
+        nav.close();
+        void deps.chooseRunbookSaveLocation(item.id === 'project' ? 'project' : 'user');
       },
     },
     'tab-actions': {
@@ -464,7 +475,7 @@ export function menuDefinitions(
       choose: (item) => {
         const runbook = deps.runbooks().find((entry) => entry.id === item.id);
         if (!runbook) return;
-        if (runbook.variables.length > 0) {
+        if (runbook.variables.some((variable) => variable.secret !== true)) {
           nav.push('runbook-vars', { runbookId: runbook.id });
           return;
         }

@@ -203,7 +203,8 @@ export interface ApprovalRequest {
     | 'transfer'
     | 'sudo'
     | 'question'
-    | 'runbook';
+    | 'runbook'
+    | 'runbook-save';
   title: string;
   detail: string;
   hosts: string[];

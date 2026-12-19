@@ -19,6 +19,7 @@ export type MenuKind =
   | 'run'
   | 'runbook'
   | 'runbook-vars'
+  | 'runbook-save'
   | 'tab-actions'
   | 'rename-session'
   | 'hosts'

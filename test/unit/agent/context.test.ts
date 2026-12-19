@@ -95,6 +95,33 @@ describe('conversation context', () => {
     ]);
   });
 
+  it('keeps run_command sudo and timeout for runbook drafts', () => {
+    const context = new ConversationContext();
+    context.record(
+      task({
+        toolCalls: [
+          {
+            id: 'call-1',
+            name: 'run_command',
+            input: { command: 'systemctl restart nginx', sudo: true, timeout: 20 },
+            result: {
+              tool: 'run_command',
+              ok: true,
+              summary: 'ok',
+              results: [{ host: 'web-01', status: 'ok', exitCode: 0, stdout: '' }],
+            },
+          },
+        ],
+      }),
+      new Redactor(),
+    );
+    expect(context.snapshot().turns[0]?.actions[0]).toMatchObject({
+      command: 'systemctl restart nginx',
+      sudo: true,
+      timeout: 20,
+    });
+  });
+
   it('keeps every action for transcript restoration while bounding the model summary', () => {
     const calls = Array.from({ length: 20 }, (_, index) => ({
       id: `call-${index}`,
