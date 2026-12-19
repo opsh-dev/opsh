@@ -96,18 +96,14 @@ export function windowSidebar(
 }
 
 /**
- * What fits on the one-row `HOSTS ●2   3/12 targeted` heading of `width`
- * columns. The word goes first, then the connected count; it never wraps.
+ * Whether the target label fits on the one-row `HOSTS   3/12 targeted` heading
+ * of `width` columns; it never wraps.
  */
 export function sidebarHeading(
   width: number,
-  connected: number,
   targeted: number,
   total: number,
-): { showConnected: boolean; showTargetLabel: boolean } {
+): { showTargetLabel: boolean } {
   const base = 'HOSTS '.length + `${targeted}/${total}`.length;
-  const count = connected > 0 ? ` ●${connected}`.length : 0;
-  const showConnected = count > 0 && base + count <= width;
-  const used = base + (showConnected ? count : 0);
-  return { showConnected, showTargetLabel: total > 0 && used + ' targeted'.length <= width };
+  return { showTargetLabel: total > 0 && base + ' targeted'.length <= width };
 }

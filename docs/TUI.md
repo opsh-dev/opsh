@@ -30,7 +30,7 @@
 | `○ daemon lost` | The daemon could not be reached again. New tasks run in a private server; a task that was running may still continue in the daemon. Restart opsh to use the daemon again. |
 | `✗ offline` | No server can run tasks. Restart opsh. |
 
-This is about the daemon, not your hosts. Host connections are in the sidebar: each host has a status glyph, and `●N` beside `HOSTS` counts the connected ones when there is room. `/status` shows them as `N/M connected`.
+This is about the daemon, not your hosts. Host connections are in the sidebar: each host has a status glyph, and the `HOSTS` heading shows the targeted/total count. `/status` shows them as `N/M connected`.
 
 ## Transcript
 

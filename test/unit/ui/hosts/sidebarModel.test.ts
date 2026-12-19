@@ -158,15 +158,15 @@ describe('sidebar model', () => {
 });
 
 describe('sidebar heading', () => {
-  it('drops the target label, then the connected count, instead of wrapping', () => {
-    const both = { showConnected: true, showTargetLabel: true };
-    expect(sidebarHeading(28, 120, 120, 120)).toEqual(both);
-    expect(sidebarHeading(21, 12, 12, 12)).toEqual({ showConnected: true, showTargetLabel: false });
-    expect(sidebarHeading(15, 120, 120, 120)).toEqual({ showConnected: false, showTargetLabel: false });
+  it('drops the target label instead of wrapping', () => {
+    expect(sidebarHeading(28, 120, 120)).toEqual({ showTargetLabel: true });
+    expect(sidebarHeading(20, 12, 12)).toEqual({ showTargetLabel: true });
+    expect(sidebarHeading(19, 12, 12)).toEqual({ showTargetLabel: false });
+    expect(sidebarHeading(15, 120, 120)).toEqual({ showTargetLabel: false });
   });
 
-  it('shows no count while nothing is connected, and no label without hosts', () => {
-    expect(sidebarHeading(28, 0, 2, 2)).toEqual({ showConnected: false, showTargetLabel: true });
-    expect(sidebarHeading(28, 0, 0, 0)).toEqual({ showConnected: false, showTargetLabel: false });
+  it('shows no label without hosts', () => {
+    expect(sidebarHeading(28, 2, 2)).toEqual({ showTargetLabel: true });
+    expect(sidebarHeading(28, 0, 0)).toEqual({ showTargetLabel: false });
   });
 });
