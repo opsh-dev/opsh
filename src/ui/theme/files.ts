@@ -48,10 +48,17 @@ export async function loadCustomThemes(options: ThemeLoadOptions = {}): Promise<
       warnings.push(`Could not read theme directory ${directory}: ${(error as Error).message}`);
       continue;
     }
-    const files = entries
-      .filter((entry) => (entry.isFile() || entry.isSymbolicLink()) && path.extname(entry.name) === '.json')
-      .map((entry) => path.join(directory, entry.name))
-      .sort();
+    const files: string[] = [];
+    for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
+      if (path.extname(entry.name) !== '.json') continue;
+      if (!entry.isFile()) {
+        if (entry.isSymbolicLink()) {
+          warnings.push(`Ignored symlink theme ${path.join(directory, entry.name)}`);
+        }
+        continue;
+      }
+      files.push(path.join(directory, entry.name));
+    }
     for (const file of files) {
       const id = path.basename(file, '.json');
       try {

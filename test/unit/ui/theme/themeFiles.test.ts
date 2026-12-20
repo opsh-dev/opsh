@@ -70,6 +70,17 @@ describe('custom theme files', () => {
     expect(result.warnings.some((warning) => warning.includes('broken.json'))).toBe(true);
   });
 
+  it.skipIf(process.platform === 'win32')('ignores symlinked theme files', async () => {
+    const dir = await tempDir();
+    const outside = path.join(await tempDir(), 'outside.json');
+    await fs.writeFile(outside, JSON.stringify(customDocument('Outside', '#666666')));
+    await fs.symlink(outside, path.join(dir, 'linked.json'));
+
+    const result = await loadCustomThemes({ directories: [dir] });
+    expect(result.loaded).toEqual([]);
+    expect(result.warnings.some((warning) => warning.includes('Ignored symlink theme'))).toBe(true);
+  });
+
   it('selects the requested mode from a dual-mode custom theme', async () => {
     const dir = await tempDir();
     const document = customDocument('Dual', '#555555') as {

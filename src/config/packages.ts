@@ -388,6 +388,15 @@ function normalizeManifestResourcePath(value: string, file: string): string {
 /** Read one package.json manifest and its declared resource directories. */
 export async function readPackageManifest(root: string): Promise<PackageManifest> {
   const file = path.join(root, 'package.json');
+  let stat;
+  try {
+    stat = await fs.lstat(file);
+  } catch (error) {
+    throw new UserError(`opsh: invalid package manifest ${file}: ${(error as Error).message}`);
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    throw new UserError(`opsh: invalid package manifest ${file}: must be a regular file`);
+  }
   let raw: unknown;
   try {
     raw = JSON.parse(await fs.readFile(file, 'utf8'));

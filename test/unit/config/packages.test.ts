@@ -174,6 +174,15 @@ describe('package configuration and manifests', () => {
     await expect(readPackageManifest(pkg)).rejects.toThrow('relative');
   });
 
+  it('rejects a symlinked package.json manifest', async () => {
+    const pkg = path.join(root, 'symlink-manifest');
+    await fs.mkdir(pkg, { recursive: true });
+    const outside = path.join(root, 'outside.json');
+    await fs.writeFile(outside, JSON.stringify({ name: 'outside', version: '1.0.0' }));
+    await fs.symlink(outside, path.join(pkg, 'package.json'));
+    await expect(readPackageManifest(pkg)).rejects.toThrow('must be a regular file');
+  });
+
   it('warns and skips packages that are not installed or changed', async () => {
     const pkg = path.join(root, 'changed');
     await writePackage(pkg, { name: 'changed', opsh: { commands: ['commands'] } }, {
