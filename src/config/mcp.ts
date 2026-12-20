@@ -96,6 +96,16 @@ const documentSchema = z
   })
   .strict();
 
+/** Validate one server entry before writing it to mcp.yaml. */
+export function validateMcpServerDefinition(name: string, raw: unknown): string | undefined {
+  if (!SERVER_NAME.test(name)) {
+    return 'server name must be 1-64 letters, digits, underscore, or dash, starting with a letter or digit';
+  }
+  const parsed = serverSchema.safeParse(raw);
+  if (!parsed.success) return zodIssues(parsed.error);
+  return undefined;
+}
+
 function zodIssues(error: z.ZodError): string {
   return error.issues
     .map((issue) => `${issue.path.length > 0 ? issue.path.join('.') : '(root)'}: ${issue.message}`)
