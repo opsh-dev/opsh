@@ -18,7 +18,7 @@ The shared daemon writes `~/.local/share/opsh/daemon/daemon.json` with mode `060
 ```json
 {
   "protocol": 4,
-  "version": "0.2.6",
+  "version": "0.3.0",
   "pid": 1234,
   "url": "http://127.0.0.1:43127",
   "password": "…per-start password…",
