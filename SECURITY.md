@@ -41,6 +41,10 @@ Auto-detection is the one fixed-probe path outside the agent tool call. For a ho
 
 `opsh hosts detect <name>` exposes the same probe as an explicit operator command. It is never a model tool, takes no free-text command, and `--write` is the only path that persists a detected platform. If automatic detection fails, the host stays unresolved: commands and file tools are blocked, runbooks refuse the target set, and opsh never falls back to Linux. All agent actions still go through `ToolExecutor`.
 
+### Context files and skills
+
+`AGENTS.md` and `SKILL.md` files are advisory model context, not policy. The system prompt labels them as guidance and keeps the hard safety rules, mode, target set, approvals, and tool availability in force; the engine enforces those independently of the prompt. Content is redacted before it is sent to the model, files are size-limited, and workspace files that are symlinks or non-regular files are ignored. Loading a skill never executes its instructions. Any commands or edits suggested by a skill still use the normal tools, approvals, target containment, audit, and redaction path. See [Context and skills](docs/CONTEXT.md).
+
 ### Local workspace
 
 Local files are a separate scope from remote targets. The launch directory is the only workspace root; typed local file tools reject `..`, symlink escapes, non-regular files, and paths outside it. The `@` suggestions recursively list non-hidden files and folders, but they never change that root.

@@ -72,6 +72,8 @@ export interface AgentEngineOptions {
   cacheReadCostPerMTok: number;
   cacheWriteCostPerMTok: number;
   tasksDir: string;
+  /** Override user config directory for AGENTS.md/skills (tests). */
+  userConfigDir?: string;
   onEvent?: (event: AgentEvent) => void;
   /** Internal observer hooks; they never alter task execution. */
   hooks?: HookRegistry;

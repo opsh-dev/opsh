@@ -12,6 +12,7 @@ import { runModelTurn } from './modelTurn.js';
 import { runToolTurn } from './toolTurn.js';
 import { recordUsage } from './taskUsage.js';
 import { buildSystemPrompt } from './systemPrompt.js';
+import { loadContextSources } from './contextSources.js';
 import type { AgentRuntime } from './runtime.js';
 import type { RunTaskOptions } from './types.js';
 
@@ -115,12 +116,22 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
       }
     }
 
+    const contextSources = await loadContextSources({
+      ...(run.workspace ? { workspaceRoot: run.workspace.root } : {}),
+      ...(options.userConfigDir ? { userConfigDir: options.userConfigDir } : {}),
+      redactor: options.redactor,
+    });
+    for (const warning of contextSources.warnings) {
+      runtime.emit({ type: 'notice', message: options.redactor.redact(warning) });
+    }
+
     const system = buildSystemPrompt({
       targetExpression: run.targetExpression,
       targetHosts: run.targetHosts,
       targets: options.targets,
       readOnly: runtime.readOnly,
       ...(run.workspace ? { workspaceRoot: run.workspace.root } : {}),
+      contextSources,
     });
 
     const userContent: LLMContentBlock[] = [
