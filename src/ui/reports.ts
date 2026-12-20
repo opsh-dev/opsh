@@ -4,6 +4,7 @@ import type { ContextView } from '../schema/session.js';
 import type { ContextSources } from '../schema/context.js';
 import type { AuditEntry } from '../core/types.js';
 import { loadContextSources } from '../agent/contextSources.js';
+import type { CustomCommand } from '../agent/customCommands.js';
 import { modelDisplay } from '../llm/registry.js';
 import type { LLMMessage } from '../llm/types.js';
 import type { Redactor } from '../safety/redaction.js';
@@ -22,6 +23,7 @@ export interface ReporterDeps extends UiStateDeps, UiNoticeDeps, UiErrorDeps {
   activeModel: () => LlmModelConfig | undefined;
   config: () => OpshConfig;
   redactor: () => Redactor;
+  customCommands: () => readonly CustomCommand[];
 }
 
 function contextMessageText(content: LLMMessage['content']): string {
@@ -103,9 +105,16 @@ export class Reporter {
     });
   }
 
-  private formatContextSources(sources: ContextSources): string {
+  private formatContextSources(
+    sources: ContextSources,
+    commands: readonly CustomCommand[],
+  ): string {
     const lines: string[] = ['Context sources loaded for the next task'];
-    if (sources.instructions.length === 0 && sources.skills.length === 0) {
+    if (
+      sources.instructions.length === 0 &&
+      sources.skills.length === 0 &&
+      commands.length === 0
+    ) {
       lines.push('  (none)');
     }
     for (const document of sources.instructions) {
@@ -118,6 +127,11 @@ export class Reporter {
         `  skill ${skill.id} (${skill.scope})  ${shortenHomePath(skill.path)}  · ${skill.description}`,
       );
     }
+    for (const command of commands) {
+      lines.push(
+        `  /${command.name} (${command.scope})  ${shortenHomePath(command.path)}  · ${command.description}`,
+      );
+    }
     for (const warning of sources.warnings) lines.push(`  warning: ${warning}`);
     return lines.join('\n');
   }
@@ -125,6 +139,7 @@ export class Reporter {
   async showContext(): Promise<void> {
     const view = this.deps.contextView();
     const messages = view.messages.length > 0 ? view.messages : this.deps.contextMessages();
+    const commands = this.deps.customCommands();
     let sources: ContextSources;
     try {
       sources = await this.loadSources();
@@ -135,15 +150,24 @@ export class Reporter {
         warnings: [`could not load context sources: ${(error as Error).message}`],
       };
     }
-    if (messages.length === 0 && sources.instructions.length === 0 && sources.skills.length === 0) {
+    const sourceCount = countLabel(
+      sources.instructions.length + sources.skills.length + commands.length,
+      'context source',
+    );
+    if (
+      messages.length === 0 &&
+      sources.instructions.length === 0 &&
+      sources.skills.length === 0 &&
+      commands.length === 0
+    ) {
       this.deps.openReport(
         'Agent context',
-        `${this.formatContextSources(sources)}\n\nAgent context is empty. It is populated after the first task, saved with the session, and cleared by /clear.`,
+        `${this.formatContextSources(sources, commands)}\n\nAgent context is empty. It is populated after the first task, saved with the session, and cleared by /clear.`,
       );
       return;
     }
 
-    const sections = [this.formatContextSources(sources)];
+    const sections = [this.formatContextSources(sources, commands)];
     if (messages.length > 0) {
       const body = messages
         .map(
@@ -153,10 +177,6 @@ export class Reporter {
         .join('\n\n');
       sections.push(`Retained messages\n${body}`);
     }
-    const sourceCount = countLabel(
-      sources.instructions.length + sources.skills.length,
-      'context source',
-    );
     this.deps.openReport(
       'Agent context',
       sections.join('\n\n'),
@@ -164,14 +184,23 @@ export class Reporter {
     );
   }
 
-  /** Re-read AGENTS.md and skill files and report the current counts. */
-  async reloadContext(): Promise<void> {
+  /** Re-read AGENTS.md, skill, and command files and report the current counts. */
+  async reloadContext(
+    commands = 0,
+    extraWarnings: readonly string[] = [],
+  ): Promise<void> {
     try {
       const sources = await this.loadSources();
-      for (const warning of sources.warnings) this.deps.notice(warning, 'warn');
+      for (const warning of [...sources.warnings, ...extraWarnings]) {
+        this.deps.notice(warning, 'warn');
+      }
       const files = countLabel(sources.instructions.length, 'AGENTS.md file');
       const skills = countLabel(sources.skills.length, 'skill');
-      this.deps.notice(`Context reloaded: ${files}, ${skills}.`, 'success');
+      const commandLabel = countLabel(commands, 'custom command');
+      this.deps.notice(
+        `Context reloaded: ${files}, ${skills}, ${commandLabel}.`,
+        'success',
+      );
     } catch (error) {
       this.deps.error(`Could not reload context: ${(error as Error).message}`);
     }

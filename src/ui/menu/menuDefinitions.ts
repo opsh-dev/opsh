@@ -77,6 +77,7 @@ export interface MenuDeps extends UiStateDeps, UiNoticeDeps, UiErrorDeps {
   requestApprovalMode: (mode: string) => void;
   applyTheme: (id: string) => void;
   runPrompt: (input: string) => void;
+  customCommands: () => readonly { command: string; description: string }[];
   connectCommand: (arg: string) => Promise<void>;
   disconnectCommand: (arg: string) => Promise<void>;
   reconnectCommand: (arg: string) => Promise<void>;
@@ -202,7 +203,7 @@ export function menuDefinitions(
 
   return {
     palette: {
-      build: (args) => buildPaletteMenu(args.tab),
+      build: (args) => buildPaletteMenu(args.tab, deps.customCommands()),
       choose: (item, menu) => {
         if (menu.args?.tab === 'keys') return;
         // Selecting /help keeps the overlay open and jumps to the key reference.

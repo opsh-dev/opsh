@@ -12,7 +12,6 @@ import {
 import { useRenderer, useSelectionHandler, useTerminalDimensions } from '@opentui/react';
 import { AppController } from './AppController.js';
 import { createOpshClipboard } from './input/clipboard.js';
-import { PALETTE_COMMANDS } from './menu/palette.js';
 import { Header, InputBar, JumpToBottom } from './components/Chrome.js';
 import { SessionTabs } from './components/SessionTabs.js';
 import { Sidebar } from './components/Sidebar.js';
@@ -215,10 +214,14 @@ export function App(props: { controller: AppController; onExit: () => void }): R
       return [];
     }
   }, [mention?.query, workspace]);
+  const slashCommands = React.useMemo(
+    () => controller.slashCommands(),
+    [state.commandsRevision],
+  );
   const suggestions = React.useMemo(() => {
     if (state.focus !== 'input' || overlayOpen) return [];
-    return mention ? mentionItems : slashSuggestions(PALETTE_COMMANDS, state.input);
-  }, [state.focus, overlayOpen, mention, mentionItems, state.input]);
+    return mention ? mentionItems : slashSuggestions(slashCommands, state.input);
+  }, [state.focus, overlayOpen, mention, mentionItems, state.input, slashCommands]);
   const selectedSuggestion = suggestions[Math.min(slashIndex, suggestions.length - 1)];
 
   const chooseSuggestion = (entry: Suggestion, submit: boolean): void => {

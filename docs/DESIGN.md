@@ -198,7 +198,7 @@ Each task captures its mode when it is submitted. Changing `/policy` during a ru
 
 ### Context sources
 
-Before each model task, `src/agent/contextSources.ts` loads optional user/project `AGENTS.md` guidance (each capped and redacted) and discovers `SKILL.md` directories under `~/.config/opsh/skills/` and `<workspace>/.opsh/skills/`. `buildSystemPrompt` includes guidance under a non-policy heading and advertises only skill ids and descriptions; the read-only `use_skill` tool loads a skill body or one contained supporting file for that task. Mode, target containment, approvals, and tool availability stay in the hard safety section and are enforced by the engine. `/context` shows the loaded sources and `/reload` refreshes them.
+Before each model task, `src/agent/contextSources.ts` loads optional user/project `AGENTS.md` guidance (each capped and redacted) and discovers `SKILL.md` directories under `~/.config/opsh/skills/` and `<workspace>/.opsh/skills/`. `buildSystemPrompt` includes guidance under a non-policy heading and advertises only skill ids and descriptions; the read-only `use_skill` tool loads a skill body or one contained supporting file for that task. `src/agent/customCommands.ts` discovers user/project Markdown prompt templates and expands `$ARGUMENTS`/`$1` placeholders into ordinary environment prompts in the TUI; no template can execute shell blocks or override mode, target, model, or approvals. Mode, target containment, approvals, and tool availability stay in the hard safety section and are enforced by the engine. `/context` shows the loaded sources and `/reload` refreshes them.
 
 ## Agent protocol
 

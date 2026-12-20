@@ -14,6 +14,13 @@ import { UIStore } from './store.js';
 import type { UiTranscriptDeps } from './controllerDeps.js';
 import { InteractionController } from './interaction/interactionController.js';
 import { dispatchSlash } from './input/commands.js';
+import type { SlashCommand } from './input/slash.js';
+import { PALETTE_COMMANDS } from './menu/palette.js';
+import {
+  expandCustomCommand,
+  loadCustomCommands,
+  type CustomCommand,
+} from '../agent/customCommands.js';
 import { PromptHistoryStore } from './input/promptHistory.js';
 import { Reporter } from './reports.js';
 import { TranscriptStream } from './transcript/transcriptStream.js';
@@ -153,6 +160,7 @@ export class AppController {
     activeModel: () => this.runtime.model,
     config: () => this.config,
     redactor: () => this.redactor,
+    customCommands: () => this.customCommands,
   });
   readonly updates = new UpdateController({
     ...this.uiDeps,
@@ -229,6 +237,13 @@ export class AppController {
       if (this.state.ready) this.preferences.setTheme(id);
     },
     runPrompt: (input) => void this.runPrompt(input),
+    customCommands: () =>
+      this.customCommands.map((entry) => ({
+        command: `/${entry.name}`,
+        description: entry.argumentHint
+          ? `${entry.description} · ${entry.argumentHint}`
+          : entry.description,
+      })),
     connectCommand: (arg) => this.hostsUi.connectCommand(arg),
     disconnectCommand: (arg) => this.hostsUi.disconnectCommand(arg),
     reconnectCommand: (arg) => this.hostsUi.reconnectCommand(arg),
@@ -286,6 +301,7 @@ export class AppController {
   private hostConfigs: HostConfig[] = [];
   private groups: string[] = [];
   private runbooks: RunbookDocument[] = [];
+  private customCommands: CustomCommand[] = [];
   private pendingRunbookSave?: { draft: RunbookDraft; suggestedId: string };
   private privateKeys: string[] = [];
   private projectHostNames = new Set<string>();
@@ -404,6 +420,12 @@ export class AppController {
       this.groups = services.groups;
       this.privateKeys = services.privateKeys;
       this.redactor = services.redactor;
+      const commandLoad = await loadCustomCommands({
+        workspaceRoot: process.cwd(),
+        redactor: this.redactor,
+      });
+      this.customCommands = commandLoad.commands;
+      this.warnings.push(...commandLoad.warnings);
       this.inventory = new LocalHostInventory(this.hostConfigs, () => this.syncHosts());
       this.preferences = new UiPreferences(services.savedState, (message) =>
         this.notice(message, 'warn'),
@@ -446,6 +468,7 @@ export class AppController {
         modelId: this.runtime.model?.id ?? '',
         modelLabel: modelDisplay(this.runtime.model),
         effort: this.runtime.modelEffort,
+        commandsRevision: this.state.commandsRevision + 1,
       });
       // The launch welcome already calls out a missing model. Other sessions
       // (resumed or cleared) need an explicit warning instead.
@@ -930,7 +953,59 @@ export class AppController {
     this.menu.choose();
   }
 
+  /** Built-in and custom slash commands for the palette and prompt suggestions. */
+  slashCommands(): readonly SlashCommand[] {
+    return [
+      ...PALETTE_COMMANDS.map((entry) => ({
+        command: entry.command,
+        description: entry.description,
+      })),
+      ...this.customCommands.map((entry) => ({
+        command: `/${entry.name}`,
+        description: entry.argumentHint
+          ? `${entry.description} · ${entry.argumentHint}`
+          : entry.description,
+      })),
+    ];
+  }
+
+  private async reloadCustomCommands(): Promise<string[]> {
+    try {
+      const loaded = await loadCustomCommands({
+        workspaceRoot: this.state.workspaceRoot || process.cwd(),
+        redactor: this.redactor,
+      });
+      this.customCommands = loaded.commands;
+      this.update({ commandsRevision: this.state.commandsRevision + 1 });
+      return loaded.warnings;
+    } catch (error) {
+      this.error(`Could not load custom commands: ${(error as Error).message}`);
+      return [];
+    }
+  }
+
+  private async reloadContextSources(): Promise<void> {
+    const warnings = await this.reloadCustomCommands();
+    await this.reporter.reloadContext(this.customCommands.length, warnings);
+  }
+
   async handleSlash(raw: string): Promise<void> {
+    const trimmed = raw.trim();
+    const match = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(trimmed);
+    const custom = match
+      ? this.customCommands.find((entry) => entry.name === match[1])
+      : undefined;
+    if (custom) {
+      const expanded = expandCustomCommand(custom, (match?.[2] ?? '').trim());
+      if (!expanded) {
+        this.error(`/${custom.name} produced an empty prompt. Add text after the command.`);
+        return;
+      }
+      this.sessions.dismissWelcome();
+      this.sessions.maybeTitle(expanded);
+      await this.runtime.runPrompt(expanded);
+      return;
+    }
     await dispatchSlash(raw, {
       getSnapshot: this.getSnapshot,
       update: (patch) => this.update(patch),
@@ -938,7 +1013,7 @@ export class AppController {
       finishCommand: (command, start) => this.finishCommand(command, start),
       showStatus: () => this.reporter.showStatus(),
       showContext: () => this.reporter.showContext(),
-      reloadContext: () => this.reporter.reloadContext(),
+      reloadContext: () => this.reloadContextSources(),
       showAudit: () => this.reporter.showAudit(),
       upgrade: () => this.updates.upgrade(),
       runBtw: (question) => this.runBtw(question),

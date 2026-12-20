@@ -3,6 +3,7 @@ import type { HostView } from '../../../../src/core/types.js';
 import {
   buildEffortMenu,
   buildGroupActionsMenu,
+  buildPaletteMenu,
   buildHostActionsMenu,
   buildHostPickMenu,
   buildHostsMenu,
@@ -65,6 +66,16 @@ describe('minimal menu chrome', () => {
   it('only shows a warning when the policy is locked', () => {
     expect(buildPolicyMenu('build', false).warning).toBeUndefined();
     expect(buildPolicyMenu('plan', true).warning).toContain('Locked');
+  });
+
+  it('adds custom commands to the command palette', () => {
+    const menu = buildPaletteMenu('commands', [
+      { command: '/nginx-review', description: 'Review nginx · <service>' },
+    ]);
+    expect(menu.items.some((item) => item.id === '/nginx-review')).toBe(true);
+    expect(menu.items.find((item) => item.id === '/nginx-review')?.description).toBe(
+      'Review nginx · <service>',
+    );
   });
 
   it('offers switch and fork actions for a non-current turn', () => {
@@ -520,6 +531,7 @@ function makeController(
     requestApprovalMode: vi.fn(),
     applyTheme,
     runPrompt,
+    customCommands: () => [],
     toggleTarget,
     connectCommand,
     disconnectCommand: vi.fn(async () => {}),

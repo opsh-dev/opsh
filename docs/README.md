@@ -10,7 +10,7 @@ New here? Start with [Getting started](GETTING-STARTED.md), then add hosts and a
 | [Models](MODELS.md) | Providers, local inference, selection, and troubleshooting |
 | [TUI](TUI.md) | Full-screen UI, scrolling, keys, slash commands, and `/run` |
 | [Tools](TOOLS.md) | Unified local/remote operations, the `scope` parameter, and approvals |
-| [Context and skills](CONTEXT.md) | `AGENTS.md` guidance and on-demand `SKILL.md` instructions |
+| [Context and skills](CONTEXT.md) | `AGENTS.md` guidance, on-demand `SKILL.md` instructions, and custom slash commands |
 | [Runbooks](RUNBOOKS.md) | Saved procedures, variables, targets, and execution |
 | [Daemon](DAEMON.md) | Background runs that survive closing the terminal, and `opsh daemon` |
 | [Security model](../SECURITY.md) | Threat model, enforced controls, and known limits |
