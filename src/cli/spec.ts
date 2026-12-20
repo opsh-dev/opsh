@@ -168,6 +168,16 @@ export const COMMAND_SPECS: readonly CliCommandSpec[] = [
     handler: async (args) => (await import('./commands/config.js')).cmdConfig(args),
   },
   {
+    name: 'trust',
+    usage: [{ command: 'trust [path]', summary: 'trust project-scoped configuration for one workspace' }],
+    handler: async (args) => (await import('./commands/trust.js')).cmdTrust(args),
+  },
+  {
+    name: 'untrust',
+    usage: [{ command: 'untrust [path]', summary: 'remove trust for a workspace' }],
+    handler: async (args) => (await import('./commands/trust.js')).cmdUntrust(args),
+  },
+  {
     name: 'upgrade',
     usage: [{ command: 'upgrade [--check]', summary: 'update opsh to the latest release' }],
     handler: async (args) => (await import('./commands/upgrade.js')).cmdUpgrade(args),

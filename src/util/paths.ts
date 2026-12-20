@@ -112,6 +112,21 @@ export function projectRunbooksDir(cwd = process.cwd()): string {
   return path.join(cwd, '.opsh', 'runbooks');
 }
 
+/** User-level MCP server configuration. */
+export function mcpPath(): string {
+  return path.join(configDir(), 'mcp.yaml');
+}
+
+/** Project-local MCP server configuration; requires project trust. */
+export function projectMcpPath(cwd = process.cwd()): string {
+  return path.join(cwd, '.opsh', 'mcp.yaml');
+}
+
+/** Stored project trust entries, keyed by canonical project path. */
+export function trustedProjectsPath(): string {
+  return path.join(dataDir(), 'trusted-projects.json');
+}
+
 export function auditPath(): string {
   return path.join(dataDir(), 'audit.jsonl');
 }
