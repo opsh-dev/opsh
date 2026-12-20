@@ -29,7 +29,9 @@ export class RunStream {
     private readonly client: DaemonClient,
     readonly runId: string,
     private readonly handlers: RunStreamHandlers,
+    options: { fromSeq?: number } = {},
   ) {
+    this.lastSeq = Math.max(0, Math.floor(options.fromSeq ?? 0));
     this.stopWatching = client.watchRun(runId, {
       event: (envelope) => this.deliver(envelope),
       end: (run, context) => this.finish(run, context),
