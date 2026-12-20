@@ -10,6 +10,7 @@ import type { ApprovalManager } from '../safety/approval.js';
 import type { ApprovalMode } from '../safety/modes.js';
 import type { Redactor } from '../safety/redaction.js';
 import type { ToolExecutor } from '../tools/executor.js';
+import type { McpManager } from '../tools/mcp/manager.js';
 import { tasksDir } from '../util/paths.js';
 import { AgentEngine } from './engine.js';
 import type { AgentEvent } from './types.js';
@@ -29,6 +30,7 @@ export interface EngineFactoryOptions {
   contextWindow?: number;
   onEvent?: (event: AgentEvent) => void;
   hooks?: HookRegistry;
+  mcp?: McpManager;
 }
 
 /**
@@ -67,5 +69,6 @@ export function createEngine(options: EngineFactoryOptions): AgentEngine {
     tasksDir: tasksDir(),
     ...(options.onEvent ? { onEvent: options.onEvent } : {}),
     ...(options.hooks ? { hooks: options.hooks } : {}),
+    ...(options.mcp ? { mcp: options.mcp } : {}),
   });
 }

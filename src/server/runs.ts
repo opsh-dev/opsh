@@ -335,6 +335,7 @@ export class RunManager {
       ...(request.effort ? { effort: request.effort } : {}),
       ...(request.contextWindow ? { contextWindow: request.contextWindow } : {}),
       hooks: services.hooks,
+      mcp: services.mcp,
     });
     if (request.context) engine.restoreContext(request.context);
 

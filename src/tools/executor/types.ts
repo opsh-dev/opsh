@@ -20,6 +20,7 @@ import type { AuditLog } from '../../safety/audit.js';
 import type { Redactor } from '../../safety/redaction.js';
 import type { RiskClassifier } from '../../safety/risk.js';
 import type { RunSupervisor } from '../runs/supervisor.js';
+import type { McpManager } from '../mcp/manager.js';
 
 export interface RemoteFileInfo {
   content: string;
@@ -172,6 +173,8 @@ export interface ToolExecutorOptions {
   targets: TargetRuntime;
   /** Egress policy used by network tools such as webfetch. */
   egress?: EgressOptions;
+  /** Connected MCP servers exposed as dynamic tools for this workspace. */
+  mcp?: McpManager;
   /**
    * Operator directory recorded in audit entries. Defaults to the process
    * working directory; the daemon passes the client's directory instead.

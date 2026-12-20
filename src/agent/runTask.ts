@@ -1,7 +1,9 @@
 import type { LLMContentBlock, LLMMessage, LLMToolUseBlock } from '../llm/types.js';
 import { LLMError, describeFailure } from '../llm/errors.js';
 import { policyFromConfig, type RetryInfo } from '../llm/retry.js';
-import { toolsForMode } from '../tools/registry.js';
+import { ToolCatalog } from '../tools/registry.js';
+import { createMcpToolSpecs } from '../tools/mcp/tools.js';
+import type { McpToolDescriptor } from '../tools/mcp/manager.js';
 import { newTaskId } from './taskId.js';
 import { detectionFailureMessage } from '../core/targetRuntime.js';
 import { UserError } from '../util/errors.js';
@@ -125,6 +127,23 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
       runtime.emit({ type: 'notice', message: options.redactor.redact(warning) });
     }
 
+    let mcpTools: McpToolDescriptor[] = [];
+    if (options.mcp) {
+      const statuses = await options.mcp.connectAll({ signal });
+      for (const status of statuses) {
+        if (status.error) {
+          runtime.emit({
+            type: 'notice',
+            message: options.redactor.redact(
+              `MCP server "${status.name}" unavailable: ${status.error}`,
+            ),
+          });
+        }
+      }
+      mcpTools = options.mcp.tools();
+    }
+    const toolCatalog = new ToolCatalog(createMcpToolSpecs(mcpTools));
+
     const system = buildSystemPrompt({
       targetExpression: run.targetExpression,
       targetHosts: run.targetHosts,
@@ -132,6 +151,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
       readOnly: runtime.readOnly,
       ...(run.workspace ? { workspaceRoot: run.workspace.root } : {}),
       contextSources,
+      mcpTools,
     });
 
     const userContent: LLMContentBlock[] = [
@@ -141,8 +161,8 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
       },
     ];
     const retryPolicy = policyFromConfig(options.llmRetry);
-    const taskRun: RunTaskOptions = { ...run, contextSources };
-    const tools = toolsForMode(
+    const taskRun: RunTaskOptions = { ...run, contextSources, toolCatalog };
+    const tools = toolCatalog.definitionsForMode(
       runtime.readOnly,
       Boolean(run.workspace),
       hasTargets,

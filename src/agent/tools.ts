@@ -3,7 +3,7 @@ import type { TaskRecord, TodoItem } from '../core/types.js';
 import type { Redactor } from '../safety/redaction.js';
 import type { ToolExecutor, ToolResult } from '../tools/executor.js';
 import type { ToolContext } from '../tools/executor/types.js';
-import { toolSpec, toolStartInfo, type ToolRisk } from '../tools/registry.js';
+import { toolSpec, toolStartInfo, type ToolCatalog, type ToolRisk } from '../tools/registry.js';
 import type { AgentRuntime } from './runtime.js';
 import type { RunTaskOptions } from './types.js';
 
@@ -41,8 +41,12 @@ export function toolCallDescriptor(
   input: Record<string, unknown>,
   context: ToolContext,
   callId?: string,
+  catalog?: ToolCatalog,
 ): ToolCallDescriptor {
-  const info = toolStartInfo(name, input, name === 'run_command' ? commandRisk(executor, input) : undefined);
+  const commandInfo = name === 'run_command' ? commandRisk(executor, input) : undefined;
+  const info = catalog
+    ? catalog.startInfo(name, input, commandInfo)
+    : toolStartInfo(name, input, commandInfo);
   return {
     name,
     summary: info.summary,
@@ -135,9 +139,16 @@ export function executeTool(
     ...(run.workspace ? { workspace: run.workspace } : {}),
     ...(run.contextSources ? { skills: run.contextSources.skills } : {}),
   };
-  const spec = toolSpec(toolUse.name);
+  const spec = run.toolCatalog?.spec(toolUse.name) ?? toolSpec(toolUse.name);
   const input = toolUse.input ?? {};
-  const descriptor = toolCallDescriptor(executor, toolUse.name, input, context, toolUse.id);
+  const descriptor = toolCallDescriptor(
+    executor,
+    toolUse.name,
+    input,
+    context,
+    toolUse.id,
+    run.toolCatalog,
+  );
 
   return settleToolCall(executor, options.redactor, descriptor, async () => {
     if (signal.aborted) {

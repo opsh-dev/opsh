@@ -804,18 +804,11 @@ const TOOLS: ToolSpec[] = [
 
 const BY_NAME = new Map(TOOLS.map((tool) => [tool.name, tool]));
 
-export function toolSpec(name: string): ToolSpec | undefined {
-  return BY_NAME.get(name);
-}
-
-/** Friendly label; unknown names stay readable instead of disappearing. */
-export function toolLabel(name: string): string {
-  return BY_NAME.get(name)?.label ?? name;
-}
-
-/** Count bucket of a tool; unknown names are `other`. */
-export function toolCountKey(name: string): ToolCountKey {
-  return BY_NAME.get(name)?.count ?? 'other';
+function mcpFallbackLabel(name: string): string {
+  if (!name.startsWith('mcp__')) return name;
+  const parts = name.slice('mcp__'.length).split('__');
+  if (parts.length < 2) return name;
+  return `mcp ${parts[0]}/${parts.slice(1).join('__')}`;
 }
 
 export interface ToolStartInfo {
@@ -828,22 +821,108 @@ export interface ToolStartInfo {
   label: string;
 }
 
+/**
+ * A per-task catalog of built-in tools plus dynamic tools such as MCP tools.
+ * Built-in names always win over dynamic definitions.
+ */
+export class ToolCatalog {
+  private readonly all: readonly ToolSpec[];
+  private readonly byName: Map<string, ToolSpec>;
+
+  constructor(extra: readonly ToolSpec[] = []) {
+    const map = new Map(BY_NAME);
+    const extras: ToolSpec[] = [];
+    for (const spec of extra) {
+      if (map.has(spec.name)) continue;
+      map.set(spec.name, spec);
+      extras.push(spec);
+    }
+    this.byName = map;
+    this.all = extras.length > 0 ? [...TOOLS, ...extras] : TOOLS;
+  }
+
+  spec(name: string): ToolSpec | undefined {
+    return this.byName.get(name);
+  }
+
+  label(name: string): string {
+    return this.byName.get(name)?.label ?? mcpFallbackLabel(name);
+  }
+
+  countKey(name: string): ToolCountKey {
+    return this.byName.get(name)?.count ?? 'other';
+  }
+
+  startInfo(
+    name: string,
+    input: Record<string, unknown>,
+    commandRisk?: ToolRisk,
+  ): ToolStartInfo {
+    const spec = this.byName.get(name);
+    const { risk, detail, verb } = spec?.start(input, name, commandRisk) ?? {
+      detail: mcpFallbackLabel(name),
+    };
+    const label = verb ? `${verb} ${detail}` : detail;
+    return { summary: risk ? `${risk}: ${label}` : label, detail, label, ...(risk ? { risk } : {}) };
+  }
+
+  isParallel(name: string): boolean {
+    return this.byName.get(name)?.parallelSafe === true;
+  }
+
+  /**
+   * Tools offered to the model. Read-only sessions never expose file writes,
+   * uploads/downloads, MCP mutations, or plan approval: in plan mode the plan
+   * is the answer. Unified operations stay available when either a workspace
+   * or a target set exists; the handler rejects a scope that is unavailable.
+   */
+  definitionsForMode(
+    readOnly: boolean,
+    hasWorkspace = false,
+    hasTargets = true,
+    hasSkills = false,
+  ): LLMToolDefinition[] {
+    return this.all.filter((tool) => {
+      if (tool.name === 'use_skill') {
+        if (!hasSkills) return false;
+      } else if (!hasWorkspace && !hasTargets) {
+        return false;
+      }
+      if (tool.requires === 'both' && (!hasWorkspace || !hasTargets)) return false;
+      if (readOnly && !tool.availableInPlan) return false;
+      return true;
+    }).map((tool) => tool.definition);
+  }
+}
+
+export const DEFAULT_TOOL_CATALOG = new ToolCatalog();
+
+export function toolSpec(name: string): ToolSpec | undefined {
+  return DEFAULT_TOOL_CATALOG.spec(name);
+}
+
+/** Friendly label; unknown names stay readable instead of disappearing. */
+export function toolLabel(name: string): string {
+  return DEFAULT_TOOL_CATALOG.label(name);
+}
+
+/** Count bucket of a tool; unknown names are `other`. */
+export function toolCountKey(name: string): ToolCountKey {
+  return DEFAULT_TOOL_CATALOG.countKey(name);
+}
+
 /** Presentation metadata for a tool call before its handler runs. The caller redacts it. */
 export function toolStartInfo(
   name: string,
   input: Record<string, unknown>,
   commandRisk?: ToolRisk,
 ): ToolStartInfo {
-  const { risk, detail, verb } = BY_NAME.get(name)?.start(input, name, commandRisk) ?? {
-    detail: name,
-  };
-  const label = verb ? `${verb} ${detail}` : detail;
-  return { summary: risk ? `${risk}: ${label}` : label, detail, label, ...(risk ? { risk } : {}) };
+  return DEFAULT_TOOL_CATALOG.startInfo(name, input, commandRisk);
 }
 
 /** Names that may run together in one model round. */
 export function isParallelTool(name: string): boolean {
-  return BY_NAME.get(name)?.parallelSafe === true;
+  return DEFAULT_TOOL_CATALOG.isParallel(name);
 }
 
 /**
@@ -857,12 +936,8 @@ export function toolsForMode(
   hasWorkspace = false,
   hasTargets = true,
   hasSkills = false,
+  extraTools: readonly ToolSpec[] = [],
 ): LLMToolDefinition[] {
-  return TOOLS.filter((tool) => {
-    if (!hasWorkspace && !hasTargets) return false;
-    if (tool.name === 'use_skill' && !hasSkills) return false;
-    if (tool.requires === 'both' && (!hasWorkspace || !hasTargets)) return false;
-    if (readOnly && !tool.availableInPlan) return false;
-    return true;
-  }).map((tool) => tool.definition);
+  const catalog = extraTools.length > 0 ? new ToolCatalog(extraTools) : DEFAULT_TOOL_CATALOG;
+  return catalog.definitionsForMode(readOnly, hasWorkspace, hasTargets, hasSkills);
 }

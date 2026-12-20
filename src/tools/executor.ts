@@ -3,9 +3,11 @@ import type { AuditEntry, CommandResult } from '../core/types.js';
 import type { Redactor } from '../safety/redaction.js';
 import { truncateMiddle } from '../util/text.js';
 import { askUser, proposePlan, summarize, updateTodo, useSkill } from './executor/agentTools.js';
+import { auditTool } from './executor/audit.js';
 import { jobOutput, jobStop, jobWait, listJobs } from './executor/jobs.js';
 import { persistOutput, readOutput as readOutputTool } from './executor/outputs.js';
 import { webFetch } from './executor/webfetch.js';
+import type { McpToolDescriptor } from './mcp/manager.js';
 import {
   editFile as editFileTool,
   listFiles as listFilesTool,
@@ -343,6 +345,162 @@ export class ToolExecutor implements ToolRuntime {
 
   webFetch(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
     return webFetch(this.scoped(context), input, context);
+  }
+
+  /** Run one discovered MCP tool after approval, with audit, redaction, and caps. */
+  async mcpTool(
+    descriptor: McpToolDescriptor,
+    input: Record<string, unknown>,
+    context: ToolContext,
+  ): Promise<ToolResult> {
+    const runtime = this.scoped(context);
+    const host = `mcp:${descriptor.server}`;
+    if (!this.options.mcp) {
+      return runtime.blockedResult(
+        descriptor.modelName,
+        [host],
+        'MCP is not available in this workspace.',
+      );
+    }
+    const risk: RiskLevel = descriptor.readOnly ? 'read-only' : 'modifying';
+    const capabilities = descriptor.readOnly ? (['read'] as const) : (['exec'] as const);
+    let argsSummary: string;
+    try {
+      argsSummary = this.options.redactor.redact(JSON.stringify(input));
+    } catch {
+      argsSummary = '(unserializable arguments)';
+    }
+    if (argsSummary.length > 2_000) argsSummary = `${argsSummary.slice(0, 2_000)}…`;
+    const command = `mcp ${descriptor.server}/${descriptor.tool} ${argsSummary}`;
+    const approval = await this.options.approvals.approveMcpCall(
+      {
+        server: descriptor.server,
+        tool: descriptor.tool,
+        args: input,
+        readOnly: descriptor.readOnly,
+        ...(descriptor.description ? { description: descriptor.description } : {}),
+      },
+      context.signal,
+    );
+    const started = Date.now();
+    if (!approval.approved) {
+      await auditTool(runtime, context, {
+        host,
+        command,
+        risk,
+        approvalSource: approval.source,
+        exitCode: null,
+        durationMs: 0,
+        action: 'mcp',
+        scope: 'local',
+        decision: 'deny',
+        rule: 'mcp.call',
+        ...(approval.rule ? { policyRule: approval.rule } : {}),
+        capabilities: approval.capabilities ?? [...capabilities],
+      });
+      return runtime.blockedResult(
+        descriptor.modelName,
+        [host],
+        approval.reason ?? 'MCP tool call denied',
+      );
+    }
+    try {
+      const outcome = await this.options.mcp.callTool(descriptor.server, descriptor.tool, input, {
+        signal: context.signal,
+        maxBytes: Math.max(
+          this.options.config.maxOutputBytes,
+          this.options.config.maxCaptureBytes ?? this.options.config.maxOutputBytes,
+        ),
+      });
+      const redacted = this.options.redactor.redact(outcome.text);
+      const outputId = await persistOutput(runtime, {
+        taskId: context.taskId,
+        host,
+        command: `mcp ${descriptor.server}/${descriptor.tool}`,
+        stdout: redacted,
+        stderr: '',
+        truncated: outcome.truncated,
+      });
+      const display = this.outputForModel(redacted);
+      const durationMs = outcome.durationMs;
+      const result: ToolResult = {
+        tool: descriptor.modelName,
+        ok: outcome.ok,
+        summary: outcome.ok
+          ? `MCP ${descriptor.server}/${descriptor.tool} completed (${durationMs}ms)`
+          : `MCP ${descriptor.server}/${descriptor.tool} returned an error`,
+        results: [
+          {
+            host,
+            status: outcome.ok ? 'ok' : 'failed',
+            exitCode: outcome.ok ? 0 : 1,
+            durationMs,
+            stdout: display.text,
+            stderr: '',
+            ...(outcome.truncated || display.truncated
+              ? { truncated: true, originalBytes: outcome.originalBytes }
+              : {}),
+            ...(outputId ? { outputId } : {}),
+          },
+        ],
+        risk,
+        detail: `${descriptor.server}/${descriptor.tool}`,
+        hosts: [host],
+      };
+      await auditTool(runtime, context, {
+        host,
+        command,
+        risk,
+        approvalSource: approval.source,
+        exitCode: outcome.ok ? 0 : 1,
+        durationMs,
+        action: 'mcp',
+        scope: 'local',
+        decision: 'allow',
+        rule: 'mcp.call',
+        ...(approval.rule ? { policyRule: approval.rule } : {}),
+        capabilities: approval.capabilities ?? [...capabilities],
+      });
+      return result;
+    } catch (error) {
+      const message = this.options.redactor.redact(
+        error instanceof Error ? error.message : String(error),
+      );
+      const durationMs = Date.now() - started;
+      await auditTool(runtime, context, {
+        host,
+        command,
+        risk,
+        approvalSource: approval.source,
+        exitCode: null,
+        durationMs,
+        action: 'mcp',
+        scope: 'local',
+        decision: 'allow',
+        rule: 'mcp.call',
+        ...(approval.rule ? { policyRule: approval.rule } : {}),
+        capabilities: approval.capabilities ?? [...capabilities],
+      });
+      return {
+        tool: descriptor.modelName,
+        ok: false,
+        summary: `MCP ${descriptor.server}/${descriptor.tool} failed: ${message}`,
+        results: [
+          {
+            host,
+            status: 'failed',
+            exitCode: null,
+            durationMs,
+            stdout: '',
+            stderr: '',
+            error: message,
+          },
+        ],
+        risk,
+        detail: `${descriptor.server}/${descriptor.tool}`,
+        hosts: [host],
+      };
+    }
   }
 }
 

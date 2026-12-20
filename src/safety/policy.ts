@@ -140,6 +140,21 @@ const PLAN_RULES: Readonly<Record<StaticCapability, CapabilityRule>> = {
 /** Execution rules depend on scope and risk, not on the tool name. */
 function execRule(request: PolicyRequest): CapabilityRule {
   const risk = request.risk ?? 'modifying';
+  if (request.tool.startsWith('mcp:')) {
+    if (request.mode === 'plan') {
+      return {
+        outcome: 'deny',
+        rule: 'plan.mcp',
+        reason: 'Plan mode blocks MCP tools unless the operator explicitly marked them read-only. Switch to build mode to run them.',
+      };
+    }
+    return {
+      outcome: 'ask',
+      rule: 'mcp.ask',
+      reason: 'MCP tools are external integrations and require approval by default.',
+      obligations: ['audit'],
+    };
+  }
   if (request.mode === 'plan') {
     if (request.scope === 'local') {
       return {

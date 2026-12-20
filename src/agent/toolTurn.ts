@@ -78,6 +78,8 @@ export async function runToolTurn(options: ToolTurnOptions): Promise<ToolTurnRes
   };
 
   const toolConcurrency = Math.max(1, Math.min(8, engine.executor.options.config.concurrency));
+  const parallelSafe = (name: string): boolean =>
+    run.toolCatalog ? run.toolCatalog.isParallel(name) : isParallelTool(name);
 
   for (let index = 0; index < toolUses.length; ) {
     if (signal.aborted) {
@@ -93,10 +95,10 @@ export async function runToolTurn(options: ToolTurnOptions): Promise<ToolTurnRes
     }
     const toolUse = toolUses[index]!;
 
-    if (isParallelTool(toolUse.name)) {
+    if (parallelSafe(toolUse.name)) {
       const group: LLMToolUseBlock[] = [];
       let cursor = index;
-      while (cursor < toolUses.length && isParallelTool(toolUses[cursor]!.name)) {
+      while (cursor < toolUses.length && parallelSafe(toolUses[cursor]!.name)) {
         group.push(toolUses[cursor]!);
         cursor++;
       }

@@ -114,6 +114,8 @@ export class ApprovalManager {
   private mode: ApprovalMode;
   private preset: ApprovalModePreset;
   private readonly deniedCommands = new Set<string>();
+  /** Same denial memory for MCP tools, keyed by server, tool, and arguments. */
+  private readonly deniedMcpCalls = new Set<string>();
   /** Per task: `change` + host pairs the operator allowed. Never persisted. */
   private readonly taskGrants = new Map<string, Set<string>>();
   /** Per task: how often each exact command may still run on a host under the approved plan. */
@@ -431,6 +433,72 @@ export class ApprovalManager {
     }
     this.planGrants.set(planned.taskId, grants);
     return { ...decision, authorized };
+  }
+
+  /**
+   * Approve one MCP tool call. Tools the operator explicitly marked read-only
+   * use the read capability and pass the normal policy; everything else is a
+   * modifying local action that asks in build mode and is blocked in plan mode.
+   */
+  async approveMcpCall(
+    request: { server: string; tool: string; args: Record<string, unknown>; readOnly: boolean; description?: string },
+    signal?: AbortSignal,
+  ): Promise<CommandApprovalResult> {
+    const { server, tool, args, readOnly } = request;
+    const host = `mcp:${server}`;
+    const risk: RiskLevel = readOnly ? 'read-only' : 'modifying';
+    const capabilities: Capability[] = readOnly ? ['read'] : ['exec'];
+    const toolKey = `mcp:${server}:${tool}`;
+    const key = JSON.stringify([server, tool, args]);
+    if (!readOnly && this.deniedMcpCalls.has(key)) {
+      return {
+        approved: false,
+        source: 'policy',
+        reason: 'This MCP tool call was denied earlier in this session and will not be sent again.',
+        rule: 'deny.remembered',
+        capabilities,
+      };
+    }
+    let safeArgs: string;
+    try {
+      safeArgs = JSON.stringify(args, null, 2) ?? '{}';
+    } catch {
+      safeArgs = '(arguments could not be serialized)';
+    }
+    const redactedArgs = this.redactor.redact(safeArgs);
+    const boundedArgs = redactedArgs.length > 8_000 ? `${redactedArgs.slice(0, 8_000)}\n…` : redactedArgs;
+    const result = await this.authorize(
+      {
+        kind: 'mcp',
+        tool: toolKey,
+        scope: 'local',
+        capabilities,
+        risk,
+        hosts: [host],
+        title: `Approve MCP tool ${server}/${tool}?`,
+        detail: (line) => [
+          `Server: ${server}`,
+          `Tool: ${tool}`,
+          `Risk: ${risk}`,
+          line.capabilities,
+          line.policy,
+          ...(request.description
+            ? [`Description: ${this.redactor.redact(request.description)}`]
+            : []),
+          '',
+          'Arguments:',
+          boundedArgs,
+          ...line.grant,
+        ],
+        denied: 'MCP tool call denied by the user.',
+        unattended: 'MCP tool calls',
+      },
+      signal,
+    );
+    if (!readOnly && !result.approved && result.source === 'user') {
+      this.deniedMcpCalls.add(key);
+    }
+    return result;
   }
 
   /** Whole-runbook preview before the first step runs. */
