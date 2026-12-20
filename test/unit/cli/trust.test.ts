@@ -68,6 +68,17 @@ describe('opsh trust', () => {
     expect(output).toContain('\u241b[8mhidden');
   });
 
+  it('escapes bidi and invisible characters in reviewed contents', async () => {
+    await fs.writeFile(
+      path.join(project, '.opsh', 'mcp.yaml'),
+      `${MCP}# \u202e\u200bhidden\n`,
+    );
+    await cmdTrust(['--yes']);
+    expect(output).not.toContain('\u202e');
+    expect(output).not.toContain('\u200b');
+    expect(output).toContain('\\u202e\\u200bhidden');
+  });
+
   it('trusts a project with no covered files without asking', async () => {
     await cmdTrust([]);
     expect(output).not.toContain('──');

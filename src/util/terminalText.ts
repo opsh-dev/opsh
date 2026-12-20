@@ -12,13 +12,17 @@ const CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/;
 const CONTROLS = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
 // Select Graphic Rendition: colors and text attributes only.
 const SGR = /\x1b\[[0-9;:]*m/g;
+// Invisible format controls that can reorder or hide text, including bidi overrides.
+const INVISIBLE = /[\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/;
+const INVISIBLE_G = /[\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g;
 
-/** A visible stand-in: a control picture for C0 and DEL, `\xNN` for C1. */
+/** A visible stand-in: a control picture for C0/DEL, `\xNN` for C1, `\uNNNN` for format controls. */
 function visible(char: string): string {
   const code = char.charCodeAt(0);
   if (code < 0x20) return String.fromCharCode(0x2400 + code);
   if (code === 0x7f) return '\u2421';
-  return `\\x${code.toString(16)}`;
+  if (code <= 0xff) return `\\x${code.toString(16)}`;
+  return `\\u${code.toString(16).padStart(4, '0')}`;
 }
 
 /**
@@ -30,13 +34,14 @@ function visible(char: string): string {
  * being sent to the terminal.
  */
 export function terminalSafe(text: string): string {
-  if (!CONTROL.test(text)) return text;
+  if (!CONTROL.test(text) && !INVISIBLE.test(text)) return text;
   return text
     .replace(/\r\n/g, '\n')
     .replace(/\r$/, '')
     .replace(/\r/g, '\n')
     .replace(SGR, '')
-    .replace(CONTROLS, visible);
+    .replace(CONTROLS, visible)
+    .replace(INVISIBLE_G, visible);
 }
 
 /**
@@ -45,8 +50,11 @@ export function terminalSafe(text: string): string {
  * and lone CR, is shown, so the operator sees exactly what will run.
  */
 export function terminalVisible(text: string): string {
-  if (!CONTROL.test(text)) return text;
-  return text.replace(/\r\n/g, '\n').replace(CONTROLS, visible);
+  if (!CONTROL.test(text) && !INVISIBLE.test(text)) return text;
+  return text
+    .replace(/\r\n/g, '\n')
+    .replace(CONTROLS, visible)
+    .replace(INVISIBLE_G, visible);
 }
 
 export interface TerminalSafeOptions {
