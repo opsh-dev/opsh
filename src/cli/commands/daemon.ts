@@ -7,7 +7,14 @@ import { basicAuth } from '../../protocol/auth.js';
 import { probeDaemon } from '../../protocol/health.js';
 import { clearRegistration, daemonLogPath, ensurePrivateDir } from '../../protocol/registration.js';
 import { requestHttp } from '../../protocol/transport.js';
+import {
+  headlessResultRecord,
+  headlessStartedRecord,
+  serializeHeadlessRecord,
+} from '../../protocol/headless.js';
 import { PROTOCOL_VERSION, type DaemonRegistration, type RunInfo } from '../../protocol/types.js';
+import { loadConfig } from '../../config/loader.js';
+import { Redactor } from '../../safety/redaction.js';
 import { isProcessAlive } from '../../util/process.js';
 import { fail } from '../../startup.js';
 import { parseArgs } from '../args.js';
@@ -277,19 +284,62 @@ async function follow(args: string[]): Promise<void> {
     process.exit(130);
   };
   process.once('SIGINT', onSigint);
+  const json = flags.has('json');
+  let redactor = new Redactor();
+  try {
+    const loaded = await loadConfig();
+    redactor = new Redactor(loaded.config.app.redactionPatterns);
+  } catch {
+    // Redaction defaults are still applied if configuration cannot be loaded.
+  }
   try {
     const runs = await client.request('run.list', {});
     const runInfo = runs.find((entry) => entry.id === runId);
     if (!runInfo) fail(`opsh: run ${runId} was not found.`);
-    const { run } = await followRun(client, runId, {
-      json: flags.has('json'),
+    if (json) {
+      process.stdout.write(serializeHeadlessRecord(headlessStartedRecord(runInfo), redactor));
+    }
+    const result = await followRun(client, runId, {
+      json,
       interactive: !flags.has('no-input') && Boolean(process.stdin.isTTY),
       run: runInfo,
+      redactor,
     });
-    process.exitCode = exitCodeFor(run.status);
-    if (run.error) process.stderr.write(`opsh: ${run.error}\n`);
+    const exitCode = exitCodeFor(result.run.status);
+    if (json) {
+      process.stdout.write(
+        serializeHeadlessRecord(
+          headlessResultRecord({
+            run: result.run,
+            ...(result.task ? { task: result.task } : {}),
+            seq: result.lastSeq + 1,
+            exitCode,
+          }),
+          redactor,
+        ),
+      );
+    }
+    process.exitCode = exitCode;
+    if (result.run.error) process.stderr.write(`opsh: ${result.run.error}\n`);
   } catch (error) {
-    process.stderr.write(`opsh: ${(error as Error).message}\n`);
+    const message = redactor.redact((error as Error).message);
+    if (json) {
+      const runs = await client.request('run.list', {}).catch(() => []);
+      const runInfo = runs.find((entry) => entry.id === runId);
+      if (runInfo) {
+        process.stdout.write(
+          serializeHeadlessRecord(
+            headlessResultRecord({
+              run: { ...runInfo, status: 'failed', error: message },
+              seq: 1,
+              exitCode: 1,
+            }),
+            redactor,
+          ),
+        );
+      }
+    }
+    process.stderr.write(`opsh: ${message}\n`);
     process.exitCode = 1;
   } finally {
     process.removeListener('SIGINT', onSigint);
