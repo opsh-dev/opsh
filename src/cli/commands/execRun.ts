@@ -6,6 +6,12 @@ import { resolveTarget } from '../../core/target.js';
 import { findAnyModel, modelDisplay } from '../../llm/registry.js';
 import type { RunbookDocument } from '../../agent/runbooks.js';
 import type { HeadlessApprovals, RunInfo, RunRequest } from '../../protocol/types.js';
+import {
+  headlessResultRecord,
+  headlessStartedRecord,
+  serializeHeadlessRecord,
+} from '../../protocol/headless.js';
+import { Redactor } from '../../safety/redaction.js';
 import { isApprovalMode } from '../../safety/modes.js';
 import { fail } from '../../startup.js';
 import { exitCodeFor, followRun } from '../daemonRun.js';
@@ -42,6 +48,7 @@ export interface ExecOptions {
 export async function runExec(options: ExecOptions, connect: () => Promise<TaskServer>): Promise<void> {
   const cwd = process.cwd();
   const { config } = await loadConfig({ cwd });
+  const redactor = new Redactor(config.app.redactionPatterns);
   const mode = options.mode && isApprovalMode(options.mode) ? options.mode : config.approval.profile;
   if (config.approval.profile === 'plan' && mode !== 'plan') {
     fail('opsh: approval.profile is plan; build mode is locked by configuration.');
@@ -103,12 +110,20 @@ export async function runExec(options: ExecOptions, connect: () => Promise<TaskS
   }
 
   if (options.detach) {
-    process.stdout.write(options.json ? `${JSON.stringify({ type: 'started', run })}\n` : `${run.id}\n`);
+    process.stdout.write(
+      options.json
+        ? serializeHeadlessRecord(headlessStartedRecord(run), redactor)
+        : `${run.id}\n`,
+    );
     if (!options.json) {
       process.stderr.write(`opsh: running in the daemon. Follow with "opsh daemon follow ${run.id}".\n`);
     }
     await server.close();
     return;
+  }
+
+  if (options.json) {
+    process.stdout.write(serializeHeadlessRecord(headlessStartedRecord(run), redactor));
   }
 
   if (!options.json) {
@@ -125,17 +140,40 @@ export async function runExec(options: ExecOptions, connect: () => Promise<TaskS
   };
   process.once('SIGINT', onSigint);
   try {
-    const result = await followRun(client, run.id, { json: options.json, interactive: false });
+    const result = await followRun(client, run.id, {
+      json: options.json,
+      interactive: false,
+      run,
+      redactor,
+    });
+    const exitCode = exitCodeFor(result.run.status);
     if (options.json) {
-      const task = result.task;
       process.stdout.write(
-        `${JSON.stringify({ type: 'result', status: task?.status ?? result.run.status, summary: task?.summary ?? '', usage: task?.usage })}\n`,
+        serializeHeadlessRecord(
+          headlessResultRecord({
+            run: result.run,
+            ...(result.task ? { task: result.task } : {}),
+            seq: result.lastSeq + 1,
+            exitCode,
+          }),
+          redactor,
+        ),
       );
     }
     if (result.run.error) process.stderr.write(`opsh: ${result.run.error.replace(/^opsh: /, '')}\n`);
-    process.exitCode = exitCodeFor(result.run.status);
+    process.exitCode = exitCode;
   } catch (error) {
-    process.stderr.write(`opsh: ${(error as Error).message}\n`);
+    const message = redactor.redact((error as Error).message);
+    if (options.json) {
+      const failedRun: RunInfo = { ...run, status: 'failed', error: message };
+      process.stdout.write(
+        serializeHeadlessRecord(
+          headlessResultRecord({ run: failedRun, seq: 1, exitCode: 1 }),
+          redactor,
+        ),
+      );
+    }
+    process.stderr.write(`opsh: ${message}\n`);
     process.exitCode = 1;
   } finally {
     process.removeListener('SIGINT', onSigint);

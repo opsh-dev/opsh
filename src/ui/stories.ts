@@ -310,7 +310,7 @@ export const TUI_STORIES: readonly TuiStory[] = [
     description: 'Available release prompt with install and cancel actions.',
     surface: 'upgrade',
     state: {
-      upgradeDialog: { phase: 'available', current: '0.2.4', latest: '0.3.0' },
+      upgradeDialog: { phase: 'available', current: '0.2.4', latest: '0.2.7' },
     },
   },
   {

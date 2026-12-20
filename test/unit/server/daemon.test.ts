@@ -29,6 +29,7 @@ import { runExec } from '../../../src/cli/commands/execRun.js';
 import { startPrivateServer, type TaskServer } from '../../../src/cli/taskServer.js';
 import { AppController } from '../../../src/ui/AppController.js';
 import { exitCodeFor } from '../../../src/cli/daemonRun.js';
+import { cmdDaemon } from '../../../src/cli/commands/daemon.js';
 import { DaemonController } from '../../../src/ui/remote/daemonController.js';
 import type { HostConnections } from '../../../src/ui/remote/types.js';
 import type { ApprovalRequest } from '../../../src/core/types.js';
@@ -806,10 +807,35 @@ describe('opsh exec through the daemon', () => {
     } finally {
       vi.restoreAllMocks();
     }
-    const result = writes.map((line) => JSON.parse(line) as Record<string, unknown>).find((line) => line.type === 'result');
+    const records = writes
+      .flatMap((chunk) => chunk.split('\n').filter(Boolean))
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const started = records.find((line) => line.type === 'started');
+    const result = records.find((line) => line.type === 'result');
+    const events = records.filter((line) => line.type === 'event');
+    for (const record of records) {
+      expect(record.schemaVersion).toBe(1);
+      expect(typeof record.runId).toBe('string');
+      expect('sessionId' in record).toBe(true);
+      expect(typeof record.seq).toBe('number');
+      expect(record).toHaveProperty('data');
+    }
+    expect(started).toMatchObject({ seq: 0, data: { run: { id: expect.any(String) } } });
+    expect(events.every((line) => Number(line.seq) > 0)).toBe(true);
     // No SSH server is reachable here, so the run stops before the model is
     // called, exactly as an in-process `opsh exec` does.
-    expect(result).toMatchObject({ status: 'cancelled', summary: expect.stringContaining('disconnected') });
+    expect(result).toMatchObject({
+      type: 'result',
+      data: {
+        status: 'cancelled',
+        exitReason: 'cancelled',
+        exitCode: exitCodeFor('cancelled'),
+        summary: expect.stringContaining('disconnected'),
+      },
+    });
+    expect(Number(result?.seq)).toBeGreaterThan(
+      Math.max(0, ...events.map((line) => Number(line.seq))),
+    );
     expect(process.exitCode).toBe(exitCodeFor('cancelled'));
     process.exitCode = undefined;
   });
@@ -818,6 +844,53 @@ describe('opsh exec through the daemon', () => {
     expect(exitCodeFor('completed')).toBe(0);
     expect(exitCodeFor('failed')).not.toBe(0);
     expect(exitCodeFor('cancelled')).not.toBe(0);
+  });
+
+  it('streams the same versioned records from daemon follow --json', async () => {
+    responder = () => textResponse('all good');
+    await start();
+    const client = await connect('exec');
+    const started = await client.request('run.start', {
+      kind: 'prompt',
+      prompt: 'check',
+      cwd: workspace,
+      workspaceRoot: workspace,
+      targetExpression: '',
+      targetHosts: [],
+      mode: 'build',
+      approvals: { kind: 'headless', allowModifying: false, allowDestructive: false, allowPlan: false, allowSensitiveRead: false },
+    });
+    const writes: string[] = [];
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      writes.push(String(chunk));
+      return true;
+    });
+    try {
+      await cmdDaemon(['follow', started.id, '--json', '--no-input']);
+    } finally {
+      vi.restoreAllMocks();
+    }
+    const records = writes
+      .flatMap((chunk) => chunk.split('\n').filter(Boolean))
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(records.map((record) => record.type)[0]).toBe('started');
+    expect(records[records.length - 1]).toMatchObject({
+      type: 'result',
+      schemaVersion: 1,
+      runId: started.id,
+      data: { status: 'completed', exitReason: 'completed', exitCode: 0 },
+    });
+    for (const record of records) {
+      expect(record.schemaVersion).toBe(1);
+      expect(record.runId).toBe(started.id);
+      expect(record).toHaveProperty('sessionId');
+      expect(typeof record.seq).toBe('number');
+      expect(record).toHaveProperty('data');
+    }
+    expect(
+      records.slice(1, -1).every((record) => record.type === 'event' && Number(record.seq) > 0),
+    ).toBe(true);
+    process.exitCode = undefined;
   });
 });
 

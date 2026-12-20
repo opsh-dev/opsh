@@ -15,7 +15,7 @@ New here? Start with [Getting started](GETTING-STARTED.md), then add hosts and a
 | [Packages](PACKAGES.md) | Declarative packages for skills, commands, runbooks, and themes |
 | [Runbooks](RUNBOOKS.md) | Saved procedures, variables, targets, and execution |
 | [Daemon](DAEMON.md) | Background runs that survive closing the terminal, and `opsh daemon` |
-| [Local API](API.md) | Public local HTTP/SSE API v1 and the typed `@opsh-dev/opsh/client` client |
+| [Local API](API.md) | Public local HTTP/SSE API v1, the typed client, and the versioned headless JSONL contract |
 | [Security model](../SECURITY.md) | Threat model, enforced controls, and known limits |
 | [Architecture](DESIGN.md) | Layers, state, agent loop, and SSH internals |
 | [Development](DEVELOPMENT.md) | Build, test, project layout, review workflow, and fixtures |

@@ -1,10 +1,31 @@
 import process from 'node:process';
-import type { AgentEvent } from '../agent/types.js';
+import type { EventEnvelope, RunInfo } from '../protocol/types.js';
+import { headlessEventRecord, serializeHeadlessRecord } from '../protocol/headless.js';
+import type { Redactor } from '../safety/redaction.js';
 
-/** Print agent events for one-shot CLI runs, as text or JSON lines. */
-export function headlessEventPrinter(json: boolean): (event: AgentEvent) => void {
-  if (json) return (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
-  return (event) => {
+export interface HeadlessPrinterOptions {
+  json: boolean;
+  run?: RunInfo;
+  redactor?: Redactor;
+}
+
+/** Print run events for one-shot CLI runs, as text or versioned JSON lines. */
+export function headlessEventPrinter(
+  options: HeadlessPrinterOptions,
+): (envelope: EventEnvelope) => void {
+  if (options.json) {
+    return (envelope) => {
+      if (!options.run) return;
+      process.stdout.write(
+        serializeHeadlessRecord(
+          headlessEventRecord(options.run, envelope),
+          options.redactor,
+        ),
+      );
+    };
+  }
+  return (envelope) => {
+    const event = envelope.event;
     switch (event.type) {
       case 'assistant-text':
         if (event.text) process.stdout.write(event.text);
