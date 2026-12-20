@@ -81,6 +81,18 @@ export interface McpManagerOptions {
 const MAX_STDERR_TAIL = 16_000;
 const DEFAULT_MAX_RESULT_BYTES = 1_048_576;
 
+/** Exact configured env/header values that must be masked from MCP diagnostics. */
+export function mcpSecretValues(servers: readonly McpServerConfig[]): string[] {
+  const values = new Set<string>();
+  for (const config of servers) {
+    const entries = config.transport === 'stdio' ? config.env : config.headers;
+    for (const value of Object.values(entries)) {
+      if (value.length >= 4) values.add(value);
+    }
+  }
+  return [...values];
+}
+
 function messageOf(error: unknown): string {
   if (error instanceof Error) return error.message;
   return String(error);
@@ -210,16 +222,10 @@ export class McpManager {
 
   constructor(options: McpManagerOptions) {
     this.workspaceRoot = options.workspaceRoot;
-    const secretValues = new Set<string>();
-    for (const config of options.servers) {
-      const values = config.transport === 'stdio' ? config.env : config.headers;
-      for (const value of Object.values(values)) {
-        if (value.length >= 4) secretValues.add(value);
-      }
-    }
+    const secretValues = mcpSecretValues(options.servers);
     this.redactor =
-      options.redactor && secretValues.size > 0
-        ? options.redactor.withSecrets([...secretValues])
+      options.redactor && secretValues.length > 0
+        ? options.redactor.withSecrets(secretValues)
         : options.redactor;
     for (const config of options.servers) {
       this.states.set(config.name, {
@@ -441,16 +447,22 @@ export class McpManager {
     if (!client) throw new Error(`MCP server "${server}" is not connected`);
     const timeoutMs = options.timeoutMs ?? state.config.timeoutMs;
     const started = Date.now();
-    const result = await withTimeout(
-      client.callTool({ name: tool, arguments: args }, undefined, {
-        timeout: timeoutMs,
-        ...(options.signal ? { signal: options.signal } : {}),
-      }),
-      timeoutMs + 1_000,
-      options.signal,
-    );
+    let result: unknown;
+    try {
+      result = await withTimeout(
+        client.callTool({ name: tool, arguments: args }, undefined, {
+          timeout: timeoutMs,
+          ...(options.signal ? { signal: options.signal } : {}),
+        }),
+        timeoutMs + 1_000,
+        options.signal,
+      );
+    } catch (error) {
+      throw new Error(this.safeMessage(error));
+    }
     const normalized = normalizeToolResult(result);
-    const capped = capBytes(normalized.text, options.maxBytes ?? DEFAULT_MAX_RESULT_BYTES);
+    const redacted = this.redactor ? this.redactor.redact(normalized.text) : normalized.text;
+    const capped = capBytes(redacted, options.maxBytes ?? DEFAULT_MAX_RESULT_BYTES);
     return {
       ok: !normalized.isError,
       text: capped.text,

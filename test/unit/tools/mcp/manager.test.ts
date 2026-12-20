@@ -116,6 +116,22 @@ describe('McpManager', () => {
     expect(status[0]?.error).not.toContain('super-secret-value-12345');
   });
 
+  it('redacts configured secrets from tool results and call errors', async () => {
+    const secret = 'super-secret-value-12345';
+    const mcp = manager({
+      servers: [stdioConfig('fake', { env: { SECRET_TOKEN: secret } })],
+      redactor: new Redactor(),
+    });
+    await mcp.connectAll();
+    const echoed = await mcp.callTool('fake', 'echo', { text: secret });
+    expect(echoed.text).not.toContain(secret);
+    expect(echoed.text).toContain('[REDACTED]');
+    const failure = await mcp.callTool('fake', secret, {}).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).not.toContain(secret);
+    expect((failure as Error).message).toContain('[REDACTED]');
+  });
+
   it('reports disabled servers and refuses calls to them', async () => {
     const mcp = manager({ servers: [stdioConfig('off', { enabled: false })] });
     const statuses = await mcp.connectAll();

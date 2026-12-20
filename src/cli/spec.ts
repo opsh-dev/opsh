@@ -218,7 +218,20 @@ export const COMMAND_SPECS: readonly CliCommandSpec[] = [
   },
   {
     name: 'trust',
-    usage: [{ command: 'trust [path]', summary: 'trust project-scoped configuration for one workspace' }],
+    usage: [
+      {
+        command: 'trust [path] [--yes]',
+        summary: 'review and trust project-scoped configuration for one workspace',
+      },
+    ],
+    optionGroups: [
+      {
+        title: 'trust options',
+        options: [
+          { flags: '--yes', description: 'trust without asking; required when stdin is not a terminal' },
+        ],
+      },
+    ],
     handler: async (args) => (await import('./commands/trust.js')).cmdTrust(args),
   },
   {

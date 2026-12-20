@@ -24,6 +24,25 @@ export interface FollowResult {
   lastSeq: number;
 }
 
+/** A follow that stopped before the run ended, with the last sequence it delivered. */
+export class FollowRunError extends Error {
+  constructor(
+    message: string,
+    readonly lastSeq: number,
+  ) {
+    super(message);
+    this.name = 'FollowRunError';
+  }
+}
+
+/**
+ * Sequence number for a `result` record written after a follow failed: one
+ * past the last delivered event, so the JSON Lines stream stays monotonic.
+ */
+export function resultSeqAfter(error: unknown): number {
+  return (error instanceof FollowRunError ? error.lastSeq : 0) + 1;
+}
+
 /** Exit status for a finished run, matching `opsh exec`. */
 export function exitCodeFor(status: RunInfo['status']): number {
   return status === 'completed' ? 0 : status === 'cancelled' ? 130 : 1;
@@ -96,7 +115,10 @@ export function followRun(client: DaemonClient, runId: string, options: FollowOp
     const stopClose = client.onClose(() => {
       stream.dispose();
       reject(
-        new Error(`the daemon connection closed; the run may still be going. Reattach with "opsh daemon follow ${runId}".`),
+        new FollowRunError(
+          `the daemon connection closed; the run may still be going. Reattach with "opsh daemon follow ${runId}".`,
+          lastSeq,
+        ),
       );
     });
     stream
@@ -106,7 +128,7 @@ export function followRun(client: DaemonClient, runId: string, options: FollowOp
       })
       .catch((error: unknown) => {
         stopClose();
-        reject(error);
+        reject(new FollowRunError(error instanceof Error ? error.message : String(error), lastSeq));
       });
   });
 }

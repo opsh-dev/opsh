@@ -34,7 +34,7 @@ import {
   loadMcpConfig,
   type LoadedMcpConfig,
 } from '../config/mcp.js';
-import { McpManager } from '../tools/mcp/manager.js';
+import { McpManager, mcpSecretValues } from '../tools/mcp/manager.js';
 
 export interface ServiceOptions {
   approver: Approver;
@@ -152,7 +152,10 @@ export async function loadWorkspace(
 export async function createServices(options: ServiceOptions): Promise<Services> {
   const cwd = options.cwd ?? process.cwd();
   const workspace = await loadWorkspace(options);
-  const { config, hostConfigs, redactor } = workspace;
+  const { config, hostConfigs } = workspace;
+  const redactor = workspace.redactor.withSecrets(
+    mcpSecretValues(workspace.mcpConfig.servers),
+  );
   const rules = await loadRiskRules();
   const classifier = new RiskClassifier(rules, {
     policy: config.safety.egress,

@@ -38,14 +38,18 @@ function hashDocument(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
-async function fileFingerprint(file: string): Promise<string> {
+async function readCoveredFile(file: string): Promise<string | undefined> {
   try {
-    const content = await fs.readFile(file);
-    return hashDocument(content.toString('utf8'));
+    return (await fs.readFile(file)).toString('utf8');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing';
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw new UserError(`opsh: could not read ${file}: ${(error as Error).message}`);
   }
+}
+
+async function fileFingerprint(file: string): Promise<string> {
+  const content = await readCoveredFile(file);
+  return content === undefined ? 'missing' : hashDocument(content);
 }
 
 /** Canonical project directory, requiring the path to exist. */
@@ -152,10 +156,70 @@ export async function checkProjectTrust(cwd = process.cwd()): Promise<ProjectTru
   return { state: 'trusted', project, entry, changed: [] };
 }
 
-/** Trust the current contents of `cwd`'s covered project configuration files. */
-export async function trustProject(cwd = process.cwd()): Promise<ProjectTrustEntry> {
+export interface ProjectTrustReviewFile {
+  /** Project-relative path, as recorded in the trust entry. */
+  relative: string;
+  /** Absolute path that was read. */
+  path: string;
+  /** Exact file contents, or undefined when the file does not exist. */
+  content?: string;
+  /** SHA-256 of `content`, or `missing`. */
+  fingerprint: string;
+}
+
+export interface ProjectTrustReview {
+  project: string;
+  /** Current trust state before trusting. */
+  state: ProjectTrustStatus['state'];
+  files: ProjectTrustReviewFile[];
+}
+
+/**
+ * Read every covered project file once, for the operator to review before
+ * trusting. Pass the review's fingerprints to `trustProject` so trust records
+ * exactly the contents that were shown.
+ */
+export async function reviewProjectTrust(cwd = process.cwd()): Promise<ProjectTrustReview> {
+  const project = await canonicalProjectPath(cwd);
+  const { state } = await checkProjectTrust(project);
+  const files: ProjectTrustReviewFile[] = [];
+  for (const relative of TRUSTED_FILES) {
+    const file = trustedFilePath(project, relative);
+    const content = await readCoveredFile(file);
+    files.push({
+      relative,
+      path: file,
+      ...(content !== undefined ? { content } : {}),
+      fingerprint: content === undefined ? 'missing' : hashDocument(content),
+    });
+  }
+  return { project, state, files };
+}
+
+/** Fingerprints of a review, in the shape `trustProject` expects. */
+export function reviewFingerprints(review: ProjectTrustReview): Record<string, string> {
+  return Object.fromEntries(review.files.map((file) => [file.relative, file.fingerprint]));
+}
+
+/**
+ * Trust the current contents of `cwd`'s covered project configuration files.
+ * With `expected`, refuse when any file changed since those fingerprints were
+ * taken, so trust never covers contents the operator did not review.
+ */
+export async function trustProject(
+  cwd = process.cwd(),
+  expected?: Readonly<Record<string, string>>,
+): Promise<ProjectTrustEntry> {
   const project = await canonicalProjectPath(cwd);
   const files = await projectFileFingerprints(project);
+  if (expected) {
+    const changed = TRUSTED_FILES.filter((relative) => expected[relative] !== files[relative]);
+    if (changed.length > 0) {
+      throw new UserError(
+        `opsh: ${changed.join(', ')} changed while it was being reviewed; nothing was trusted. Run "opsh trust" again.`,
+      );
+    }
+  }
   const entry: ProjectTrustEntry = {
     trustedAt: new Date().toISOString(),
     files,

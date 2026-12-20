@@ -2,7 +2,13 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkProjectTrust, trustProject, untrustProject } from '../../../src/config/projectTrust.js';
+import {
+  checkProjectTrust,
+  reviewFingerprints,
+  reviewProjectTrust,
+  trustProject,
+  untrustProject,
+} from '../../../src/config/projectTrust.js';
 import { trustedProjectsPath } from '../../../src/util/paths.js';
 
 describe('project trust', () => {
@@ -70,6 +76,30 @@ describe('project trust', () => {
     await trustProject(project);
     expect(await untrustProject(project)).toBe(true);
     expect(await untrustProject(project)).toBe(false);
+    expect((await checkProjectTrust(project)).state).toBe('untrusted');
+  });
+
+  it('reviews the exact contents and fingerprints that trust records', async () => {
+    await fs.mkdir(path.join(project, '.opsh'), { recursive: true });
+    await fs.writeFile(path.join(project, '.opsh', 'mcp.yaml'), 'version: 1\nservers: {}\n');
+    const review = await reviewProjectTrust(project);
+    expect(review.state).toBe('untrusted');
+    expect(review.files.map((file) => [file.relative, file.content])).toEqual([
+      ['.opsh/mcp.yaml', 'version: 1\nservers: {}\n'],
+      ['.opsh/packages.yaml', undefined],
+    ]);
+    const entry = await trustProject(project, reviewFingerprints(review));
+    expect(entry.files).toEqual(reviewFingerprints(review));
+    expect((await checkProjectTrust(project)).state).toBe('trusted');
+  });
+
+  it('refuses to trust contents that changed after review', async () => {
+    const review = await reviewProjectTrust(project);
+    await fs.mkdir(path.join(project, '.opsh'), { recursive: true });
+    await fs.writeFile(path.join(project, '.opsh', 'packages.yaml'), 'version: 1\npackages: []\n');
+    await expect(trustProject(project, reviewFingerprints(review))).rejects.toThrow(
+      '.opsh/packages.yaml changed while it was being reviewed',
+    );
     expect((await checkProjectTrust(project)).state).toBe('untrusted');
   });
 

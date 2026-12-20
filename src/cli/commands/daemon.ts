@@ -18,7 +18,7 @@ import { Redactor } from '../../safety/redaction.js';
 import { isProcessAlive } from '../../util/process.js';
 import { fail } from '../../startup.js';
 import { parseArgs } from '../args.js';
-import { exitCodeFor, followRun } from '../daemonRun.js';
+import { exitCodeFor, followRun, resultSeqAfter } from '../daemonRun.js';
 
 const USAGE = `Usage:
   opsh daemon start            start the background daemon
@@ -292,10 +292,12 @@ async function follow(args: string[]): Promise<void> {
   } catch {
     // Redaction defaults are still applied if configuration cannot be loaded.
   }
+  let currentRun: RunInfo | undefined;
   try {
     const runs = await client.request('run.list', {});
     const runInfo = runs.find((entry) => entry.id === runId);
     if (!runInfo) fail(`opsh: run ${runId} was not found.`);
+    currentRun = runInfo;
     if (json) {
       process.stdout.write(serializeHeadlessRecord(headlessStartedRecord(runInfo), redactor));
     }
@@ -324,14 +326,17 @@ async function follow(args: string[]): Promise<void> {
   } catch (error) {
     const message = redactor.redact((error as Error).message);
     if (json) {
-      const runs = await client.request('run.list', {}).catch(() => []);
-      const runInfo = runs.find((entry) => entry.id === runId);
+      let runInfo = currentRun;
+      if (!runInfo) {
+        const runs = await client.request('run.list', {}).catch(() => []);
+        runInfo = runs.find((entry) => entry.id === runId);
+      }
       if (runInfo) {
         process.stdout.write(
           serializeHeadlessRecord(
             headlessResultRecord({
               run: { ...runInfo, status: 'failed', error: message },
-              seq: 1,
+              seq: resultSeqAfter(error),
               exitCode: 1,
             }),
             redactor,

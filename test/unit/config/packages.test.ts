@@ -6,6 +6,7 @@ import {
   loadInstalledPackages,
   packageLockKey,
   parsePackageSource,
+  redactPackageSource,
   readPackageManifest,
   hashPackageDirectory,
   writePackageLock,
@@ -84,7 +85,49 @@ describe('package configuration and manifests', () => {
       value: 'github.com/example/pkg',
       ref: 'v1',
     });
+    expect(parsePackageSource('git:github.com/example/pkg@feature/x')).toEqual({
+      kind: 'git',
+      value: 'github.com/example/pkg',
+      ref: 'feature/x',
+    });
+    expect(parsePackageSource('git:https://example.test/pkg@refs/heads/main')).toEqual({
+      kind: 'git',
+      value: 'https://example.test/pkg',
+      ref: 'refs/heads/main',
+    });
+    expect(parsePackageSource('git:git@github.com:example/pkg@feature/x')).toEqual({
+      kind: 'git',
+      value: 'git@github.com:example/pkg',
+      ref: 'feature/x',
+    });
+    expect(parsePackageSource('git:git@github.com:example/pkg')).toEqual({
+      kind: 'git',
+      value: 'git@github.com:example/pkg',
+    });
+    expect(parsePackageSource('git:https://user@example.test/pkg')).toEqual({
+      kind: 'git',
+      value: 'https://user@example.test/pkg',
+    });
     expect(() => parsePackageSource('https://example.test/pkg')).toThrow('git:<repository>');
+  });
+
+  it('redacts URL credentials from package sources for display', () => {
+    expect(redactPackageSource('git:https://user:token@example.test/pkg@v1')).toBe(
+      'git:https://[REDACTED]@example.test/pkg@v1',
+    );
+    expect(redactPackageSource('git:https://example.test/pkg')).toBe('git:https://example.test/pkg');
+    expect(redactPackageSource('./local/pkg')).toBe('./local/pkg');
+  });
+
+  it('rejects package sources npm or git would read as options', () => {
+    expect(() => parsePackageSource('npm:--registry=http://evil.test')).toThrow('must not start with "-"');
+    expect(() => parsePackageSource('npm: -g')).toThrow('must not start with "-"');
+    expect(() => parsePackageSource('git:--upload-pack=touch /tmp/x')).toThrow('starting with "-"');
+    expect(() => parsePackageSource('git:github.com/example/pkg@--orphan')).toThrow('starting with "-"');
+    expect(parsePackageSource('npm:@example/pkg-name@1.0.0-rc.1')).toEqual({
+      kind: 'npm',
+      value: '@example/pkg-name@1.0.0-rc.1',
+    });
   });
 
   it('loads a local package manifest and resolves resource directories', async () => {
@@ -138,6 +181,15 @@ describe('package configuration and manifests', () => {
     await expect(readPackageManifest(pkg)).rejects.toThrow('escapes');
     await writePackage(pkg, { name: 'absolute', opsh: { commands: ['/etc'] } }, {});
     await expect(readPackageManifest(pkg)).rejects.toThrow('relative');
+  });
+
+  it('rejects a symlinked package.json manifest', async () => {
+    const pkg = path.join(root, 'symlink-manifest');
+    await fs.mkdir(pkg, { recursive: true });
+    const outside = path.join(root, 'outside.json');
+    await fs.writeFile(outside, JSON.stringify({ name: 'outside', version: '1.0.0' }));
+    await fs.symlink(outside, path.join(pkg, 'package.json'));
+    await expect(readPackageManifest(pkg)).rejects.toThrow('must be a regular file');
   });
 
   it('warns and skips packages that are not installed or changed', async () => {

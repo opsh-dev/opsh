@@ -270,18 +270,23 @@ async function resolveGitRepository(repository: string, cwd: string): Promise<st
 
 async function cloneGit(repository: string, ref: string | undefined, destination: string, cwd: string): Promise<void> {
   const repo = await resolveGitRepository(repository, cwd);
+  // GIT_TERMINAL_PROMPT=0 covers HTTP credential prompts; BatchMode covers
+  // SSH passphrase and host-key prompts unless the operator supplied their own
+  // GIT_SSH_COMMAND.
+  const env = process.env.GIT_SSH_COMMAND ? {} : { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' };
   await fs.rm(destination, { recursive: true, force: true });
   if (!ref) {
-    await run('git', ['clone', '--depth', '1', repo, destination]);
+    await run('git', ['clone', '--depth', '1', '--', repo, destination], { env });
     return;
   }
   try {
-    await run('git', ['clone', '--depth', '1', '--branch', ref, repo, destination]);
+    await run('git', ['clone', '--depth', '1', '--branch', ref, '--', repo, destination], { env });
     return;
   } catch {
     await fs.rm(destination, { recursive: true, force: true });
   }
-  await run('git', ['clone', '--no-checkout', repo, destination]);
+  await run('git', ['clone', '--no-checkout', '--', repo, destination], { env });
+  // `ref` never starts with `-` (parsePackageSource); `--` here would make it a path.
   await run('git', ['checkout', ref], { cwd: destination });
 }
 
@@ -363,6 +368,7 @@ async function stagePackage(
           '--no-fund',
           '--omit=dev',
           '--loglevel=error',
+          '--',
           parsed.value,
         ],
         {
@@ -495,7 +501,8 @@ export async function updatePackages(options: {
   for (const [key, entry] of Object.entries(lock.packages)) {
     if (options.scope && entry.scope !== options.scope) continue;
     if (options.sources && !options.sources.includes(entry.source)) continue;
-    if (entry.scope === 'project' && !projectTrusted) continue;
+    if (entry.scope === 'user' && declared.failedScopes.user) continue;
+    if (entry.scope === 'project' && (!projectTrusted || declared.failedScopes.project)) continue;
     if (!activeKeys.has(key)) {
       delete lock.packages[key];
       await removeContentAddressedIfUnused(lock, entry.path);

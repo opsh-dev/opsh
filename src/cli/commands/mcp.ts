@@ -10,6 +10,8 @@ import {
 } from '../../config/mcpFile.js';
 import { checkProjectTrust } from '../../config/projectTrust.js';
 import { fail } from '../../startup.js';
+import { loadConfig } from '../../config/loader.js';
+import { Redactor } from '../../safety/redaction.js';
 import { McpManager } from '../../tools/mcp/manager.js';
 import { parseArgs } from '../args.js';
 
@@ -31,8 +33,21 @@ function flagString(flags: Map<string, string | true>, name: string): string | u
   return typeof value === 'string' ? value : undefined;
 }
 
-function createManager(servers: readonly McpServerConfig[], cwd = process.cwd()): McpManager {
-  return new McpManager({ servers, workspaceRoot: cwd });
+async function cliRedactor(): Promise<Redactor> {
+  try {
+    const loaded = await loadConfig({ initialize: false });
+    return new Redactor(loaded.config.app.redactionPatterns);
+  } catch {
+    return new Redactor();
+  }
+}
+
+function createManager(
+  servers: readonly McpServerConfig[],
+  redactor: Redactor,
+  cwd = process.cwd(),
+): McpManager {
+  return new McpManager({ servers, workspaceRoot: cwd, redactor });
 }
 
 function printIssues(issues: readonly string[]): void {
@@ -149,7 +164,7 @@ async function cmdMcpList(args: string[]): Promise<void> {
   const loaded = await loadMcpConfig({ cwd: process.cwd() });
   const issues = formatMcpConfigIssues(loaded);
   if (!json) printIssues(issues);
-  const mcp = createManager(loaded.servers, process.cwd());
+  const mcp = createManager(loaded.servers, await cliRedactor(), process.cwd());
   try {
     const statuses = await mcp.connectAll();
     const byName = new Map(statuses.map((status) => [status.name, status]));
@@ -216,7 +231,7 @@ async function cmdMcpTools(args: string[]): Promise<void> {
   if (!name) fail('opsh: usage: opsh mcp tools <name> [--json]');
   const server = await requireServer(name);
   const json = flags.has('json');
-  const mcp = createManager([server], process.cwd());
+  const mcp = createManager([server], await cliRedactor(), process.cwd());
   try {
     let status;
     try {
@@ -251,7 +266,7 @@ async function cmdMcpTest(args: string[]): Promise<void> {
   const name = positional[0];
   if (!name) fail('opsh: usage: opsh mcp test <name>');
   const server = await requireServer(name);
-  const mcp = createManager([server], process.cwd());
+  const mcp = createManager([server], await cliRedactor(), process.cwd());
   try {
     try {
       const status = await mcp.ensureConnected(name);

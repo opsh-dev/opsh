@@ -131,7 +131,7 @@ MCP server connection failures are reported as task notices and do not stop the 
 ## Safety boundary
 
 - Stdio and HTTP MCP configuration can cause local process execution or network access, so project-scoped `.opsh/mcp.yaml` is ignored until `opsh trust` records its current hash. `opsh trust` stores entries in `~/.local/share/opsh/trusted-projects.json` with mode `0600`.
-- `opsh trust` / `opsh untrust` manage project trust for the current or given directory. In headless contexts, do not trust an untrusted project automatically.
+- `opsh trust` / `opsh untrust` manage project trust for the current or given directory. `opsh trust` prints the exact contents of `.opsh/mcp.yaml` and `.opsh/packages.yaml` and asks before recording their hashes; it refuses if either file changes between the review and the answer. `--yes` skips the question and is required when stdin is not a terminal. In headless contexts, do not trust an untrusted project automatically.
 - Configured HTTP endpoints are operator-configured integrations, like model provider base URLs; tool calls themselves still require approval unless allowlisted as read-only.
 - Treat MCP servers as trusted local software. They run with your user privileges and can inspect files, credentials, and session data available to that user. Review third-party servers before adding them.
 - Redaction patterns apply to errors, arguments, results, and audit entries; configured env/header values are also masked in manager-generated errors.

@@ -840,6 +840,118 @@ describe('opsh exec through the daemon', () => {
     process.exitCode = undefined;
   });
 
+  it('keeps the JSON sequence monotonic when the daemon connection drops mid-run', async () => {
+    await fs.writeFile(
+      hostsPath(),
+      'version: 1\nhosts:\n  - name: web1\n    address: 127.0.0.1\n    user: ops\n    auth:\n      type: agent\n',
+    );
+    responder = () => textResponse('all good');
+    await start();
+    const client = await connect('exec');
+    const writes: string[] = [];
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      const text = String(chunk);
+      writes.push(text);
+      // Drop the connection right after the first event reaches stdout.
+      if (text.includes('"type":"event"')) client.close();
+      return true;
+    });
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    vi.spyOn(process, 'cwd').mockReturnValue(workspace);
+    try {
+      await runExec({
+        task: { kind: 'prompt', prompt: 'check' },
+        target: 'web1',
+        approvals: { kind: 'headless', allowModifying: false, allowDestructive: false, allowPlan: false, allowSensitiveRead: false },
+        json: true,
+        detach: false,
+      }, async () => ({ client, shared: true, close: async () => client.close() }));
+    } finally {
+      vi.restoreAllMocks();
+    }
+    const records = writes
+      .flatMap((chunk) => chunk.split('\n').filter(Boolean))
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const events = records.filter((line) => line.type === 'event');
+    const result = records[records.length - 1];
+    expect(events.length).toBeGreaterThan(0);
+    expect(result).toMatchObject({
+      type: 'result',
+      data: { status: 'failed', exitCode: 1, error: expect.stringContaining('connection closed') },
+    });
+    const seqs = records.map((line) => Number(line.seq));
+    expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
+    expect(new Set(seqs).size).toBe(seqs.length);
+    expect(Number(result?.seq)).toBe(Math.max(...events.map((line) => Number(line.seq))) + 1);
+    expect(process.exitCode).toBe(1);
+    process.exitCode = undefined;
+  });
+
+  it('writes a terminal result record when daemon follow loses its connection', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    responder = async () => {
+      await gate;
+      return textResponse('all good');
+    };
+    await start();
+    const client = await connect('exec');
+    const started = await client.request('run.start', {
+      kind: 'prompt',
+      prompt: 'check',
+      cwd: workspace,
+      workspaceRoot: workspace,
+      targetExpression: '',
+      targetHosts: [],
+      mode: 'build',
+      approvals: { kind: 'headless', allowModifying: false, allowDestructive: false, allowPlan: false, allowSensitiveRead: false },
+    });
+    const originalRequest = DaemonClient.prototype.request;
+    let followClient: DaemonClient | undefined;
+    vi.spyOn(DaemonClient.prototype, 'request').mockImplementation(function (
+      this: DaemonClient,
+      method: Parameters<DaemonClient['request']>[0],
+      params: Parameters<DaemonClient['request']>[1],
+    ) {
+      followClient = this;
+      return originalRequest.call(this, method, params as never);
+    } as DaemonClient['request']);
+    const writes: string[] = [];
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      const text = String(chunk);
+      writes.push(text);
+      if (text.includes('"type":"event"')) followClient?.close();
+      return true;
+    });
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      await cmdDaemon(['follow', started.id, '--json', '--no-input']);
+    } finally {
+      release();
+      vi.restoreAllMocks();
+    }
+    const records = writes
+      .flatMap((chunk) => chunk.split('\n').filter(Boolean))
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const events = records.filter((record) => record.type === 'event');
+    const result = records[records.length - 1];
+    expect(events.length).toBeGreaterThan(0);
+    expect(result).toMatchObject({
+      schemaVersion: 1,
+      runId: started.id,
+      type: 'result',
+      data: { status: 'failed', exitCode: 1, error: expect.stringContaining('connection') },
+    });
+    const seqs = records.map((record) => Number(record.seq));
+    expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
+    expect(new Set(seqs).size).toBe(seqs.length);
+    expect(Number(result?.seq)).toBe(Math.max(...events.map((event) => Number(event.seq))) + 1);
+    expect(process.exitCode).toBe(1);
+    process.exitCode = undefined;
+  });
+
   it('maps run status to exit codes', () => {
     expect(exitCodeFor('completed')).toBe(0);
     expect(exitCodeFor('failed')).not.toBe(0);

@@ -115,6 +115,35 @@ describe('MCP CLI', () => {
     expect(output).not.toContain('Bearer');
   });
 
+  it('redacts configured secrets from connection errors in CLI output', async () => {
+    const secret = 'cli-secret-value-12345';
+    vi.stubEnv('SECRET_TOKEN', secret);
+    await fs.mkdir(path.dirname(mcpPath()), { recursive: true });
+    const script = "process.stderr.write('leak ' + process.env.SECRET_TOKEN, () => process.exit(1))";
+    await fs.writeFile(
+      mcpPath(),
+      [
+        'version: 1',
+        'servers:',
+        '  broken:',
+        '    transport: stdio',
+        `    command: ${JSON.stringify(process.execPath)}`,
+        `    args: [${JSON.stringify('-e')}, ${JSON.stringify(script)}]`,
+        '    env:',
+        '      SECRET_TOKEN: "${SECRET_TOKEN}"',
+        '    timeoutMs: 2000',
+      ].join('\n'),
+    );
+    output = '';
+    await cmdMcp(['list', '--json']);
+    expect(output).not.toContain(secret);
+    expect(output).toContain('[REDACTED]');
+    output = '';
+    await cmdMcp(['test', 'broken']);
+    expect(output).not.toContain(secret);
+    expect(output).toContain('[REDACTED]');
+  });
+
   it('preserves comments and unrelated entries when editing mcp.yaml', async () => {
     await fs.mkdir(path.dirname(mcpPath()), { recursive: true });
     await fs.writeFile(

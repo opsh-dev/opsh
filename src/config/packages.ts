@@ -133,25 +133,48 @@ export interface PackageSourceDescription {
 }
 
 /** Parse a declaration source into local, npm, or git form. */
+/** Git and npm read a leading `-` as an option, never as a repository, ref, or spec. */
+function rejectOptionLike(raw: string, ...parts: string[]): void {
+  if (parts.some((part) => part.startsWith('-'))) {
+    throw new UserError(`git package source "${raw}" must not have a repository or ref starting with "-"`);
+  }
+}
+
 export function parsePackageSource(raw: string): PackageSourceDescription {
   const source = raw.trim();
   if (!source) throw new UserError('package source must not be empty');
   if (source.startsWith('npm:')) {
     const specifier = source.slice('npm:'.length).trim();
     if (!specifier) throw new UserError('npm package source requires a package name or spec');
+    if (specifier.startsWith('-')) {
+      throw new UserError(`npm package source "${raw}" must not start with "-"`);
+    }
     return { kind: 'npm', value: specifier };
   }
   if (source.startsWith('git:')) {
     const rest = source.slice('git:'.length).trim();
     if (!rest) throw new UserError('git package source requires a repository');
-    const slash = Math.max(rest.lastIndexOf('/'), rest.lastIndexOf('\\'));
+    // An @ in URL userinfo or an scp-like `git@host:path` is part of the
+    // repository, not a ref separator. Any later @ separates a ref, which may
+    // itself contain slashes (`@feature/x`, `@refs/heads/main`).
+    let searchStart = 0;
+    const scheme = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.exec(rest);
+    if (scheme) {
+      const authorityStart = scheme[0].length;
+      const pathStart = rest.indexOf('/', authorityStart);
+      searchStart = pathStart < 0 ? rest.length : pathStart;
+    } else if (/^[^/\\@:]+@[^/\\:]+:/.test(rest)) {
+      searchStart = rest.indexOf('@') + 1;
+    }
     const at = rest.lastIndexOf('@');
-    if (at > 0 && at > slash) {
+    if (at > 0 && at >= searchStart) {
       const repository = rest.slice(0, at).trim();
       const ref = rest.slice(at + 1).trim();
       if (!repository || !ref) throw new UserError(`invalid git package source "${raw}"`);
+      rejectOptionLike(raw, repository, ref);
       return { kind: 'git', value: repository, ref };
     }
+    rejectOptionLike(raw, rest);
     return { kind: 'git', value: rest };
   }
   if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(source)) {
@@ -165,6 +188,20 @@ export function parsePackageSource(raw: string): PackageSourceDescription {
 export function packageSourceKind(source: string): PackageSourceDescription['kind'] {
   return parsePackageSource(source).kind;
 }
+
+/** Mask URL userinfo in a package source for display and JSON output. */
+export function redactPackageSource(source: string): string {
+  const trimmed = source.trim();
+  const prefix = trimmed.startsWith('git:') ? 'git:' : '';
+  const rest = prefix ? trimmed.slice(prefix.length) : trimmed;
+  const match = /^([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/.exec(rest);
+  if (!match) return trimmed;
+  const authority = match[2]!;
+  const at = authority.lastIndexOf('@');
+  if (at < 0) return trimmed;
+  return `${prefix}${match[1]}[REDACTED]@${authority.slice(at + 1)}${match[3]}`;
+}
+
 
 /** Read and validate one packages.yaml file. */
 export async function readPackagesFile(
@@ -209,6 +246,7 @@ export async function loadPackageDeclarations(options: {
 } = {}): Promise<{
   declarations: PackageDeclaration[];
   warnings: string[];
+  failedScopes: { user: boolean; project: boolean };
   files: { user: string; project: string; projectTrust?: 'trusted' | 'untrusted' | 'changed' };
 }> {
   const cwd = options.cwd ?? process.cwd();
@@ -218,11 +256,12 @@ export async function loadPackageDeclarations(options: {
   const projectFile = projectPackagesPath(cwd);
   const warnings: string[] = [];
   const declarations: PackageDeclaration[] = [];
+  const failedScopes = { user: false, project: false };
   const seen = new Set<string>();
   const add = (entry: PackageDeclaration): void => {
     const key = `${entry.scope}\0${entry.project ?? ''}\0${entry.source}`;
     if (seen.has(key)) {
-      warnings.push(`packages: ignored duplicate declaration "${entry.source}" (${entry.scope})`);
+      warnings.push(`packages: ignored duplicate declaration "${redactPackageSource(entry.source)}" (${entry.scope})`);
       return;
     }
     seen.add(key);
@@ -235,6 +274,7 @@ export async function loadPackageDeclarations(options: {
       add({ source: entry.source, enabled: entry.enabled !== false, scope: 'user' });
     }
   } catch (error) {
+    failedScopes.user = true;
     warnings.push((error as Error).message);
   }
 
@@ -262,6 +302,7 @@ export async function loadPackageDeclarations(options: {
           });
         }
       } catch (error) {
+        failedScopes.project = true;
         warnings.push((error as Error).message);
       }
     }
@@ -270,6 +311,7 @@ export async function loadPackageDeclarations(options: {
   return {
     declarations,
     warnings,
+    failedScopes,
     files: {
       user: userFile,
       project: projectFile,
@@ -360,6 +402,15 @@ function normalizeManifestResourcePath(value: string, file: string): string {
 /** Read one package.json manifest and its declared resource directories. */
 export async function readPackageManifest(root: string): Promise<PackageManifest> {
   const file = path.join(root, 'package.json');
+  let stat;
+  try {
+    stat = await fs.lstat(file);
+  } catch (error) {
+    throw new UserError(`opsh: invalid package manifest ${file}: ${(error as Error).message}`);
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    throw new UserError(`opsh: invalid package manifest ${file}: must be a regular file`);
+  }
   let raw: unknown;
   try {
     raw = JSON.parse(await fs.readFile(file, 'utf8'));
@@ -509,11 +560,11 @@ export async function loadInstalledPackages(options: PackageLoadOptions = {}): P
     const key = packageLockKey(declaration.scope, declaration.project, declaration.source);
     const entry = lock.packages[key];
     if (!entry) {
-      warnings.push(`packages: "${declaration.source}" is not installed; run "opsh packages update"`);
+      warnings.push(`packages: "${redactPackageSource(declaration.source)}" is not installed; run "opsh packages update"`);
       continue;
     }
     if (entry.source !== declaration.source || entry.scope !== declaration.scope) {
-      warnings.push(`packages: stale lock entry for "${declaration.source}"; run "opsh packages update"`);
+      warnings.push(`packages: stale lock entry for "${redactPackageSource(declaration.source)}"; run "opsh packages update"`);
       continue;
     }
     let hash: string;

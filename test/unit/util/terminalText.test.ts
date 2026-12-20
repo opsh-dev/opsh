@@ -42,6 +42,13 @@ describe('terminalSafe', () => {
     expect(terminalSafe('line\r') + terminalSafe('\nnext')).toBe('line\nnext');
   });
 
+  it('escapes invisible text-reordering characters', () => {
+    const hostile = 'safe\u202espoof\u200b\ufeff';
+    const shown = terminalSafe(hostile);
+    expect(shown).not.toMatch(/[\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/);
+    expect(shown).toBe('safe\\u202espoof\\u200b\\ufeff');
+  });
+
   it('is idempotent', () => {
     const once = terminalSafe('\x1b[31mx\x1b]0;t\x07\r\ny\x9b');
     expect(terminalSafe(once)).toBe(once);
@@ -53,6 +60,12 @@ describe('terminalVisible', () => {
     expect(terminalVisible('rm -rf /tmp/x\rls')).toBe('rm -rf /tmp/x␍ls');
     expect(terminalVisible('echo \x1b[8mhidden\x1b[0m')).toBe('echo ␛[8mhidden␛[0m');
     expect(terminalVisible('a\r\nb\tc')).toBe('a\nb\tc');
+  });
+
+  it('escapes bidi and zero-width characters so text cannot be visually reordered', () => {
+    expect(terminalVisible('echo \u202esafe \u200b')).toBe(
+      'echo \\u202esafe \\u200b',
+    );
   });
 });
 

@@ -5,6 +5,7 @@ import {
   loadPackageDeclarations,
   packageLockKey,
   readPackageLock,
+  redactPackageSource,
   type LoadedPackage,
   type PackageScope,
 } from '../../config/packages.js';
@@ -60,7 +61,7 @@ async function cmdPackagesList(args: string[]): Promise<void> {
     }
     const packageInfo = loadedByKey.get(key);
     rows.push({
-      source: declaration.source,
+      source: redactPackageSource(declaration.source),
       scope: declaration.scope,
       enabled: declaration.enabled,
       state,
@@ -123,7 +124,7 @@ async function cmdPackagesAdd(args: string[]): Promise<void> {
     ...(flags.has('force') ? { force: true } : {}),
   });
   process.stdout.write(
-    `opsh: added package "${result.installed.name}@${result.installed.version}" (${result.installed.source}) to ${result.file}\n`,
+    `opsh: added package "${result.installed.name}@${result.installed.version}" (${redactPackageSource(result.installed.source)}) to ${result.file}\n`,
   );
   if (scope === 'project') {
     const trust = await checkProjectTrust(cwd);
@@ -151,11 +152,11 @@ async function cmdPackagesUpdate(args: string[]): Promise<void> {
   for (const warning of result.warnings) process.stderr.write(`opsh: package warning: ${warning}\n`);
   for (const pkg of result.installed) {
     process.stdout.write(
-      `opsh: updated package "${pkg.name}@${pkg.version}" (${pkg.source}, ${pkg.hash.slice(0, 12)})\n`,
+      `opsh: updated package "${pkg.name}@${pkg.version}" (${redactPackageSource(pkg.source)}, ${pkg.hash.slice(0, 12)})\n`,
     );
   }
   for (const error of result.errors) {
-    process.stderr.write(`opsh: ${error.source}: ${error.message}\n`);
+    process.stderr.write(`opsh: ${redactPackageSource(error.source)}: ${error.message}\n`);
   }
   if (result.installed.length === 0 && result.errors.length === 0) {
     process.stdout.write('opsh: no packages to update.\n');
@@ -181,7 +182,7 @@ async function cmdPackagesRemove(args: string[]): Promise<void> {
   }
   const result = await removePackage(source, { scope, cwd });
   if (!result.removed) fail(`opsh: package "${source}" was not found in ${result.file}.`);
-  process.stdout.write(`opsh: removed package "${source}" from ${result.file}\n`);
+  process.stdout.write(`opsh: removed package "${redactPackageSource(source)}" from ${result.file}\n`);
   if (scope === 'project') projectTrustReminder(cwd);
 }
 
