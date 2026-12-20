@@ -39,7 +39,7 @@ The daemon binds `127.0.0.1` only. Any process running as the same user can read
 
 ## Typed client
 
-The Node.js client is exported from the existing package:
+The Node.js client is exported from the existing package as `@opsh-dev/opsh/client`; the package root resolves to the same module. Importing the package never starts the CLI:
 
 ```ts
 import { connect } from '@opsh-dev/opsh/client';
