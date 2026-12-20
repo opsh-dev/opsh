@@ -133,12 +133,22 @@ export interface PackageSourceDescription {
 }
 
 /** Parse a declaration source into local, npm, or git form. */
+/** Git and npm read a leading `-` as an option, never as a repository, ref, or spec. */
+function rejectOptionLike(raw: string, ...parts: string[]): void {
+  if (parts.some((part) => part.startsWith('-'))) {
+    throw new UserError(`git package source "${raw}" must not have a repository or ref starting with "-"`);
+  }
+}
+
 export function parsePackageSource(raw: string): PackageSourceDescription {
   const source = raw.trim();
   if (!source) throw new UserError('package source must not be empty');
   if (source.startsWith('npm:')) {
     const specifier = source.slice('npm:'.length).trim();
     if (!specifier) throw new UserError('npm package source requires a package name or spec');
+    if (specifier.startsWith('-')) {
+      throw new UserError(`npm package source "${raw}" must not start with "-"`);
+    }
     return { kind: 'npm', value: specifier };
   }
   if (source.startsWith('git:')) {
@@ -150,8 +160,10 @@ export function parsePackageSource(raw: string): PackageSourceDescription {
       const repository = rest.slice(0, at).trim();
       const ref = rest.slice(at + 1).trim();
       if (!repository || !ref) throw new UserError(`invalid git package source "${raw}"`);
+      rejectOptionLike(raw, repository, ref);
       return { kind: 'git', value: repository, ref };
     }
+    rejectOptionLike(raw, rest);
     return { kind: 'git', value: rest };
   }
   if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(source)) {

@@ -87,6 +87,17 @@ describe('package configuration and manifests', () => {
     expect(() => parsePackageSource('https://example.test/pkg')).toThrow('git:<repository>');
   });
 
+  it('rejects package sources npm or git would read as options', () => {
+    expect(() => parsePackageSource('npm:--registry=http://evil.test')).toThrow('must not start with "-"');
+    expect(() => parsePackageSource('npm: -g')).toThrow('must not start with "-"');
+    expect(() => parsePackageSource('git:--upload-pack=touch /tmp/x')).toThrow('starting with "-"');
+    expect(() => parsePackageSource('git:github.com/example/pkg@--orphan')).toThrow('starting with "-"');
+    expect(parsePackageSource('npm:@example/pkg-name@1.0.0-rc.1')).toEqual({
+      kind: 'npm',
+      value: '@example/pkg-name@1.0.0-rc.1',
+    });
+  });
+
   it('loads a local package manifest and resolves resource directories', async () => {
     const pkg = path.join(root, 'pkg');
     await writePackage(

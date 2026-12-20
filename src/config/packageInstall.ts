@@ -272,16 +272,17 @@ async function cloneGit(repository: string, ref: string | undefined, destination
   const repo = await resolveGitRepository(repository, cwd);
   await fs.rm(destination, { recursive: true, force: true });
   if (!ref) {
-    await run('git', ['clone', '--depth', '1', repo, destination]);
+    await run('git', ['clone', '--depth', '1', '--', repo, destination]);
     return;
   }
   try {
-    await run('git', ['clone', '--depth', '1', '--branch', ref, repo, destination]);
+    await run('git', ['clone', '--depth', '1', '--branch', ref, '--', repo, destination]);
     return;
   } catch {
     await fs.rm(destination, { recursive: true, force: true });
   }
-  await run('git', ['clone', '--no-checkout', repo, destination]);
+  await run('git', ['clone', '--no-checkout', '--', repo, destination]);
+  // `ref` never starts with `-` (parsePackageSource); `--` here would make it a path.
   await run('git', ['checkout', ref], { cwd: destination });
 }
 
@@ -363,6 +364,7 @@ async function stagePackage(
           '--no-fund',
           '--omit=dev',
           '--loglevel=error',
+          '--',
           parsed.value,
         ],
         {
