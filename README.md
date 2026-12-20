@@ -108,7 +108,7 @@ opsh
 | [Architecture](docs/DESIGN.md) | Layers, state model, agent loop, and SSH internals |
 | [Contributing](CONTRIBUTING.md) | Setup, pull-request workflow, and local verification |
 
-Full index: [docs/README.md](docs/README.md). Release highlights for this version are in [v0.3.0 release notes](docs/RELEASE-0.3.0.md).
+Full index: [docs/README.md](docs/README.md).
 
 ## Contact
 

@@ -18,7 +18,7 @@ The shared daemon writes `~/.local/share/opsh/daemon/daemon.json` with mode `060
 ```json
 {
   "protocol": 4,
-  "version": "0.3.0",
+  "version": "0.2.6",
   "pid": 1234,
   "url": "http://127.0.0.1:43127",
   "password": "…per-start password…",
@@ -203,7 +203,7 @@ curl -s -u "$AUTH" \
   -H "x-opsh-client-id: example-cli" \
   -H "x-opsh-client-kind: cli" \
   -H "x-opsh-client-pid: $$" \
-  -H "x-opsh-client-version: 0.3.0" \
+  -H "x-opsh-client-version: 0.2.6" \
   -H 'content-type: application/json' \
   -d "{\"cwd\":\"$CWD\",\"expression\":\"all\"}" \
   "$URL/api/target/resolve" | jq
