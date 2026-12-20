@@ -3,6 +3,7 @@ import type { TaskRecord } from '../core/types.js';
 import type { DaemonClient } from '../client/client.js';
 import { RunStream } from '../client/runStream.js';
 import type { Interaction, InteractionReply, RunInfo } from '../protocol/types.js';
+import type { Redactor } from '../safety/redaction.js';
 import { headlessEventPrinter } from './eventPrinter.js';
 import { askApprovalAtTerminal, readTerminalLine } from './terminalPrompts.js';
 
@@ -10,11 +11,17 @@ export interface FollowOptions {
   json: boolean;
   /** Answer approvals and secrets at this terminal. */
   interactive: boolean;
+  /** Run metadata used by the JSON stream envelope. */
+  run: RunInfo;
+  /** Config redactor applied as a final safety net to JSON output. */
+  redactor?: Redactor;
 }
 
 export interface FollowResult {
   run: RunInfo;
   task?: TaskRecord;
+  /** Last delivered daemon sequence number. */
+  lastSeq: number;
 }
 
 /** Exit status for a finished run, matching `opsh exec`. */
@@ -29,10 +36,15 @@ export function exitCodeFor(status: RunInfo['status']): number {
  * daemon's unattended timeout.
  */
 export function followRun(client: DaemonClient, runId: string, options: FollowOptions): Promise<FollowResult> {
-  const print = headlessEventPrinter(options.json);
+  const print = headlessEventPrinter({
+    json: options.json,
+    run: options.run,
+    ...(options.redactor ? { redactor: options.redactor } : {}),
+  });
   const queue: Interaction[] = [];
   let current: { id: string; controller: AbortController } | undefined;
   let task: TaskRecord | undefined;
+  let lastSeq = 0;
 
   const pump = (stream: RunStream): void => {
     if (current || queue.length === 0) return;
@@ -54,13 +66,14 @@ export function followRun(client: DaemonClient, runId: string, options: FollowOp
   return new Promise<FollowResult>((resolve, reject) => {
     const stream = new RunStream(client, runId, {
       event: (envelope) => {
+        if (envelope.seq > lastSeq) lastSeq = envelope.seq;
         if (envelope.event.type === 'task-end') task = envelope.event.task;
-        print(envelope.event);
+        print(envelope);
       },
       end: (run) => {
         stopClose();
         current?.controller.abort();
-        resolve({ run, ...(task ? { task } : {}) });
+        resolve({ run, lastSeq, ...(task ? { task } : {}) });
       },
       interaction: (interaction) => {
         if (!options.interactive) {

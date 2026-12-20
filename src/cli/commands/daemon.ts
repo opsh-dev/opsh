@@ -278,9 +278,13 @@ async function follow(args: string[]): Promise<void> {
   };
   process.once('SIGINT', onSigint);
   try {
+    const runs = await client.request('run.list', {});
+    const runInfo = runs.find((entry) => entry.id === runId);
+    if (!runInfo) fail(`opsh: run ${runId} was not found.`);
     const { run } = await followRun(client, runId, {
       json: flags.has('json'),
       interactive: !flags.has('no-input') && Boolean(process.stdin.isTTY),
+      run: runInfo,
     });
     process.exitCode = exitCodeFor(run.status);
     if (run.error) process.stderr.write(`opsh: ${run.error}\n`);

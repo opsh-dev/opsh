@@ -17,6 +17,7 @@ import { classifyRunbookSteps, checkRunbookTargets } from '../../agent/runbookPl
 import { resolveSecretVariables } from '../../agent/runbookSecrets.js';
 import { createServices } from '../../agent/services.js';
 import { detectionFailureMessage } from '../../core/targetRuntime.js';
+import { HEADLESS_SCHEMA_VERSION } from '../../protocol/headless.js';
 import { isApprovalMode } from '../../safety/modes.js';
 import { projectRunbooksDir, runbooksDir } from '../../util/paths.js';
 import { fail } from '../../startup.js';
@@ -28,6 +29,7 @@ function stepLabel(count: number): string {
 }
 
 export interface RunbookValidationJson {
+  schemaVersion: typeof HEADLESS_SCHEMA_VERSION;
   type: 'runbook-validate';
   ok: boolean;
   runbooks: Array<{
@@ -45,6 +47,7 @@ export function runbookValidationJson(
   validation: RunbookValidation,
 ): RunbookValidationJson {
   return {
+    schemaVersion: HEADLESS_SCHEMA_VERSION,
     type: 'runbook-validate',
     ok: validation.ok,
     runbooks: validation.runbooks.map((runbook) => ({
@@ -319,6 +322,7 @@ export async function cmdRunbook(args: string[]): Promise<void> {
     if (flags.has('json')) {
       process.stdout.write(
         `${JSON.stringify({
+          schemaVersion: HEADLESS_SCHEMA_VERSION,
           type: 'dry-run',
           runbook: runbook.id,
           target: resolvedTarget.expression,

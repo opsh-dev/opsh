@@ -73,6 +73,7 @@ describe('runbook validation output', () => {
 
   it('emits machine-readable JSON', () => {
     expect(runbookValidationJson(validation())).toEqual({
+      schemaVersion: 1,
       type: 'runbook-validate',
       ok: true,
       runbooks: [

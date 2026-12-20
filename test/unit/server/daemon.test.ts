@@ -806,10 +806,35 @@ describe('opsh exec through the daemon', () => {
     } finally {
       vi.restoreAllMocks();
     }
-    const result = writes.map((line) => JSON.parse(line) as Record<string, unknown>).find((line) => line.type === 'result');
+    const records = writes
+      .flatMap((chunk) => chunk.split('\n').filter(Boolean))
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const started = records.find((line) => line.type === 'started');
+    const result = records.find((line) => line.type === 'result');
+    const events = records.filter((line) => line.type === 'event');
+    for (const record of records) {
+      expect(record.schemaVersion).toBe(1);
+      expect(typeof record.runId).toBe('string');
+      expect('sessionId' in record).toBe(true);
+      expect(typeof record.seq).toBe('number');
+      expect(record).toHaveProperty('data');
+    }
+    expect(started).toMatchObject({ seq: 0, data: { run: { id: expect.any(String) } } });
+    expect(events.every((line) => Number(line.seq) > 0)).toBe(true);
     // No SSH server is reachable here, so the run stops before the model is
     // called, exactly as an in-process `opsh exec` does.
-    expect(result).toMatchObject({ status: 'cancelled', summary: expect.stringContaining('disconnected') });
+    expect(result).toMatchObject({
+      type: 'result',
+      data: {
+        status: 'cancelled',
+        exitReason: 'cancelled',
+        exitCode: exitCodeFor('cancelled'),
+        summary: expect.stringContaining('disconnected'),
+      },
+    });
+    expect(Number(result?.seq)).toBeGreaterThan(
+      Math.max(0, ...events.map((line) => Number(line.seq))),
+    );
     expect(process.exitCode).toBe(exitCodeFor('cancelled'));
     process.exitCode = undefined;
   });
