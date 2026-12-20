@@ -82,6 +82,11 @@ describe('protocol schema', () => {
       sessionId: 'ses_abcdefgh',
     });
     expect(parseParams('sessions.list', {})).toEqual({});
+    expect(parseParams('mcp.status', { cwd: '/srv', reconnect: true })).toEqual({
+      cwd: '/srv',
+      reconnect: true,
+    });
+    expect(() => parseParams('mcp.status', { cwd: 'relative' })).toThrow(/absolute/);
   });
 
   it('accepts only well-formed interaction replies', () => {

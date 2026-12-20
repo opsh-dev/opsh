@@ -51,6 +51,19 @@ export interface ProviderChoice {
 }
 
 /** One runbook row; the variables are shown by the follow-up input step. */
+/** One configured MCP server and its discovered tools for /mcp. */
+export interface McpChoice {
+  name: string;
+  source: 'user' | 'project';
+  transport: 'stdio' | 'http';
+  enabled: boolean;
+  state: 'disconnected' | 'connecting' | 'connected' | 'error';
+  toolCount: number;
+  tools: Array<{ name: string; description: string; readOnly: boolean }>;
+  description?: string;
+  error?: string;
+}
+
 export interface RunbookChoice {
   id: string;
   name: string;
@@ -180,6 +193,10 @@ export function menuEmptyMessage(menu: Pick<MenuState, 'kind'>): string {
       return 'No saved sessions';
     case 'runbook':
       return 'No runbooks available';
+    case 'mcp':
+      return 'No MCP servers available';
+    case 'mcp-server':
+      return 'No tools discovered';
     case 'host-pick':
       return 'No hosts available';
     case 'group-pick':
@@ -582,6 +599,51 @@ export function buildRunMenu(): MenuState {
     input: { label: 'Command', value: '', placeholder: '[--sudo] [--timeout 30] df -h' },
     inputFocused: true,
   });
+}
+
+export function buildMcpMenu(
+  servers: readonly McpChoice[],
+  warning?: string,
+): MenuState {
+  return buildMenu(
+    'mcp',
+    'MCP servers',
+    servers.map((server) => {
+      const state = server.enabled ? server.state : 'disabled';
+      const tools = server.state === 'connected' ? ` · ${server.toolCount} tool${server.toolCount === 1 ? '' : 's'}` : '';
+      return {
+        id: `server:${server.name}`,
+        label: server.name,
+        description: `${server.source} · ${server.transport} · ${state}${tools}`,
+      };
+    }),
+    warning ? { warning } : {},
+  );
+}
+
+export function buildMcpServerMenu(server: McpChoice): MenuState {
+  const state = server.enabled ? server.state : 'disabled';
+  const tools =
+    server.state === 'connected'
+      ? ` · ${server.toolCount} tool${server.toolCount === 1 ? '' : 's'}`
+      : '';
+  const meta = `${server.source} · ${server.transport} · ${state}${tools}${server.description ? ` · ${server.description}` : ''}`;
+  const items: MenuItem[] = server.tools.map((tool) => ({
+    id: `tool:${tool.name}`,
+    label: tool.name,
+    description: tool.readOnly
+      ? `read-only${tool.description ? ` · ${tool.description}` : ''}`
+      : `asks${tool.description ? ` · ${tool.description}` : ''}`,
+    section: meta,
+  }));
+  const warning = server.error
+    ? server.error
+    : !server.enabled
+      ? 'Disabled in MCP configuration'
+      : server.state === 'connected' && items.length === 0
+        ? 'No tools discovered'
+        : undefined;
+  return buildMenu('mcp-server', server.name, items, warning ? { warning } : {});
 }
 
 export function buildRunbooksMenu(runbooks: readonly RunbookChoice[]): MenuState {

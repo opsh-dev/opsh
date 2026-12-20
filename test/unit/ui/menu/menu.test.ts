@@ -8,6 +8,8 @@ import {
   buildHostPickMenu,
   buildHostsMenu,
   buildModelMenu,
+  buildMcpMenu,
+  buildMcpServerMenu,
   buildPolicyMenu,
   buildProviderMenu,
   buildProviderModelMenu,
@@ -445,6 +447,68 @@ describe('command menu builders', () => {
     expect(filterMenuItems(items, '').map((item) => item.id)).toEqual(['a', 'o']);
   });
 
+  it('builds /mcp server and tool menus', () => {
+    const servers = [
+      {
+        name: 'docs',
+        source: 'user' as const,
+        transport: 'stdio' as const,
+        enabled: true,
+        state: 'connected' as const,
+        toolCount: 1,
+        tools: [{ name: 'search', description: 'Search docs', readOnly: true }],
+        description: 'Docs tools',
+      },
+      {
+        name: 'ops',
+        source: 'project' as const,
+        transport: 'http' as const,
+        enabled: true,
+        state: 'error' as const,
+        toolCount: 0,
+        tools: [],
+        error: 'connection refused',
+      },
+    ];
+    const menu = buildMcpMenu(servers, '1 configuration warning');
+    expect(menu.warning).toBe('1 configuration warning');
+    expect(menu.items.map((item) => item.id)).toEqual(['server:docs', 'server:ops']);
+    expect(menu.items[0]?.description).toContain('connected · 1 tool');
+    expect(menu.items[1]?.description).toContain('error');
+
+    const detail = buildMcpServerMenu(servers[0]!);
+    expect(detail.title).toBe('docs');
+    expect(detail.items[0]).toMatchObject({
+      label: 'search',
+      description: 'read-only · Search docs',
+    });
+    expect(detail.items[0]?.section).toContain('Docs tools');
+    expect(buildMcpServerMenu(servers[1]!).warning).toBe('connection refused');
+    expect(menuEmptyMessage({ kind: 'mcp' })).toBe('No MCP servers available');
+    expect(menuEmptyMessage({ kind: 'mcp-server' })).toBe('No tools discovered');
+  });
+
+  it('opens MCP server details from /mcp', () => {
+    const { controller, store } = makeController({
+      mcpServers: [
+        {
+          name: 'docs',
+          source: 'user',
+          transport: 'stdio',
+          enabled: true,
+          state: 'connected',
+          toolCount: 1,
+          tools: [{ name: 'search', description: '', readOnly: true }],
+        },
+      ],
+    });
+    controller.open('mcp');
+    expect(store.getSnapshot().menu?.kind).toBe('mcp');
+    controller.choose();
+    expect(store.getSnapshot().menu?.kind).toBe('mcp-server');
+    expect(store.getSnapshot().menu?.title).toBe('docs');
+  });
+
   it('groups the /hosts actions and drops the separate list item', () => {
     const menu = buildHostsMenu();
     expect(menu.items.some((item) => item.id === 'list')).toBe(false);
@@ -470,6 +534,8 @@ function makeController(
     models?: ModelChoice[];
     removableModels?: ModelChoice[];
     providers?: ProviderChoice[];
+    mcpServers?: Parameters<typeof buildMcpMenu>[0];
+    mcpIssues?: string[];
   } = {},
 ) {
   const store = new UIStore();
@@ -512,6 +578,8 @@ function makeController(
     models: () => options.models ?? [],
     removableModels: () => options.removableModels ?? [],
     providers: () => options.providers ?? [],
+    mcpServers: () => options.mcpServers ?? [],
+    mcpIssues: () => options.mcpIssues ?? [],
     sessions: () => [],
     currentSessionId: () => undefined,
     newSession,

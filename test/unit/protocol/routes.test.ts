@@ -41,6 +41,7 @@ const samples: { [M in Method]: Params<M> } = {
   'hosts.disconnect': { cwd: '/srv', host: 'web1' },
   'hosts.reconnect': { cwd: '/srv', host: 'web1' },
   'context.refresh': { cwd: '/srv' },
+  'mcp.status': { cwd: '/srv', reconnect: true },
 };
 
 describe('daemon route table', () => {

@@ -36,6 +36,8 @@ import { UpdateController } from './updateController.js';
 import { UiPreferences } from './preferences.js';
 import { loadCustomThemes } from './theme.js';
 import { loadWorkspace } from '../agent/services.js';
+import { formatMcpConfigIssues, loadMcpConfig, type LoadedMcpConfig } from '../config/mcp.js';
+import type { McpStatusResult } from '../protocol/types.js';
 import type { TaskServer } from '../client/discovery.js';
 import { DaemonController } from './remote/daemonController.js';
 import { LocalHostInventory } from './remote/hostInventory.js';
@@ -65,7 +67,7 @@ import {
   type RunbookDraft,
   type RunbookSaveLocation,
 } from '../agent/runbookSave.js';
-import type { RunbookChoice } from './menu/menu.js';
+import type { McpChoice, RunbookChoice } from './menu/menu.js';
 import type { TranscriptItem } from './transcript/types.js';
 import type { HostView } from '../core/types.js';
 
@@ -161,6 +163,7 @@ export class AppController {
     config: () => this.config,
     redactor: () => this.redactor,
     customCommands: () => this.customCommands,
+    mcp: () => ({ servers: this.mcpChoices(), issues: this.mcpIssues() }),
   });
   readonly updates = new UpdateController({
     ...this.uiDeps,
@@ -213,6 +216,8 @@ export class AppController {
     saveRunbookFromTurn: (turnId) => this.saveRunbookFromTurn(turnId),
     chooseRunbookSaveLocation: (location) => this.chooseRunbookSaveLocation(location),
     providers: () => this.models.providers(),
+    mcpServers: () => this.mcpChoices(),
+    mcpIssues: () => this.mcpIssues(),
     sessions: () => [...this.sessions.choices()],
     currentSessionId: () => this.sessions.currentId(),
     treeTurns: () => this.sessions.treeTurns(),
@@ -302,6 +307,8 @@ export class AppController {
   private groups: string[] = [];
   private runbooks: RunbookDocument[] = [];
   private customCommands: CustomCommand[] = [];
+  private mcpConfig!: LoadedMcpConfig;
+  private mcpStatus?: McpStatusResult;
   private pendingRunbookSave?: { draft: RunbookDraft; suggestedId: string };
   private privateKeys: string[] = [];
   private projectHostNames = new Set<string>();
@@ -414,6 +421,8 @@ export class AppController {
       this.config = services.config;
       this.configFile = services.configFile;
       this.projectFile = services.projectFile;
+      this.mcpConfig = services.mcpConfig;
+      this.mcpStatus = undefined;
       this.warnings = [...services.warnings, ...themeLoad.warnings];
       this.projectHostNames = services.projectHostNames;
       this.hostConfigs = services.hostConfigs;
@@ -714,8 +723,69 @@ export class AppController {
       void this.openRunbooksMenu();
       return;
     }
+    if (kind === 'mcp') {
+      void this.openMcpMenu();
+      return;
+    }
     if (kind === 'model') refreshModelCatalogIfStale();
     this.menu.open(kind, args, anchor);
+  }
+
+  private mcpChoices(): McpChoice[] {
+    if (this.mcpStatus) {
+      return this.mcpStatus.servers.map((server) => ({
+        name: server.name,
+        source: server.source,
+        transport: server.transport,
+        enabled: server.enabled,
+        state: server.state,
+        toolCount: server.toolCount,
+        tools: server.tools.map((tool) => ({ ...tool })),
+        ...(server.description ? { description: server.description } : {}),
+        ...(server.error ? { error: server.error } : {}),
+      }));
+    }
+    return this.mcpConfig.servers.map((server) => ({
+      name: server.name,
+      source: server.source,
+      transport: server.transport,
+      enabled: server.enabled,
+      state: 'disconnected' as const,
+      toolCount: 0,
+      tools: server.readOnlyTools.map((name) => ({
+        name,
+        description: 'configured read-only allowlist',
+        readOnly: true,
+      })),
+      ...(server.description ? { description: server.description } : {}),
+    }));
+  }
+
+  private mcpIssues(): string[] {
+    if (this.mcpStatus) {
+      return [
+        ...this.mcpStatus.problems.map(
+          (problem) => `${problem.name} (${problem.source}): ${problem.error}`,
+        ),
+        ...this.mcpStatus.warnings,
+      ];
+    }
+    return formatMcpConfigIssues(this.mcpConfig);
+  }
+
+  private async openMcpMenu(): Promise<void> {
+    const cwd = this.state.workspaceRoot || process.cwd();
+    try {
+      this.mcpConfig = await loadMcpConfig({ cwd });
+      if (this.server) {
+        this.mcpStatus = await this.server.client.request('mcp.status', { cwd });
+      } else {
+        this.mcpStatus = undefined;
+      }
+    } catch (error) {
+      this.notice(`Could not load MCP status: ${(error as Error).message}`, 'warn');
+    }
+    this.menu.open('mcp');
   }
 
   private runbookChoices(): RunbookChoice[] {
@@ -986,7 +1056,24 @@ export class AppController {
 
   private async reloadContextSources(): Promise<void> {
     const warnings = await this.reloadCustomCommands();
-    await this.reporter.reloadContext(this.customCommands.length, warnings);
+    const cwd = this.state.workspaceRoot || process.cwd();
+    try {
+      this.mcpConfig = await loadMcpConfig({ cwd });
+      if (this.server) {
+        this.mcpStatus = await this.server.client.request('mcp.status', { cwd, reconnect: true });
+      } else {
+        this.mcpStatus = undefined;
+      }
+    } catch (error) {
+      warnings.push(`could not reload MCP configuration: ${(error as Error).message}`);
+      this.mcpStatus = undefined;
+    }
+    if (this.mcpConfig) warnings.push(...this.mcpIssues());
+    await this.reporter.reloadContext(
+      this.customCommands.length,
+      warnings,
+      this.mcpConfig?.servers.length ?? 0,
+    );
   }
 
   async handleSlash(raw: string): Promise<void> {

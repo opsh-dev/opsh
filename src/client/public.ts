@@ -8,6 +8,7 @@ import type {
   HostSummary,
   Interaction,
   InteractionReply,
+  McpStatusResult,
   PromptRunRequest,
   RunInfo,
   RunRequest,
@@ -28,6 +29,7 @@ export type {
   HostSummary,
   Interaction,
   InteractionReply,
+  McpStatusResult,
   RunInfo,
   RunRequest,
   TargetResolutionResult,
@@ -172,6 +174,11 @@ export class OpshClient {
 
   listRuns(filter: { sessionId?: string; active?: boolean } = {}): Promise<RunInfo[]> {
     return this.client.request('run.list', filter);
+  }
+
+  /** Configured MCP servers, their tools, and connection state for one directory. */
+  mcpStatus(cwd: string, options: { reconnect?: boolean } = {}): Promise<McpStatusResult> {
+    return this.client.request('mcp.status', { cwd, ...options });
   }
 
   cancelRun(runId: string): Promise<RunInfo> {

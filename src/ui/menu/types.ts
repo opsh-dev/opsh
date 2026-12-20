@@ -29,7 +29,9 @@ export type MenuKind =
   | 'host-actions'
   | 'groups'
   | 'group-actions'
-  | 'sidebar-actions';
+  | 'sidebar-actions'
+  | 'mcp'
+  | 'mcp-server';
 
 export interface MenuItem {
   id: string;
@@ -60,6 +62,8 @@ export interface MenuArgs {
   group?: string;
   /** Catalog provider whose models are shown. */
   provider?: string;
+  /** MCP server whose tools are shown. */
+  mcpServer?: string;
   /** Selected tab in a tabbed menu. */
   tab?: string;
   /** Session turn targeted by a transcript context menu. */

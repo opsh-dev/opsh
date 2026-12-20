@@ -12,6 +12,8 @@ import {
   buildHostPickMenu,
   buildHostsMenu,
   buildModelMenu,
+  buildMcpMenu,
+  buildMcpServerMenu,
   buildPaletteMenu,
   buildPolicyMenu,
   buildProviderMenu,
@@ -36,6 +38,7 @@ import {
   PROVIDERS_MENU_ITEM,
   REMOVE_CONFIGURED_MENU_ITEM,
   SET_KEY_MENU_ITEM,
+  type McpChoice,
   type ModelChoice,
   type ProviderChoice,
   type RunbookChoice,
@@ -66,6 +69,8 @@ export interface MenuDeps extends UiStateDeps, UiNoticeDeps, UiErrorDeps {
   closeSessionTab: (id: string) => void;
   resumeSession: (id: string) => Promise<void>;
   providers: () => ProviderChoice[];
+  mcpServers: () => readonly McpChoice[];
+  mcpIssues: () => readonly string[];
   applyTarget: (expression: string) => void;
   selectModel: (id: string) => Promise<void>;
   ensureProviderKey: (providerId: string) => Promise<boolean>;
@@ -596,6 +601,39 @@ export function menuDefinitions(
     'sidebar-actions': {
       build: () => buildSidebarActionsMenu(),
       choose: (item, menu) => runCollectionAction(item.id, menu),
+    },
+    mcp: {
+      build: () => {
+        const servers = deps.mcpServers();
+        if (servers.length === 0) {
+          deps.notice(
+            'No MCP servers configured. Add one with "opsh mcp add" or edit ~/.config/opsh/mcp.yaml.',
+            'warn',
+          );
+          return undefined;
+        }
+        const issues = deps.mcpIssues();
+        return buildMcpMenu(
+          servers,
+          issues.length > 0
+            ? `${issues.length} configuration warning${issues.length === 1 ? '' : 's'}; see /context or "opsh mcp list".`
+            : undefined,
+        );
+      },
+      choose: (item) => {
+        if (!item.id.startsWith('server:')) return;
+        nav.push('mcp-server', { mcpServer: item.id.slice('server:'.length) });
+      },
+    },
+    'mcp-server': {
+      build: (args) => {
+        const server = deps.mcpServers().find((entry) => entry.name === args.mcpServer);
+        if (!server) {
+          deps.error(`MCP server "${args.mcpServer ?? ''}" is no longer configured.`);
+          return undefined;
+        }
+        return buildMcpServerMenu(server);
+      },
     },
   };
 }

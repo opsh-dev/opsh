@@ -45,6 +45,7 @@ export const METHOD_ROUTES: Readonly<Record<Method, MethodRoute>> = {
   'hosts.disconnect': { http: 'POST', path: '/api/hosts/disconnect' },
   'hosts.reconnect': { http: 'POST', path: '/api/hosts/reconnect' },
   'context.refresh': { http: 'POST', path: '/api/context/refresh' },
+  'mcp.status': { http: 'POST', path: '/api/mcp/status', body: ['cwd', 'reconnect'] },
 };
 
 export const METHODS = Object.keys(METHOD_ROUTES) as Method[];

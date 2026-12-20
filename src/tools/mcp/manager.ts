@@ -33,6 +33,7 @@ export interface McpServerStatus {
   state: McpConnectionState;
   toolCount: number;
   tools: McpToolSummary[];
+  description?: string;
   error?: string;
 }
 
@@ -385,6 +386,7 @@ export class McpManager {
         description: tool.description ?? '',
         readOnly: state.config.readOnlyTools.includes(tool.name),
       })),
+      ...(state.config.description ? { description: state.config.description } : {}),
       ...(state.error ? { error: state.error } : {}),
     };
   }

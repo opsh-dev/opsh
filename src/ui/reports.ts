@@ -13,6 +13,7 @@ import { shortenHomePath } from '../util/paths.js';
 import { GLYPHS } from './design.js';
 import { countLabel, formatContextUsage, formatDuration, formatStatus, formatTokens } from './format.js';
 import type { UiErrorDeps, UiNoticeDeps, UiStateDeps } from './controllerDeps.js';
+import type { McpChoice } from './menu/menu.js';
 
 export interface ReporterDeps extends UiStateDeps, UiNoticeDeps, UiErrorDeps {
   hostCount: () => number;
@@ -24,6 +25,7 @@ export interface ReporterDeps extends UiStateDeps, UiNoticeDeps, UiErrorDeps {
   config: () => OpshConfig;
   redactor: () => Redactor;
   customCommands: () => readonly CustomCommand[];
+  mcp?: () => { servers: readonly McpChoice[]; issues: readonly string[] };
 }
 
 function contextMessageText(content: LLMMessage['content']): string {
@@ -132,6 +134,21 @@ export class Reporter {
         `  /${command.name} (${command.scope})  ${shortenHomePath(command.path)}  · ${command.description}`,
       );
     }
+    const mcp = this.deps.mcp?.();
+    if (mcp) {
+      for (const server of mcp.servers) {
+        const state = server.enabled ? server.state : 'disabled';
+        const tools =
+          server.state === 'connected'
+            ? ` · ${server.toolCount} tool${server.toolCount === 1 ? '' : 's'}`
+            : '';
+        lines.push(
+          `  MCP ${server.name} (${server.source}, ${server.transport}) ${state}${tools}${server.description ? ` · ${server.description}` : ''}`,
+        );
+        if (server.error) lines.push(`    error: ${server.error}`);
+      }
+      for (const issue of mcp.issues) lines.push(`  MCP warning: ${issue}`);
+    }
     for (const warning of sources.warnings) lines.push(`  warning: ${warning}`);
     return lines.join('\n');
   }
@@ -150,15 +167,17 @@ export class Reporter {
         warnings: [`could not load context sources: ${(error as Error).message}`],
       };
     }
+    const mcpServers = this.deps.mcp?.().servers.length ?? 0;
     const sourceCount = countLabel(
-      sources.instructions.length + sources.skills.length + commands.length,
+      sources.instructions.length + sources.skills.length + commands.length + mcpServers,
       'context source',
     );
     if (
       messages.length === 0 &&
       sources.instructions.length === 0 &&
       sources.skills.length === 0 &&
-      commands.length === 0
+      commands.length === 0 &&
+      mcpServers === 0
     ) {
       this.deps.openReport(
         'Agent context',
@@ -188,6 +207,7 @@ export class Reporter {
   async reloadContext(
     commands = 0,
     extraWarnings: readonly string[] = [],
+    mcpServers = 0,
   ): Promise<void> {
     try {
       const sources = await this.loadSources();
@@ -197,8 +217,9 @@ export class Reporter {
       const files = countLabel(sources.instructions.length, 'AGENTS.md file');
       const skills = countLabel(sources.skills.length, 'skill');
       const commandLabel = countLabel(commands, 'custom command');
+      const mcpLabel = countLabel(mcpServers, 'MCP server');
       this.deps.notice(
-        `Context reloaded: ${files}, ${skills}, ${commandLabel}.`,
+        `Context reloaded: ${files}, ${skills}, ${commandLabel}, ${mcpLabel}.`,
         'success',
       );
     } catch (error) {
