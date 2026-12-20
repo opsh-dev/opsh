@@ -26,6 +26,7 @@ export const BUILTIN_COMMAND_NAMES = [
   'upgrade',
   'sidebar',
   'hosts',
+  'mcp',
   'audit',
   'stop',
   'context',

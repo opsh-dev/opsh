@@ -732,6 +732,7 @@ export class AppController {
   }
 
   private mcpChoices(): McpChoice[] {
+    if (!this.mcpConfig && !this.mcpStatus) return [];
     if (this.mcpStatus) {
       return this.mcpStatus.servers.map((server) => ({
         name: server.name,
@@ -745,6 +746,7 @@ export class AppController {
         ...(server.error ? { error: server.error } : {}),
       }));
     }
+    if (!this.mcpConfig) return [];
     return this.mcpConfig.servers.map((server) => ({
       name: server.name,
       source: server.source,
@@ -770,6 +772,7 @@ export class AppController {
         ...this.mcpStatus.warnings,
       ];
     }
+    if (!this.mcpConfig) return [];
     return formatMcpConfigIssues(this.mcpConfig);
   }
 
