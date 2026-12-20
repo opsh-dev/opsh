@@ -9,7 +9,8 @@ function host(): CommandsHost {
     error: vi.fn(),
     finishCommand: vi.fn(),
     showStatus: vi.fn(),
-    showContext: vi.fn(),
+    showContext: vi.fn(async () => undefined),
+    reloadContext: vi.fn(async () => undefined),
     upgrade: vi.fn(async () => undefined),
     runBtw: vi.fn(async () => undefined),
     toggleSidebar: vi.fn(),
@@ -47,6 +48,13 @@ describe('slash command dispatch', () => {
     const commands = host();
     await dispatchSlash('/runbooks', commands);
     expect(commands.openMenu).toHaveBeenCalledWith('runbook');
+  });
+
+  it('dispatches /reload to refresh context sources', async () => {
+    const commands = host();
+    await dispatchSlash('/reload', commands);
+    expect(commands.reloadContext).toHaveBeenCalledTimes(1);
+    expect(commands.finishCommand).not.toHaveBeenCalled();
   });
 
   it('dispatches /upgrade without folding it into a report', async () => {
