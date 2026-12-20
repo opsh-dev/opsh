@@ -33,6 +33,9 @@ CLI (src/cli.ts → src/cli/commands/)
   └─ TUI (src/ui/App.tsx → AppController.ts)
         ├─ ui/remote/           task server client: runs, approvals, host status, inventory
         │
+        ├─ config/packages.ts   package declarations, manifests, lock, hashes, resource discovery
+        ├─ config/packageInstall.ts  local/npm/git staging and package command operations
+        ├─ config/projectTrust.ts    project MCP/packages config trust hashes
         ├─ agent/services.ts    config/SSH/tool assembly shared by TUI and CLI
         ├─ agent/headless.ts    flag-based HeadlessApprover for non-interactive runs
         ├─ agent/runbooks.ts    runbook schema, loading, variables, step target narrowing
@@ -188,6 +191,10 @@ decisions, tool results, or audit records, and listener failures are isolated so
 they never block execution. They are the seam for future integrations before any
 external plugin runtime is considered; they are not a second execution path and
 must not weaken safety controls.
+
+### Declarative packages
+
+`src/config/packages.ts` loads user `packages.yaml` and, only when `.opsh/packages.yaml` is covered by project trust, project declarations. A lock under `~/.local/share/opsh/packages/lock.json` maps each declaration to its installed path, name, version, and SHA-256 tree hash. `src/config/packageInstall.ts` stages local paths directly and npm/git sources through argv-only child processes (`npm install --ignore-scripts` and `git clone`, no shell), strips `.git`, and stores npm/git copies content-addressed under `packages/installed/<hash>/`. Loading hashes the package directory again, skips changed content with a warning, reads `package.json` (`opsh` paths or conventional `skills/`, `commands/`, `runbooks/`, `themes/` directories), verifies resources stay inside the real package root, and returns them to the existing loaders. No package code executes. Precedence is user packages, user local files, project packages, project local files; `/context`, `/status`, `/packages`, and `/reload` expose package state and provenance.
 
 ### MCP integration
 

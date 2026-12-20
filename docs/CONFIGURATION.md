@@ -10,6 +10,7 @@
 | User configuration | `~/.config/opsh/config.yaml` |
 | Project override | `./opsh.yaml` in the current directory |
 | MCP servers | `~/.config/opsh/mcp.yaml` and, when trusted, `<workspace>/.opsh/mcp.yaml` |
+| Packages | `~/.config/opsh/packages.yaml` and, when trusted, `<workspace>/.opsh/packages.yaml` |
 | API keys | Environment variables named by `apiKeyEnv`, then `~/.local/share/opsh/auth.json` |
 
 `$XDG_CONFIG_HOME` replaces `~/.config`, and `$XDG_DATA_HOME` replaces `~/.local/share`.
@@ -24,11 +25,11 @@ Merge behavior:
 - `app.redactionPatterns` are additive. A project file can extend the built-in patterns but cannot weaken them.
 - Arrays such as `llm.models` replace the lower-precedence array.
 
-`opsh config init` creates `config.yaml`, `hosts.yaml`, and the built-in rules file when they are missing; opsh also does this on first launch. Use `opsh config validate` to see the effective files, model count, active model, egress policy, configured MCP servers, and any validation error with its key path. MCP servers use a separate versioned `mcp.yaml`; see [MCP](MCP.md). Project-scoped `.opsh/mcp.yaml` is ignored until `opsh trust` records its hash.
+`opsh config init` creates `config.yaml`, `hosts.yaml`, and the built-in rules file when they are missing; opsh also does this on first launch. Use `opsh config validate` to see the effective files, model count, active model, egress policy, configured MCP servers and packages, and any validation error with its key path. MCP servers use a separate versioned `mcp.yaml`; see [MCP](MCP.md). Packages use `packages.yaml` and a hash-checked lock; see [Packages](PACKAGES.md). Project-scoped `.opsh/mcp.yaml` and `.opsh/packages.yaml` are ignored until `opsh trust` records their hashes.
 
 ## File format versions
 
-`config.yaml`, project `opsh.yaml`, `hosts.yaml`, and runbook files carry a top-level `version`. The current version is `1` for config and hosts files and `2` for runbooks; a file without `version` is read as version `1`. When a later opsh changes a format, it migrates older files in memory as it reads them and keeps your file unchanged; `hosts.yaml` is written with the current version the next time opsh saves it. A file with a newer version than this opsh supports is refused with an error that asks you to upgrade, instead of being read with the wrong meaning.
+`config.yaml`, project `opsh.yaml`, `hosts.yaml`, `mcp.yaml`, `packages.yaml`, and runbook files carry a top-level `version`. The current version is `1` for config, hosts, MCP, and packages files and `2` for runbooks; a file without `version` is read as version `1`. When a later opsh changes a format, it migrates older files in memory as it reads them and keeps your file unchanged; `hosts.yaml` is written with the current version the next time opsh saves it. A file with a newer version than this opsh supports is refused with an error that asks you to upgrade, instead of being read with the wrong meaning.
 
 ## Full example
 
