@@ -14,6 +14,7 @@ import {
   buildModelMenu,
   buildMcpMenu,
   buildMcpServerMenu,
+  buildPackagesMenu,
   buildPaletteMenu,
   buildPolicyMenu,
   buildProviderMenu,
@@ -40,6 +41,7 @@ import {
   SET_KEY_MENU_ITEM,
   type McpChoice,
   type ModelChoice,
+  type PackageChoice,
   type ProviderChoice,
   type RunbookChoice,
 } from './menu.js';
@@ -71,6 +73,8 @@ export interface MenuDeps extends UiStateDeps, UiNoticeDeps, UiErrorDeps {
   providers: () => ProviderChoice[];
   mcpServers: () => readonly McpChoice[];
   mcpIssues: () => readonly string[];
+  packages: () => readonly PackageChoice[];
+  packageIssues: () => readonly string[];
   applyTarget: (expression: string) => void;
   selectModel: (id: string) => Promise<void>;
   ensureProviderKey: (providerId: string) => Promise<boolean>;
@@ -633,6 +637,25 @@ export function menuDefinitions(
           return undefined;
         }
         return buildMcpServerMenu(server);
+      },
+    },
+    packages: {
+      build: () => {
+        const packages = deps.packages();
+        if (packages.length === 0) {
+          deps.notice(
+            'No packages loaded. Add one with "opsh packages add <source>".',
+            'warn',
+          );
+          return undefined;
+        }
+        const issues = deps.packageIssues();
+        return buildPackagesMenu(
+          packages,
+          issues.length > 0
+            ? `${issues.length} package warning${issues.length === 1 ? '' : 's'}; see /context or "opsh packages list".`
+            : undefined,
+        );
       },
     },
   };

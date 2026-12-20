@@ -122,6 +122,25 @@ export function projectMcpPath(cwd = process.cwd()): string {
   return path.join(cwd, '.opsh', 'mcp.yaml');
 }
 
+/** User-level package declarations. */
+export function packagesPath(): string {
+  return path.join(configDir(), 'packages.yaml');
+}
+
+/** Project-local package declarations; requires project trust. */
+export function projectPackagesPath(cwd = process.cwd()): string {
+  return path.join(cwd, '.opsh', 'packages.yaml');
+}
+
+/** Materialized packages and lock metadata. */
+export function packagesDataDir(): string {
+  return path.join(dataDir(), 'packages');
+}
+
+export function packagesLockPath(): string {
+  return path.join(packagesDataDir(), 'lock.json');
+}
+
 /** Stored project trust entries, keyed by canonical project path. */
 export function trustedProjectsPath(): string {
   return path.join(dataDir(), 'trusted-projects.json');

@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { configDir } from '../util/paths.js';
+import { loadInstalledPackages } from '../config/packages.js';
 import { Redactor } from '../safety/redaction.js';
 import { readBoundedFile, splitFrontmatter } from './contextSources.js';
 import type { ContextScope } from '../schema/context.js';
@@ -27,6 +28,7 @@ export const BUILTIN_COMMAND_NAMES = [
   'sidebar',
   'hosts',
   'mcp',
+  'packages',
   'audit',
   'stop',
   'context',
@@ -50,6 +52,8 @@ export interface CustomCommand {
   description: string;
   argumentHint?: string;
   scope: ContextScope;
+  /** Package that provided this command, when it came from an opsh package. */
+  packageName?: string;
   path: string;
   /** Prompt template body without frontmatter, already redacted. */
   body: string;
@@ -130,6 +134,7 @@ async function loadCommand(
   scope: ContextScope,
   redactor: Redactor,
   warnings: string[],
+  packageName?: string,
 ): Promise<CustomCommand | undefined> {
   const loaded = await readBoundedFile(
     file,
@@ -166,6 +171,7 @@ async function loadCommand(
     description,
     ...(argumentHint ? { argumentHint } : {}),
     scope,
+    ...(packageName ? { packageName } : {}),
     path: file,
     body,
     chars: body.length,
@@ -181,29 +187,58 @@ export async function loadCustomCommands(
   const warnings: string[] = [];
   const redactor = options.redactor ?? new Redactor();
   const userDir = options.userConfigDir ?? configDir();
-  const roots: Array<{ scope: ContextScope; dir: string }> = [
+  const loadedPackages = await loadInstalledPackages({
+    cwd: options.workspaceRoot ?? process.cwd(),
+    ...(options.userConfigDir ? { userConfigDir: options.userConfigDir } : {}),
+  });
+  warnings.push(...loadedPackages.warnings);
+  const packages = loadedPackages.packages.filter(
+    (entry) => entry.scope === 'user' || Boolean(options.workspaceRoot),
+  );
+  const roots: Array<{ scope: ContextScope; dir: string; packageName?: string }> = [
+    ...packages
+      .filter((entry) => entry.scope === 'user')
+      .flatMap((entry) =>
+        entry.resources.commands.map((dir) => ({
+          scope: 'user' as const,
+          dir,
+          packageName: entry.name,
+        })),
+      ),
     { scope: 'user', dir: path.join(userDir, 'commands') },
   ];
   if (options.workspaceRoot) {
-    roots.push({
-      scope: 'project',
-      dir: path.join(options.workspaceRoot, '.opsh', 'commands'),
-    });
+    roots.push(
+      ...packages
+        .filter((entry) => entry.scope === 'project')
+        .flatMap((entry) =>
+          entry.resources.commands.map((dir) => ({
+            scope: 'project' as const,
+            dir,
+            packageName: entry.name,
+          })),
+        ),
+      {
+        scope: 'project',
+        dir: path.join(options.workspaceRoot, '.opsh', 'commands'),
+      },
+    );
   }
   const byName = new Map<string, CustomCommand>();
   for (const root of roots) {
     const files = await listCommandFiles(root.dir, warnings);
     for (const entry of files) {
-      if (byName.has(entry.name) && root.scope === 'user') {
-        warnings.push(`commands: ignored duplicate user command "/${entry.name}"`);
-        continue;
-      }
-      const command = await loadCommand(entry.name, entry.file, root.scope, redactor, warnings);
+      const command = await loadCommand(
+        entry.name,
+        entry.file,
+        root.scope,
+        redactor,
+        warnings,
+        root.packageName,
+      );
       if (!command) continue;
-      if (byName.has(command.name) && byName.get(command.name)?.scope === command.scope) {
-        warnings.push(`commands: ignored duplicate command "/${command.name}" at ${command.path}`);
-        continue;
-      }
+      // Later roots win: local config beats packages within a scope, and
+      // project entries beat user entries.
       byName.set(command.name, command);
     }
   }

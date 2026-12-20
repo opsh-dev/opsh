@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import YAML from 'yaml';
 import { configDir } from '../util/paths.js';
+import { loadInstalledPackages } from '../config/packages.js';
 import { Redactor } from '../safety/redaction.js';
 import {
   CONTEXT_LIMITS,
@@ -206,6 +207,7 @@ async function loadSkill(
   discovered: DiscoveredSkill,
   redactor: Redactor,
   warnings: string[],
+  packageName?: string,
 ): Promise<SkillDefinition | undefined> {
   const loaded = await readBoundedFile(
     discovered.file,
@@ -247,6 +249,7 @@ async function loadSkill(
     name,
     description: redactor.redact(description),
     scope: discovered.scope,
+    ...(packageName ? { packageName } : {}),
     path: discovered.file,
     root,
     body,
@@ -262,23 +265,51 @@ async function loadSkills(
   warnings: string[],
 ): Promise<SkillDefinition[]> {
   const userDir = options.userConfigDir ?? configDir();
-  const roots: Array<{ scope: ContextScope; dir: string }> = [
+  const loadedPackages = await loadInstalledPackages({
+    cwd: options.workspaceRoot ?? process.cwd(),
+    ...(options.userConfigDir ? { userConfigDir: options.userConfigDir } : {}),
+  });
+  warnings.push(...loadedPackages.warnings);
+  const packages = loadedPackages.packages.filter(
+    (entry) => entry.scope === 'user' || Boolean(options.workspaceRoot),
+  );
+  const roots: Array<{ scope: ContextScope; dir: string; packageName?: string }> = [
+    ...packages
+      .filter((entry) => entry.scope === 'user')
+      .flatMap((entry) =>
+        entry.resources.skills.map((dir) => ({
+          scope: 'user' as const,
+          dir,
+          packageName: entry.name,
+        })),
+      ),
     { scope: 'user', dir: path.join(userDir, 'skills') },
   ];
   if (options.workspaceRoot) {
-    roots.push({
-      scope: 'project',
-      dir: path.join(options.workspaceRoot, '.opsh', 'skills'),
-    });
+    roots.push(
+      ...packages
+        .filter((entry) => entry.scope === 'project')
+        .flatMap((entry) =>
+          entry.resources.skills.map((dir) => ({
+            scope: 'project' as const,
+            dir,
+            packageName: entry.name,
+          })),
+        ),
+      {
+        scope: 'project',
+        dir: path.join(options.workspaceRoot, '.opsh', 'skills'),
+      },
+    );
   }
   const byId = new Map<string, SkillDefinition>();
   for (const root of roots) {
     const discovered = await discoverSkillDirs(root.dir, root.scope, warnings);
     for (const entry of discovered) {
-      const skill = await loadSkill(entry, redactor, warnings);
+      const skill = await loadSkill(entry, redactor, warnings, root.packageName);
       if (!skill) continue;
-      // Project skills override user skills with the same id.
-      if (byId.has(skill.id) && skill.scope === 'user') continue;
+      // Later roots win: local config beats packages within a scope, and
+      // project entries beat user entries.
       byId.set(skill.id, skill);
     }
   }

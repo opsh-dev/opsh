@@ -12,6 +12,7 @@ New here? Start with [Getting started](GETTING-STARTED.md), then add hosts and a
 | [Tools](TOOLS.md) | Unified local/remote operations, the `scope` parameter, and approvals |
 | [Context and skills](CONTEXT.md) | `AGENTS.md` guidance, on-demand `SKILL.md` instructions, and custom slash commands |
 | [MCP](MCP.md) | stdio/HTTP MCP servers, tool approvals, project trust, and `/mcp` |
+| [Packages](PACKAGES.md) | Declarative packages for skills, commands, runbooks, and themes |
 | [Runbooks](RUNBOOKS.md) | Saved procedures, variables, targets, and execution |
 | [Daemon](DAEMON.md) | Background runs that survive closing the terminal, and `opsh daemon` |
 | [Local API](API.md) | Public local HTTP/SSE API v1 and the typed `@opsh-dev/opsh/client` client |

@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { configDir } from '../../util/paths.js';
+import { loadInstalledPackages } from '../../config/packages.js';
 import { setCustomThemes, type CustomThemeResult } from './registry.js';
 
 /** Global themes live beside config.yaml; project themes live in `.opsh/themes`. */
@@ -20,9 +21,23 @@ export interface ThemeLoadOptions {
  * still load.
  */
 export async function loadCustomThemes(options: ThemeLoadOptions = {}): Promise<CustomThemeResult> {
-  const directories = options.directories ?? themeDirectories(options.cwd);
-  const records: Record<string, unknown> = {};
   const warnings: string[] = [];
+  let directories = options.directories;
+  if (!directories) {
+    const base = themeDirectories(options.cwd);
+    const loaded = await loadInstalledPackages({ cwd: options.cwd ?? process.cwd() });
+    warnings.push(...loaded.warnings);
+    const userPackages = loaded.packages
+      .filter((entry) => entry.scope === 'user')
+      .flatMap((entry) => entry.resources.themes);
+    const projectPackages = loaded.packages
+      .filter((entry) => entry.scope === 'project')
+      .flatMap((entry) => entry.resources.themes);
+    directories = [...userPackages, base[0]!, ...projectPackages, base[1]!].filter(
+      (entry): entry is string => typeof entry === 'string',
+    );
+  }
+  const records: Record<string, unknown> = {};
 
   for (const directory of directories) {
     let entries;

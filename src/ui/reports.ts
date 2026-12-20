@@ -13,7 +13,7 @@ import { shortenHomePath } from '../util/paths.js';
 import { GLYPHS } from './design.js';
 import { countLabel, formatContextUsage, formatDuration, formatStatus, formatTokens } from './format.js';
 import type { UiErrorDeps, UiNoticeDeps, UiStateDeps } from './controllerDeps.js';
-import type { McpChoice } from './menu/menu.js';
+import type { McpChoice, PackageChoice } from './menu/menu.js';
 
 export interface ReporterDeps extends UiStateDeps, UiNoticeDeps, UiErrorDeps {
   hostCount: () => number;
@@ -26,6 +26,7 @@ export interface ReporterDeps extends UiStateDeps, UiNoticeDeps, UiErrorDeps {
   redactor: () => Redactor;
   customCommands: () => readonly CustomCommand[];
   mcp?: () => { servers: readonly McpChoice[]; issues: readonly string[] };
+  packages?: () => { packages: readonly PackageChoice[]; issues: readonly string[] };
 }
 
 function contextMessageText(content: LLMMessage['content']): string {
@@ -126,13 +127,22 @@ export class Reporter {
     }
     for (const skill of sources.skills) {
       lines.push(
-        `  skill ${skill.id} (${skill.scope})  ${shortenHomePath(skill.path)}  · ${skill.description}`,
+        `  skill ${skill.id} (${skill.scope}${skill.packageName ? `, package ${skill.packageName}` : ''})  ${shortenHomePath(skill.path)}  · ${skill.description}`,
       );
     }
     for (const command of commands) {
       lines.push(
-        `  /${command.name} (${command.scope})  ${shortenHomePath(command.path)}  · ${command.description}`,
+        `  /${command.name} (${command.scope}${command.packageName ? `, package ${command.packageName}` : ''})  ${shortenHomePath(command.path)}  · ${command.description}`,
       );
+    }
+    const packages = this.deps.packages?.();
+    if (packages) {
+      for (const pkg of packages.packages) {
+        lines.push(
+          `  package ${pkg.name}@${pkg.version} (${pkg.scope})  ${pkg.source}  · ${countLabel(pkg.resources.skills, 'skill')}, ${countLabel(pkg.resources.commands, 'command')}, ${countLabel(pkg.resources.runbooks, 'runbook')}, ${countLabel(pkg.resources.themes, 'theme')}`,
+        );
+      }
+      for (const issue of packages.issues) lines.push(`  package warning: ${issue}`);
     }
     const mcp = this.deps.mcp?.();
     if (mcp) {
@@ -168,8 +178,9 @@ export class Reporter {
       };
     }
     const mcpServers = this.deps.mcp?.().servers.length ?? 0;
+    const packages = this.deps.packages?.().packages.length ?? 0;
     const sourceCount = countLabel(
-      sources.instructions.length + sources.skills.length + commands.length + mcpServers,
+      sources.instructions.length + sources.skills.length + commands.length + mcpServers + packages,
       'context source',
     );
     if (
@@ -177,7 +188,8 @@ export class Reporter {
       sources.instructions.length === 0 &&
       sources.skills.length === 0 &&
       commands.length === 0 &&
-      mcpServers === 0
+      mcpServers === 0 &&
+      packages === 0
     ) {
       this.deps.openReport(
         'Agent context',
@@ -208,6 +220,7 @@ export class Reporter {
     commands = 0,
     extraWarnings: readonly string[] = [],
     mcpServers = 0,
+    packages = 0,
   ): Promise<void> {
     try {
       const sources = await this.loadSources();
@@ -218,8 +231,9 @@ export class Reporter {
       const skills = countLabel(sources.skills.length, 'skill');
       const commandLabel = countLabel(commands, 'custom command');
       const mcpLabel = countLabel(mcpServers, 'MCP server');
+      const packageLabel = countLabel(packages, 'package');
       this.deps.notice(
-        `Context reloaded: ${files}, ${skills}, ${commandLabel}, ${mcpLabel}.`,
+        `Context reloaded: ${files}, ${skills}, ${commandLabel}, ${mcpLabel}, ${packageLabel}.`,
         'success',
       );
     } catch (error) {
@@ -253,6 +267,15 @@ export class Reporter {
       ['target', `${state.targetExpression} (${state.targetHosts.length}/${this.deps.hostCount()} hosts)`],
       ['workspace', state.workspaceRoot ?? '(launch directory)'],
       ['hosts', `${connected}/${this.deps.hostCount()} connected`],
+      [
+        'packages',
+        (() => {
+          const loaded = this.deps.packages?.().packages ?? [];
+          if (loaded.length === 0) return '(none)';
+          const names = loaded.map((pkg) => `${pkg.name}@${pkg.version}`);
+          return `${loaded.length} loaded: ${names.join(', ')}`;
+        })(),
+      ],
       [
         'tokens',
         `${uncached} in${cacheLabel} / ${usage.outputTokens} out · $${usage.costUsd.toFixed(4)}`,

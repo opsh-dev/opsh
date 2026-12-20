@@ -25,6 +25,7 @@ describe('project trust', () => {
     expect((await checkProjectTrust(project)).state).toBe('untrusted');
     const entry = await trustProject(project);
     expect(entry.files['.opsh/mcp.yaml']).toBe('missing');
+    expect(entry.files['.opsh/packages.yaml']).toBe('missing');
     expect((await checkProjectTrust(project)).state).toBe('trusted');
   });
 
@@ -48,6 +49,18 @@ describe('project trust', () => {
     const status = await checkProjectTrust(project);
     expect(status.state).toBe('changed');
     expect(status.changed).toEqual(['.opsh/mcp.yaml']);
+
+    await trustProject(project);
+    expect((await checkProjectTrust(project)).state).toBe('trusted');
+  });
+
+  it('invalidates trust when the project packages manifest changes', async () => {
+    await trustProject(project);
+    await fs.mkdir(path.join(project, '.opsh'), { recursive: true });
+    await fs.writeFile(path.join(project, '.opsh', 'packages.yaml'), 'version: 1\npackages: []\n');
+    const status = await checkProjectTrust(project);
+    expect(status.state).toBe('changed');
+    expect(status.changed).toEqual(['.opsh/packages.yaml']);
 
     await trustProject(project);
     expect((await checkProjectTrust(project)).state).toBe('trusted');

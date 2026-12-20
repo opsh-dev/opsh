@@ -37,6 +37,7 @@ import { UiPreferences } from './preferences.js';
 import { loadCustomThemes } from './theme.js';
 import { loadWorkspace } from '../agent/services.js';
 import { formatMcpConfigIssues, loadMcpConfig, type LoadedMcpConfig } from '../config/mcp.js';
+import { loadInstalledPackages, type LoadedPackages } from '../config/packages.js';
 import type { McpStatusResult } from '../protocol/types.js';
 import type { TaskServer } from '../client/discovery.js';
 import { DaemonController } from './remote/daemonController.js';
@@ -67,7 +68,7 @@ import {
   type RunbookDraft,
   type RunbookSaveLocation,
 } from '../agent/runbookSave.js';
-import type { McpChoice, RunbookChoice } from './menu/menu.js';
+import type { McpChoice, PackageChoice, RunbookChoice } from './menu/menu.js';
 import type { TranscriptItem } from './transcript/types.js';
 import type { HostView } from '../core/types.js';
 
@@ -164,6 +165,7 @@ export class AppController {
     redactor: () => this.redactor,
     customCommands: () => this.customCommands,
     mcp: () => ({ servers: this.mcpChoices(), issues: this.mcpIssues() }),
+    packages: () => ({ packages: this.packageChoices(), issues: this.packageIssues() }),
   });
   readonly updates = new UpdateController({
     ...this.uiDeps,
@@ -218,6 +220,8 @@ export class AppController {
     providers: () => this.models.providers(),
     mcpServers: () => this.mcpChoices(),
     mcpIssues: () => this.mcpIssues(),
+    packages: () => this.packageChoices(),
+    packageIssues: () => this.packageIssues(),
     sessions: () => [...this.sessions.choices()],
     currentSessionId: () => this.sessions.currentId(),
     treeTurns: () => this.sessions.treeTurns(),
@@ -309,6 +313,12 @@ export class AppController {
   private customCommands: CustomCommand[] = [];
   private mcpConfig!: LoadedMcpConfig;
   private mcpStatus?: McpStatusResult;
+  private loadedPackages: LoadedPackages = {
+    packages: [],
+    warnings: [],
+    declarations: [],
+    files: { user: '', project: '' },
+  };
   private pendingRunbookSave?: { draft: RunbookDraft; suggestedId: string };
   private privateKeys: string[] = [];
   private projectHostNames = new Set<string>();
@@ -435,6 +445,18 @@ export class AppController {
       });
       this.customCommands = commandLoad.commands;
       this.warnings.push(...commandLoad.warnings);
+      try {
+        this.loadedPackages = await loadInstalledPackages({ cwd: process.cwd() });
+        this.warnings.push(...this.loadedPackages.warnings);
+      } catch (error) {
+        this.loadedPackages = {
+          packages: [],
+          warnings: [`could not load packages: ${(error as Error).message}`],
+          declarations: [],
+          files: { user: '', project: '' },
+        };
+        this.warnings.push(...this.loadedPackages.warnings);
+      }
       this.inventory = new LocalHostInventory(this.hostConfigs, () => this.syncHosts());
       this.preferences = new UiPreferences(services.savedState, (message) =>
         this.notice(message, 'warn'),
@@ -727,6 +749,10 @@ export class AppController {
       void this.openMcpMenu();
       return;
     }
+    if (kind === 'packages') {
+      void this.openPackagesMenu();
+      return;
+    }
     if (kind === 'model') refreshModelCatalogIfStale();
     this.menu.open(kind, args, anchor);
   }
@@ -774,6 +800,36 @@ export class AppController {
     }
     if (!this.mcpConfig) return [];
     return formatMcpConfigIssues(this.mcpConfig);
+  }
+
+  private packageChoices(): PackageChoice[] {
+    return this.loadedPackages.packages.map((pkg) => ({
+      name: pkg.name,
+      version: pkg.version,
+      source: pkg.source,
+      scope: pkg.scope,
+      ...(pkg.description ? { description: pkg.description } : {}),
+      resources: {
+        skills: pkg.resources.skills.length,
+        commands: pkg.resources.commands.length,
+        runbooks: pkg.resources.runbooks.length,
+        themes: pkg.resources.themes.length,
+      },
+    }));
+  }
+
+  private packageIssues(): string[] {
+    return [...this.loadedPackages.warnings];
+  }
+
+  private async openPackagesMenu(): Promise<void> {
+    const cwd = this.state.workspaceRoot || process.cwd();
+    try {
+      this.loadedPackages = await loadInstalledPackages({ cwd });
+    } catch (error) {
+      this.notice(`Could not load packages: ${(error as Error).message}`, 'warn');
+    }
+    this.menu.open('packages');
   }
 
   private async openMcpMenu(): Promise<void> {
@@ -1061,6 +1117,18 @@ export class AppController {
     const warnings = await this.reloadCustomCommands();
     const cwd = this.state.workspaceRoot || process.cwd();
     try {
+      this.loadedPackages = await loadInstalledPackages({ cwd });
+      warnings.push(...this.loadedPackages.warnings);
+    } catch (error) {
+      warnings.push(`could not reload packages: ${(error as Error).message}`);
+    }
+    try {
+      const themeLoad = await loadCustomThemes();
+      warnings.push(...themeLoad.warnings);
+    } catch (error) {
+      warnings.push(`could not reload themes: ${(error as Error).message}`);
+    }
+    try {
       this.mcpConfig = await loadMcpConfig({ cwd });
       if (this.server) {
         this.mcpStatus = await this.server.client.request('mcp.status', { cwd, reconnect: true });
@@ -1076,6 +1144,7 @@ export class AppController {
       this.customCommands.length,
       warnings,
       this.mcpConfig?.servers.length ?? 0,
+      this.loadedPackages.packages.length,
     );
   }
 

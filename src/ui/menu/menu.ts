@@ -51,6 +51,16 @@ export interface ProviderChoice {
 }
 
 /** One runbook row; the variables are shown by the follow-up input step. */
+/** One installed opsh package for /packages and /context. */
+export interface PackageChoice {
+  name: string;
+  version: string;
+  source: string;
+  scope: 'user' | 'project';
+  description?: string;
+  resources: { skills: number; commands: number; runbooks: number; themes: number };
+}
+
 /** One configured MCP server and its discovered tools for /mcp. */
 export interface McpChoice {
   name: string;
@@ -197,6 +207,8 @@ export function menuEmptyMessage(menu: Pick<MenuState, 'kind'>): string {
       return 'No MCP servers available';
     case 'mcp-server':
       return 'No tools discovered';
+    case 'packages':
+      return 'No packages loaded';
     case 'host-pick':
       return 'No hosts available';
     case 'group-pick':
@@ -599,6 +611,22 @@ export function buildRunMenu(): MenuState {
     input: { label: 'Command', value: '', placeholder: '[--sudo] [--timeout 30] df -h' },
     inputFocused: true,
   });
+}
+
+export function buildPackagesMenu(
+  packages: readonly PackageChoice[],
+  warning?: string,
+): MenuState {
+  return buildMenu(
+    'packages',
+    'Packages',
+    packages.map((pkg) => ({
+      id: `package:${pkg.scope}:${pkg.source}`,
+      label: `${pkg.name}@${pkg.version}`,
+      description: `${pkg.scope} · ${pkg.source}`,
+    })),
+    warning ? { warning } : {},
+  );
 }
 
 export function buildMcpMenu(
