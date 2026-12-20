@@ -840,6 +840,53 @@ describe('opsh exec through the daemon', () => {
     process.exitCode = undefined;
   });
 
+  it('keeps the JSON sequence monotonic when the daemon connection drops mid-run', async () => {
+    await fs.writeFile(
+      hostsPath(),
+      'version: 1\nhosts:\n  - name: web1\n    address: 127.0.0.1\n    user: ops\n    auth:\n      type: agent\n',
+    );
+    responder = () => textResponse('all good');
+    await start();
+    const client = await connect('exec');
+    const writes: string[] = [];
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      const text = String(chunk);
+      writes.push(text);
+      // Drop the connection right after the first event reaches stdout.
+      if (text.includes('"type":"event"')) client.close();
+      return true;
+    });
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    vi.spyOn(process, 'cwd').mockReturnValue(workspace);
+    try {
+      await runExec({
+        task: { kind: 'prompt', prompt: 'check' },
+        target: 'web1',
+        approvals: { kind: 'headless', allowModifying: false, allowDestructive: false, allowPlan: false, allowSensitiveRead: false },
+        json: true,
+        detach: false,
+      }, async () => ({ client, shared: true, close: async () => client.close() }));
+    } finally {
+      vi.restoreAllMocks();
+    }
+    const records = writes
+      .flatMap((chunk) => chunk.split('\n').filter(Boolean))
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const events = records.filter((line) => line.type === 'event');
+    const result = records[records.length - 1];
+    expect(events.length).toBeGreaterThan(0);
+    expect(result).toMatchObject({
+      type: 'result',
+      data: { status: 'failed', exitCode: 1, error: expect.stringContaining('connection closed') },
+    });
+    const seqs = records.map((line) => Number(line.seq));
+    expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
+    expect(new Set(seqs).size).toBe(seqs.length);
+    expect(Number(result?.seq)).toBe(Math.max(...events.map((line) => Number(line.seq))) + 1);
+    expect(process.exitCode).toBe(1);
+    process.exitCode = undefined;
+  });
+
   it('maps run status to exit codes', () => {
     expect(exitCodeFor('completed')).toBe(0);
     expect(exitCodeFor('failed')).not.toBe(0);

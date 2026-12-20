@@ -18,7 +18,7 @@ import { Redactor } from '../../safety/redaction.js';
 import { isProcessAlive } from '../../util/process.js';
 import { fail } from '../../startup.js';
 import { parseArgs } from '../args.js';
-import { exitCodeFor, followRun } from '../daemonRun.js';
+import { exitCodeFor, followRun, resultSeqAfter } from '../daemonRun.js';
 
 const USAGE = `Usage:
   opsh daemon start            start the background daemon
@@ -331,7 +331,7 @@ async function follow(args: string[]): Promise<void> {
           serializeHeadlessRecord(
             headlessResultRecord({
               run: { ...runInfo, status: 'failed', error: message },
-              seq: 1,
+              seq: resultSeqAfter(error),
               exitCode: 1,
             }),
             redactor,

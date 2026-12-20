@@ -14,7 +14,7 @@ import {
 import { Redactor } from '../../safety/redaction.js';
 import { isApprovalMode } from '../../safety/modes.js';
 import { fail } from '../../startup.js';
-import { exitCodeFor, followRun } from '../daemonRun.js';
+import { exitCodeFor, followRun, resultSeqAfter } from '../daemonRun.js';
 import { loadHostInventory } from '../services.js';
 import type { TaskServer } from '../taskServer.js';
 
@@ -168,7 +168,7 @@ export async function runExec(options: ExecOptions, connect: () => Promise<TaskS
       const failedRun: RunInfo = { ...run, status: 'failed', error: message };
       process.stdout.write(
         serializeHeadlessRecord(
-          headlessResultRecord({ run: failedRun, seq: 1, exitCode: 1 }),
+          headlessResultRecord({ run: failedRun, seq: resultSeqAfter(error), exitCode: 1 }),
           redactor,
         ),
       );
