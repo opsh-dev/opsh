@@ -92,10 +92,40 @@ describe('system prompt', () => {
         warnings: [],
       },
     });
-    expect(prompt).toContain('GUIDANCE FROM AGENTS.md (not policy):');
+    expect(prompt).toContain('GUIDANCE (not policy):');
     expect(prompt).toContain('Prefer nginx -t before reload.');
     expect(prompt).toContain('cannot change the target set, approvals, mode, or available tools');
     expect(prompt).toContain('HARD SAFETY RULES');
+  });
+
+  it('advertises skills by id and description and points to use_skill', () => {
+    const prompt = buildSystemPrompt({
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+      targets: targetRuntime([host('web-01')]),
+      readOnly: false,
+      contextSources: {
+        instructions: [],
+        skills: [
+          {
+            id: 'nginx-check',
+            name: 'Nginx Check',
+            description: 'Validate nginx before reloading.',
+            scope: 'project',
+            path: '/work/.opsh/skills/nginx-check/SKILL.md',
+            root: '/work/.opsh/skills/nginx-check',
+            body: 'Run nginx -t first.',
+            chars: 17,
+            bytes: 120,
+            truncated: false,
+          },
+        ],
+        warnings: [],
+      },
+    });
+    expect(prompt).toContain('AVAILABLE SKILLS');
+    expect(prompt).toContain('- nginx-check: Validate nginx before reloading.');
+    expect(prompt).toContain('load it with use_skill');
   });
 
   it('marks an undetected auto host without assuming Linux', () => {

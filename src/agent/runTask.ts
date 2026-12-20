@@ -141,7 +141,13 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
       },
     ];
     const retryPolicy = policyFromConfig(options.llmRetry);
-    const tools = toolsForMode(runtime.readOnly, Boolean(run.workspace), hasTargets);
+    const taskRun: RunTaskOptions = { ...run, contextSources };
+    const tools = toolsForMode(
+      runtime.readOnly,
+      Boolean(run.workspace),
+      hasTargets,
+      contextSources.skills.length > 0,
+    );
     const toolsChars = JSON.stringify(tools).length;
     const context = new TaskContext({
       system,
@@ -298,7 +304,7 @@ export async function runTask(runtime: AgentRuntime, run: RunTaskOptions): Promi
         task,
         toolUses,
         targetSet,
-        run,
+        run: taskRun,
         signal,
         activity,
       });

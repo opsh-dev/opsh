@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadContextSources } from '../../../src/agent/contextSources.js';
+import { readSkillSupportFile } from '../../../src/tools/executor/skillFile.js';
 import { Redactor } from '../../../src/safety/redaction.js';
 import { CONTEXT_LIMITS } from '../../../src/schema/context.js';
 
@@ -73,5 +74,94 @@ describe('layered AGENTS.md context', () => {
 
     expect(sources.instructions).toEqual([]);
     expect(sources.warnings.join('\n')).toContain('ignored symlink');
+  });
+});
+
+async function writeSkill(
+  base: string,
+  id: string,
+  content: string,
+): Promise<void> {
+  const dir = path.join(base, id);
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, 'SKILL.md'), content);
+}
+
+describe('Agent Skills discovery', () => {
+  it('discovers user and project skills with project precedence', async () => {
+    const root = await tempDir('opsh-skills-root-');
+    const user = await tempDir('opsh-skills-user-');
+    await writeSkill(
+      path.join(user, 'skills'),
+      'nginx-check',
+      '---\nname: Nginx Check\ndescription: Validate nginx before reloading.\n---\n\nRun nginx -t first.\n',
+    );
+    await writeSkill(
+      path.join(user, 'skills'),
+      'shared',
+      '---\ndescription: User version.\n---\n\nUser body.\n',
+    );
+    await writeSkill(
+      path.join(root, '.opsh', 'skills'),
+      'shared',
+      '---\nname: Shared Project\ndescription: Project version.\n---\n\nProject body.\n',
+    );
+
+    const sources = await loadContextSources({ workspaceRoot: root, userConfigDir: user });
+
+    expect(sources.warnings).toEqual([]);
+    expect(sources.skills.map((skill) => skill.id)).toEqual(['nginx-check', 'shared']);
+    expect(sources.skills[0]).toMatchObject({
+      name: 'Nginx Check',
+      description: 'Validate nginx before reloading.',
+      scope: 'user',
+      body: 'Run nginx -t first.',
+    });
+    expect(sources.skills[1]).toMatchObject({
+      scope: 'project',
+      name: 'Shared Project',
+      body: 'Project body.',
+    });
+  });
+
+  it('skips malformed or incomplete skills with warnings', async () => {
+    const root = await tempDir('opsh-skills-root-');
+    const user = await tempDir('opsh-skills-user-');
+    await writeSkill(
+      path.join(root, '.opsh', 'skills'),
+      'no-description',
+      '---\nname: Missing\n---\n\nBody.\n',
+    );
+    await writeSkill(
+      path.join(root, '.opsh', 'skills'),
+      'bad-yaml',
+      '---\nname: [unterminated\n---\n\nBody.\n',
+    );
+
+    const sources = await loadContextSources({ workspaceRoot: root, userConfigDir: user });
+
+    expect(sources.skills).toEqual([]);
+    expect(sources.warnings.join('\n')).toContain('missing description');
+    expect(sources.warnings.join('\n')).toContain('bad-yaml');
+  });
+
+  it('reads supporting files inside a skill and rejects escapes', async () => {
+    const root = await tempDir('opsh-skills-root-');
+    const user = await tempDir('opsh-skills-user-');
+    const skillDir = path.join(root, '.opsh', 'skills', 'nginx');
+    await fs.mkdir(path.join(skillDir, 'references'), { recursive: true });
+    await fs.writeFile(
+      path.join(skillDir, 'SKILL.md'),
+      '---\ndescription: Nginx workflow.\n---\n\nSee references/checklist.md.\n',
+    );
+    await fs.writeFile(path.join(skillDir, 'references', 'checklist.md'), 'Check workers and upstreams.\n');
+    const sources = await loadContextSources({ workspaceRoot: root, userConfigDir: user });
+    const skill = sources.skills[0]!;
+
+    const loaded = await readSkillSupportFile(skill, 'references/checklist.md', new Redactor());
+    expect(loaded.content).toContain('Check workers');
+
+    await expect(readSkillSupportFile(skill, '../outside.md', new Redactor())).rejects.toThrow('outside');
+    await expect(readSkillSupportFile(skill, '/etc/passwd', new Redactor())).rejects.toThrow('relative');
   });
 });

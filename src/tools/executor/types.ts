@@ -2,6 +2,7 @@ import type { RiskLevel } from '../../config/types.js';
 import type { HookRegistry } from '../../core/hooks.js';
 import type { TargetRuntime } from '../../core/targetRuntime.js';
 import type { Workspace } from '../../core/workspace.js';
+import type { SkillDefinition } from '../../schema/context.js';
 import type {
   CommandResult,
   ConnectionStatus,
@@ -102,6 +103,8 @@ export interface ToolContext {
   singleAction?: boolean;
   /** Local workspace available to local-only tools. */
   workspace?: Workspace;
+  /** Skills discovered for this task; `use_skill` reads only these entries. */
+  skills?: readonly SkillDefinition[];
 }
 
 export type ToolStreamEvent = { callId?: string } & (

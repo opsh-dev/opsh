@@ -133,6 +133,7 @@ export function executeTool(
     ...(task.plan ? { plan: task.plan } : {}),
     ...(task.planHash ? { planHash: task.planHash } : {}),
     ...(run.workspace ? { workspace: run.workspace } : {}),
+    ...(run.contextSources ? { skills: run.contextSources.skills } : {}),
   };
   const spec = toolSpec(toolUse.name);
   const input = toolUse.input ?? {};

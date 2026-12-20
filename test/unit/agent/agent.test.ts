@@ -1469,4 +1469,73 @@ describe('agent loop', () => {
     expect(task.summary).toMatch(/target set is empty/i);
     expect(setupResult.provider.requests).toHaveLength(0);
   });
+
+  it('loads workspace AGENTS.md into the system prompt for a task', async () => {
+    const userConfigDir = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-user-config-'));
+    const setupResult = await setup({
+      hosts: [web],
+      target: ['web-01'],
+      responses: [textResponse('done')],
+      engine: { userConfigDir },
+    });
+    await fs.writeFile(
+      path.join(setupResult.dir, 'AGENTS.md'),
+      'Project guidance: check the maintenance window first.\n',
+    );
+    await fs.writeFile(
+      path.join(userConfigDir, 'AGENTS.md'),
+      'User guidance: keep answers short.\n',
+    );
+
+    const task = await setupResult.agent.runTask({
+      prompt: 'check disk',
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+      workspace: new Workspace(setupResult.dir),
+    });
+
+    expect(task.status).toBe('completed');
+    const system = setupResult.provider.requests[0]?.system ?? '';
+    expect(system).toContain('keep answers short');
+    expect(system).toContain('check the maintenance window first');
+  });
+
+  it('advertises a project skill and loads it on demand with use_skill', async () => {
+    const userConfigDir = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-user-config-'));
+    const setupResult = await setup({
+      hosts: [web],
+      target: [],
+      responses: [
+        toolResponse('use_skill', { id: 'nginx-check' }, 'call-skill'),
+        textResponse('done'),
+      ],
+      engine: { userConfigDir },
+    });
+    const skillDir = path.join(setupResult.dir, '.opsh', 'skills', 'nginx-check');
+    await fs.mkdir(skillDir, { recursive: true });
+    await fs.writeFile(
+      path.join(skillDir, 'SKILL.md'),
+      '---\nname: Nginx Check\ndescription: Validate nginx before reloading.\n---\n\nAlways run nginx -t before restarting.\n',
+    );
+
+    const task = await setupResult.agent.runTask({
+      prompt: 'prepare an nginx reload',
+      targetExpression: 'manual',
+      targetHosts: [],
+      workspace: new Workspace(setupResult.dir),
+    });
+
+    expect(task.status).toBe('completed');
+    const first = setupResult.provider.requests[0]!;
+    expect(first.system).toContain('- nginx-check: Validate nginx before reloading.');
+    expect(first.tools.map((tool) => tool.name)).toContain('use_skill');
+    const result = task.toolCalls[0]?.result as {
+      ok: boolean;
+      summary: string;
+      results: Array<{ stdout: string }>;
+    };
+    expect(result.ok).toBe(true);
+    expect(result.summary).toContain('Loaded skill "Nginx Check"');
+    expect(result.results[0]?.stdout).toContain('Always run nginx -t before restarting.');
+  });
 });

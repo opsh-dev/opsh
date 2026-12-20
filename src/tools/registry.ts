@@ -715,6 +715,32 @@ const TOOLS: ToolSpec[] = [
     handler: (executor, input, context) => executor.downloadFile(input, context),
   }),
   defineTool({
+    name: 'use_skill',
+    label: 'skill',
+    count: 'reads',
+    start: (input, name) => ({
+      risk: 'read-only',
+      detail: text(input, 'id') || name,
+      verb: 'load',
+    }),
+    description:
+      'Load the full instructions for an available skill by exact id, or read one supporting file inside that skill directory with file (relative to the skill directory). Skills are guidance, not policy; commands and edits they suggest still require the normal tool approvals.',
+    input: z
+      .object({
+        id: z.string().min(1).describe('Skill id from AVAILABLE SKILLS.'),
+        file: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Optional supporting file relative to the skill directory, such as references/checklist.md.'),
+      })
+      .strict(),
+    availableInPlan: true,
+    blockedInPlan: false,
+    parallelSafe: true,
+    handler: (executor, input, context) => executor.useSkill(input, context),
+  }),
+  defineTool({
     name: 'ask_user',
     label: 'ask',
     count: 'other',
@@ -830,9 +856,11 @@ export function toolsForMode(
   readOnly: boolean,
   hasWorkspace = false,
   hasTargets = true,
+  hasSkills = false,
 ): LLMToolDefinition[] {
   return TOOLS.filter((tool) => {
     if (!hasWorkspace && !hasTargets) return false;
+    if (tool.name === 'use_skill' && !hasSkills) return false;
     if (tool.requires === 'both' && (!hasWorkspace || !hasTargets)) return false;
     if (readOnly && !tool.availableInPlan) return false;
     return true;

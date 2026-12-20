@@ -113,5 +113,10 @@ describe('tool registry', () => {
     expect(remote).toEqual(expect.arrayContaining(['write_file', 'run_command']));
     expect(remote).not.toContain('upload_file');
     expect(remote).not.toContain('download_file');
+
+    expect(names(false, true, true)).not.toContain('use_skill');
+    const withSkills = toolsForMode(false, true, true, true).map((tool) => tool.name);
+    expect(withSkills).toContain('use_skill');
+    expect(toolsForMode(true, true, true, true).map((tool) => tool.name)).toContain('use_skill');
   });
 });

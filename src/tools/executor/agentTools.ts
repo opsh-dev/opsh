@@ -1,8 +1,74 @@
 import type { TaskPlan } from '../../core/types.js';
 import type { PlannedCommand } from '../../safety/approval.js';
 import { assessCommand } from './commands.js';
+import { localBlockedResult, localToolResult } from './results.js';
 import { isStringArray, type ToolRuntime } from './runtime.js';
+import { readSkillSupportFile } from './skillFile.js';
 import type { ToolContext, ToolResult } from './types.js';
+
+/** Load the instructions for one advertised skill, or one supporting file inside it. */
+export async function useSkill(
+  runtime: ToolRuntime,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolResult> {
+  const id = typeof input.id === 'string' ? input.id.trim() : '';
+  if (!id) return runtime.blockedResult('use_skill', ['local'], 'id must be a non-empty skill id');
+  const skills = context.skills ?? [];
+  const skill = skills.find((entry) => entry.id === id);
+  if (!skill) {
+    const available = skills.length > 0 ? skills.map((entry) => entry.id).join(', ') : '(none)';
+    return {
+      tool: 'use_skill',
+      ok: false,
+      summary: runtime.options.redactor.redact(`Unknown skill "${id}". Available skills: ${available}.`),
+      results: [],
+    };
+  }
+  const file = typeof input.file === 'string' ? input.file.trim() : '';
+  const started = Date.now();
+  if (file) {
+    try {
+      const loaded = await readSkillSupportFile(skill, file, runtime.options.redactor);
+      return {
+        ...localToolResult(
+          'use_skill',
+          `Read ${file} from skill "${skill.name}" (${skill.id})`,
+          loaded.content,
+          started,
+        ),
+        data: {
+          id: skill.id,
+          name: skill.name,
+          file: loaded.path,
+          bytes: loaded.bytes,
+          truncated: loaded.truncated,
+        },
+      };
+    } catch (error) {
+      return localBlockedResult(
+        'use_skill',
+        runtime.options.redactor.redact((error as Error).message),
+      );
+    }
+  }
+  return {
+    ...localToolResult(
+      'use_skill',
+      `Loaded skill "${skill.name}" (${skill.id})`,
+      skill.body,
+      started,
+    ),
+    data: {
+      id: skill.id,
+      name: skill.name,
+      description: skill.description,
+      scope: skill.scope,
+      path: skill.path,
+      truncated: skill.truncated,
+    },
+  };
+}
 
 export async function askUser(
   runtime: ToolRuntime,
