@@ -220,6 +220,11 @@ export function menuDefinitions(
           nav.switchTab('keys');
           return;
         }
+        if (deps.customCommands().some((entry) => entry.command === item.id)) {
+          nav.close();
+          deps.update({ focus: 'input', input: `${item.id} ` });
+          return;
+        }
         nav.close();
         deps.update({ focus: 'input', input: '' });
         deps.runPrompt(item.id);

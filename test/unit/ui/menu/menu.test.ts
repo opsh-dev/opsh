@@ -564,6 +564,7 @@ function makeController(
     mcpIssues?: string[];
     packages?: Parameters<typeof buildPackagesMenu>[0];
     packageIssues?: string[];
+    customCommands?: Array<{ command: string; description: string }>;
   } = {},
 ) {
   const store = new UIStore();
@@ -629,7 +630,7 @@ function makeController(
     requestApprovalMode: vi.fn(),
     applyTheme,
     runPrompt,
-    customCommands: () => [],
+    customCommands: () => options.customCommands ?? [],
     toggleTarget,
     connectCommand,
     disconnectCommand: vi.fn(async () => {}),
@@ -1158,6 +1159,20 @@ describe('command menu interaction', () => {
     controller.choose();
     expect(runPrompt).toHaveBeenCalledWith(PALETTE_COMMANDS[0]?.command);
     expect(store.getSnapshot().menu).toBeUndefined();
+  });
+
+  it('inserts a custom command from the palette for arguments instead of running it', () => {
+    const { store, controller, runPrompt } = makeController({
+      customCommands: [{ command: '/review', description: 'Review service' }],
+    });
+    controller.open('palette');
+    const index = store.getSnapshot().menu!.items.findIndex((item) => item.id === '/review');
+    controller.setIndex(index);
+    controller.choose();
+    expect(runPrompt).not.toHaveBeenCalled();
+    expect(store.getSnapshot().menu).toBeUndefined();
+    expect(store.getSnapshot().focus).toBe('input');
+    expect(store.getSnapshot().input).toBe('/review ');
   });
 
   it('closes a context menu after its action, outside the workspace', () => {
