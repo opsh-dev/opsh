@@ -497,7 +497,8 @@ export async function updatePackages(options: {
   for (const [key, entry] of Object.entries(lock.packages)) {
     if (options.scope && entry.scope !== options.scope) continue;
     if (options.sources && !options.sources.includes(entry.source)) continue;
-    if (entry.scope === 'project' && !projectTrusted) continue;
+    if (entry.scope === 'user' && declared.failedScopes.user) continue;
+    if (entry.scope === 'project' && (!projectTrusted || declared.failedScopes.project)) continue;
     if (!activeKeys.has(key)) {
       delete lock.packages[key];
       await removeContentAddressedIfUnused(lock, entry.path);

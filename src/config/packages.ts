@@ -221,6 +221,7 @@ export async function loadPackageDeclarations(options: {
 } = {}): Promise<{
   declarations: PackageDeclaration[];
   warnings: string[];
+  failedScopes: { user: boolean; project: boolean };
   files: { user: string; project: string; projectTrust?: 'trusted' | 'untrusted' | 'changed' };
 }> {
   const cwd = options.cwd ?? process.cwd();
@@ -230,6 +231,7 @@ export async function loadPackageDeclarations(options: {
   const projectFile = projectPackagesPath(cwd);
   const warnings: string[] = [];
   const declarations: PackageDeclaration[] = [];
+  const failedScopes = { user: false, project: false };
   const seen = new Set<string>();
   const add = (entry: PackageDeclaration): void => {
     const key = `${entry.scope}\0${entry.project ?? ''}\0${entry.source}`;
@@ -247,6 +249,7 @@ export async function loadPackageDeclarations(options: {
       add({ source: entry.source, enabled: entry.enabled !== false, scope: 'user' });
     }
   } catch (error) {
+    failedScopes.user = true;
     warnings.push((error as Error).message);
   }
 
@@ -274,6 +277,7 @@ export async function loadPackageDeclarations(options: {
           });
         }
       } catch (error) {
+        failedScopes.project = true;
         warnings.push((error as Error).message);
       }
     }
@@ -282,6 +286,7 @@ export async function loadPackageDeclarations(options: {
   return {
     declarations,
     warnings,
+    failedScopes,
     files: {
       user: userFile,
       project: projectFile,

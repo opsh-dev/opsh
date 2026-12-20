@@ -83,6 +83,20 @@ describe('package installation and updates', () => {
     expect(await readPackageLock()).toMatchObject({ packages: {} });
   });
 
+  it('does not prune the lock when packages.yaml cannot be parsed', async () => {
+    const pkg = path.join(root, 'pkg');
+    await makePackage(pkg, 'local-pkg');
+    await addPackage('./pkg', { scope: 'user', cwd: root });
+    const before = await readPackageLock();
+    await fs.writeFile(packagesPath(), 'packages: [unterminated\n');
+    const result = await updatePackages({ cwd: root });
+    expect(result.warnings.join('\n')).toContain('could not read');
+    expect(result.errors).toEqual([]);
+    const after = await readPackageLock();
+    expect(Object.keys(after.packages)).toEqual(Object.keys(before.packages));
+    expect(after.packages).toEqual(before.packages);
+  });
+
   it('requires --force to replace an existing declaration', async () => {
     const pkg = path.join(root, 'pkg');
     await makePackage(pkg, 'local-pkg');
