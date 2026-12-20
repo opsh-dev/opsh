@@ -198,7 +198,8 @@ File and command tools share one catalog and take a `scope`. With scope `local`,
 | `/hosts` | Manage hosts and groups with a live status preview |
 | `/audit` | Show recent audit entries in a floating dialog |
 | `/stop` | Cancel the running task, in-flight commands, and queued prompts |
-| `/context` | Show the retained agent context in a floating dialog |
+| `/context` | Show the retained agent context and loaded [context sources](CONTEXT.md) in a floating dialog |
+| `/reload` | Re-read `AGENTS.md` and skill files and report what is available |
 | `/sessions` | Resume, rename, or delete a saved session with `Ctrl+R` or `Ctrl+D` (press `Ctrl+D` twice to delete) |
 | `/new` | Start a new session, keeping the current one saved; on a blank new session, replace it with a fresh one |
 | `/tree` | Switch this tab to another turn; the active path is listed first, sibling branches after |

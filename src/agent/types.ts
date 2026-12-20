@@ -10,6 +10,7 @@ import type { ApprovalManager } from '../safety/approval.js';
 import type { Redactor } from '../safety/redaction.js';
 import type { TargetRuntime } from '../core/targetRuntime.js';
 import type { ToolExecutor, ToolStreamEvent } from '../tools/executor.js';
+import type { ContextSources } from '../schema/context.js';
 
 export type AgentEvent =
   | { type: 'task-start'; task: TaskRecord }
@@ -72,6 +73,8 @@ export interface AgentEngineOptions {
   cacheReadCostPerMTok: number;
   cacheWriteCostPerMTok: number;
   tasksDir: string;
+  /** Override user config directory for AGENTS.md/skills (tests). */
+  userConfigDir?: string;
   onEvent?: (event: AgentEvent) => void;
   /** Internal observer hooks; they never alter task execution. */
   hooks?: HookRegistry;
@@ -85,6 +88,8 @@ export interface RunTaskOptions {
   workspace?: Workspace;
   /** Workspace files and folders referenced by the prompt. */
   mentions?: PromptMention[];
+  /** Internal: context sources loaded for this task by `runTask`. */
+  contextSources?: ContextSources;
   signal?: AbortSignal;
   onEvent?: (event: AgentEvent) => void;
 }

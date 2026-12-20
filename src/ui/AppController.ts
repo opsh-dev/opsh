@@ -152,6 +152,7 @@ export class AppController {
     contextView: () => this.runtime.contextView(),
     activeModel: () => this.runtime.model,
     config: () => this.config,
+    redactor: () => this.redactor,
   });
   readonly updates = new UpdateController({
     ...this.uiDeps,
@@ -937,6 +938,7 @@ export class AppController {
       finishCommand: (command, start) => this.finishCommand(command, start),
       showStatus: () => this.reporter.showStatus(),
       showContext: () => this.reporter.showContext(),
+      reloadContext: () => this.reporter.reloadContext(),
       showAudit: () => this.reporter.showAudit(),
       upgrade: () => this.updates.upgrade(),
       runBtw: (question) => this.runBtw(question),

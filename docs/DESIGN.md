@@ -196,6 +196,10 @@ The operator can switch the session between `plan` and `build` with `/policy`. T
 
 Each task captures its mode when it is submitted. Changing `/policy` during a running task updates the prompt box for future work without changing the running task; queued prompts keep the mode that was selected when they were sent and apply it when their turn starts. `plan` is a hard ceiling: the system prompt and tool list are rebuilt for the next task, `write_file`, `edit_file`, and `propose_plan` are withheld, and `ApprovalManager` rejects writes and non-read-only commands even if the model attempts them. A failed write is therefore a policy denial, not an approvals prompt. A configured `plan` profile is a hard lock that `/policy` cannot override. `build` keeps the normal approval gates for modifying commands, writes, sudo, and SSH credentials.
 
+### Context sources
+
+Before each model task, `src/agent/contextSources.ts` loads optional user/project `AGENTS.md` guidance (each capped and redacted) and discovers `SKILL.md` directories under `~/.config/opsh/skills/` and `<workspace>/.opsh/skills/`. `buildSystemPrompt` includes guidance under a non-policy heading and advertises only skill ids and descriptions; the read-only `use_skill` tool loads a skill body or one contained supporting file for that task. Mode, target containment, approvals, and tool availability stay in the hard safety section and are enforced by the engine. `/context` shows the loaded sources and `/reload` refreshes them.
+
 ## Agent protocol
 
 1. Resolve and fix the target set. The operator selected it, so it is not confirmed again.

@@ -1,10 +1,14 @@
 import type { LlmModelConfig } from '../llm/config.js';
 import type { OpshConfig } from '../config/types.js';
 import type { ContextView } from '../schema/session.js';
+import type { ContextSources } from '../schema/context.js';
 import type { AuditEntry } from '../core/types.js';
+import { loadContextSources } from '../agent/contextSources.js';
 import { modelDisplay } from '../llm/registry.js';
 import type { LLMMessage } from '../llm/types.js';
+import type { Redactor } from '../safety/redaction.js';
 import { tailAuditFile } from '../safety/audit.js';
+import { shortenHomePath } from '../util/paths.js';
 import { GLYPHS } from './design.js';
 import { countLabel, formatContextUsage, formatDuration, formatStatus, formatTokens } from './format.js';
 import type { UiErrorDeps, UiNoticeDeps, UiStateDeps } from './controllerDeps.js';
@@ -17,6 +21,7 @@ export interface ReporterDeps extends UiStateDeps, UiNoticeDeps, UiErrorDeps {
   contextView: () => ContextView;
   activeModel: () => LlmModelConfig | undefined;
   config: () => OpshConfig;
+  redactor: () => Redactor;
 }
 
 function contextMessageText(content: LLMMessage['content']): string {
@@ -90,28 +95,86 @@ export class Reporter {
     return Math.max(24, columns - sidebarWidth - 8);
   }
 
-  showContext(): void {
+  private async loadSources(): Promise<ContextSources> {
+    const state = this.deps.getState();
+    return loadContextSources({
+      ...(state.workspaceRoot ? { workspaceRoot: state.workspaceRoot } : {}),
+      redactor: this.deps.redactor(),
+    });
+  }
+
+  private formatContextSources(sources: ContextSources): string {
+    const lines: string[] = ['Context sources loaded for the next task'];
+    if (sources.instructions.length === 0 && sources.skills.length === 0) {
+      lines.push('  (none)');
+    }
+    for (const document of sources.instructions) {
+      lines.push(
+        `  AGENTS.md (${document.scope})  ${shortenHomePath(document.path)}  ${document.chars} chars${document.truncated ? ' · truncated' : ''}`,
+      );
+    }
+    for (const skill of sources.skills) {
+      lines.push(
+        `  skill ${skill.id} (${skill.scope})  ${shortenHomePath(skill.path)}  · ${skill.description}`,
+      );
+    }
+    for (const warning of sources.warnings) lines.push(`  warning: ${warning}`);
+    return lines.join('\n');
+  }
+
+  async showContext(): Promise<void> {
     const view = this.deps.contextView();
     const messages = view.messages.length > 0 ? view.messages : this.deps.contextMessages();
-    if (messages.length === 0) {
+    let sources: ContextSources;
+    try {
+      sources = await this.loadSources();
+    } catch (error) {
+      sources = {
+        instructions: [],
+        skills: [],
+        warnings: [`could not load context sources: ${(error as Error).message}`],
+      };
+    }
+    if (messages.length === 0 && sources.instructions.length === 0 && sources.skills.length === 0) {
       this.deps.openReport(
         'Agent context',
-        'Agent context is empty. It is populated after the first task, saved with the session, and cleared by /clear.',
+        `${this.formatContextSources(sources)}\n\nAgent context is empty. It is populated after the first task, saved with the session, and cleared by /clear.`,
       );
       return;
     }
 
-    const body = messages
-      .map(
-        (message, index) =>
-          `${index + 1}. ${message.role}\n${indentLines(contextMessageText(message.content), '   ')}`,
-      )
-      .join('\n\n');
+    const sections = [this.formatContextSources(sources)];
+    if (messages.length > 0) {
+      const body = messages
+        .map(
+          (message, index) =>
+            `${index + 1}. ${message.role}\n${indentLines(contextMessageText(message.content), '   ')}`,
+        )
+        .join('\n\n');
+      sections.push(`Retained messages\n${body}`);
+    }
+    const sourceCount = countLabel(
+      sources.instructions.length + sources.skills.length,
+      'context source',
+    );
     this.deps.openReport(
       'Agent context',
-      body,
-      `Saved with the session · ~${view.estimatedTokens} tokens · ${countLabel(view.turns.length, 'retained turn')} · /sessions resumes it · /clear clears it`,
+      sections.join('\n\n'),
+      `Loaded for the next task · ~${view.estimatedTokens} tokens · ${countLabel(view.turns.length, 'retained turn')} · ${sourceCount} · /sessions resumes saved context · /clear clears it`,
     );
+  }
+
+  /** Re-read AGENTS.md and skill files and report the current counts. */
+  async reloadContext(): Promise<void> {
+    try {
+      const sources = await this.loadSources();
+      for (const warning of sources.warnings) this.deps.notice(warning, 'warn');
+      const files = countLabel(sources.instructions.length, 'AGENTS.md file');
+      const skills = countLabel(sources.skills.length, 'skill');
+      this.deps.notice(`Context reloaded: ${files}, ${skills}.`, 'success');
+    } catch (error) {
+      this.deps.error(`Could not reload context: ${(error as Error).message}`);
+    }
   }
 
   showStatus(): void {    const state = this.deps.getState();

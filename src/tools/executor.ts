@@ -2,7 +2,7 @@ import type { RiskLevel } from '../config/types.js';
 import type { AuditEntry, CommandResult } from '../core/types.js';
 import type { Redactor } from '../safety/redaction.js';
 import { truncateMiddle } from '../util/text.js';
-import { askUser, proposePlan, summarize, updateTodo } from './executor/agentTools.js';
+import { askUser, proposePlan, summarize, updateTodo, useSkill } from './executor/agentTools.js';
 import { jobOutput, jobStop, jobWait, listJobs } from './executor/jobs.js';
 import { persistOutput, readOutput as readOutputTool } from './executor/outputs.js';
 import { webFetch } from './executor/webfetch.js';
@@ -315,6 +315,10 @@ export class ToolExecutor implements ToolRuntime {
 
   updateTodo(input: Record<string, unknown>, context: ToolContext): ToolResult {
     return updateTodo(this.scoped(context), input, context);
+  }
+
+  useSkill(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+    return useSkill(this.scoped(context), input, context);
   }
 
   readOutput(input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {

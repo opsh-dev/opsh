@@ -8,7 +8,8 @@ export interface CommandsHost {
   error: (text: string) => void;
   finishCommand: (command: string, start: number) => void;
   showStatus: () => void;
-  showContext: () => void;
+  showContext: () => Promise<void> | void;
+  reloadContext: () => Promise<void> | void;
   upgrade: () => Promise<void>;
   runBtw: (question: string) => Promise<void>;
   toggleSidebar: () => void;
@@ -67,7 +68,10 @@ export async function dispatchSlash(raw: string, host: CommandsHost): Promise<vo
         await host.showAudit();
         return;
       case '/context':
-        host.showContext();
+        await host.showContext();
+        return;
+      case '/reload':
+        await host.reloadContext();
         return;
       case '/stop':
         host.cancelTask();

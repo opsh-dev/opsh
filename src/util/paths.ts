@@ -64,6 +64,26 @@ export function configPath(): string {
   return path.join(configDir(), 'config.yaml');
 }
 
+/** User-level AGENTS.md guidance; loaded for every task. */
+export function userAgentsPath(): string {
+  return path.join(configDir(), 'AGENTS.md');
+}
+
+/** Project-level AGENTS.md at the launch workspace root. */
+export function projectAgentsPath(cwd = process.cwd()): string {
+  return path.join(cwd, 'AGENTS.md');
+}
+
+/** User skill directories containing `SKILL.md`. */
+export function userSkillsDir(): string {
+  return path.join(configDir(), 'skills');
+}
+
+/** Project-local skill directories; same ids override user skills. */
+export function projectSkillsDir(cwd = process.cwd()): string {
+  return path.join(cwd, '.opsh', 'skills');
+}
+
 export function hostsPath(): string {
   return path.join(configDir(), 'hosts.yaml');
 }

@@ -60,6 +60,11 @@ operator-controlled through `opsh runs`.
 list on each update; the task record keeps the latest one. It is progress
 reporting, not an approval or a target mutation.
 
+`use_skill` loads an advertised [skill](CONTEXT.md#skills) body, or one
+supporting file inside that skill directory, by id. It is read-only and
+available in plan and build mode; its instructions never grant approvals or
+change targets.
+
 Three tools act on the conversation rather than a host. `ask_user` asks the
 operator a question when a decision or missing information blocks safe
 execution; headless runs answer with the first offered option, or say that no
