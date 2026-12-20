@@ -146,7 +146,7 @@ The local workspace is the directory where `opsh` was launched. There is no sepa
 
 Typing `/` at the start of the prompt shows matching commands. The menu renders on a slightly lighter panel background, separated from the input row by a blank line, and the selected row uses a brighter background. The prompt displays a window of up to eight matches; use `↑`/`↓` to move through the full list, and the `N/M` counter shows your position. The menu overlays the bottom rows of the transcript: opening or resizing it does not scroll or reflow the transcript. A completed command stays in the list as the first row, so `Enter` still runs the command you typed while longer prefix matches remain selectable. `Tab` completes the selected command into the prompt. `Enter` runs the highlighted command immediately, even when the prompt still holds a partial command name. The suggestion list is mouse-aware: hovering moves the highlight, the wheel scrolls the viewport without moving the highlight, and clicking a row runs that command.
 
-Commands never take inline arguments. A command either performs an immediate action, prints a report, or opens a picker:
+Built-in commands never take inline arguments. A built-in command either performs an immediate action, prints a report, or opens a picker. Custom slash commands from [Context and skills](CONTEXT.md#custom-commands) are prompt templates and do take arguments, such as `/nginx-review nginx`.
 
 - **Pickers**: `/target`, `/run`, `/runbooks`, `/models`, `/themes`, `/effort`, `/policy`, `/hosts`, `/sessions`, and `/tree`.
 - **Input prompts**: `/label` labels the active turn; submitting an empty value clears it.
@@ -199,7 +199,7 @@ File and command tools share one catalog and take a `scope`. With scope `local`,
 | `/audit` | Show recent audit entries in a floating dialog |
 | `/stop` | Cancel the running task, in-flight commands, and queued prompts |
 | `/context` | Show the retained agent context and loaded [context sources](CONTEXT.md) in a floating dialog |
-| `/reload` | Re-read `AGENTS.md` and skill files and report what is available |
+| `/reload` | Re-read `AGENTS.md`, skill files, and custom command templates and report what is available |
 | `/sessions` | Resume, rename, or delete a saved session with `Ctrl+R` or `Ctrl+D` (press `Ctrl+D` twice to delete) |
 | `/new` | Start a new session, keeping the current one saved; on a blank new session, replace it with a fresh one |
 | `/tree` | Switch this tab to another turn; the active path is listed first, sibling branches after |

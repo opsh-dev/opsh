@@ -75,6 +75,7 @@ opsh
 - Targets Linux, macOS/FreeBSD, Windows OpenSSH, VMware ESXi, and vendor CLIs such as Cisco IOS and Juniper Junos. New hosts default to `platform: auto`, detected after connecting; you can still set `platform` and a `shell` override explicitly.
 - Classifies commands in the target's own language: POSIX `sh`, PowerShell, or a vendor allowlist. Mixed command languages in one target set are refused, and an unknown shell fails closed.
 - Saves repeatable procedures as runbooks: reviewed steps, variables, optional per-step host subsets, and `--dry-run`, all through the same safety gates.
+- Loads layered `AGENTS.md` guidance and on-demand `SKILL.md` skills from the operator config and launch workspace, and expands user/project custom slash-command prompt templates.
 - Optionally keeps tasks running in a local, per-user daemon after you close the terminal; reopen the session or `opsh daemon follow` a run to see its output and answer its approvals.
 - Answers side questions with `/btw <question>` using the session context, without adding them to the conversation.
 - Unifies file and command tools under an explicit `scope`: `local` for the launch workspace and `remote` for the selected hosts. A prompt with no host selected runs local-only. Local file changes and commands ask for approval, except proven reads inside the workspace; local commands run with your user privileges and are not sandboxed.

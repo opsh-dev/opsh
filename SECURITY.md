@@ -43,7 +43,7 @@ Auto-detection is the one fixed-probe path outside the agent tool call. For a ho
 
 ### Context files and skills
 
-`AGENTS.md` and `SKILL.md` files are advisory model context, not policy. The system prompt labels them as guidance and keeps the hard safety rules, mode, target set, approvals, and tool availability in force; the engine enforces those independently of the prompt. Content is redacted before it is sent to the model, files are size-limited, and workspace files that are symlinks or non-regular files are ignored. Loading a skill never executes its instructions. Any commands or edits suggested by a skill still use the normal tools, approvals, target containment, audit, and redaction path. See [Context and skills](docs/CONTEXT.md).
+`AGENTS.md`, `SKILL.md`, and custom command templates are advisory model context, not policy. The system prompt labels guidance as non-policy and keeps the hard safety rules, mode, target set, approvals, and tool availability in force; the engine enforces those independently of the prompt. Content is redacted before it is sent to the model, files are size-limited, and workspace files that are symlinks or non-regular files are ignored. Loading a skill never executes its instructions. Custom commands expand only `$ARGUMENTS` and positional placeholders into a normal prompt; they have no shell interpolation or `!command` blocks and cannot change mode, target, model, effort, or approvals. Any commands or edits suggested by a skill or command still use the normal tools, approvals, target containment, audit, and redaction path. See [Context and skills](docs/CONTEXT.md).
 
 ### Local workspace
 

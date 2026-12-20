@@ -1,6 +1,6 @@
-# Context and skills
+# Context, skills, and custom commands
 
-opsh can load operator guidance from `AGENTS.md` and reusable skill instructions from `SKILL.md` files. This context is advisory: it helps the model follow local conventions and procedures, but it is not policy.
+opsh can load operator guidance from `AGENTS.md`, reusable skill instructions from `SKILL.md` files, and custom slash-command prompt templates. This context is advisory: it helps the model follow local conventions and procedures, but it is not policy.
 
 ## AGENTS.md
 
@@ -59,3 +59,28 @@ The model may load a supporting file inside that skill's directory with `file`; 
 ```
 
 Skills are guidance, not policy. They are available in plan and build mode, never change the target set or approvals, and any command or edit they suggest still goes through the normal tools, approvals, audit, and redaction. Loading a skill or its supporting file does not execute it. Use [runbooks](RUNBOOKS.md) when you need an approved, repeatable command sequence.
+
+## Custom commands
+
+Custom slash commands are Markdown prompt templates:
+
+| Layer | Location |
+| --- | --- |
+| User commands | `~/.config/opsh/commands/<name>.md` |
+| Project commands | `<workspace>/.opsh/commands/<name>.md` |
+
+The filename without `.md` becomes the command name: lowercase letters, numbers, dashes, or underscores. Built-in slash commands cannot be replaced, and a project command overrides a user command with the same name. Files are discovered at startup and refreshed by `/reload`; custom commands appear in prompt suggestions, the command palette, and `/context`.
+
+```markdown
+---
+description: Review nginx health on the selected hosts
+argument-hint: <service>
+---
+
+Check the configuration and service state for $1 on the selected hosts.
+Do not restart or reload anything; report findings only.
+```
+
+Frontmatter supports `description` and `argument-hint` (both optional). The body supports `$ARGUMENTS` for the raw argument string and `$1`, `$2`, ... for quoted words. If the body has no placeholder, supplied arguments are appended after a blank line. Arguments are parsed as literal text; there is no shell evaluation and no `!command` expansion.
+
+Running `/nginx-review nginx` expands the template into a normal user prompt. Template bodies and arguments are redacted, and any command or edit the model chooses still goes through the normal tools, approvals, target containment, audit, and redaction. Custom commands cannot change the approval mode, target, model, or effort; those remain operator controls.

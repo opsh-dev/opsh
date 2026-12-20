@@ -155,6 +155,8 @@ export interface UIState {
   report?: ReportState;
   /** Directory where opsh was launched; the only local workspace. */
   workspaceRoot?: string;
+  /** Incremented when slash-command templates are loaded or reloaded. */
+  commandsRevision: number;
   /** Confirmed color theme. Preview selections do not change it until applied. */
   themeId: string;
   /** Theme under the cursor in the /themes menu; applied live but not persisted. */
@@ -214,6 +216,7 @@ export function initialUIState(): UIState {
     transcript: [],
     turns: {},
     themeId: DEFAULT_THEME_ID,
+    commandsRevision: 0,
     taskRunning: false,
     cancelArmed: false,
     approvalMode: 'build',

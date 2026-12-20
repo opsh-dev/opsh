@@ -84,6 +84,16 @@ export function projectSkillsDir(cwd = process.cwd()): string {
   return path.join(cwd, '.opsh', 'skills');
 }
 
+/** User custom slash-command templates. */
+export function userCommandsDir(): string {
+  return path.join(configDir(), 'commands');
+}
+
+/** Project custom slash-command templates; same names override user commands. */
+export function projectCommandsDir(cwd = process.cwd()): string {
+  return path.join(cwd, '.opsh', 'commands');
+}
+
 export function hostsPath(): string {
   return path.join(configDir(), 'hosts.yaml');
 }

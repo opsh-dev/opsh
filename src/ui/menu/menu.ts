@@ -256,11 +256,14 @@ function modelItem(model: ModelChoice, currentId: string | undefined): MenuItem 
   return { id: model.id, label: model.label, selected: model.id === currentId };
 }
 
-export function buildPaletteMenu(tab: string = 'commands'): MenuState {
+export function buildPaletteMenu(
+  tab: string = 'commands',
+  extraCommands: readonly { command: string; description: string }[] = [],
+): MenuState {
   const rows =
     tab === 'keys'
       ? KEY_BINDINGS.map((entry) => ({ label: entry.keys, description: entry.description }))
-      : PALETTE_COMMANDS.map((entry) => ({
+      : [...PALETTE_COMMANDS, ...extraCommands].map((entry) => ({
           label: entry.command,
           description: entry.description,
         }));

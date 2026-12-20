@@ -22,6 +22,7 @@ async function setupReporter(workspaceRoot: string) {
     activeModel: () => undefined,
     config: () => DEFAULT_CONFIG,
     redactor: () => new Redactor(),
+    customCommands: () => [],
   });
   return { reporter, openReport, notice };
 }
@@ -54,7 +55,7 @@ describe('context reports', () => {
     await reporter.reloadContext();
 
     expect(notice).toHaveBeenCalledWith(
-      expect.stringMatching(/Context reloaded: \d+ AGENTS\.md file\w*, \d+ skill\w*\./),
+      expect.stringMatching(/Context reloaded: \d+ AGENTS\.md file\w*, \d+ skill\w*, \d+ custom command\w*\./),
       'success',
     );
   });
