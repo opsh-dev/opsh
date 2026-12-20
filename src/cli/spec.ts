@@ -197,6 +197,26 @@ export const COMMAND_SPECS: readonly CliCommandSpec[] = [
     handler: async (args) => (await import('./commands/mcp.js')).cmdMcp(args),
   },
   {
+    name: 'packages',
+    usage: [
+      { command: 'packages list [--json]', summary: 'list declared packages and installation state' },
+      { command: 'packages add <source> [--project] [--force]', summary: 'install and declare a local, npm, or git package' },
+      { command: 'packages update [source...] [--project]', summary: 'reinstall declared packages and refresh lock hashes' },
+      { command: 'packages remove <source|name> [--project]', summary: 'remove a package declaration and lock entry' },
+    ],
+    optionGroups: [
+      {
+        title: 'packages options',
+        options: [
+          { flags: 'source', description: 'local path, npm:<package>[@version], or git:<repository>[@ref]' },
+          { flags: '--project', description: 'use .opsh/packages.yaml (requires "opsh trust")' },
+          { flags: '--force', description: 'replace an existing declaration in packages add' },
+        ],
+      },
+    ],
+    handler: async (args) => (await import('./commands/packages.js')).cmdPackages(args),
+  },
+  {
     name: 'trust',
     usage: [{ command: 'trust [path]', summary: 'trust project-scoped configuration for one workspace' }],
     handler: async (args) => (await import('./commands/trust.js')).cmdTrust(args),
