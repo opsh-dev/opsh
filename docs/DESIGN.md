@@ -26,7 +26,8 @@ CLI (src/cli.ts → src/cli/commands/)
   │               sessions list/export/remove, runs list/show/kill,
   │               runbook list/show/validate/run, exec, attach, audit tail/verify,
   │               config validate, daemon start/stop/status/list/follow/cancel/serve
-  ├─ protocol/  HTTP API types, SSE framing, schemas, registration and health
+  ├─ protocol/  HTTP API types, SSE framing, schemas, registration, health,
+  │             and the versioned headless JSONL record contract (headless.ts)
   ├─ server/    task server: HTTP API, client registry, runs, interactions, services
   ├─ client/    daemon client, ordered run streams, discovery and spawn
   ├─ update/    release checking and installation shared by the CLI and TUI

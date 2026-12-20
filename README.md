@@ -103,7 +103,7 @@ opsh
 | [Packages](docs/PACKAGES.md) | Declarative skills, commands, runbooks, and themes from local, npm, or git packages |
 | [Runbooks](docs/RUNBOOKS.md) | Saved procedures, variables, targets, and CLI/TUI execution |
 | [Daemon](docs/DAEMON.md) | Optional background daemon: tasks that survive closing the terminal |
-| [Local API](docs/API.md) | Public local API and TypeScript client for scripts and integrations |
+| [Local API](docs/API.md) | Public local API, TypeScript client, and versioned headless JSONL events for scripts and CI |
 | [Security model](SECURITY.md) | Enforced controls, threat model, and known limits |
 | [Architecture](docs/DESIGN.md) | Layers, state model, agent loop, and SSH internals |
 | [Contributing](CONTRIBUTING.md) | Setup, pull-request workflow, and local verification |

@@ -111,6 +111,60 @@ try {
 
 Use `approvals: { kind: 'interactive' }` when a client can answer prompts. Use `approvals: { kind: 'headless', allowModifying, allowDestructive, allowPlan, allowSensitiveRead }` only for unattended runs; unattended interacting prompts are denied after the daemon's `approvalTimeoutMinutes`.
 
+## Headless JSONL contract
+
+`opsh exec --json`, `opsh runbook run --json`, and `opsh daemon follow <run-id> --json` write one JSON object per line to stdout. Diagnostics and prompts stay on stderr, and non-interactive runs fail closed instead of prompting. The schema is versioned independently of the internal daemon protocol:
+
+```ts
+type HeadlessRecord =
+  | {
+      schemaVersion: 1;
+      runId: string;
+      sessionId: string | null;
+      seq: number;
+      type: 'started';
+      data: { run: RunInfo };
+    }
+  | {
+      schemaVersion: 1;
+      runId: string;
+      sessionId: string | null;
+      seq: number;
+      type: 'event';
+      data: AgentEvent; // same event shapes as the daemon `event` envelope
+    }
+  | {
+      schemaVersion: 1;
+      runId: string;
+      sessionId: string | null;
+      seq: number;
+      type: 'result';
+      data: {
+        status: 'running' | 'completed' | 'failed' | 'cancelled';
+        exitCode: number;
+        exitReason: 'completed' | 'failed' | 'cancelled';
+        taskId?: string;
+        summary: string;
+        usage?: { inputTokens: number; outputTokens: number; costUsd: number; cacheReadTokens?: number; cacheWriteTokens?: number };
+        error?: string;
+      };
+    };
+```
+
+- `started` uses `seq: 0`; events preserve the daemon run's monotonic `seq`; `result` uses the next sequence number after the last delivered event.
+- `opsh exec --detach --json` prints only the `started` record and exits; attach later with `opsh daemon follow <run-id> --json`.
+- `opsh runbook run --dry-run --json` prints a single `{ schemaVersion: 1, type: 'dry-run', runbook, target, hosts, steps }` record. `opsh runbook validate --json` prints `{ schemaVersion: 1, type: 'runbook-validate', ok, runbooks, issues }`.
+- Records are redacted with the active configured redaction patterns as a final safety net; the daemon/engine also redacts before events enter the run buffer.
+- Exit codes: `0` completed, `1` failed, `130` cancelled. `opsh daemon follow` cancelling on SIGINT detaches with `130` and leaves the run going.
+- stdout is reserved for protocol records; use stderr or the structured `error`/`notice` events for diagnostics.
+
+Example consumer:
+
+```bash
+opsh exec --target tag:web --json "Check nginx" |
+  jq -c 'select(.type == "event" and .data.type == "assistant-text") | .data.text'
+```
+
 ## HTTP reference
 
 All requests are JSON over loopback HTTP. Authenticate with `Authorization: Basic base64("opsh:<password>")`; for example:
