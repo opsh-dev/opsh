@@ -31,7 +31,8 @@ export type MenuKind =
   | 'group-actions'
   | 'sidebar-actions'
   | 'mcp'
-  | 'mcp-server';
+  | 'mcp-server'
+  | 'packages';
 
 export interface MenuItem {
   id: string;

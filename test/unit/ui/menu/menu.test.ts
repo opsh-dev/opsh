@@ -10,6 +10,7 @@ import {
   buildModelMenu,
   buildMcpMenu,
   buildMcpServerMenu,
+  buildPackagesMenu,
   buildPolicyMenu,
   buildProviderMenu,
   buildProviderModelMenu,
@@ -488,6 +489,31 @@ describe('command menu builders', () => {
     expect(menuEmptyMessage({ kind: 'mcp-server' })).toBe('No tools discovered');
   });
 
+  it('builds and opens the /packages menu', () => {
+    const packages = [
+      {
+        name: 'ops-pack',
+        version: '2.0.0',
+        source: './pkg',
+        scope: 'user' as const,
+        resources: { skills: 1, commands: 1, runbooks: 1, themes: 1 },
+      },
+    ];
+    const menu = buildPackagesMenu(packages, '1 package warning');
+    expect(menu.title).toBe('Packages');
+    expect(menu.warning).toBe('1 package warning');
+    expect(menu.items[0]).toMatchObject({
+      id: 'package:user:./pkg',
+      label: 'ops-pack@2.0.0',
+      description: 'user · ./pkg',
+    });
+    const { controller, store } = makeController({ packages });
+    controller.open('packages');
+    expect(store.getSnapshot().menu?.kind).toBe('packages');
+    expect(store.getSnapshot().menu?.items[0]?.label).toBe('ops-pack@2.0.0');
+    expect(menuEmptyMessage({ kind: 'packages' })).toBe('No packages loaded');
+  });
+
   it('opens MCP server details from /mcp', () => {
     const { controller, store } = makeController({
       mcpServers: [
@@ -536,6 +562,8 @@ function makeController(
     providers?: ProviderChoice[];
     mcpServers?: Parameters<typeof buildMcpMenu>[0];
     mcpIssues?: string[];
+    packages?: Parameters<typeof buildPackagesMenu>[0];
+    packageIssues?: string[];
   } = {},
 ) {
   const store = new UIStore();
@@ -580,6 +608,8 @@ function makeController(
     providers: () => options.providers ?? [],
     mcpServers: () => options.mcpServers ?? [],
     mcpIssues: () => options.mcpIssues ?? [],
+    packages: () => options.packages ?? [],
+    packageIssues: () => options.packageIssues ?? [],
     sessions: () => [],
     currentSessionId: () => undefined,
     newSession,

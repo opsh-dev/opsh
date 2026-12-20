@@ -25,6 +25,7 @@ export const PALETTE_COMMANDS: readonly CommandSpec[] = [
   { command: '/sidebar', description: 'Show or hide the sidebar' },
   { command: '/hosts', description: 'Manage hosts and groups', menu: 'hosts' },
   { command: '/mcp', description: 'Show MCP servers and tools', menu: 'mcp' },
+  { command: '/packages', description: 'Show loaded opsh packages', menu: 'packages' },
   { command: '/audit', description: 'Show recent audit entries' },
   { command: '/stop', description: 'Cancel the running task' },
   { command: '/context', description: 'Show the retained agent context and sources' },

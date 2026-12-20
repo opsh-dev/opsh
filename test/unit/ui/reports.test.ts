@@ -56,10 +56,103 @@ describe('context reports', () => {
 
     expect(notice).toHaveBeenCalledWith(
       expect.stringMatching(
-        /Context reloaded: \d+ AGENTS\.md file\w*, \d+ skill\w*, \d+ custom command\w*, \d+ MCP server\w*\./,
+        /Context reloaded: \d+ AGENTS\.md file\w*, \d+ skill\w*, \d+ custom command\w*, \d+ MCP server\w*, \d+ package\w*\./,
       ),
       'success',
     );
+  });
+
+  it('lists packages and resource provenance in /context', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-reports-'));
+    const openReport = vi.fn();
+    const reporter = new Reporter({
+      getState: () => ({ workspaceRoot: root } as UIState),
+      update: vi.fn(),
+      notice: vi.fn(),
+      error: vi.fn(),
+      hostCount: () => 0,
+      openReport,
+      contextMessages: () => [],
+      contextView: () => ({ messages: [], estimatedTokens: 0, turns: [] }) as never,
+      activeModel: () => undefined,
+      config: () => DEFAULT_CONFIG,
+      redactor: () => new Redactor(),
+      customCommands: () => [
+        {
+          name: 'nginx-package',
+          description: 'Package command',
+          scope: 'user',
+          packageName: 'ops-pack',
+          path: '/tmp/ops-pack/commands/nginx-package.md',
+          body: 'Check $1.',
+          chars: 8,
+          bytes: 8,
+          truncated: false,
+        },
+      ],
+      packages: () => ({
+        packages: [
+          {
+            name: 'ops-pack',
+            version: '2.0.0',
+            source: './pkg',
+            scope: 'user',
+            resources: { skills: 1, commands: 1, runbooks: 1, themes: 1 },
+          },
+        ],
+        issues: ['package warning sample'],
+      }),
+    });
+    await reporter.showContext();
+    const body = openReport.mock.calls[0]?.[1] as string;
+    expect(body).toContain('package ops-pack@2.0.0 (user)  ./pkg  · 1 skill, 1 command, 1 runbook, 1 theme');
+    expect(body).toContain('package warning: package warning sample');
+    expect(body).toContain('/nginx-package (user, package ops-pack)');
+  });
+
+  it('shows loaded packages in /status', async () => {
+    const openReport = vi.fn();
+    const reporter = new Reporter({
+      getState: () =>
+        ({
+          hosts: [],
+          approvalMode: 'build',
+          approvalLocked: false,
+          effort: 'default',
+          contextWindow: 0,
+          contextTokens: 0,
+          targetExpression: 'all',
+          targetHosts: [],
+          workspaceRoot: '/tmp',
+          usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+        }) as unknown as UIState,
+      update: vi.fn(),
+      notice: vi.fn(),
+      error: vi.fn(),
+      hostCount: () => 0,
+      openReport,
+      contextMessages: () => [],
+      contextView: () => ({ messages: [], estimatedTokens: 0, turns: [] }) as never,
+      activeModel: () => undefined,
+      config: () => DEFAULT_CONFIG,
+      redactor: () => new Redactor(),
+      customCommands: () => [],
+      packages: () => ({
+        packages: [
+          {
+            name: 'ops-pack',
+            version: '2.0.0',
+            source: './pkg',
+            scope: 'user',
+            resources: { skills: 1, commands: 1, runbooks: 1, themes: 1 },
+          },
+        ],
+        issues: [],
+      }),
+    });
+    reporter.showStatus();
+    const body = openReport.mock.calls[0]?.[1] as string;
+    expect(body).toContain('1 loaded: ops-pack@2.0.0');
   });
 
   it('lists configured MCP servers in /context', async () => {

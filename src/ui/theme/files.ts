@@ -33,7 +33,7 @@ export async function loadCustomThemes(options: ThemeLoadOptions = {}): Promise<
     const projectPackages = loaded.packages
       .filter((entry) => entry.scope === 'project')
       .flatMap((entry) => entry.resources.themes);
-    directories = [base[0]!, ...userPackages, base[1]!, ...projectPackages].filter(
+    directories = [...userPackages, base[0]!, ...projectPackages, base[1]!].filter(
       (entry): entry is string => typeof entry === 'string',
     );
   }
