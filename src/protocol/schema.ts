@@ -230,6 +230,7 @@ const paramSchemas: { [M in Method]: z.ZodType<Params<M>> } = {
   'hosts.disconnect': hostAction,
   'hosts.reconnect': hostAction,
   'context.refresh': cwd,
+  'mcp.status': z.object({ cwd: absolutePath, reconnect: z.boolean().optional() }).strict(),
 };
 
 /** Validate one method's parameters; throws a readable `Error` on failure. */

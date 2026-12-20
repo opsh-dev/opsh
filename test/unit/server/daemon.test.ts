@@ -23,7 +23,8 @@ import type {
   RunRequest,
 } from '../../../src/protocol/types.js';
 import { startDaemon, type RunningDaemon } from '../../../src/server/daemon.js';
-import { auditPath, configPath, hostsPath } from '../../../src/util/paths.js';
+import { auditPath, configPath, hostsPath, mcpPath } from '../../../src/util/paths.js';
+import { fileURLToPath } from 'node:url';
 import { runExec } from '../../../src/cli/commands/execRun.js';
 import { startPrivateServer, type TaskServer } from '../../../src/cli/taskServer.js';
 import { AppController } from '../../../src/ui/AppController.js';
@@ -617,6 +618,39 @@ describe('public typed client', () => {
     expect(events).toContain('task-end');
     expect(interactions).toHaveLength(1);
     expect(await fs.readFile(path.join(workspace, 'out.txt'), 'utf8')).toBe('hello\n');
+    api.close();
+  });
+
+  it('reports MCP server status and tools through the task server', async () => {
+    const fixture = fileURLToPath(new URL('../../fixtures/fake-mcp-server.mjs', import.meta.url));
+    await fs.mkdir(path.dirname(mcpPath()), { recursive: true });
+    await fs.writeFile(
+      mcpPath(),
+      [
+        'version: 1',
+        'servers:',
+        '  docs:',
+        '    transport: stdio',
+        `    command: ${JSON.stringify(process.execPath)}`,
+        `    args: [${JSON.stringify(fixture)}]`,
+        '    readOnlyTools: [echo]',
+      ].join('\n'),
+    );
+    await start();
+    const api = await OpshClient.connect();
+    const status = await api.mcpStatus(workspace);
+    expect(status.servers[0]).toMatchObject({
+      name: 'docs',
+      source: 'user',
+      transport: 'stdio',
+      state: 'connected',
+      toolCount: 4,
+    });
+    expect(status.servers[0]?.tools.find((tool) => tool.name === 'echo')?.readOnly).toBe(true);
+
+    const client = await connect('cli');
+    const reloaded = await client.request('mcp.status', { cwd: workspace, reconnect: true });
+    expect(reloaded.servers[0]?.state).toBe('connected');
     api.close();
   });
 

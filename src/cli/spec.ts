@@ -168,6 +168,45 @@ export const COMMAND_SPECS: readonly CliCommandSpec[] = [
     handler: async (args) => (await import('./commands/config.js')).cmdConfig(args),
   },
   {
+    name: 'mcp',
+    usage: [
+      { command: 'mcp list [--json]', summary: 'list configured MCP servers and connection status' },
+      { command: 'mcp add <name> [options] -- <command> [args...]', summary: 'add or update a stdio MCP server' },
+      { command: 'mcp add <name> --url <url> [options]', summary: 'add or update an HTTP MCP server' },
+      { command: 'mcp remove <name> [--project]', summary: 'remove an MCP server entry' },
+      { command: 'mcp tools <name> [--json]', summary: 'list tools exposed by one MCP server' },
+      { command: 'mcp test <name>', summary: 'connect to one MCP server and report its tools' },
+    ],
+    optionGroups: [
+      {
+        title: 'mcp add options',
+        options: [
+          { flags: '--command <bin> --arg <arg>', description: 'stdio server command and repeatable arguments' },
+          { flags: '--url <url>', description: 'streamable HTTP MCP endpoint' },
+          { flags: '--env KEY=VALUE', description: 'repeatable stdio environment override; use ${VAR} templates for secrets' },
+          { flags: '--header KEY=VALUE', description: 'repeatable HTTP header; use ${VAR} templates for secrets' },
+          { flags: '--read-only-tool <name>', description: 'repeatable MCP tool name the operator marks read-only' },
+          { flags: '--timeout <seconds>', description: 'per-server request timeout (default 60)' },
+          { flags: '--description <text>', description: 'short server description shown in listings' },
+          { flags: '--disabled', description: 'store the server without connecting to it' },
+          { flags: '--project', description: 'write .opsh/mcp.yaml (requires "opsh trust")' },
+          { flags: '--force', description: 'replace an existing server entry' },
+        ],
+      },
+    ],
+    handler: async (args) => (await import('./commands/mcp.js')).cmdMcp(args),
+  },
+  {
+    name: 'trust',
+    usage: [{ command: 'trust [path]', summary: 'trust project-scoped configuration for one workspace' }],
+    handler: async (args) => (await import('./commands/trust.js')).cmdTrust(args),
+  },
+  {
+    name: 'untrust',
+    usage: [{ command: 'untrust [path]', summary: 'remove trust for a workspace' }],
+    handler: async (args) => (await import('./commands/trust.js')).cmdUntrust(args),
+  },
+  {
     name: 'upgrade',
     usage: [{ command: 'upgrade [--check]', summary: 'update opsh to the latest release' }],
     handler: async (args) => (await import('./commands/upgrade.js')).cmdUpgrade(args),

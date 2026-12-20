@@ -3,7 +3,16 @@ import path from 'node:path';
 import type { ServiceOptions, Services } from '../agent/services.js';
 import type { HostStatus } from '../protocol/types.js';
 import { AutoApprover } from '../safety/approval.js';
-import { authPath, configPath, hostsPath, projectConfigPath, rulesDir } from '../util/paths.js';
+import {
+  authPath,
+  configPath,
+  hostsPath,
+  mcpPath,
+  projectConfigPath,
+  projectMcpPath,
+  rulesDir,
+  trustedProjectsPath,
+} from '../util/paths.js';
 import type { ClientHandle } from './types.js';
 
 /** Idle contexts beyond this many are closed, least recently used first. */
@@ -65,7 +74,15 @@ async function statKey(file: string): Promise<string> {
  */
 export async function configFingerprint(dir: string): Promise<string> {
   const parts = await Promise.all(
-    [configPath(), hostsPath(), authPath(), projectConfigPath(dir)].map(statKey),
+    [
+      configPath(),
+      hostsPath(),
+      authPath(),
+      projectConfigPath(dir),
+      mcpPath(),
+      projectMcpPath(dir),
+      trustedProjectsPath(),
+    ].map(statKey),
   );
   let rules: string[] = [];
   try {
@@ -211,6 +228,7 @@ export class WorkspaceContexts {
       this.hooks.log(`context ${context.key}: drain failed: ${(error as Error).message}`);
     }
     services.sudo.clear();
+    await services.mcp.close().catch(() => {});
     await services.manager.shutdown().catch(() => {});
   }
 }

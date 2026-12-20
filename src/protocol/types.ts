@@ -204,6 +204,31 @@ export interface HostStatus {
   lastConnectedAt?: number;
 }
 
+/** Credential-free summary of one configured MCP server for local clients. */
+export interface McpToolSummary {
+  name: string;
+  description: string;
+  readOnly: boolean;
+}
+
+export interface McpServerSummary {
+  name: string;
+  source: 'user' | 'project';
+  transport: 'stdio' | 'http';
+  enabled: boolean;
+  state: 'disconnected' | 'connecting' | 'connected' | 'error';
+  toolCount: number;
+  tools: McpToolSummary[];
+  description?: string;
+  error?: string;
+}
+
+export interface McpStatusResult {
+  servers: McpServerSummary[];
+  problems: Array<{ name: string; source: 'user' | 'project'; error: string }>;
+  warnings: string[];
+}
+
 /** Public, credential-free host metadata for API clients. */
 export interface HostSummary {
   name: string;
@@ -264,6 +289,10 @@ export interface Methods {
   'hosts.disconnect': { params: { cwd: string; host: string }; result: HostStatus };
   'hosts.reconnect': { params: { cwd: string; host: string }; result: HostStatus };
   'context.refresh': { params: { cwd: string }; result: Record<string, never> };
+  'mcp.status': {
+    params: { cwd: string; reconnect?: boolean };
+    result: McpStatusResult;
+  };
 }
 
 export type Method = keyof Methods;

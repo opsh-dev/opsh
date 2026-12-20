@@ -349,6 +349,34 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
         await contexts.get(params.cwd);
         return {};
       },
+      'mcp.status': async (_client, params) => {
+        const context = await contexts.get(params.cwd);
+        if (params.reconnect) await context.services.mcp.reset();
+        const statuses = await context.services.mcp.connectAll();
+        return {
+          servers: statuses.map((status) => ({
+            name: status.name,
+            source: status.source,
+            transport: status.transport,
+            enabled: status.enabled,
+            state: status.state,
+            toolCount: status.toolCount,
+            tools: status.tools.map((tool) => ({
+              name: tool.name,
+              description: tool.description,
+              readOnly: tool.readOnly,
+            })),
+            ...(status.description ? { description: status.description } : {}),
+            ...(status.error ? { error: status.error } : {}),
+          })),
+          problems: context.services.mcpConfig.problems.map((problem) => ({
+            name: problem.name,
+            source: problem.source,
+            error: problem.error,
+          })),
+          warnings: [...context.services.mcpConfig.warnings],
+        };
+      },
     };
 
     const info = (client: ClientHandle): DaemonInfo => ({

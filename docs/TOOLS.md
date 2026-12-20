@@ -81,6 +81,10 @@ followed. Responses are limited to 1 MiB and 120 seconds; URLs with embedded
 credentials are refused. Every fetch is audited with the URL and approval
 source.
 
+## MCP tools
+
+Configured [MCP](MCP.md) servers expose their tools as `mcp__<server>__<tool>`. They appear in the tool catalog only after the server connects, never receive the SSH target set, and run through the same `ToolExecutor`, approval manager, redaction, result-size limits, and audit path as the built-in tools. A tool listed in that server's `readOnlyTools` is a read-only action; every other MCP tool is `modifying`, asks in `build`, and is hidden and blocked in `plan`. See [MCP](MCP.md) for configuration, trust, and result behavior.
+
 ## Scope rules
 
 - `scope: "local"` never takes `hosts`.

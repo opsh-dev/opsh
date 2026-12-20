@@ -148,7 +148,7 @@ Typing `/` at the start of the prompt shows matching commands. The menu renders 
 
 Built-in commands never take inline arguments. A built-in command either performs an immediate action, prints a report, or opens a picker. Custom slash commands from [Context and skills](CONTEXT.md#custom-commands) are prompt templates and do take arguments, such as `/nginx-review nginx`.
 
-- **Pickers**: `/target`, `/run`, `/runbooks`, `/models`, `/themes`, `/effort`, `/policy`, `/hosts`, `/sessions`, and `/tree`.
+- **Pickers**: `/target`, `/run`, `/runbooks`, `/models`, `/themes`, `/effort`, `/policy`, `/hosts`, `/mcp`, `/sessions`, and `/tree`.
 - **Input prompts**: `/label` labels the active turn; submitting an empty value clears it.
 - **Reports**: `/status`, `/audit`, and `/context`.
 - **Immediate actions**: `/sidebar`, `/stop`, `/new`, `/fork`, `/clear`, `/help`, `/quit`, and `/exit`.
@@ -196,10 +196,11 @@ File and command tools share one catalog and take a `scope`. With scope `local`,
 | `/upgrade` | Check for a newer release and install it after confirmation; restart opsh afterwards |
 | `/sidebar` | Toggle the hosts sidebar |
 | `/hosts` | Manage hosts and groups with a live status preview |
+| `/mcp` | Show configured MCP servers, connection state, and discovered tools |
 | `/audit` | Show recent audit entries in a floating dialog |
 | `/stop` | Cancel the running task, in-flight commands, and queued prompts |
 | `/context` | Show the retained agent context and loaded [context sources](CONTEXT.md) in a floating dialog |
-| `/reload` | Re-read `AGENTS.md`, skill files, and custom command templates and report what is available |
+| `/reload` | Re-read `AGENTS.md`, skill files, custom command templates, and MCP configuration, reconnect MCP servers, and report what is available |
 | `/sessions` | Resume, rename, or delete a saved session with `Ctrl+R` or `Ctrl+D` (press `Ctrl+D` twice to delete) |
 | `/new` | Start a new session, keeping the current one saved; on a blank new session, replace it with a fresh one |
 | `/tree` | Switch this tab to another turn; the active path is listed first, sibling branches after |

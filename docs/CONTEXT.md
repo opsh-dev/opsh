@@ -84,3 +84,7 @@ Do not restart or reload anything; report findings only.
 Frontmatter supports `description` and `argument-hint` (both optional). The body supports `$ARGUMENTS` for the raw argument string and `$1`, `$2`, ... for quoted words. If the body has no placeholder, supplied arguments are appended after a blank line. Arguments are parsed as literal text; there is no shell evaluation and no `!command` expansion.
 
 Running `/nginx-review nginx` expands the template into a normal user prompt. Template bodies and arguments are redacted, and any command or edit the model chooses still goes through the normal tools, approvals, target containment, audit, and redaction. Custom commands cannot change the approval mode, target, model, or effort; those remain operator controls.
+
+## MCP tools
+
+Configured [MCP](MCP.md) servers contribute dynamic tools named `mcp__<server>__<tool>`. They are advertised separately in the system prompt and are not advisory context: every modifying tool call asks for approval and every call is audited. `/context` lists the configured servers, state, and warnings; `/reload` refreshes MCP configuration and reconnects enabled servers.

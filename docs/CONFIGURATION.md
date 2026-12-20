@@ -9,6 +9,7 @@
 | Built-in defaults | Code in `src/config/defaults.ts` |
 | User configuration | `~/.config/opsh/config.yaml` |
 | Project override | `./opsh.yaml` in the current directory |
+| MCP servers | `~/.config/opsh/mcp.yaml` and, when trusted, `<workspace>/.opsh/mcp.yaml` |
 | API keys | Environment variables named by `apiKeyEnv`, then `~/.local/share/opsh/auth.json` |
 
 `$XDG_CONFIG_HOME` replaces `~/.config`, and `$XDG_DATA_HOME` replaces `~/.local/share`.
@@ -23,7 +24,7 @@ Merge behavior:
 - `app.redactionPatterns` are additive. A project file can extend the built-in patterns but cannot weaken them.
 - Arrays such as `llm.models` replace the lower-precedence array.
 
-`opsh config init` creates `config.yaml`, `hosts.yaml`, and the built-in rules file when they are missing; opsh also does this on first launch. Use `opsh config validate` to see the effective files, model count, active model, egress policy, and any validation error with its key path.
+`opsh config init` creates `config.yaml`, `hosts.yaml`, and the built-in rules file when they are missing; opsh also does this on first launch. Use `opsh config validate` to see the effective files, model count, active model, egress policy, configured MCP servers, and any validation error with its key path. MCP servers use a separate versioned `mcp.yaml`; see [MCP](MCP.md). Project-scoped `.opsh/mcp.yaml` is ignored until `opsh trust` records its hash.
 
 ## File format versions
 

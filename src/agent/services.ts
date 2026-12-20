@@ -29,6 +29,12 @@ import { ToolExecutor } from '../tools/executor.js';
 import { RunJournal } from '../tools/runs/journal.js';
 import { RunSupervisor } from '../tools/runs/supervisor.js';
 import { TargetRuntime } from '../core/targetRuntime.js';
+import {
+  formatMcpConfigIssues,
+  loadMcpConfig,
+  type LoadedMcpConfig,
+} from '../config/mcp.js';
+import { McpManager } from '../tools/mcp/manager.js';
 
 export interface ServiceOptions {
   approver: Approver;
@@ -59,6 +65,8 @@ export interface Services extends LoadedWorkspace {
   createExecutor: (approvals: ApprovalManager, redactor?: Redactor) => ToolExecutor;
   /** Session target inventory, connection status, and resolved profiles. */
   targets: TargetRuntime;
+  /** MCP connections shared by tasks in this workspace. */
+  mcp: McpManager;
   /** Internal observer hooks shared by approval, tool, and task layers. */
   hooks: HookRegistry;
 }
@@ -106,6 +114,7 @@ export interface LoadedWorkspace {
   redactor: Redactor;
   savedState: OpshState;
   catalogStatus: CatalogLoadResult;
+  mcpConfig: LoadedMcpConfig;
 }
 
 /** Load configuration, credentials, the model catalog, and hosts (importing ~/.ssh/config once). */
@@ -122,11 +131,12 @@ export async function loadWorkspace(
   const projectHostNames = new Set(projectHosts.map((host) => host.name));
   await autoImportHosts([...userHostsFile.hosts, ...projectHosts], userHostsFile.groups ?? [], options.notice);
   const latest = await loadHostsFile();
+  const mcpConfig = await loadMcpConfig({ cwd });
   return {
     config,
     configFile: loaded.configFile,
     ...(loaded.projectFile ? { projectFile: loaded.projectFile } : {}),
-    warnings: loaded.warnings,
+    warnings: [...loaded.warnings, ...formatMcpConfigIssues(mcpConfig)],
     hostConfigs: mergeHosts(latest.hosts, projectHosts),
     groups: latest.groups ?? [],
     privateKeys: await discoverPrivateKeys().catch(() => []),
@@ -134,6 +144,7 @@ export async function loadWorkspace(
     redactor: new Redactor(config.app.redactionPatterns),
     savedState: await loadState(),
     catalogStatus,
+    mcpConfig,
   };
 }
 
@@ -149,6 +160,11 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     inventory: () => hostConfigs.flatMap((host) => [host.name, host.address]),
   });
   const hooks = new HookRegistry();
+  const mcp = new McpManager({
+    servers: workspace.mcpConfig.servers,
+    workspaceRoot: cwd,
+    redactor,
+  });
   const audit = new AuditLog(config.audit, redactor, hooks);
   const approvals = new ApprovalManager({
     config: config.approval,
@@ -231,6 +247,7 @@ export async function createServices(options: ServiceOptions): Promise<Services>
         inventory: hostConfigs.flatMap((host) => [host.name, host.address]),
       },
       cwd,
+      mcp,
       hooks,
     });
   const executor = createExecutor(approvals);
@@ -247,6 +264,7 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     executor,
     createExecutor,
     targets,
+    mcp,
     hooks,
   };
 }

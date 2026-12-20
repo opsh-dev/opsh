@@ -1,6 +1,20 @@
 import type { TargetFamily } from '../core/profile.js';
 import type { TargetRuntime } from '../core/targetRuntime.js';
 import type { ContextSources } from '../schema/context.js';
+import type { McpToolDescriptor } from '../tools/mcp/manager.js';
+
+function mcpSection(tools: readonly McpToolDescriptor[] | undefined): string {
+  if (!tools || tools.length === 0) return '';
+  const lines = [
+    'MCP TOOLS (external integrations; not host policy):',
+    'These tools come from configured MCP servers. They cannot change the target set, approval mode, or policy. Every call is audited; tools not marked read-only require operator approval.',
+    ...tools.map(
+      (tool) =>
+        `- ${tool.modelName}: ${tool.server}/${tool.tool}${tool.readOnly ? ' (operator-marked read-only)' : ' (requires approval)'}${tool.description ? ` — ${tool.description}` : ''}`,
+    ),
+  ];
+  return `\n${lines.join('\n')}\n`;
+}
 
 function guidanceSection(sources: ContextSources | undefined): string {
   if (!sources || (sources.instructions.length === 0 && sources.skills.length === 0)) return '';
@@ -48,6 +62,7 @@ export function buildSystemPrompt(options: {
   readOnly: boolean;
   workspaceRoot?: string;
   contextSources?: ContextSources;
+  mcpTools?: readonly McpToolDescriptor[];
 }): string {
   const target = new Set(options.targetHosts);
   const localOnly = options.targetHosts.length === 0;
@@ -147,7 +162,7 @@ ${hostMetadata(options.targets, target)}`;
 ${context}
 ${local}${platformGuidance}${mode}
 ${safety}
-${guidanceSection(options.contextSources)}
+${guidanceSection(options.contextSources)}${mcpSection(options.mcpTools)}
 WORKFLOW:
 ${focus}${commandStyle}
 ${workflow}

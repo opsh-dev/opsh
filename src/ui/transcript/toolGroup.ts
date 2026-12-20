@@ -57,7 +57,8 @@ export function toolHostSuffix(
   const list = [...hosts];
   if (list.length === 0) return '';
   if (list.length === 1 && list[0] === 'local') return ' · local';
-  const remote = list.filter((host) => host !== 'local');
+  if (list.length === 1 && list[0]!.startsWith('mcp:')) return ` · ${list[0]!.slice('mcp:'.length)}`;
+  const remote = list.filter((host) => host !== 'local' && !host.startsWith('mcp:'));
   if (remote.length === 0) return ' · local';
   const prefix = list.includes('local') ? 'local + ' : '';
   return ` · ${prefix}${countLabel(remote.length, 'host')}`;

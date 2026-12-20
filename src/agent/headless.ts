@@ -43,6 +43,12 @@ export class HeadlessApprover implements Approver {
             ? this.allow.allowDestructive
             : this.allow.allowModifying,
         );
+      case 'mcp':
+        return this.decide(
+          request.risk === 'destructive'
+            ? this.allow.allowDestructive
+            : this.allow.allowModifying,
+        );
       case 'sudo':
         return this.decide(false);
       case 'command': {

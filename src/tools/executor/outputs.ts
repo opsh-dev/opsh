@@ -96,7 +96,7 @@ export async function readOutput(
       risk: 'read-only',
       exitCode: 0,
       action: 'read',
-      scope: host === 'local' ? 'local' : 'remote',
+      scope: host === 'local' || host.startsWith('mcp:') ? 'local' : 'remote',
       decision: 'allow',
       rule: 'output.read',
       path: id,

@@ -55,8 +55,48 @@ describe('context reports', () => {
     await reporter.reloadContext();
 
     expect(notice).toHaveBeenCalledWith(
-      expect.stringMatching(/Context reloaded: \d+ AGENTS\.md file\w*, \d+ skill\w*, \d+ custom command\w*\./),
+      expect.stringMatching(
+        /Context reloaded: \d+ AGENTS\.md file\w*, \d+ skill\w*, \d+ custom command\w*, \d+ MCP server\w*\./,
+      ),
       'success',
     );
+  });
+
+  it('lists configured MCP servers in /context', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-reports-'));
+    const openReport = vi.fn();
+    const reporter = new Reporter({
+      getState: () => ({ workspaceRoot: root } as UIState),
+      update: vi.fn(),
+      notice: vi.fn(),
+      error: vi.fn(),
+      hostCount: () => 0,
+      openReport,
+      contextMessages: () => [],
+      contextView: () => ({ messages: [], estimatedTokens: 0, turns: [] }) as never,
+      activeModel: () => undefined,
+      config: () => DEFAULT_CONFIG,
+      redactor: () => new Redactor(),
+      customCommands: () => [],
+      mcp: () => ({
+        servers: [
+          {
+            name: 'docs',
+            source: 'user',
+            transport: 'stdio',
+            enabled: true,
+            state: 'connected',
+            toolCount: 2,
+            tools: [],
+            description: 'Docs tools',
+          },
+        ],
+        issues: ['broken (user): missing environment variable(s): TOKEN'],
+      }),
+    });
+    await reporter.showContext();
+    const body = openReport.mock.calls[0]?.[1] as string;
+    expect(body).toContain('MCP docs (user, stdio) connected · 2 tools · Docs tools');
+    expect(body).toContain('MCP warning: broken (user): missing environment variable(s): TOKEN');
   });
 });

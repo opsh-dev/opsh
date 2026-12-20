@@ -10,6 +10,8 @@ import type { ApprovalManager } from '../safety/approval.js';
 import type { Redactor } from '../safety/redaction.js';
 import type { TargetRuntime } from '../core/targetRuntime.js';
 import type { ToolExecutor, ToolStreamEvent } from '../tools/executor.js';
+import type { McpManager } from '../tools/mcp/manager.js';
+import type { ToolCatalog } from '../tools/registry.js';
 import type { ContextSources } from '../schema/context.js';
 
 export type AgentEvent =
@@ -78,6 +80,8 @@ export interface AgentEngineOptions {
   onEvent?: (event: AgentEvent) => void;
   /** Internal observer hooks; they never alter task execution. */
   hooks?: HookRegistry;
+  /** MCP servers configured for this workspace, if any. */
+  mcp?: McpManager;
 }
 
 export interface RunTaskOptions {
@@ -90,6 +94,8 @@ export interface RunTaskOptions {
   mentions?: PromptMention[];
   /** Internal: context sources loaded for this task by `runTask`. */
   contextSources?: ContextSources;
+  /** Internal: built-ins plus dynamic tools available for this task. */
+  toolCatalog?: ToolCatalog;
   signal?: AbortSignal;
   onEvent?: (event: AgentEvent) => void;
 }

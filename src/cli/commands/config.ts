@@ -10,6 +10,7 @@ import { loadState } from '../../config/state.js';
 import { availableModels, modelDisplay, pickInitialModel } from '../../llm/registry.js';
 import { loadCredentials } from '../../llm/credentials.js';
 import { loadModelCatalog } from '../../llm/catalogSource.js';
+import { formatMcpConfigIssues, loadMcpConfig } from '../../config/mcp.js';
 import { fail } from '../../startup.js';
 
 export async function cmdConfig(args: string[]): Promise<void> {
@@ -26,10 +27,13 @@ export async function cmdConfig(args: string[]): Promise<void> {
     await loadProjectHosts();
     const state = await loadState();
     const active = pickInitialModel(loaded.config.llm, state.activeModel);
+    const mcp = await loadMcpConfig();
     process.stdout.write(
-      `opsh: configuration valid\n  config: ${loaded.configFile}\n${loaded.projectFile ? `  project: ${loaded.projectFile}\n` : ''}  models: ${availableModels(loaded.config.llm).length}\n  active: ${modelDisplay(active)}\n  egress: ${loaded.config.safety.egress}${loaded.config.safety.egressAllowlist.length > 0 ? ` (${loaded.config.safety.egressAllowlist.length} allowlisted)` : ''}\n  hosts: ${hostsPath()}\n  rules: ${rulesDir()}\n`,
+      `opsh: configuration valid\n  config: ${loaded.configFile}\n${loaded.projectFile ? `  project: ${loaded.projectFile}\n` : ''}  models: ${availableModels(loaded.config.llm).length}\n  active: ${modelDisplay(active)}\n  egress: ${loaded.config.safety.egress}${loaded.config.safety.egressAllowlist.length > 0 ? ` (${loaded.config.safety.egressAllowlist.length} allowlisted)` : ''}\n  hosts: ${hostsPath()}\n  rules: ${rulesDir()}\n  mcp: ${mcp.servers.length} server(s) (${mcp.userFile}${mcp.projectTrust ? `, project ${mcp.projectTrust}` : ''})\n`,
     );
-    for (const warning of loaded.warnings) process.stdout.write(`  warning: ${warning}\n`);
+    for (const warning of [...loaded.warnings, ...formatMcpConfigIssues(mcp)]) {
+      process.stdout.write(`  warning: ${warning}\n`);
+    }
     return;
   }
   fail('opsh: usage: opsh config <init|validate>');
