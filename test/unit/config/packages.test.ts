@@ -84,6 +84,29 @@ describe('package configuration and manifests', () => {
       value: 'github.com/example/pkg',
       ref: 'v1',
     });
+    expect(parsePackageSource('git:github.com/example/pkg@feature/x')).toEqual({
+      kind: 'git',
+      value: 'github.com/example/pkg',
+      ref: 'feature/x',
+    });
+    expect(parsePackageSource('git:https://example.test/pkg@refs/heads/main')).toEqual({
+      kind: 'git',
+      value: 'https://example.test/pkg',
+      ref: 'refs/heads/main',
+    });
+    expect(parsePackageSource('git:git@github.com:example/pkg@feature/x')).toEqual({
+      kind: 'git',
+      value: 'git@github.com:example/pkg',
+      ref: 'feature/x',
+    });
+    expect(parsePackageSource('git:git@github.com:example/pkg')).toEqual({
+      kind: 'git',
+      value: 'git@github.com:example/pkg',
+    });
+    expect(parsePackageSource('git:https://user@example.test/pkg')).toEqual({
+      kind: 'git',
+      value: 'https://user@example.test/pkg',
+    });
     expect(() => parsePackageSource('https://example.test/pkg')).toThrow('git:<repository>');
   });
 

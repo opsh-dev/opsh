@@ -154,9 +154,20 @@ export function parsePackageSource(raw: string): PackageSourceDescription {
   if (source.startsWith('git:')) {
     const rest = source.slice('git:'.length).trim();
     if (!rest) throw new UserError('git package source requires a repository');
-    const slash = Math.max(rest.lastIndexOf('/'), rest.lastIndexOf('\\'));
+    // An @ in URL userinfo or an scp-like `git@host:path` is part of the
+    // repository, not a ref separator. Any later @ separates a ref, which may
+    // itself contain slashes (`@feature/x`, `@refs/heads/main`).
+    let searchStart = 0;
+    const scheme = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.exec(rest);
+    if (scheme) {
+      const authorityStart = scheme[0].length;
+      const pathStart = rest.indexOf('/', authorityStart);
+      searchStart = pathStart < 0 ? rest.length : pathStart;
+    } else if (/^[^/\\@:]+@[^/\\:]+:/.test(rest)) {
+      searchStart = rest.indexOf('@') + 1;
+    }
     const at = rest.lastIndexOf('@');
-    if (at > 0 && at > slash) {
+    if (at > 0 && at >= searchStart) {
       const repository = rest.slice(0, at).trim();
       const ref = rest.slice(at + 1).trim();
       if (!repository || !ref) throw new UserError(`invalid git package source "${raw}"`);
