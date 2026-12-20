@@ -21,7 +21,7 @@ export interface ContextSourceOptions {
   redactor?: Redactor;
 }
 
-interface LoadedFile {
+export interface LoadedFile {
   content: string;
   chars: number;
   bytes: number;
@@ -42,7 +42,7 @@ function errorCode(error: unknown): string | undefined {
  * normal; symlinks and unreadable entries produce a warning and are skipped so
  * a workspace file cannot pull in content from outside the launch directory.
  */
-async function readBoundedFile(
+export async function readBoundedFile(
   file: string,
   maxChars: number,
   label: string,
@@ -114,7 +114,7 @@ async function loadAgentsDocument(
   };
 }
 
-function splitFrontmatter(source: string): { data: Record<string, unknown>; body: string } {
+export function splitFrontmatter(source: string): { data: Record<string, unknown>; body: string } {
   const match = /^---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source);
   if (!match) return { data: {}, body: source.trim() };
   const parsed: unknown = YAML.parse(match[1] ?? '');
