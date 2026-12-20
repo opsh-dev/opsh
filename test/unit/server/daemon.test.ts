@@ -3,7 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionStore } from '../../../src/agent/session.js';
+import { saveHostsFile } from '../../../src/config/loader.js';
 import { DaemonClient, DaemonRequestError, clientIdentity } from '../../../src/client/client.js';
+import { API_VERSION, OpshClient } from '../../../src/client/public.js';
 import { RunStream } from '../../../src/client/runStream.js';
 import { resetModelCatalogSourceForTests } from '../../../src/llm/catalogSource.js';
 import { resetCredentialCacheForTests } from '../../../src/llm/credentials.js';
@@ -30,6 +32,7 @@ import { DaemonController } from '../../../src/ui/remote/daemonController.js';
 import type { HostConnections } from '../../../src/ui/remote/types.js';
 import type { ApprovalRequest } from '../../../src/core/types.js';
 import { MockLLMProvider, textResponse, toolResponse, type MockResponder } from '../../support/mockProvider.js';
+import { host } from '../../support/fixtures.js';
 
 let home: string;
 let workspace: string;
@@ -508,6 +511,120 @@ describe('daemon session persistence', () => {
     const stored = await new SessionStore().load(session.meta.id);
     expect(stored?.context.turns.map((turn) => turn.prompt)).toEqual(['write the file']);
     expect(stored?.pendingTurn).toBeUndefined();
+  });
+});
+
+describe('public discovery API', () => {
+  it('lists host metadata without credentials and resolves target expressions', async () => {
+    await saveHostsFile([
+      host('web-01', { tags: ['web'], group: 'eu-west', platform: 'linux', shell: 'sh' }),
+    ]);
+    await start();
+    const client = await connect('cli');
+
+    const hosts = await client.request('hosts.list', { cwd: workspace });
+    expect(hosts).toEqual([
+      {
+        name: 'web-01',
+        address: '10.0.0.10',
+        port: 22,
+        user: 'deploy',
+        tags: ['web'],
+        group: 'eu-west',
+        platform: 'linux',
+        shell: 'sh',
+        status: 'disconnected',
+        attempt: 0,
+      },
+    ]);
+    expect(hosts[0]).not.toHaveProperty('auth');
+
+    await expect(
+      client.request('target.resolve', { cwd: workspace, expression: 'tag:web' }),
+    ).resolves.toEqual({ expression: 'tag:web', hosts: ['web-01'], missingTerms: [] });
+    await expect(
+      client.request('target.resolve', { cwd: workspace, expression: 'tag:nope' }),
+    ).resolves.toEqual({ expression: 'tag:nope', hosts: [], missingTerms: ['tag:nope'] });
+  });
+
+  it('lists and reads saved sessions without exposing raw files', async () => {
+    const store = new SessionStore();
+    const session = store.create('Public session');
+    await store.save(session);
+    await start();
+    const client = await connect('cli');
+
+    const sessions = await client.request('sessions.list', {});
+    expect(sessions.map((entry) => entry.id)).toContain(session.meta.id);
+    const loaded = await client.request('sessions.get', { sessionId: session.meta.id });
+    expect(loaded.meta.id).toBe(session.meta.id);
+    expect(loaded.meta.title).toBe('Public session');
+    await expect(
+      client.request('sessions.get', { sessionId: 'ses_missing' }),
+    ).rejects.toMatchObject({ code: 'not-found' });
+  });
+
+  it('exposes the public API version separately from the wire protocol', async () => {
+    await start();
+    const client = await connect('cli');
+    const info = await client.request('daemon.info', {});
+    expect(info).toMatchObject({ apiVersion: 1, protocol: 4 });
+  });
+});
+
+describe('public typed client', () => {
+  it('discovers the daemon, resolves a target, and follows a run to completion', async () => {
+    await saveHostsFile([host('web-01', { tags: ['web'] })]);
+    await start();
+    const api = await OpshClient.connect();
+    expect(api.registration.pid).toBe(process.pid);
+    expect(await api.info()).toMatchObject({ apiVersion: API_VERSION, pid: process.pid });
+
+    const hosts = await api.listHosts(workspace);
+    expect(hosts.map((entry) => entry.name)).toEqual(['web-01']);
+    expect(await api.resolveTarget(workspace, 'tag:web')).toMatchObject({ hosts: ['web-01'] });
+
+    const run = await api.startRun({
+      kind: 'prompt',
+      prompt: 'write the file',
+      cwd: workspace,
+      workspaceRoot: workspace,
+      targetExpression: '',
+      mode: 'build',
+      approvals: { kind: 'interactive' },
+    });
+    expect(run.targetHosts).toEqual([]);
+
+    const events: string[] = [];
+    const interactions: string[] = [];
+    let ended!: RunInfo;
+    const finished = new Promise<void>((resolve) => {
+      void api.followRun(run.id, {
+        event: (envelope) => events.push(envelope.event.type),
+        interaction: (interaction) => {
+          interactions.push(interaction.id);
+          void api.reply(interaction.id, { kind: 'approval', decision: { approved: true } });
+        },
+        end: (finalRun) => {
+          ended = finalRun;
+          resolve();
+        },
+      });
+    });
+    await finished;
+    expect(ended.status).toBe('completed');
+    expect(events[0]).toBe('task-start');
+    expect(events).toContain('task-end');
+    expect(interactions).toHaveLength(1);
+    expect(await fs.readFile(path.join(workspace, 'out.txt'), 'utf8')).toBe('hello\n');
+    api.close();
+  });
+
+  it('rejects a connection when the daemon password is wrong', async () => {
+    const running = await start();
+    await expect(
+      OpshClient.connect({ registration: { ...running.registration, password: 'x'.repeat(64) } }),
+    ).rejects.toThrow();
   });
 });
 

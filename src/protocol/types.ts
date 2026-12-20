@@ -1,7 +1,7 @@
-import type { ConversationContextSnapshot } from '../schema/session.js';
+import type { ConversationContextSnapshot, SessionFile, SessionSummary } from '../schema/session.js';
 import type { RunbookDocument } from '../agent/runbooks.js';
 import type { AgentEvent } from '../agent/types.js';
-import type { ApprovalMode } from '../config/types.js';
+import type { ApprovalMode, HostPlatform, TargetShell } from '../config/types.js';
 import type {
   ApprovalDecision,
   ApprovalRequest,
@@ -15,7 +15,13 @@ import type { EffortSetting } from '../llm/effort.js';
  * at the health check; bump it whenever a request or event shape changes
  * incompatibly.
  */
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
+
+/**
+ * Public local API version. This is separate from the internal client/daemon
+ * protocol: additive changes keep v1, while breaking changes require v2.
+ */
+export const API_VERSION = 1;
 
 /** Largest request body or SSE frame either side accepts. */
 export const MAX_BODY_BYTES = 16 * 1024 * 1024;
@@ -51,6 +57,9 @@ export interface DaemonRegistration {
 
 export interface DaemonInfo {
   version: string;
+  /** Public local API version. */
+  apiVersion: number;
+  /** Internal bundled client/daemon wire version. */
   protocol: number;
   pid: number;
   startedAt: string;
@@ -195,6 +204,28 @@ export interface HostStatus {
   lastConnectedAt?: number;
 }
 
+/** Public, credential-free host metadata for API clients. */
+export interface HostSummary {
+  name: string;
+  address: string;
+  port: number;
+  user: string;
+  tags: string[];
+  group?: string;
+  platform?: HostPlatform;
+  shell?: TargetShell;
+  status: ConnectionStatus;
+  attempt: number;
+  error?: string;
+  lastConnectedAt?: number;
+}
+
+export interface TargetResolutionResult {
+  expression: string;
+  hosts: string[];
+  missingTerms: string[];
+}
+
 export interface AttachResult {
   run: RunInfo;
   /** Buffered events after `fromSeq`, oldest first. */
@@ -220,6 +251,13 @@ export interface Methods {
     params: { interactionId: string; reply: InteractionReply };
     result: { accepted: boolean };
   };
+  'hosts.list': { params: { cwd: string }; result: HostSummary[] };
+  'target.resolve': {
+    params: { cwd: string; expression: string };
+    result: TargetResolutionResult;
+  };
+  'sessions.list': { params: Record<string, never>; result: SessionSummary[] };
+  'sessions.get': { params: { sessionId: string }; result: SessionFile };
   'hosts.watch': { params: { cwd: string }; result: HostStatus[] };
   'hosts.unwatch': { params: { cwd: string }; result: Record<string, never> };
   'hosts.connect': { params: { cwd: string; host: string }; result: HostStatus };

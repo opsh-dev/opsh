@@ -215,6 +215,15 @@ const paramSchemas: { [M in Method]: z.ZodType<Params<M>> } = {
       reply: replySchema,
     })
     .strict(),
+  'hosts.list': cwd,
+  'target.resolve': z
+    .object({
+      cwd: absolutePath,
+      expression: z.string().min(1).max(4_096),
+    })
+    .strict(),
+  'sessions.list': empty,
+  'sessions.get': z.object({ sessionId: z.string().min(1).max(128) }).strict(),
   'hosts.watch': cwd,
   'hosts.unwatch': cwd,
   'hosts.connect': hostAction,

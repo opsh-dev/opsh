@@ -2,8 +2,10 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { createServices } from '../agent/services.js';
+import { SessionStore } from '../agent/session.js';
 import { loadConfig } from '../config/loader.js';
 import { OPSH_VERSION } from '../config/defaults.js';
+import { resolveTarget } from '../core/target.js';
 import type { DaemonConfig } from '../config/types.js';
 import {
   acquireDaemonLock,
@@ -16,9 +18,11 @@ import {
 import { probeDaemon } from '../protocol/health.js';
 import { parseParams } from '../protocol/schema.js';
 import {
+  API_VERSION,
   PROTOCOL_VERSION,
   type DaemonInfo,
   type DaemonRegistration,
+  type HostSummary,
   type Method,
   type Params,
   type Result,
@@ -283,6 +287,44 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
       'interaction.reply': async (client, params) => ({
         accepted: broker.reply(client, params.interactionId, params.reply),
       }),
+      'hosts.list': async (_client, params): Promise<HostSummary[]> => {
+        const context = await contexts.get(params.cwd);
+        const statuses = new Map(
+          hostStatuses(context.services).map((status) => [status.name, status]),
+        );
+        return context.services.hostConfigs.map((host) => {
+          const status = statuses.get(host.name);
+          return {
+            name: host.name,
+            address: host.address,
+            port: host.port,
+            user: host.user,
+            tags: [...host.tags],
+            ...(host.group ? { group: host.group } : {}),
+            ...(host.platform ? { platform: host.platform } : {}),
+            ...(host.shell ? { shell: host.shell } : {}),
+            status: status?.status ?? 'disconnected',
+            attempt: status?.attempt ?? 0,
+            ...(status?.error ? { error: status.error } : {}),
+            ...(status?.lastConnectedAt ? { lastConnectedAt: status.lastConnectedAt } : {}),
+          };
+        });
+      },
+      'target.resolve': async (_client, params) => {
+        const context = await contexts.get(params.cwd);
+        const resolved = resolveTarget(params.expression, context.services.hostConfigs);
+        return {
+          expression: resolved.expression,
+          hosts: resolved.hosts.map((host) => host.name),
+          missingTerms: resolved.missingTerms,
+        };
+      },
+      'sessions.list': async () => new SessionStore().list(),
+      'sessions.get': async (_client, params) => {
+        const session = await new SessionStore().load(params.sessionId);
+        if (!session) throw new RequestError('not-found', `session ${params.sessionId} was not found`);
+        return session;
+      },
       'hosts.watch': async (client, params) => {
         const context = await contexts.get(params.cwd);
         context.watchers.set(client.id, { client, cwd: params.cwd });
@@ -311,6 +353,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
 
     const info = (client: ClientHandle): DaemonInfo => ({
       version: OPSH_VERSION,
+      apiVersion: API_VERSION,
       protocol: PROTOCOL_VERSION,
       pid: process.pid,
       startedAt,

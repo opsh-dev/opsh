@@ -70,6 +70,20 @@ describe('protocol schema', () => {
     ).toThrow(/newline or NUL/);
   });
 
+  it('validates public discovery parameters', () => {
+    expect(parseParams('hosts.list', { cwd: '/srv' })).toEqual({ cwd: '/srv' });
+    expect(() => parseParams('hosts.list', { cwd: 'relative' })).toThrow(/absolute/);
+    expect(parseParams('target.resolve', { cwd: '/srv', expression: 'tag:web' })).toEqual({
+      cwd: '/srv',
+      expression: 'tag:web',
+    });
+    expect(() => parseParams('target.resolve', { cwd: '/srv', expression: '' })).toThrow();
+    expect(parseParams('sessions.get', { sessionId: 'ses_abcdefgh' })).toEqual({
+      sessionId: 'ses_abcdefgh',
+    });
+    expect(parseParams('sessions.list', {})).toEqual({});
+  });
+
   it('accepts only well-formed interaction replies', () => {
     expect(
       parseParams('interaction.reply', {
