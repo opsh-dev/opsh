@@ -189,6 +189,20 @@ export function packageSourceKind(source: string): PackageSourceDescription['kin
   return parsePackageSource(source).kind;
 }
 
+/** Mask URL userinfo in a package source for display and JSON output. */
+export function redactPackageSource(source: string): string {
+  const trimmed = source.trim();
+  const prefix = trimmed.startsWith('git:') ? 'git:' : '';
+  const rest = prefix ? trimmed.slice(prefix.length) : trimmed;
+  const match = /^([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/.exec(rest);
+  if (!match) return trimmed;
+  const authority = match[2]!;
+  const at = authority.lastIndexOf('@');
+  if (at < 0) return trimmed;
+  return `${prefix}${match[1]}[REDACTED]@${authority.slice(at + 1)}${match[3]}`;
+}
+
+
 /** Read and validate one packages.yaml file. */
 export async function readPackagesFile(
   file: string,
@@ -247,7 +261,7 @@ export async function loadPackageDeclarations(options: {
   const add = (entry: PackageDeclaration): void => {
     const key = `${entry.scope}\0${entry.project ?? ''}\0${entry.source}`;
     if (seen.has(key)) {
-      warnings.push(`packages: ignored duplicate declaration "${entry.source}" (${entry.scope})`);
+      warnings.push(`packages: ignored duplicate declaration "${redactPackageSource(entry.source)}" (${entry.scope})`);
       return;
     }
     seen.add(key);
@@ -546,11 +560,11 @@ export async function loadInstalledPackages(options: PackageLoadOptions = {}): P
     const key = packageLockKey(declaration.scope, declaration.project, declaration.source);
     const entry = lock.packages[key];
     if (!entry) {
-      warnings.push(`packages: "${declaration.source}" is not installed; run "opsh packages update"`);
+      warnings.push(`packages: "${redactPackageSource(declaration.source)}" is not installed; run "opsh packages update"`);
       continue;
     }
     if (entry.source !== declaration.source || entry.scope !== declaration.scope) {
-      warnings.push(`packages: stale lock entry for "${declaration.source}"; run "opsh packages update"`);
+      warnings.push(`packages: stale lock entry for "${redactPackageSource(declaration.source)}"; run "opsh packages update"`);
       continue;
     }
     let hash: string;

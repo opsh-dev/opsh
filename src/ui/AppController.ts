@@ -37,7 +37,7 @@ import { UiPreferences } from './preferences.js';
 import { loadCustomThemes } from './theme.js';
 import { loadWorkspace } from '../agent/services.js';
 import { formatMcpConfigIssues, loadMcpConfig, type LoadedMcpConfig } from '../config/mcp.js';
-import { loadInstalledPackages, type LoadedPackages } from '../config/packages.js';
+import { loadInstalledPackages, redactPackageSource, type LoadedPackages } from '../config/packages.js';
 import type { McpStatusResult } from '../protocol/types.js';
 import type { TaskServer } from '../client/discovery.js';
 import { DaemonController } from './remote/daemonController.js';
@@ -806,7 +806,7 @@ export class AppController {
     return this.loadedPackages.packages.map((pkg) => ({
       name: pkg.name,
       version: pkg.version,
-      source: pkg.source,
+      source: redactPackageSource(pkg.source),
       scope: pkg.scope,
       ...(pkg.description ? { description: pkg.description } : {}),
       resources: {

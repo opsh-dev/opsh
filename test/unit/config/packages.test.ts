@@ -6,6 +6,7 @@ import {
   loadInstalledPackages,
   packageLockKey,
   parsePackageSource,
+  redactPackageSource,
   readPackageManifest,
   hashPackageDirectory,
   writePackageLock,
@@ -108,6 +109,14 @@ describe('package configuration and manifests', () => {
       value: 'https://user@example.test/pkg',
     });
     expect(() => parsePackageSource('https://example.test/pkg')).toThrow('git:<repository>');
+  });
+
+  it('redacts URL credentials from package sources for display', () => {
+    expect(redactPackageSource('git:https://user:token@example.test/pkg@v1')).toBe(
+      'git:https://[REDACTED]@example.test/pkg@v1',
+    );
+    expect(redactPackageSource('git:https://example.test/pkg')).toBe('git:https://example.test/pkg');
+    expect(redactPackageSource('./local/pkg')).toBe('./local/pkg');
   });
 
   it('rejects package sources npm or git would read as options', () => {
