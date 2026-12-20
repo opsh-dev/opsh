@@ -33,6 +33,8 @@ export interface SkillDefinition {
   name: string;
   description: string;
   scope: ContextScope;
+  /** Package that provided this skill, when it came from an opsh package. */
+  packageName?: string;
   /** Path to `SKILL.md`. */
   path: string;
   /** Canonical skill directory; supporting files must stay inside it. */

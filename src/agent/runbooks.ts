@@ -4,6 +4,7 @@ import YAML from 'yaml';
 import { z } from 'zod';
 import type { HostConfig, RiskLevel } from '../config/types.js';
 import { resolveTarget } from '../core/target.js';
+import { loadInstalledPackages } from '../config/packages.js';
 import { projectRunbooksDir, runbooksDir } from '../util/paths.js';
 import { UserError } from '../util/errors.js';
 import { migrateVersioned, type VersionedFormat } from '../util/formatVersion.js';
@@ -80,6 +81,8 @@ export interface RunbookDocument {
   steps: RunbookStep[];
   path: string;
   source: RunbookSource;
+  /** Package that provided this runbook, when it came from an opsh package. */
+  packageName?: string;
 }
 
 /** One file that could not be parsed; used by `opsh runbook validate`. */
@@ -194,7 +197,7 @@ export function isRunbookId(id: string): boolean {
 
 export function parseRunbook(
   raw: unknown,
-  meta: { id: string; path: string; source: RunbookSource },
+  meta: { id: string; path: string; source: RunbookSource; packageName?: string },
 ): RunbookDocument {
   if (!isRunbookId(meta.id)) {
     throw new UserError(
@@ -273,6 +276,7 @@ export function parseRunbook(
     steps: data.steps,
     path: meta.path,
     source: meta.source,
+    ...(meta.packageName ? { packageName: meta.packageName } : {}),
   };
 }
 
@@ -292,6 +296,7 @@ async function readDirectory(
   found: Map<string, RunbookDocument>,
   warnings: string[],
   issues: RunbookIssue[],
+  packageName?: string,
 ): Promise<void> {
   let entries;
   try {
@@ -306,7 +311,7 @@ async function readDirectory(
     const file = path.join(dir, entry.name);
     try {
       const raw = YAML.parse(await fs.readFile(file, 'utf8'));
-      found.set(id, parseRunbook(raw, { id, path: file, source }));
+      found.set(id, parseRunbook(raw, { id, path: file, source, ...(packageName ? { packageName } : {}) }));
     } catch (error) {
       const message = issueText(error, file);
       warnings.push(`opsh: skipped runbook ${file}: ${message}`);
@@ -315,13 +320,50 @@ async function readDirectory(
   }
 }
 
+interface RunbookRoot {
+  dir: string;
+  source: RunbookSource;
+  editable: boolean;
+  packageName?: string;
+}
+
+async function runbookRoots(cwd: string): Promise<{ roots: RunbookRoot[]; warnings: string[] }> {
+  const packages = await loadInstalledPackages({ cwd });
+  const roots: RunbookRoot[] = [
+    ...packages.packages
+      .filter((entry) => entry.scope === 'user')
+      .flatMap((entry) =>
+        entry.resources.runbooks.map((dir) => ({
+          dir,
+          source: 'user' as const,
+          editable: false,
+          packageName: entry.name,
+        })),
+      ),
+    { dir: runbooksDir(), source: 'user', editable: true },
+    ...packages.packages
+      .filter((entry) => entry.scope === 'project')
+      .flatMap((entry) =>
+        entry.resources.runbooks.map((dir) => ({
+          dir,
+          source: 'project' as const,
+          editable: false,
+          packageName: entry.name,
+        })),
+      ),
+    { dir: projectRunbooksDir(cwd), source: 'project', editable: true },
+  ];
+  return { roots, warnings: [...packages.warnings] };
+}
+
 /** Load user runbooks, then project runbooks; a project file overrides the same id. */
 export async function loadRunbooks(cwd = process.cwd()): Promise<LoadedRunbooks> {
   const found = new Map<string, RunbookDocument>();
-  const warnings: string[] = [];
+  const { roots, warnings } = await runbookRoots(cwd);
   const issues: RunbookIssue[] = [];
-  await readDirectory(runbooksDir(), 'user', found, warnings, issues);
-  await readDirectory(projectRunbooksDir(cwd), 'project', found, warnings, issues);
+  for (const root of roots) {
+    await readDirectory(root.dir, root.source, found, warnings, issues, root.packageName);
+  }
   return {
     runbooks: [...found.values()].sort(
       (left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id),
@@ -331,21 +373,27 @@ export async function loadRunbooks(cwd = process.cwd()): Promise<LoadedRunbooks>
   };
 }
 
-async function findRunbookFile(id: string, cwd: string): Promise<{ path: string; source: RunbookSource }> {
+async function findRunbookFile(
+  id: string,
+  cwd: string,
+): Promise<{ path: string; source: RunbookSource; editable: boolean; packageName?: string }> {
   if (!isRunbookId(id)) {
     throw new UserError(
       `runbook id "${id}" is invalid; use only letters, numbers, dot, underscore, or dash`,
     );
   }
-  for (const [dir, source] of [
-    [projectRunbooksDir(cwd), 'project'],
-    [runbooksDir(), 'user'],
-  ] as const) {
+  const { roots } = await runbookRoots(cwd);
+  for (const root of [...roots].reverse()) {
     for (const extension of ['yaml', 'yml']) {
-      const file = path.join(dir, `${id}.${extension}`);
+      const file = path.join(root.dir, `${id}.${extension}`);
       try {
         await fs.access(file);
-        return { path: file, source };
+        return {
+          path: file,
+          source: root.source,
+          editable: root.editable,
+          ...(root.packageName ? { packageName: root.packageName } : {}),
+        };
       } catch {
         // Try the next candidate.
       }
@@ -358,7 +406,12 @@ async function findRunbookFile(id: string, cwd: string): Promise<{ path: string;
 export async function loadRunbook(id: string, cwd = process.cwd()): Promise<RunbookDocument> {
   const file = await findRunbookFile(id, cwd);
   const raw = YAML.parse(await fs.readFile(file.path, 'utf8'));
-  return parseRunbook(raw, { id, path: file.path, source: file.source });
+  return parseRunbook(raw, {
+    id,
+    path: file.path,
+    source: file.source,
+    ...(file.packageName ? { packageName: file.packageName } : {}),
+  });
 }
 
 /** Delete the effective runbook file for one id (project copy first, else user). */
@@ -367,6 +420,11 @@ export async function deleteRunbook(
   cwd = process.cwd(),
 ): Promise<{ path: string; source: RunbookSource }> {
   const file = await findRunbookFile(id, cwd);
+  if (!file.editable) {
+    throw new UserError(
+      `runbook "${id}" is provided by package "${file.packageName ?? 'unknown'}"; update or remove that package instead`,
+    );
+  }
   try {
     await fs.unlink(file.path);
   } catch (error) {
@@ -393,7 +451,7 @@ export async function validateRunbook(
   id: string,
   cwd = process.cwd(),
 ): Promise<RunbookValidation> {
-  let file: { path: string; source: RunbookSource };
+  let file: { path: string; source: RunbookSource; editable: boolean; packageName?: string };
   try {
     file = await findRunbookFile(id, cwd);
   } catch (error) {
@@ -407,7 +465,14 @@ export async function validateRunbook(
     const raw = YAML.parse(await fs.readFile(file.path, 'utf8'));
     return {
       ok: true,
-      runbooks: [parseRunbook(raw, { id, path: file.path, source: file.source })],
+      runbooks: [
+        parseRunbook(raw, {
+          id,
+          path: file.path,
+          source: file.source,
+          ...(file.packageName ? { packageName: file.packageName } : {}),
+        }),
+      ],
       issues: [],
     };
   } catch (error) {
