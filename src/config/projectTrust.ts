@@ -1,11 +1,17 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { projectMcpPath, trustedProjectsPath } from '../util/paths.js';
+import { projectMcpPath, projectPackagesPath, trustedProjectsPath } from '../util/paths.js';
 import { UserError } from '../util/errors.js';
 
 /** Files whose contents are covered by a project trust entry. */
-const TRUSTED_FILES: readonly string[] = ['.opsh/mcp.yaml'];
+const TRUSTED_FILES: readonly string[] = ['.opsh/mcp.yaml', '.opsh/packages.yaml'];
+
+function trustedFilePath(cwd: string, relative: string): string {
+  if (relative === '.opsh/mcp.yaml') return projectMcpPath(cwd);
+  if (relative === '.opsh/packages.yaml') return projectPackagesPath(cwd);
+  return path.join(cwd, relative);
+}
 
 const STORE_VERSION = 1;
 
@@ -65,8 +71,7 @@ export function trustedProjectFiles(): readonly string[] {
 export async function projectFileFingerprints(cwd: string): Promise<Record<string, string>> {
   const files: Record<string, string> = {};
   for (const relative of TRUSTED_FILES) {
-    const target = relative === '.opsh/mcp.yaml' ? projectMcpPath(cwd) : path.join(cwd, relative);
-    files[relative] = await fileFingerprint(target);
+    files[relative] = await fileFingerprint(trustedFilePath(cwd, relative));
   }
   return files;
 }
