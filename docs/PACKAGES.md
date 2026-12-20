@@ -28,7 +28,7 @@ packages:
 
 - **Local path:** `./pkg`, `../shared/pkg`, or an absolute path. The path is resolved at install time and stored as a canonical path in the lock; local packages are referenced where they are, not copied. Their contents are hashed, so local edits are detected on load and skipped with a warning until you run `opsh packages update`.
 - **npm:** `npm:<specifier>`, for example `npm:@example/opsh-nginx@1.0.0`. The installer runs npm with `--ignore-scripts`, `--no-package-lock`, `--no-audit`, `--no-fund`, and `--omit=dev`; lifecycle scripts never run. The installed package directory is copied into content-addressed storage under `~/.local/share/opsh/packages/installed/<hash>/`.
-- **git:** `git:<repository>[@ref]`, for example `git:github.com/example/opsh-nginx@v1`. A local repository path is also supported. Clones use `git` with terminal prompting disabled, then `.git` is excluded from the stored package copy. Pin a tag or commit with `@ref` when reproducibility matters.
+- **git:** `git:<repository>[@ref]`, for example `git:github.com/example/opsh-nginx@v1`. A local repository path is also supported. Clones use `git` with terminal prompting disabled (`GIT_TERMINAL_PROMPT=0` and SSH `BatchMode=yes` unless you set `GIT_SSH_COMMAND`), then `.git` is excluded from the stored package copy. Pin a tag or commit with `@ref` when reproducibility matters.
 
 Installed npm/git package copies are keyed by a SHA-256 tree hash (path names, regular-file contents, and symlink targets; `.git` and `node_modules` are excluded). The lock records that hash, and loading verifies it again before exposing resources. Changed contents are skipped with a warning until `opsh packages update`.
 
