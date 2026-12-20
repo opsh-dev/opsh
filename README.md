@@ -99,6 +99,7 @@ opsh
 | [Tools](docs/TOOLS.md) | Unified local/remote operations, the `scope` parameter, and approvals |
 | [Runbooks](docs/RUNBOOKS.md) | Saved procedures, variables, targets, and CLI/TUI execution |
 | [Daemon](docs/DAEMON.md) | Optional background daemon: tasks that survive closing the terminal |
+| [Local API](docs/API.md) | Public local API and TypeScript client for scripts and integrations |
 | [Security model](SECURITY.md) | Enforced controls, threat model, and known limits |
 | [Architecture](docs/DESIGN.md) | Layers, state model, agent loop, and SSH internals |
 | [Contributing](CONTRIBUTING.md) | Setup, pull-request workflow, and local verification |

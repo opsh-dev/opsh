@@ -22,6 +22,8 @@ opsh daemon stop       # stop it once no run is active
 
 The daemon is local and per user. It listens on `127.0.0.1` on an ephemeral port and accepts only clients that present the password from its registration file (HTTP Basic). It never listens on a non-loopback address.
 
+The same server exposes the [public local API](API.md) (`apiVersion: 1`) for scripts and other local tools, with the same authentication, approval, audit, and redaction rules as the TUI.
+
 ## How clients use it
 
 | Client | Behavior |

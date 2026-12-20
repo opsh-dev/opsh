@@ -13,6 +13,7 @@ New here? Start with [Getting started](GETTING-STARTED.md), then add hosts and a
 | [Context and skills](CONTEXT.md) | `AGENTS.md` guidance, on-demand `SKILL.md` instructions, and custom slash commands |
 | [Runbooks](RUNBOOKS.md) | Saved procedures, variables, targets, and execution |
 | [Daemon](DAEMON.md) | Background runs that survive closing the terminal, and `opsh daemon` |
+| [Local API](API.md) | Public local HTTP/SSE API v1 and the typed `@opsh-dev/opsh/client` client |
 | [Security model](../SECURITY.md) | Threat model, enforced controls, and known limits |
 | [Architecture](DESIGN.md) | Layers, state, agent loop, and SSH internals |
 | [Development](DEVELOPMENT.md) | Build, test, project layout, review workflow, and fixtures |
