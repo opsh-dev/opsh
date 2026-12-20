@@ -76,6 +76,7 @@ opsh
 - Classifies commands in the target's own language: POSIX `sh`, PowerShell, or a vendor allowlist. Mixed command languages in one target set are refused, and an unknown shell fails closed.
 - Saves repeatable procedures as runbooks: reviewed steps, variables, optional per-step host subsets, and `--dry-run`, all through the same safety gates.
 - Loads layered `AGENTS.md` guidance and on-demand `SKILL.md` skills from the operator config and launch workspace, and expands user/project custom slash-command prompt templates.
+- Connects to stdio and streamable HTTP [MCP](docs/MCP.md) servers, exposing their tools through the same approval, policy, redaction, and audit path; project MCP config requires `opsh trust`.
 - Optionally keeps tasks running in a local, per-user daemon after you close the terminal; reopen the session or `opsh daemon follow` a run to see its output and answer its approvals.
 - Answers side questions with `/btw <question>` using the session context, without adding them to the conversation.
 - Unifies file and command tools under an explicit `scope`: `local` for the launch workspace and `remote` for the selected hosts. A prompt with no host selected runs local-only. Local file changes and commands ask for approval, except proven reads inside the workspace; local commands run with your user privileges and are not sandboxed.
@@ -97,6 +98,7 @@ opsh
 | [Models](docs/MODELS.md) | Providers, local inference, selection, and troubleshooting |
 | [TUI](docs/TUI.md) | Full-screen UI, scrolling, keys, slash commands, and `/run` |
 | [Tools](docs/TOOLS.md) | Unified local/remote operations, the `scope` parameter, and approvals |
+| [MCP](docs/MCP.md) | MCP servers, tool approvals, project trust, and `/mcp` |
 | [Runbooks](docs/RUNBOOKS.md) | Saved procedures, variables, targets, and CLI/TUI execution |
 | [Daemon](docs/DAEMON.md) | Optional background daemon: tasks that survive closing the terminal |
 | [Local API](docs/API.md) | Public local API and TypeScript client for scripts and integrations |

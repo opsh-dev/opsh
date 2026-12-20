@@ -96,6 +96,7 @@ try {
 | `resolveTarget(cwd, expression)` | Resolve a target expression to host names and missing terms. |
 | `listSessions()` / `getSession(id)` | Read saved session summaries or one redacted session. |
 | `listRuns(filter?)` | List active or finished runs, optionally by `sessionId`. |
+| `mcpStatus(cwd, { reconnect? })` | Credential-free configured MCP servers, connection state, discovered tools, and configuration warnings for one directory. `reconnect: true` resets connections before reporting. |
 | `startRun(input)` | Start a prompt, direct command, or runbook run. If `targetHosts` is omitted, the client resolves `targetExpression` through the daemon first. |
 | `followRun(runId, handlers, options?)` | Attach to a run, replay buffered events, and stream live events. `options.fromSeq` skips earlier events. |
 | `reply(interactionId, reply)` | Approve, deny, answer a question, or provide a secret for a pending interaction. |
@@ -131,6 +132,7 @@ Non-info requests also need the four `x-opsh-client-*` headers shown above.
 | `POST /api/target/resolve` | `{ cwd, expression }` | `{ expression, hosts: string[], missingTerms: string[] }`. |
 | `GET /api/sessions` | — | `SessionSummary[]`, newest first. |
 | `GET /api/sessions/:sessionId` | — | One redacted `SessionFile`; 404 when missing. |
+| `POST /api/mcp/status` | `{ cwd, reconnect? }` | `{ servers: McpServerSummary[], problems, warnings }` without env/header values. `reconnect` resets and reconnects enabled servers first. |
 | `POST /api/run` | `RunRequest` | `RunInfo` for the started run. |
 | `GET /api/runs?sessionId=&active=true` | — | `RunInfo[]`. |
 | `POST /api/run/:runId/attach` | `{ fromSeq? }` | `{ run, events, truncated, interactions, context? }`. Attaches this client to the run and replays events after `fromSeq`. |

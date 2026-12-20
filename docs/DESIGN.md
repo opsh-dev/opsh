@@ -49,6 +49,7 @@ CLI (src/cli.ts → src/cli/commands/)
         ├─ core/hostTarget.ts   shared host target validation and persisted-field rules
         ├─ tools/executor.ts    tool facade: validation, audit, events
         │    ├─ tools/executor/ per-tool handlers (commands, files, agent tools)
+        │    ├─ tools/mcp/      MCP client manager, tool catalog builder, names
         │    └─ tools/runs/     run supervisor and durable run journal
         ├─ safety/              classifier, capability policy, path rules,
         │                       approvals, redaction, hash-chained audit, sudo
@@ -187,6 +188,10 @@ decisions, tool results, or audit records, and listener failures are isolated so
 they never block execution. They are the seam for future integrations before any
 external plugin runtime is considered; they are not a second execution path and
 must not weaken safety controls.
+
+### MCP integration
+
+`src/config/mcp.ts` loads user `~/.config/opsh/mcp.yaml` and, only when the project is trusted through `src/config/projectTrust.ts`, `<workspace>/.opsh/mcp.yaml`; one invalid entry or missing `${VAR}` skips only that server with a warning. `src/tools/mcp/manager.ts` owns stdio and streamable HTTP connections, tool discovery, timeouts, cancellation, process cleanup, and result normalization. `src/tools/mcp/tools.ts` builds dynamic `ToolSpec`s from connected tools, and each task's `ToolCatalog` combines them with the built-in catalog without mutating the global tool map. Tool names are `mcp__<server>__<tool>` with deterministic collision/length handling. `ToolExecutor.mcpTool` sends every call through `ApprovalManager.approveMcpCall`: tools in the operator’s `readOnlyTools` list use the read capability and pass in both modes, while every other MCP tool is a modifying local action that asks in `build`, is hidden and blocked in `plan`, and is remembered after denial. Results are redacted, capped, optionally persisted for `read_output`, and audited with `action: mcp` and host `mcp:<server>`. MCP connections belong to a workspace’s `Services`, are reported through the internal `mcp.status` task-server method, and are closed with the workspace context.
 
 ### Policy switching
 
