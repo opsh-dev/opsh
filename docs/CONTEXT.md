@@ -11,7 +11,7 @@ opsh layers two optional files:
 | User | `~/.config/opsh/AGENTS.md` |
 | Project | `<workspace>/AGENTS.md` |
 
-`$XDG_CONFIG_HOME` replaces `~/.config`. The project file applies only when opsh has a launch workspace. There is no ancestor search: only the launch directory's `AGENTS.md` is read.
+`$XDG_CONFIG_HOME` replaces `~/.config`. The project file applies only when opsh has a launch workspace. `opsh exec` runs without a local workspace, so it loads user-level `AGENTS.md` and skills but not project-scoped guidance, skills, custom commands, or project packages; the TUI and local API prompt runs with `workspaceRoot` load both layers. There is no ancestor search: only the launch directory's `AGENTS.md` is read.
 
 Both files are loaded for each new model task, after the target and host profile are resolved. The prompt labels them as guidance and keeps the hard safety rules, mode, target set, approvals, and tool availability unchanged. An `AGENTS.md` cannot change those controls; only the operator can.
 
