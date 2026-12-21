@@ -35,5 +35,28 @@ jobs:
           sudo mkdir -p /run/sshd
       - run: npm test
       - run: npm run build
-      - name: Check package contents
-        run: npm pack --dry-run
+      - name: Smoke-test packed package
+        shell: bash
+        run: |
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          tarball="$(npm pack --ignore-scripts --pack-destination "$tmp" --silent)"
+          mkdir -p "$tmp/app"
+          cd "$tmp/app"
+          npm init -y >/dev/null
+          npm install --ignore-scripts --no-audit --no-fund "$tmp/$tarball"
+          ./node_modules/.bin/opsh --version
+          node --input-type=module -e "
+            const mod = await import('@opsh-dev/opsh');
+            if (mod.API_VERSION !== 1 || typeof mod.connect !== 'function') {
+              throw new Error('packed package exports are invalid');
+            }
+          "
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Smoke-test compiled binary
+        shell: bash
+        run: |
+          npm run build:binary
+          ./dist/opsh --version
