@@ -3,6 +3,7 @@ import {
   SESSION_TAB_HOVER_LABEL_WIDTH,
   SESSION_TAB_WIDTH,
   sessionTabHoverLabel,
+  sessionTabHoverScrolls,
   sessionTabLabel,
   sessionTabWindow,
 } from '../../../../src/ui/session/sessionTabs.js';
@@ -34,6 +35,29 @@ describe('session tabs', () => {
     const label = sessionTabHoverLabel(title, SESSION_TAB_HOVER_LABEL_WIDTH, 7);
     expect(Array.from(label)).toHaveLength(SESSION_TAB_HOVER_LABEL_WIDTH);
     expect(label.isWellFormed()).toBe(true);
+  });
+
+  it('keeps a fixed prefix while a hovered title scrolls', () => {
+    const title = 'Investigate the nginx worker pool';
+    const prefix = ' ⠋ ';
+    const first = sessionTabHoverLabel(title, SESSION_TAB_HOVER_LABEL_WIDTH, 0, prefix);
+    const later = sessionTabHoverLabel(title, SESSION_TAB_HOVER_LABEL_WIDTH, 10, prefix);
+    expect(Array.from(first)).toHaveLength(SESSION_TAB_HOVER_LABEL_WIDTH);
+    expect(first.startsWith(prefix)).toBe(true);
+    expect(later.startsWith(prefix)).toBe(true);
+    expect(later).not.toBe(first);
+    expect(sessionTabHoverLabel('Fix nginx', SESSION_TAB_HOVER_LABEL_WIDTH, 0, prefix)).toBe(
+      ' ⠋ Fix nginx',
+    );
+  });
+
+  it('accounts for a fixed prefix when deciding whether to scroll', () => {
+    expect(sessionTabHoverScrolls('Fix nginx')).toBe(false);
+    expect(sessionTabHoverScrolls('Investigate the nginx worker pool')).toBe(true);
+    expect(sessionTabHoverScrolls('Short title', SESSION_TAB_HOVER_LABEL_WIDTH, ' ⠋ ')).toBe(false);
+    expect(sessionTabHoverScrolls('Restart nginx', SESSION_TAB_HOVER_LABEL_WIDTH, ' ⠋ ')).toBe(
+      true,
+    );
   });
 
   it('windows tabs without losing the requested start', () => {

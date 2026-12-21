@@ -7,6 +7,7 @@ import {
   SESSION_TAB_NEW_WIDTH,
   SESSION_TAB_WIDTH,
   sessionTabHoverLabel,
+  sessionTabHoverScrolls,
   sessionTabLabel,
   sessionTabWindow,
   sessionTitleText,
@@ -42,6 +43,7 @@ export function SessionTabs(props: {
   const theme = useTheme();
   const [start, setStart] = React.useState(0);
   const [hoveredId, setHoveredId] = React.useState<string | undefined>();
+  const [plusHovered, setPlusHovered] = React.useState(false);
   const [transition, setTransition] = React.useState<SessionTabTransition | undefined>();
   const [transitionStep, setTransitionStep] = React.useState(0);
   const [spinnerTick, setSpinnerTick] = React.useState(0);
@@ -85,9 +87,10 @@ export function SessionTabs(props: {
     ? props.tabs.find((tab) => tab.id === hoveredId)
     : undefined;
   const hoverTitle = hoveredTab ? sessionTitleText(hoveredTab.title) : '';
+  const hoverPrefix = hoveredTab?.running === true ? ` ${spinner} ` : '';
   const hoverScrolls =
     Boolean(hoveredTab) &&
-    Array.from(hoverTitle).length > SESSION_TAB_HOVER_LABEL_WIDTH - 1;
+    sessionTabHoverScrolls(hoverTitle, SESSION_TAB_HOVER_LABEL_WIDTH, hoverPrefix);
   const [hoverOffset, setHoverOffset] = React.useState(0);
   React.useEffect(() => {
     setHoverOffset(0);
@@ -138,6 +141,31 @@ export function SessionTabs(props: {
   }, [activeIndex, maxVisible, props.tabs.length]);
 
   const canNew = props.width >= SESSION_TAB_WIDTH + SESSION_TAB_NEW_WIDTH + SPACING.xs * 2;
+  React.useEffect(() => {
+    if (props.disabled || !canNew) setPlusHovered(false);
+  }, [props.disabled, canNew]);
+  const plusActive = plusHovered && !props.disabled;
+  const newTabButton = canNew ? (
+    <box
+      width={SESSION_TAB_NEW_WIDTH}
+      height={1}
+      flexShrink={0}
+      onMouseOver={() => {
+        if (!props.disabled) setPlusHovered(true);
+      }}
+      onMouseOut={() => setPlusHovered(false)}
+      onMouseDown={(event) => {
+        event.stopPropagation();
+        props.onPress?.();
+        if (event.button !== 0) return;
+        if (!props.disabled) props.onNew();
+      }}
+    >
+      <text selectable={false} fg={plusActive ? theme.text.base : theme.text.muted} wrapMode="none">
+        {` ${GLYPHS.plus} `}
+      </text>
+    </box>
+  ) : null;
   let oldWidth = 0;
   let newWidth = 0;
   let ghostWidth = 0;
@@ -203,13 +231,7 @@ export function SessionTabs(props: {
       >
         {animatedTab(transition.from, oldWidth)}
         {animatedTab(transition.to, newWidth)}
-        {canNew ? (
-          <box width={SESSION_TAB_NEW_WIDTH} height={1} flexShrink={0}>
-            <text selectable={false} fg={theme.text.muted} wrapMode="none">
-              {` ${GLYPHS.plus} `}
-            </text>
-          </box>
-        ) : null}
+        {newTabButton}
       </box>
     );
   }
@@ -274,12 +296,12 @@ export function SessionTabs(props: {
         const label = ghost
           ? tab.label
           : closeable
-            ? hoverScrolls
-              ? sessionTabHoverLabel(tab.title, SESSION_TAB_HOVER_LABEL_WIDTH, hoverOffset)
-              : sessionTabLabel(
-                  running ? `${spinner} ${tab.title}` : tab.title,
-                  SESSION_TAB_HOVER_LABEL_WIDTH,
-                )
+            ? sessionTabHoverLabel(
+                tab.title,
+                SESSION_TAB_HOVER_LABEL_WIDTH,
+                hoverOffset,
+                running ? ` ${spinner} ` : '',
+              )
             : running
               ? sessionTabLabel(`${spinner} ${tab.title}`)
               : tab.label;
@@ -379,23 +401,7 @@ export function SessionTabs(props: {
           </text>
         </box>
       ) : null}
-      {canNew ? (
-        <box
-          width={SESSION_TAB_NEW_WIDTH}
-          height={1}
-          flexShrink={0}
-          onMouseDown={(event) => {
-            event.stopPropagation();
-            props.onPress?.();
-            if (event.button !== 0) return;
-            if (!props.disabled) props.onNew();
-          }}
-        >
-          <text selectable={false} fg={theme.text.muted} wrapMode="none">
-            {` ${GLYPHS.plus} `}
-          </text>
-        </box>
-      ) : null}
+      {newTabButton}
     </box>
   );
 }
