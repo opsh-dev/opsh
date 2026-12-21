@@ -29,7 +29,7 @@ jobs:
   # below before anything is published.
   verify:
     name: Verify release source
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Validate tag format
@@ -82,7 +82,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-latest
+          - runner: ubuntu-24.04
             os: linux
             arch: x64
             suffix: ''
@@ -94,7 +94,7 @@ jobs:
             suffix: ''
             target: bun-linux-arm64
             out: opsh
-          - runner: ubuntu-latest
+          - runner: ubuntu-24.04
             os: linux
             arch: x64
             suffix: '-musl'
@@ -118,7 +118,7 @@ jobs:
             suffix: ''
             target: bun-darwin-arm64
             out: opsh
-          - runner: windows-latest
+          - runner: windows-2025
             os: windows
             arch: x64
             suffix: ''
@@ -185,7 +185,7 @@ jobs:
   publish-npm:
     name: Publish to npm
     needs: [verify, binaries]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -211,7 +211,7 @@ jobs:
   github-release:
     name: Create GitHub release
     needs: [binaries, publish-npm]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
