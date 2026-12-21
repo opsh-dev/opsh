@@ -42,6 +42,7 @@ export function SessionTabs(props: {
   const theme = useTheme();
   const [start, setStart] = React.useState(0);
   const [hoveredId, setHoveredId] = React.useState<string | undefined>();
+  const [plusHovered, setPlusHovered] = React.useState(false);
   const [transition, setTransition] = React.useState<SessionTabTransition | undefined>();
   const [transitionStep, setTransitionStep] = React.useState(0);
   const [spinnerTick, setSpinnerTick] = React.useState(0);
@@ -138,6 +139,40 @@ export function SessionTabs(props: {
   }, [activeIndex, maxVisible, props.tabs.length]);
 
   const canNew = props.width >= SESSION_TAB_WIDTH + SESSION_TAB_NEW_WIDTH + SPACING.xs * 2;
+  React.useEffect(() => {
+    if (props.disabled || !canNew) setPlusHovered(false);
+  }, [props.disabled, canNew]);
+  const plusActive = plusHovered && !props.disabled;
+  const newTabButton = canNew ? (
+    <box
+      width={SESSION_TAB_NEW_WIDTH}
+      height={1}
+      flexShrink={0}
+      backgroundColor={plusActive ? theme.background.raised.high : undefined}
+      onMouseOver={() => {
+        if (!props.disabled) setPlusHovered(true);
+      }}
+      onMouseOut={() => setPlusHovered(false)}
+      onMouseDown={(event) => {
+        event.stopPropagation();
+        props.onPress?.();
+        if (event.button !== 0) return;
+        if (!props.disabled) props.onNew();
+      }}
+    >
+      <text
+        selectable={false}
+        fg={
+          plusActive
+            ? (theme.text.action.secondary.hovered ?? theme.text.base)
+            : theme.text.muted
+        }
+        wrapMode="none"
+      >
+        {` ${GLYPHS.plus} `}
+      </text>
+    </box>
+  ) : null;
   let oldWidth = 0;
   let newWidth = 0;
   let ghostWidth = 0;
@@ -203,13 +238,7 @@ export function SessionTabs(props: {
       >
         {animatedTab(transition.from, oldWidth)}
         {animatedTab(transition.to, newWidth)}
-        {canNew ? (
-          <box width={SESSION_TAB_NEW_WIDTH} height={1} flexShrink={0}>
-            <text selectable={false} fg={theme.text.muted} wrapMode="none">
-              {` ${GLYPHS.plus} `}
-            </text>
-          </box>
-        ) : null}
+        {newTabButton}
       </box>
     );
   }
@@ -379,23 +408,7 @@ export function SessionTabs(props: {
           </text>
         </box>
       ) : null}
-      {canNew ? (
-        <box
-          width={SESSION_TAB_NEW_WIDTH}
-          height={1}
-          flexShrink={0}
-          onMouseDown={(event) => {
-            event.stopPropagation();
-            props.onPress?.();
-            if (event.button !== 0) return;
-            if (!props.disabled) props.onNew();
-          }}
-        >
-          <text selectable={false} fg={theme.text.muted} wrapMode="none">
-            {` ${GLYPHS.plus} `}
-          </text>
-        </box>
-      ) : null}
+      {newTabButton}
     </box>
   );
 }
