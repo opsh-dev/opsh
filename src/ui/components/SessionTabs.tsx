@@ -7,6 +7,7 @@ import {
   SESSION_TAB_NEW_WIDTH,
   SESSION_TAB_WIDTH,
   sessionTabHoverLabel,
+  sessionTabHoverScrolls,
   sessionTabLabel,
   sessionTabWindow,
   sessionTitleText,
@@ -86,9 +87,10 @@ export function SessionTabs(props: {
     ? props.tabs.find((tab) => tab.id === hoveredId)
     : undefined;
   const hoverTitle = hoveredTab ? sessionTitleText(hoveredTab.title) : '';
+  const hoverPrefix = hoveredTab?.running === true ? ` ${spinner} ` : '';
   const hoverScrolls =
     Boolean(hoveredTab) &&
-    Array.from(hoverTitle).length > SESSION_TAB_HOVER_LABEL_WIDTH - 1;
+    sessionTabHoverScrolls(hoverTitle, SESSION_TAB_HOVER_LABEL_WIDTH, hoverPrefix);
   const [hoverOffset, setHoverOffset] = React.useState(0);
   React.useEffect(() => {
     setHoverOffset(0);
@@ -303,12 +305,12 @@ export function SessionTabs(props: {
         const label = ghost
           ? tab.label
           : closeable
-            ? hoverScrolls
-              ? sessionTabHoverLabel(tab.title, SESSION_TAB_HOVER_LABEL_WIDTH, hoverOffset)
-              : sessionTabLabel(
-                  running ? `${spinner} ${tab.title}` : tab.title,
-                  SESSION_TAB_HOVER_LABEL_WIDTH,
-                )
+            ? sessionTabHoverLabel(
+                tab.title,
+                SESSION_TAB_HOVER_LABEL_WIDTH,
+                hoverOffset,
+                running ? ` ${spinner} ` : '',
+              )
             : running
               ? sessionTabLabel(`${spinner} ${tab.title}`)
               : tab.label;
