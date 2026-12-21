@@ -100,7 +100,7 @@ src/
     input/        keys, slash commands, prompt text, mouse, clipboard
 test/
   support/        shared fixtures, mock LLM provider, recorded-LLM replay, and TUI story harness
-  fixtures/       recorded provider SSE exchanges
+  fixtures/       fake MCP server and recorded provider SSE exchanges
   unit/           mirrors src/
   integration/    real OpenSSH fixtures and Docker fixture
 scripts/          release, packaging, and version helpers

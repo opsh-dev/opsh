@@ -312,7 +312,10 @@ export class McpManager {
       } catch (error) {
         const tail = state.stderrTail.trim();
         const base = this.safeMessage(error);
-        const detail = tail ? `${base}${base.endsWith('.') ? '' : '.'} Server stderr: ${this.redactor ? this.redactor.redact(tail) : tail}` : base;
+        const serverStderr = tail ? this.redactor?.redact(tail) ?? tail : '';
+        const detail = serverStderr
+          ? `${base}${base.endsWith('.') ? '' : '.'} Server stderr: ${serverStderr}`
+          : base;
         try {
           await client?.close();
         } catch {
@@ -362,7 +365,7 @@ export class McpManager {
   }
 
   /** Ensure one server is connected, retrying after a prior error. */
-  async ensureConnected(server: string, options: { signal?: AbortSignal } = {}): Promise<McpServerStatus> {
+  async ensureConnected(server: string): Promise<McpServerStatus> {
     const state = this.requireState(server);
     if (state.state !== 'connected' || !state.client) {
       if (state.state === 'error') {
@@ -371,7 +374,6 @@ export class McpManager {
       }
       await this.connectState(state);
     }
-    void options;
     return this.statusFor(state);
   }
 
