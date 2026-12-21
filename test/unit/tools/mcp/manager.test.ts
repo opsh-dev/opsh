@@ -82,9 +82,10 @@ describe('McpManager', () => {
   });
 
   it('times out a slow tool and cancels on abort', async () => {
-    const mcp = manager({ servers: [stdioConfig('fake', { timeoutMs: 150 })] });
-    await mcp.connectAll();
-    await expect(mcp.callTool('fake', 'slow', { ms: 500 })).rejects.toThrow('timed out');
+    const mcp = manager({ servers: [stdioConfig()] });
+    const statuses = await mcp.connectAll();
+    expect(statuses[0]).toMatchObject({ name: 'fake', state: 'connected' });
+    await expect(mcp.callTool('fake', 'slow', { ms: 500 }, { timeoutMs: 150 })).rejects.toThrow('timed out');
     const controller = new AbortController();
     const pending = mcp.callTool('fake', 'slow', { ms: 500 }, { signal: controller.signal, timeoutMs: 5_000 });
     controller.abort();

@@ -106,31 +106,27 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, signal?: A
   if (signal?.aborted) throw new Error('MCP request cancelled');
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: (() => void) | undefined;
-  try {
-    return await new Promise<T>((resolve, reject) => {
-      let settled = false;
-      const finish = (ok: boolean, value: T | Error): void => {
-        if (settled) return;
-        settled = true;
-        if (timer) clearTimeout(timer);
-        if (signal && onAbort) signal.removeEventListener('abort', onAbort);
-        if (ok) resolve(value as T);
-        else reject(value as Error);
-      };
-      timer = setTimeout(() => finish(false, timeoutError(timeoutMs)), timeoutMs);
-      timer.unref?.();
-      if (signal) {
-        onAbort = () => finish(false, new Error('MCP request cancelled'));
-        signal.addEventListener('abort', onAbort, { once: true });
-      }
-      promise.then(
-        (value) => finish(true, value),
-        (error) => finish(false, error instanceof Error ? error : new Error(String(error))),
-      );
-    });
-  } catch (error) {
-    throw error;
-  }
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const finish = (ok: boolean, value: T | Error): void => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+      if (ok) resolve(value as T);
+      else reject(value as Error);
+    };
+    timer = setTimeout(() => finish(false, timeoutError(timeoutMs)), timeoutMs);
+    timer.unref?.();
+    if (signal) {
+      onAbort = () => finish(false, new Error('MCP request cancelled'));
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    promise.then(
+      (value) => finish(true, value),
+      (error) => finish(false, error instanceof Error ? error : new Error(String(error))),
+    );
+  });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -440,8 +436,15 @@ export class McpManager {
     options: McpCallOptions = {},
   ): Promise<McpCallOutcome> {
     const state = this.requireState(server);
+    if (options.signal?.aborted) throw new Error('MCP request cancelled');
     if (state.state !== 'connected' || !state.client) {
-      await this.connectState(state);
+      try {
+        await this.connectState(state);
+      } catch (error) {
+        if (options.signal?.aborted) throw new Error('MCP request cancelled');
+        throw error;
+      }
+      if (options.signal?.aborted) throw new Error('MCP request cancelled');
     }
     const client = state.client;
     if (!client) throw new Error(`MCP server "${server}" is not connected`);
