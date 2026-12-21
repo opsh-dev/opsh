@@ -1,5 +1,7 @@
 name: CI
 
+run-name: "CI ${{ github.event_name == 'pull_request' && format('PR #{0}', github.event.pull_request.number) || github.ref_name }}"
+
 on:
   push:
     branches: [main]
@@ -10,16 +12,18 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
     name: Typecheck, test, build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
           cache: npm
@@ -33,5 +37,28 @@ jobs:
           sudo mkdir -p /run/sshd
       - run: npm test
       - run: npm run build
-      - name: Check package contents
-        run: npm pack --dry-run
+      - name: Smoke-test packed package
+        shell: bash
+        run: |
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          tarball="$(npm pack --ignore-scripts --pack-destination "$tmp" --silent)"
+          mkdir -p "$tmp/app"
+          cd "$tmp/app"
+          npm init -y >/dev/null
+          npm install --ignore-scripts --no-audit --no-fund "$tmp/$tarball"
+          ./node_modules/.bin/opsh --version
+          node --input-type=module -e "
+            const mod = await import('@opsh-dev/opsh');
+            if (mod.API_VERSION !== 1 || typeof mod.connect !== 'function') {
+              throw new Error('packed package exports are invalid');
+            }
+          "
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - name: Smoke-test compiled binary
+        shell: bash
+        run: |
+          npm run build:binary
+          ./dist/opsh --version

@@ -1,5 +1,7 @@
 name: Release
 
+run-name: "Release ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}"
+
 on:
   push:
     tags: ['v*']
@@ -27,11 +29,18 @@ jobs:
   # below before anything is published.
   verify:
     name: Verify release source
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - name: Validate tag format
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "invalid release tag: $TAG" >&2
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           ref: ${{ env.TAG }}
           fetch-depth: 0
       - name: Verify tag matches the package version
@@ -56,10 +65,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           sha="$(git rev-parse HEAD)"
-          if ! gh run list --workflow ci.yml --branch main --commit "$sha" --limit 20 \
+          if ! git merge-base --is-ancestor "$sha" origin/main; then
+            echo "tag $TAG points to $sha, which is not reachable from origin/main" >&2
+            exit 1
+          fi
+          if ! gh run list --workflow ci.yml --event push --branch main --commit "$sha" --limit 20 \
             --json conclusion --jq '.[] | select(.conclusion == "success") | .conclusion' \
             | grep -qx success; then
-            echo "No successful CI run found for $sha on main. Wait for CI or use the auto-tag workflow." >&2
+            echo "No successful CI push run found for $sha on main. Wait for CI or use the auto-tag workflow." >&2
             exit 1
           fi
 
@@ -70,7 +83,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-latest
+          - runner: ubuntu-24.04
             os: linux
             arch: x64
             suffix: ''
@@ -82,7 +95,7 @@ jobs:
             suffix: ''
             target: bun-linux-arm64
             out: opsh
-          - runner: ubuntu-latest
+          - runner: ubuntu-24.04
             os: linux
             arch: x64
             suffix: '-musl'
@@ -106,7 +119,7 @@ jobs:
             suffix: ''
             target: bun-darwin-arm64
             out: opsh
-          - runner: windows-latest
+          - runner: windows-2025
             os: windows
             arch: x64
             suffix: ''
@@ -115,14 +128,15 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           ref: ${{ env.TAG }}
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
           cache: npm
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
       - run: npm ci
@@ -164,7 +178,7 @@ jobs:
         run: |
           node scripts/gzip-file.mjs "dist/${{ matrix.out }}" \
             "dist/opsh-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.suffix }}.gz"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: opsh-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.suffix }}
           path: dist/opsh-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.suffix }}.gz
@@ -173,16 +187,17 @@ jobs:
   publish-npm:
     name: Publish to npm
     needs: [verify, binaries]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           ref: ${{ env.TAG }}
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
           cache: npm
@@ -199,15 +214,16 @@ jobs:
   github-release:
     name: Create GitHub release
     needs: [binaries, publish-npm]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           ref: ${{ env.TAG }}
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: opsh-*
           path: artifacts
