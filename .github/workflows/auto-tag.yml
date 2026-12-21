@@ -1,5 +1,7 @@
 name: Auto-tag release
 
+run-name: "Auto-tag after CI ${{ github.event.workflow_run.head_sha }}"
+
 on:
   workflow_run:
     workflows: [CI]
