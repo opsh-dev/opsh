@@ -30,6 +30,9 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
       - name: Detect version bump
         id: release
         env:
@@ -59,10 +62,11 @@ jobs:
           console.log(`version=${version}`);
           console.log(`tag=v${version}`);
           NODE
-      - name: Check tag
+      - name: Check tag and release state
         id: tag
         if: steps.release.outputs.release == 'true'
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SHA: ${{ github.event.workflow_run.head_sha }}
           TAG: ${{ steps.release.outputs.tag }}
         run: |
@@ -77,6 +81,17 @@ jobs:
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
+
+          release_state=missing
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            release_state=published
+          elif gh run list --workflow release.yml --limit 50 \
+            --json displayTitle,status \
+            --jq '.[] | select(.displayTitle == "Release '"$TAG"'" and (.status == "queued" or .status == "in_progress" or .status == "waiting" or .status == "requested" or .status == "pending")) | .status' \
+            | grep -q .; then
+            release_state=running
+          fi
+          echo "release_state=$release_state" >> "$GITHUB_OUTPUT"
       - name: Create tag
         if: steps.release.outputs.release == 'true' && steps.tag.outputs.exists == 'false'
         env:
@@ -88,7 +103,7 @@ jobs:
           git tag -a "$TAG" "$SHA" -m "opsh $TAG"
           git push origin "refs/tags/$TAG"
       - name: Dispatch release
-        if: steps.release.outputs.release == 'true'
+        if: steps.release.outputs.release == 'true' && steps.tag.outputs.release_state == 'missing'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.release.outputs.tag }}
