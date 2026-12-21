@@ -2,7 +2,7 @@ import type { OpshConfig, RiskRule } from './types.js';
 import { auditPath, defaultKnownHostsPath } from '../util/paths.js';
 import type { VersionedFormat } from '../util/formatVersion.js';
 
-export const OPSH_VERSION = '0.2.6';
+export const OPSH_VERSION = '0.2.7';
 
 /** `config.yaml` and project `opsh.yaml`. */
 export const CONFIG_FORMAT: VersionedFormat = { name: 'config', current: 1 };
