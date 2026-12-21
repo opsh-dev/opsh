@@ -150,7 +150,6 @@ export function SessionTabs(props: {
       width={SESSION_TAB_NEW_WIDTH}
       height={1}
       flexShrink={0}
-      backgroundColor={plusActive ? theme.background.raised.high : undefined}
       onMouseOver={() => {
         if (!props.disabled) setPlusHovered(true);
       }}
@@ -162,15 +161,7 @@ export function SessionTabs(props: {
         if (!props.disabled) props.onNew();
       }}
     >
-      <text
-        selectable={false}
-        fg={
-          plusActive
-            ? (theme.text.action.secondary.hovered ?? theme.text.base)
-            : theme.text.muted
-        }
-        wrapMode="none"
-      >
+      <text selectable={false} fg={plusActive ? theme.text.base : theme.text.muted} wrapMode="none">
         {` ${GLYPHS.plus} `}
       </text>
     </box>
