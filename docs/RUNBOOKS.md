@@ -234,7 +234,7 @@ During the run:
 
 ## Saving a session turn as a runbook
 
-Right-click a prompt in the TUI and choose **Save as runbook**. The draft is built from successful `run_command` actions in that stored turn, in order:
+Right-click a prompt in the TUI and choose **Save as runbook**. The draft is built from successful `run_command` actions in that stored turn, in order. The option is hidden when the turn has none, for example when it only read files or every command failed:
 
 - unsupported actions (file writes, edits, transfers, and other tools) are skipped and listed in the review;
 - failed or partially failed commands are skipped rather than guessed at;

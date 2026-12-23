@@ -497,10 +497,10 @@ export function buildTreeMenu(
   });
 }
 
-export function buildTurnActionsMenu(isCurrent: boolean): MenuState {
+export function buildTurnActionsMenu(isCurrent: boolean, canSaveRunbook: boolean): MenuState {
   return buildMenu('turn-actions', 'Turn', [
     { id: 'copy-prompt', label: 'Copy prompt' },
-    { id: 'save-runbook', label: 'Save as runbook' },
+    ...(canSaveRunbook ? [{ id: 'save-runbook', label: 'Save as runbook' }] : []),
     ...(isCurrent ? [] : [{ id: 'switch-turn', label: 'Switch to this turn' }]),
     { id: 'fork-turn', label: 'Fork from this turn' },
   ]);

@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { ContextTurn } from '../../../src/schema/session.js';
 import {
   buildRunbookDraftFromTurn,
+  canSaveTurnAsRunbook,
   formatRunbookDraftReview,
   formatRunbookDraftYaml,
   runbookFilePath,
@@ -113,6 +114,22 @@ describe('runbook from session turn', () => {
     expect(draft.warnings).toEqual([
       expect.stringContaining('redacted or placeholder value'),
     ]);
+  });
+
+  it('is only available for a turn with a successful command', () => {
+    const read = (tool: string) => ({ tool, ok: true, summary: 'ok', outcomes: [] });
+    const command = (ok: boolean) => ({
+      tool: 'run_command',
+      command: 'uptime',
+      ok,
+      summary: '',
+      outcomes: [],
+      results: [ok ? okResult('web-01') : failedResult('web-01')],
+    });
+    expect(canSaveTurnAsRunbook(turn([]))).toBe(false);
+    expect(canSaveTurnAsRunbook(turn([read('glob'), read('glob'), read('read_file')]))).toBe(false);
+    expect(canSaveTurnAsRunbook(turn([command(false)]))).toBe(false);
+    expect(canSaveTurnAsRunbook(turn([read('glob'), command(true)]))).toBe(true);
   });
 
   it('produces reviewable YAML with warnings and skipped actions', () => {

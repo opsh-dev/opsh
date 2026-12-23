@@ -171,6 +171,11 @@ export function buildRunbookDraftFromTurn(turn: ContextTurn): RunbookDraft {
   };
 }
 
+/** Whether a turn has at least one action that can become a runbook step. */
+export function canSaveTurnAsRunbook(turn: ContextTurn): boolean {
+  return buildRunbookDraftFromTurn(turn).steps.length > 0;
+}
+
 /** Serialize a draft as a versioned runbook YAML document. */
 export function formatRunbookDraftYaml(draft: RunbookDraft): string {
   const doc: Record<string, unknown> = {
