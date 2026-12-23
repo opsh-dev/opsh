@@ -77,6 +77,7 @@ export async function cmdHostsImport(args: string[]): Promise<void> {
     `opsh: imported ${imported.hosts.length} concrete host(s) from ~/.ssh/config (${added} added, ${updated} updated, ${hosts.length} total).\n`,
   );
   if (imported.skipped.length) process.stdout.write(`opsh: skipped wildcard entries: ${imported.skipped.join(', ')}\n`);
+  for (const warning of imported.warnings) process.stderr.write(`opsh: warning: ${warning}\n`);
   process.stdout.write(`opsh: wrote ${hostsPath()}\n`);
 }
 export async function cmdHostsAdd(args: string[]): Promise<void> {

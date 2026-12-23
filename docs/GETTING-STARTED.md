@@ -72,7 +72,7 @@ For an edit-run loop, use `npm run dev` instead of building and linking.
 | `~/.local/share/opsh/auth.json` | Stored model API keys written by `/models`; mode `0600` |
 | `~/.local/share/opsh/models.json` | Cached models.dev catalog used by `/models`; refreshed in the background |
 
-`$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` are respected. On first launch, concrete entries from `~/.ssh/config` are imported into `hosts.yaml`. Wildcard `Host` blocks, `Match` blocks, and `Include` directives are skipped rather than guessed.
+`$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` are respected. On first launch, concrete entries from `~/.ssh/config` are imported into `hosts.yaml`. `Include` files are followed; wildcard `Host` blocks and `Match` blocks are skipped rather than guessed.
 
 Re-import at any time:
 
