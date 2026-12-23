@@ -6,6 +6,7 @@ Guidance for coding agents. Deeper context lives in [docs/DEVELOPMENT.md](docs/D
 
 - Node.js 26.4+ (OpenTUI uses Node FFI). If the environment is older, say so explicitly and report only what you verified.
 - Run `npm run typecheck`, `npm test`, and `npm run build` when TypeScript or packaging changed. Run `npm run lint` when imports, files, or cleanup changed.
+- For TUI changes, run `npm run build && node scripts/tui-smoke.mjs` with steps that reach your change and read the screens it prints; see [Smoke-testing the TUI](docs/DEVELOPMENT.md#smoke-testing-the-tui). Report what you could not check: it cannot show colors, dimming, or themes, and does not use the mouse.
 - TUI changes require real-terminal verification: focus, keyboard/mouse behavior, overlays, themes, transcript dimming, approval/`/hosts` forms, and `80x24` plus wide layouts. Fixture stories live in `src/ui/stories.ts`; the native component harness runs on Node 26.4+ or Bun and skips on older runtimes.
 
 ## Architecture

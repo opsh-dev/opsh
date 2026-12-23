@@ -154,7 +154,31 @@ See [the Docker fixture README](../test/integration/docker/README.md) for the fu
 - The prompt has a max-height input window. The transcript viewport is a fixed-height box; wheel and PageUp/PageDown update `scrollBack`.
 - OpenTUI owns selection, Markdown rendering, scrolling, text editing, diffs, and list widgets. Keep application code to transcript grouping, controller state, slash completion, and submit routing. Do not reintroduce coordinate-based selection, a custom Markdown parser, or manual text wrapping.
 - When changing layout code, keep the prompt and header `flexShrink={0}` and leave shrinking to the transcript viewport.
-- Test rendering changes manually in a real terminal; unit tests cannot validate ANSI layout.
+- Test rendering changes in a real terminal; unit tests cannot validate ANSI layout. Start with the smoke script below, then check by hand what it cannot see.
+
+### Smoke-testing the TUI
+
+`scripts/tui-smoke.mjs` runs the built TUI in tmux against a fake local model and prints the screen as text. It needs tmux and Node 26.4+, but no API key. Each run uses a temporary `HOME` and its own tmux server, and removes both afterwards, so your configuration, sessions, and hosts are not touched.
+
+```bash
+npm run build
+node scripts/tui-smoke.mjs     # prompt, approval, and finished turn at 80x24 and 160x50
+```
+
+Pass steps to check something else. They run in order at each size, and the script exits `1` with the current screen when a `wait:` or `gone:` step times out:
+
+```bash
+node scripts/tui-smoke.mjs --size 80x24 'wait:Ask anything' key:C-p sleep:300 shot:palette
+```
+
+Run it with `--help` for every step. If your default Node is older, install a copy outside the repository and pass it:
+
+```bash
+npm install --prefix /tmp/node26 node@26
+node scripts/tui-smoke.mjs --node /tmp/node26/node_modules/node/bin/node
+```
+
+A text capture does not show colors, dimming, or themes, and the script does not use the mouse or connect to hosts. Check those by hand.
 
 ## Performance
 
