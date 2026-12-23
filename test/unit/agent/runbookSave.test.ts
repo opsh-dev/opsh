@@ -132,6 +132,27 @@ describe('runbook from session turn', () => {
     expect(canSaveTurnAsRunbook(turn([read('glob'), command(true)]))).toBe(true);
   });
 
+  it('never turns a local command into a remote step', () => {
+    const run = (command: string, host: string) => ({
+      tool: 'run_command',
+      command,
+      ok: true,
+      summary: 'ok',
+      outcomes: [],
+      results: [okResult(host)],
+    });
+    const mixed = buildRunbookDraftFromTurn(
+      turn([run('rm -rf build', 'local'), run('uptime', 'web-01')]),
+    );
+    expect(mixed.steps.map((step) => step.command)).toEqual(['uptime']);
+    expect(mixed.skipped).toEqual([
+      { tool: 'run_command', reason: "local commands can't be saved" },
+    ]);
+    expect(canSaveTurnAsRunbook(turn([run('rm -rf build', 'local')]))).toBe(false);
+    const { results: _results, ...withoutResults } = run('rm -rf build', 'local');
+    expect(canSaveTurnAsRunbook(turn([{ ...withoutResults, hosts: ['local'] }]))).toBe(false);
+  });
+
   it('produces reviewable YAML with warnings and skipped actions', () => {
     const draft = buildRunbookDraftFromTurn(
       turn([

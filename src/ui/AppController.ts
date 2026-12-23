@@ -977,7 +977,7 @@ export class AppController {
     }
     const draft = buildRunbookDraftFromTurn(turn);
     if (draft.steps.length === 0) {
-      this.error('This turn has no successful commands to save as a runbook.');
+      this.error('This turn has no successful remote commands to save as a runbook.');
       return;
     }
     this.pendingRunbookSave = { draft, suggestedId: suggestRunbookId(turn) };
