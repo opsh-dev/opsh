@@ -80,6 +80,24 @@ describe('streaming text', () => {
     expect(thinking?.text).toBe('Planning');
   });
 
+  it('pauses the turn time around prompts, including one open when the task stops', () => {
+    const store = new UIStore();
+    const stream = makeStream(store);
+    const id = stream.beginTurn();
+    const turn = () => store.getSnapshot().turns[id]!;
+    // A reattached run is timed from the task, not from when this client joined.
+    stream.handleAgentEvent({ type: 'task-start', task: { id: 't', startedAt: new Date(1_000).toISOString() } } as never);
+    expect(turn().startedAt).toBe(1_000);
+    stream.handleAgentEvent({ type: 'waiting', since: 2_000, waitedMs: 0 });
+    expect(turn()).toMatchObject({ waitingSince: 2_000, waitedMs: 0 });
+    stream.handleAgentEvent({ type: 'waiting', waitedMs: 5_000 });
+    expect(turn().waitingSince).toBeUndefined();
+    stream.handleAgentEvent({ type: 'waiting', since: 9_000, waitedMs: 5_000 });
+    stream.finishTurn(10_000);
+    expect(turn()).toMatchObject({ finishedAt: 10_000, waitedMs: 6_000 });
+    expect(turn().waitingSince).toBeUndefined();
+  });
+
   it('keeps the streamed answer visible when the task is cancelled', () => {
     const store = new UIStore();
     const stream = makeStream(store);

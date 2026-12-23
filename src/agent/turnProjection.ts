@@ -291,6 +291,7 @@ export function contextTurnFromTask(
     actions,
     ...(storedMessages.length > 0 ? { messages: storedMessages } : {}),
     startedAt: task.startedAt,
+    ...(task.waitedMs ? { waitedMs: task.waitedMs } : {}),
     at: task.endedAt ?? new Date().toISOString(),
   };
 }

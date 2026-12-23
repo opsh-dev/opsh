@@ -73,9 +73,9 @@ async function changePath(
 
   if (scope.workspace) {
     const { workspace } = scope;
-    const started = Date.now();
     try {
       const approval = await operation.local.approve(workspace);
+      const started = Date.now();
       const audit = (decision: 'allow' | 'deny'): Promise<void> =>
         auditTool(runtime, context, {
           host: 'local',

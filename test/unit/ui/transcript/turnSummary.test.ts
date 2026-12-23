@@ -175,3 +175,21 @@ describe('turn summary line', () => {
     expect(line).not.toContain('running');
   });
 });
+
+describe('time spent waiting for the operator', () => {
+  const counts = countTurnSteps([]);
+  const turn = { counts, startedAt: 0, expanded: false };
+
+  it('stops the clock while a prompt is open', () => {
+    const waiting = { ...turn, waitingSince: 18_400 };
+    for (const now of [18_400, 300_000]) {
+      expect(turnSummaryLine(waiting, { now })).toContain('· 18.4s');
+    }
+  });
+
+  it('excludes completed waits from running and finished turns', () => {
+    const waited = { ...turn, waitedMs: 300_000 };
+    expect(turnSummaryLine(waited, { now: 320_000 })).toContain('20.0s');
+    expect(turnSummaryLine({ ...waited, finishedAt: 324_100 })).toContain('24.1s');
+  });
+});

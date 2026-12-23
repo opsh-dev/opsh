@@ -80,6 +80,8 @@ describe('TUI story fixtures', () => {
         const frame = setup.captureCharFrame();
         expect(frame.trim().length, story.id).toBeGreaterThan(0);
         expect(frame, story.id).toContain(surfaceSnippets[story.surface]);
+        // A session waiting for an answer shows a still marker, not a spinner.
+        if (story.surface === 'tabs') expect(frame).toContain('● Rotate logs');
       } finally {
         await setup.dispose();
       }

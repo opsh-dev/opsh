@@ -101,12 +101,13 @@ export function turnToolCount(counts: TurnCounts): number {
 
 export const TURN_SPINNER_FRAMES = SPINNER_FRAMES;
 
+/** Active time: the clock stops while the turn waits for the operator. */
 export function turnDurationMs(
-  turn: Pick<AgentTurnBlock, 'startedAt' | 'finishedAt'>,
+  turn: Pick<AgentTurnBlock, 'startedAt' | 'finishedAt' | 'waitedMs' | 'waitingSince'>,
   now = Date.now(),
 ): number {
-  const end = turn.finishedAt ?? now;
-  return Math.max(0, end - turn.startedAt);
+  const end = turn.finishedAt ?? turn.waitingSince ?? now;
+  return Math.max(0, end - turn.startedAt - (turn.waitedMs ?? 0));
 }
 
 /** Turn timings keep one decimal place under a minute (for example `18.4s`). */
@@ -139,7 +140,10 @@ function summaryBreakdown(counts: TurnCounts, active: boolean): string {
 
 /** Full summary line for the collapsed execution block. */
 export function turnSummaryLine(
-  turn: Pick<AgentTurnBlock, 'counts' | 'startedAt' | 'finishedAt' | 'expanded'>,
+  turn: Pick<
+    AgentTurnBlock,
+    'counts' | 'startedAt' | 'finishedAt' | 'waitedMs' | 'waitingSince' | 'expanded'
+  >,
   options: { now?: number; spinner?: string; showHint?: boolean } = {},
 ): string {
   const active = turn.finishedAt === undefined;

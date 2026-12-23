@@ -32,6 +32,8 @@ export type AgentEvent =
       cacheWriteTokens?: number;
     }
   | { type: 'notice'; message: string }
+  /** The task started (`since` is set) or stopped waiting for the operator. */
+  | { type: 'waiting'; since?: number; waitedMs: number }
   | {
       type: 'llm-retry';
       provider: string;

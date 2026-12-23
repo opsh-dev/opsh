@@ -159,11 +159,10 @@ export class NavigationController {
       turns: {
         ...state.turns,
         [id]: {
+          ...existing,
           id,
           expanded: !(existing?.expanded ?? false),
           startedAt: existing?.startedAt ?? first?.at ?? Date.now(),
-          ...(existing?.finishedAt !== undefined ? { finishedAt: existing.finishedAt } : {}),
-          ...(existing?.retry ? { retry: existing.retry } : {}),
         },
       },
       activeTurnId: id,

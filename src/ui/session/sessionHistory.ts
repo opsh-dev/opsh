@@ -234,6 +234,7 @@ export function buildSessionHistory(
       expanded: false,
       startedAt,
       finishedAt: at,
+      ...(turn.waitedMs ? { waitedMs: turn.waitedMs } : {}),
     };
     turns[turnId] = state;
 

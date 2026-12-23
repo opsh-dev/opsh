@@ -381,6 +381,8 @@ export function buildTranscriptTurns(
       afterFinal,
       startedAt,
       ...(finishedAt !== undefined ? { finishedAt } : {}),
+      ...(state?.waitedMs ? { waitedMs: state.waitedMs } : {}),
+      ...(state?.waitingSince !== undefined ? { waitingSince: state.waitingSince } : {}),
       expanded: state?.expanded ?? false,
       counts,
       ...(state?.retry ? { retry: state.retry } : {}),

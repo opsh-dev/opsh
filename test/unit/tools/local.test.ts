@@ -113,6 +113,30 @@ describe('local tools', () => {
     );
   });
 
+  it('does not count the approval wait as transfer time', async () => {
+    const { executor, context, approveTransfer, append } = await setup();
+    approveTransfer.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      return { approved: true, source: 'user' as const };
+    });
+    const uploaded = await executor.uploadFile(
+      { hosts: ['web-01'], local_path: 'deploy.sh', remote_path: '/tmp/deploy.sh' },
+      context,
+    );
+    const downloaded = await executor.downloadFile(
+      { hosts: ['web-01'], remote_path: '/tmp/a.txt', local_path: 'a.txt' },
+      context,
+    );
+    expect(approveTransfer).toHaveBeenCalledTimes(2);
+    for (const result of [uploaded, downloaded]) {
+      expect(result.ok).toBe(true);
+      expect(result.results[0]?.durationMs).toBeLessThan(300);
+    }
+    for (const [entry] of append.mock.calls as unknown as Array<[{ durationMs: number }]>) {
+      expect(entry.durationMs).toBeLessThan(300);
+    }
+  });
+
   it('uploads a workspace file after a transfer approval', async () => {
     const { executor, context, approveTransfer, writeFileAtomic } = await setup();
     const result = await executor.uploadFile(

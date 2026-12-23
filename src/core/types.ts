@@ -290,6 +290,8 @@ export interface TaskRecord {
   targetHosts: string[];
   startedAt: string;
   endedAt?: string;
+  /** Time spent waiting for the operator to answer prompts, excluded from the turn time. */
+  waitedMs?: number;
   /** Approval mode the task started with. */
   mode?: ApprovalMode;
   plan?: TaskPlan;

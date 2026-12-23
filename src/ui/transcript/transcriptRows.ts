@@ -30,6 +30,8 @@ export type TranscriptRow = { key: string; gap: number } & (
       turnId: string;
       startedAt: number;
       finishedAt?: number;
+      waitedMs?: number;
+      waitingSince?: number;
       expanded: boolean;
       showHint: boolean;
     } & TurnCounts)
@@ -70,6 +72,8 @@ function pushTurnRows(
       ...turn.counts,
       startedAt: turn.startedAt,
       ...(turn.finishedAt !== undefined ? { finishedAt: turn.finishedAt } : {}),
+      ...(turn.waitedMs ? { waitedMs: turn.waitedMs } : {}),
+      ...(turn.waitingSince !== undefined ? { waitingSince: turn.waitingSince } : {}),
       expanded: turn.expanded,
       showHint,
     });

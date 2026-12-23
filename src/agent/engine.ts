@@ -43,6 +43,9 @@ export class AgentEngine implements AgentRuntime {
   readonly cacheWriteCostPerMTok: number;
   readonly reasoningEffort?: ReasoningEffort;
   readOnly = false;
+  /** Prompts waiting for the operator; overlapping waits count once. */
+  private waits = 0;
+  private waitingSince?: number;
 
   constructor(options: AgentEngineOptions) {
     this.options = options;
@@ -93,6 +96,30 @@ export class AgentEngine implements AgentRuntime {
     else this.options.onEvent?.(event);
   }
 
+  /** Run `ask`, excluding the time the operator takes to answer from the task time. */
+  async waitForOperator<T>(ask: () => Promise<T>): Promise<T> {
+    const task = this.currentTask;
+    if (!task) return ask();
+    this.waits++;
+    if (this.waitingSince === undefined) {
+      this.waitingSince = Date.now();
+      this.emit({ type: 'waiting', since: this.waitingSince, waitedMs: task.waitedMs ?? 0 });
+    }
+    try {
+      return await ask();
+    } finally {
+      this.waits--;
+      if (this.waits === 0) this.stopWaiting(task);
+    }
+  }
+
+  private stopWaiting(task: TaskRecord, now = Date.now()): void {
+    if (this.waitingSince === undefined) return;
+    task.waitedMs = (task.waitedMs ?? 0) + Math.max(0, now - this.waitingSince);
+    this.waitingSince = undefined;
+    this.emit({ type: 'waiting', waitedMs: task.waitedMs });
+  }
+
   runTask(run: RunTaskOptions): Promise<TaskRecord> {
     return runTask(this, run);
   }
@@ -140,6 +167,8 @@ export class AgentEngine implements AgentRuntime {
     void signal;
     originalSignal?.removeEventListener('abort', onAbort);
     task.endedAt = task.endedAt ?? new Date().toISOString();
+    // A cancelled task can end before its open prompt settles.
+    this.stopWaiting(task, Date.parse(task.endedAt));
     if (task.status === 'running') task.status = 'completed';
     this.options.approvals.resetTask(task.id);
     this.context.record(

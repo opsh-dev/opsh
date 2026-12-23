@@ -59,8 +59,12 @@ export class TranscriptStream {
     const state = this.deps.getState();
     const turn = state.turns[id];
     if (!turn || turn.finishedAt !== undefined) return;
+    // A stopped turn can finish while its prompt is still open.
+    const { waitingSince, ...rest } = turn;
+    const waitedMs =
+      (turn.waitedMs ?? 0) + (waitingSince !== undefined ? Math.max(0, finishedAt - waitingSince) : 0);
     this.deps.update({
-      turns: { ...state.turns, [id]: { ...turn, finishedAt } },
+      turns: { ...state.turns, [id]: { ...rest, finishedAt, ...(waitedMs > 0 ? { waitedMs } : {}) } },
       activeTurnId: id,
     });
   }
@@ -69,6 +73,31 @@ export class TranscriptStream {
     // Direct /run commands are not agent turns, even when an earlier turn is
     // still the latest Ctrl+O target.
     return this.directTask ? undefined : this.activeTurnId;
+  }
+
+  /** Pause or resume the turn time around a prompt for the operator. */
+  private setWaiting(since: number | undefined, waitedMs: number): void {
+    const id = this.turnId();
+    const state = this.deps.getState();
+    const turn = id ? state.turns[id] : undefined;
+    if (!id || !turn || turn.finishedAt !== undefined) return;
+    const { waitingSince: _previous, ...rest } = turn;
+    this.deps.update({
+      turns: {
+        ...state.turns,
+        [id]: { ...rest, waitedMs, ...(since !== undefined ? { waitingSince: since } : {}) },
+      },
+    });
+  }
+
+  /** A reattached run started before this client did; time the turn from the task. */
+  private syncTurnStart(task: TaskRecord): void {
+    const id = this.turnId();
+    const state = this.deps.getState();
+    const turn = id ? state.turns[id] : undefined;
+    const startedAt = Date.parse(task.startedAt);
+    if (!id || !turn || !Number.isFinite(startedAt)) return;
+    this.deps.update({ turns: { ...state.turns, [id]: { ...turn, startedAt } } });
   }
 
   private setRetry(retry: AgentTurnState['retry']): void {
@@ -122,6 +151,7 @@ export class TranscriptStream {
       case 'task-start': {
         this.currentTask = event.task;
         if (!this.directTask && !this.activeTurnId) this.beginTurn(`turn-${event.task.id}`);
+        this.syncTurnStart(event.task);
         this.setRetry(undefined);
         this.resetStreaming();
         break;
@@ -149,6 +179,9 @@ export class TranscriptStream {
         break;
       case 'plan':
         this.upsertPlan(event.plan.text, event.plan.status);
+        break;
+      case 'waiting':
+        this.setWaiting(event.since, event.waitedMs);
         break;
       case 'usage':
         this.deps.update({
