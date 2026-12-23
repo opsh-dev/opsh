@@ -1,7 +1,8 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { HostConfig } from '../../../src/config/types.js';
 import { importSshConfig, parseSshConfig } from '../../../src/config/sshConfig.js';
 
 const tempDirs: string[] = [];
@@ -19,8 +20,8 @@ afterEach(async () => {
 });
 
 describe('ssh config parsing', () => {
-  it('parses host aliases and ignores wildcards when importing', () => {
-    const blocks = parseSshConfig(`
+  it('parses host aliases and ignores wildcards when importing', async () => {
+    const blocks = await parseSshConfig(`
 Host web-01
   HostName 10.0.0.5
   User deploy
@@ -124,5 +125,85 @@ Host win
       if (previousHome === undefined) delete process.env.HOME;
       else process.env.HOME = previousHome;
     }
+  });
+});
+
+describe('ssh config includes', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  /** Write files under a temporary ~/.ssh and import its config. */
+  async function importHome(files: Record<string, string>) {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-ssh-include-'));
+    tempDirs.push(home);
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    const ssh = path.join(home, '.ssh');
+    for (const [name, text] of Object.entries(files)) {
+      await fs.mkdir(path.dirname(path.join(ssh, name)), { recursive: true });
+      await fs.writeFile(path.join(ssh, name), text);
+    }
+    return { ssh, ...(await importSshConfig(path.join(ssh, 'config'))) };
+  }
+  const summary = (hosts: HostConfig[]) => hosts.map((host) => `${host.user}@${host.name}:${host.port}`);
+
+  it('imports hosts from wildcards, ~, relative paths, and several arguments', async () => {
+    const { hosts, warnings } = await importHome({
+      config: 'Include config.d/*.conf ~/.ssh/work "with space/hosts"\nInclude missing nothing.d/*\nHost *\n  User ops\n',
+      'config.d/20-b.conf': 'Host b\n',
+      'config.d/10-a.conf': 'Host a\n  Port 2201\n',
+      'config.d/.hidden.conf': 'Host hidden\n',
+      'config.d/readme.txt': 'Host readme\n',
+      'config.d/dir.conf/x': '',
+      work: 'Include nested/[0-9]?\n',
+      'nested/1x': 'Host nested\n',
+      'nested/ax': 'Host letter\n',
+      'with space/hosts': 'Host spaced\n',
+    });
+    expect(summary(hosts)).toEqual(['ops@a:2201', 'ops@b:22', 'ops@nested:22', 'ops@spaced:22']);
+    expect(warnings).toEqual([]);
+  });
+
+  it('applies the first value in reading order', async () => {
+    const { hosts } = await importHome({
+      config: 'User first\nInclude inc\nPort 2000\nHost web\n  User late\n  Port 3000\n',
+      inc: 'User second\nPort 1000\nHost web\n  HostName 10.0.0.1\n',
+    });
+    expect(summary(hosts)).toEqual(['first@web:1000']);
+    expect(hosts[0]?.address).toBe('10.0.0.1');
+  });
+
+  it('limits an include inside a Host block to that host', async () => {
+    const { hosts, skipped } = await importHome({
+      config: 'Host web\n  Include web.conf\n  Port 2222\nHost db\nHost *.lan\n  Include web.conf\n  Port 1\n',
+      'web.conf': 'User deploy\nHost db\n  User wrong\nHost web\n  HostName 10.0.0.9\n',
+    });
+    // `Port` still belongs to `Host web` although the included file ended on another Host.
+    expect(summary(hosts)).toEqual(['deploy@web:2222', `${os.userInfo().username}@db:22`]);
+    expect(hosts[0]?.address).toBe('10.0.0.9');
+    expect(skipped).toEqual(['*.lan']);
+  });
+
+  it('ignores includes inside Match blocks', async () => {
+    const { hosts } = await importHome({ config: 'Match all\n  Include inc\nHost web\n', inc: 'Host hidden\n' });
+    expect(hosts.map((host) => host.name)).toEqual(['web']);
+  });
+
+  it('warns about loops and unsupported paths without failing', async () => {
+    const { ssh, hosts, warnings } = await importHome({
+      config: 'Include loop.d/*\nInclude ${HOME}/x\nHost web\n',
+      'loop.d/a': 'Host a\nInclude loop.d/*\n',
+      'loop.d/b': 'Host b\nInclude config\n',
+    });
+    expect(hosts.map((host) => host.name).sort()).toEqual(['a', 'b', 'web']);
+    expect(warnings).toContain(`${path.join(ssh, 'config')} includes itself; the repeated include was skipped`);
+    expect(warnings.some((warning) => warning.startsWith('Include ${HOME}/x was skipped'))).toBe(true);
+  });
+
+  it('bounds files that include each other', async () => {
+    const files: Record<string, string> = { config: 'Include many/*\nHost web\n' };
+    for (let index = 0; index < 12; index++) files[`many/${index}`] = `Host h${index}\nHost *\nInclude many/*\n`;
+    const { hosts, warnings } = await importHome(files);
+    expect(hosts.map((host) => host.name)).toContain('web');
+    expect(warnings).toContain('only the first 500 included files were read');
   });
 });

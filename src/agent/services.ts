@@ -95,6 +95,7 @@ async function autoImportHosts(
       notice(`Skipped wildcard SSH config entries: ${imported.skipped.join(', ')}`, 'info');
     }
   }
+  for (const warning of imported.warnings) notice(`SSH config: ${warning}`, 'warn');
   await fs.writeFile(marker, new Date().toISOString(), { mode: 0o600 });
 }
 

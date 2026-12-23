@@ -135,7 +135,8 @@ opsh hosts import --update
 
 - `hosts import` adds missing hosts; existing entries are left alone.
 - `hosts import --update` replaces an existing host's connection fields with values from `~/.ssh/config`, but keeps its `platform`, `shell`, and `commandAllowlist`. SSH config has no equivalent for those fields, and resetting them would silently change the target's command language.
-- Wildcard `Host` blocks are not imported as hosts, but their options still apply as defaults to matching entries (for example, a trailing `Host *` block). `Match` blocks and `Include` directives are skipped rather than guessed. Add wildcard hosts explicitly to `hosts.yaml` if you need them.
+- Wildcard `Host` blocks are not imported as hosts, but their options still apply as defaults to matching entries (for example, a trailing `Host *` block). `Match` blocks are skipped rather than guessed. Add wildcard hosts explicitly to `hosts.yaml` if you need them.
+- `Include` files are read in place, with the same rules as OpenSSH: `*`, `?`, and `[...]` wildcards, several paths on one line, `~`, and relative paths starting at `~/.ssh`. An `Include` inside a `Host` block applies only to that host. Missing files are ignored; files that cannot be read, include themselves, or use `%` tokens or `${VAR}` in the path are skipped with a warning.
 - Values follow OpenSSH's first-match rule: the first value found while reading the file wins. Put specific `Host` entries before general `Host *` defaults, or override the value in the specific entry.
 - Newly imported hosts are marked `platform: auto`, so opsh detects their platform when they connect. Edit `platform`/`shell` if you prefer a fixed profile, or run `opsh hosts detect <name> --write`.
 
