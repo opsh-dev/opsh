@@ -82,6 +82,8 @@ export const contextTurnSchema = z.object({
   actions: z.array(contextActionSchema).max(MAX_STORED_ACTIONS),
   messages: z.array(persistedMessageSchema).max(400).optional(),
   startedAt: z.string().max(64).optional(),
+  /** Time spent waiting for the operator, excluded from the turn time. */
+  waitedMs: z.number().nonnegative().optional(),
   at: z.string().max(64),
 });
 

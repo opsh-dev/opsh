@@ -168,18 +168,20 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
         : client
           ? { recipients: () => (client.closed ? [] : [client]) }
           : contextAudience(key);
-      const outcome = await broker.request(
-        {
-          kind: 'secret',
-          title,
-          label,
-          host,
-          ...(run ? { runId: run.info.id } : {}),
-          ...(run?.info.sessionId ? { sessionId: run.info.sessionId } : {}),
-        },
-        audience,
-        signal,
-      );
+      const ask = () =>
+        broker.request(
+          {
+            kind: 'secret',
+            title,
+            label,
+            host,
+            ...(run ? { runId: run.info.id } : {}),
+            ...(run?.info.sessionId ? { sessionId: run.info.sessionId } : {}),
+          },
+          audience,
+          signal,
+        );
+      const outcome = await (run ? run.waitForOperator(ask) : ask());
       if (outcome.kind === 'reply' && outcome.reply.kind === 'secret') return outcome.reply.secret;
       throw new Error(
         outcome.kind === 'timeout'

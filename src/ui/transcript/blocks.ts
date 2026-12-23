@@ -58,6 +58,10 @@ export interface AgentTurnBlock {
   afterFinal: TranscriptItem[];
   startedAt: number;
   finishedAt?: number;
+  /** Total time spent waiting for the operator, excluded from the duration. */
+  waitedMs?: number;
+  /** Set while an approval, question, or secret prompt is open. */
+  waitingSince?: number;
   expanded: boolean;
   counts: TurnCounts;
   retry?: AgentTurnRetryState;

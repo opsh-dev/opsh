@@ -264,6 +264,7 @@ describe('daemon runs and approvals', () => {
 
     const interaction = await until(() => followed.interactions[0]);
     expect(interaction).toMatchObject({ kind: 'approval', runId: run.id });
+    await new Promise((resolve) => setTimeout(resolve, 60));
     const reply = await client.request('interaction.reply', {
       interactionId: interaction.id,
       // A write never offers a task grant, so asking for one is ignored.
@@ -279,6 +280,10 @@ describe('daemon runs and approvals', () => {
     );
     const end = followed.events.find((envelope) => envelope.event.type === 'task-end');
     expect(end?.context?.turns.at(-1)?.prompt).toBe('write the file');
+    const waits = followed.events.flatMap(({ event }) => (event.type === 'waiting' ? [event] : []));
+    expect(waits.map((event) => event.since !== undefined)).toEqual([true, false]);
+    expect(waits[1]!.waitedMs).toBeGreaterThanOrEqual(50);
+    expect(end?.context?.turns.at(-1)?.waitedMs).toBe(waits[1]!.waitedMs);
 
     const approval = (await auditRecords()).find((record) => record.action === 'approval');
     expect(approval).toMatchObject({

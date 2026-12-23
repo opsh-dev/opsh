@@ -152,6 +152,7 @@ type HeadlessRecord =
 ```
 
 - `started` uses `seq: 0`; events preserve the daemon run's monotonic `seq`; `result` uses the next sequence number after the last delivered event.
+- A `waiting` event marks the time a run waits for an answer: `since` (epoch ms) is present when the wait starts and absent when it ends, and `waitedMs` is the total of the completed waits. `task-end` carries the final `task.waitedMs`.
 - `opsh exec --detach --json` prints only the `started` record and exits; attach later with `opsh daemon follow <run-id> --json`.
 - `opsh runbook run --dry-run --json` prints a single `{ schemaVersion: 1, type: 'dry-run', runbook, target, hosts, steps }` record. `opsh runbook validate --json` prints `{ schemaVersion: 1, type: 'runbook-validate', ok, runbooks, issues }`.
 - Records are redacted with the active configured redaction patterns as a final safety net; the daemon/engine also redacts before events enter the run buffer.

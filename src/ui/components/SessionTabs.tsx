@@ -60,6 +60,8 @@ export function SessionTabs(props: {
     return () => clearInterval(timer);
   }, [anyRunning, anyAttention]);
   const spinner = SPINNER_FRAMES[spinnerTick % SPINNER_FRAMES.length] ?? SPINNER_FRAMES[0];
+  // A session waiting for an answer is not working, so its marker stands still.
+  const marker = (tab: SessionTabState): string => (tab.attention === true ? GLYPHS.current : spinner);
   const blinkOn = Math.floor(spinnerTick / 4) % 2 === 0;
   const available = Math.max(
     SESSION_TAB_WIDTH,
@@ -87,7 +89,7 @@ export function SessionTabs(props: {
     ? props.tabs.find((tab) => tab.id === hoveredId)
     : undefined;
   const hoverTitle = hoveredTab ? sessionTitleText(hoveredTab.title) : '';
-  const hoverPrefix = hoveredTab?.running === true ? ` ${spinner} ` : '';
+  const hoverPrefix = hoveredTab?.running === true ? ` ${marker(hoveredTab)} ` : '';
   const hoverScrolls =
     Boolean(hoveredTab) &&
     sessionTabHoverScrolls(hoverTitle, SESSION_TAB_HOVER_LABEL_WIDTH, hoverPrefix);
@@ -300,10 +302,10 @@ export function SessionTabs(props: {
                 tab.title,
                 SESSION_TAB_HOVER_LABEL_WIDTH,
                 hoverOffset,
-                running ? ` ${spinner} ` : '',
+                running ? ` ${marker(tab)} ` : '',
               )
             : running
-              ? sessionTabLabel(`${spinner} ${tab.title}`)
+              ? sessionTabLabel(`${marker(tab)} ${tab.title}`)
               : tab.label;
         const width = ghost ? ghostWidth : openingTab ? openWidth : SESSION_TAB_WIDTH;
         return (

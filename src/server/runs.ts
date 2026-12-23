@@ -6,6 +6,7 @@ import { HeadlessApprover } from '../agent/headless.js';
 import { parseRunbook } from '../agent/runbooks.js';
 import { secretRedactionValues, validateSecretVariables } from '../agent/runbookSecrets.js';
 import { isSessionId } from '../schema/session.js';
+import type { AgentEngine } from '../agent/engine.js';
 import type { AgentEvent } from '../agent/types.js';
 import { loadState } from '../config/state.js';
 import type { ApprovalDecision, ApprovalRequest, Approver, TaskRecord } from '../core/types.js';
@@ -96,6 +97,7 @@ export class DaemonRun {
   /** Lowest sequence number dropped from the buffer, if any was. */
   droppedThrough = 0;
   finalContext?: ConversationContextSnapshot;
+  engine?: AgentEngine;
   done: Promise<void> = Promise.resolve();
 
   constructor(
@@ -110,6 +112,11 @@ export class DaemonRun {
 
   get finished(): boolean {
     return this.info.status !== 'running';
+  }
+
+  /** Ask the operator without counting the wait as task time. */
+  waitForOperator<T>(ask: () => Promise<T>): Promise<T> {
+    return this.engine ? this.engine.waitForOperator(ask) : ask();
   }
 
   /** A session-owning client (the TUI) is attached and writes the session itself. */
@@ -338,6 +345,7 @@ export class RunManager {
       mcp: services.mcp,
     });
     if (request.context) engine.restoreContext(request.context);
+    run.engine = engine;
 
     run.subscribers.set(client.id, client);
     this.runs.set(id, run);
@@ -503,15 +511,17 @@ export class RunManager {
 
   /** Answer one approval for `run`, auditing who decided. */
   private async askApproval(run: DaemonRun, request: ApprovalRequest, signal?: AbortSignal): Promise<ApprovalDecision> {
-    const outcome = await this.options.broker.request(
-      {
-        kind: 'approval',
-        runId: run.info.id,
-        ...(run.info.sessionId ? { sessionId: run.info.sessionId } : {}),
-        request,
-      },
-      run.audience,
-      signal,
+    const outcome = await run.waitForOperator(() =>
+      this.options.broker.request(
+        {
+          kind: 'approval',
+          runId: run.info.id,
+          ...(run.info.sessionId ? { sessionId: run.info.sessionId } : {}),
+          request,
+        },
+        run.audience,
+        signal,
+      ),
     );
     const decision = approvalDecision(outcome, request);
     if (request.kind !== 'question') await this.auditApproval(run, request, outcome, decision);

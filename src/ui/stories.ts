@@ -330,7 +330,7 @@ export const TUI_STORIES: readonly TuiStory[] = [
       sessionTabs: [
         { id: 'ses_story000001', title: 'Disk check' },
         { id: 'ses_story000002', title: 'Restart nginx', running: true },
-        { id: 'ses_story000003', title: 'Rotate logs', attention: true },
+        { id: 'ses_story000003', title: 'Rotate logs', running: true, attention: true },
       ],
     },
   },

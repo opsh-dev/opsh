@@ -48,11 +48,11 @@ async function openTransfer(
   const unsupported = sftpError(runtime, hosts);
   if (unsupported) return { blocked: refuse(unsupported) };
 
-  const started = Date.now();
   const audit = (
     host: string,
     approval: CommandApprovalResult,
     decision: 'allow' | 'deny',
+    durationMs = 0,
   ): Promise<void> =>
     auditTool(runtime, context, {
       host,
@@ -64,14 +64,14 @@ async function openTransfer(
       risk: direction === 'upload' ? 'modifying' : 'read-only',
       approvalSource: approval.source,
       exitCode: decision === 'allow' ? 0 : null,
-      durationMs: Date.now() - started,
+      durationMs,
       action: direction,
       decision,
       path: direction === 'upload' ? remotePath : localPath,
       ...(approval.rule ? { policyRule: approval.rule } : {}),
       ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
     });
-  return { workspace, localPath, remotePath, hosts, refuse, started, audit };
+  return { workspace, localPath, remotePath, hosts, refuse, audit };
 }
 
 export async function uploadFile(
@@ -81,7 +81,7 @@ export async function uploadFile(
 ): Promise<ToolResult> {
   const transfer = await openTransfer(runtime, input, context, 'upload');
   if ('blocked' in transfer) return transfer.blocked;
-  const { workspace, localPath, remotePath, hosts, refuse, started, audit } = transfer;
+  const { workspace, localPath, remotePath, hosts, refuse, audit } = transfer;
   const { approvals, config, redactor, targets } = runtime.options;
   try {
     const file = await workspace.readText(localPath, WRITE_LIMIT_BYTES);
@@ -102,6 +102,8 @@ export async function uploadFile(
       for (const host of hosts) await audit(host, approval, 'deny');
       return refuse(approval.reason ?? 'Upload denied');
     }
+    // The approval wait is not part of the transfer.
+    const started = Date.now();
     const results = await mapLimit(hosts, config.concurrency, async (host): Promise<ToolHostResult> => {
       const target = new HostTarget(runtime, host);
       try {
@@ -110,7 +112,7 @@ export async function uploadFile(
           mode: previous.mode,
           previous,
         });
-        await audit(host, approval, 'allow');
+        await audit(host, approval, 'allow', Date.now() - started);
         return {
           host,
           status: 'ok',
@@ -143,10 +145,11 @@ export async function downloadFile(
 ): Promise<ToolResult> {
   const transfer = await openTransfer(runtime, input, context, 'download');
   if ('blocked' in transfer) return transfer.blocked;
-  const { workspace, localPath, remotePath, hosts, refuse, started, audit } = transfer;
+  const { workspace, localPath, remotePath, hosts, refuse, audit } = transfer;
   const { approvals, redactor, targets } = runtime.options;
   if (hosts.length !== 1) return refuse('download_file requires exactly one connected host.');
   const host = hosts[0]!;
+  const readStarted = Date.now();
   try {
     const file = await new HostTarget(runtime, host).read(remotePath, WRITE_LIMIT_BYTES);
     if (file.truncated) {
@@ -169,6 +172,7 @@ export async function downloadFile(
       }
       previous = { exists: false, hash: hashContent('') };
     }
+    const readMs = Date.now() - readStarted;
     const approval = await approvals.approveTransfer(
       'download',
       localPath,
@@ -184,8 +188,10 @@ export async function downloadFile(
       await audit(host, approval, 'deny');
       return refuse(approval.reason ?? 'Download denied');
     }
+    // Count the read before the approval, but not the wait for it.
+    const started = Date.now() - readMs;
     const written = await workspace.writeAtomic(localPath, file.content, { expected: previous });
-    await audit(host, approval, 'allow');
+    await audit(host, approval, 'allow', Date.now() - started);
     return {
       ...localToolResult(
         'download_file',

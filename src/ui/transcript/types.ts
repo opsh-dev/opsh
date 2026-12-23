@@ -145,5 +145,9 @@ export interface AgentTurnState {
   expanded: boolean;
   startedAt: number;
   finishedAt?: number;
+  /** Total time spent waiting for the operator, excluded from the duration. */
+  waitedMs?: number;
+  /** Set while an approval, question, or secret prompt is open. */
+  waitingSince?: number;
   retry?: AgentTurnRetryState;
 }
