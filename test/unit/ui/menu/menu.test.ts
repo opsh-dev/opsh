@@ -82,16 +82,24 @@ describe('minimal menu chrome', () => {
   });
 
   it('offers switch and fork actions for a non-current turn', () => {
-    expect(buildTurnActionsMenu(false).items.map((item) => item.label)).toEqual([
+    expect(buildTurnActionsMenu(false, true).items.map((item) => item.label)).toEqual([
       'Copy prompt',
       'Save as runbook',
       'Switch to this turn',
       'Fork from this turn',
     ]);
-    expect(buildTurnActionsMenu(true).items.map((item) => item.label)).toEqual([
+    expect(buildTurnActionsMenu(true, true).items.map((item) => item.label)).toEqual([
       'Copy prompt',
       'Save as runbook',
       'Fork from this turn',
+    ]);
+  });
+
+  it('hides the runbook action for a turn with nothing to save', () => {
+    expect(buildTurnActionsMenu(false, false).items.map((item) => item.id)).toEqual([
+      'copy-prompt',
+      'switch-turn',
+      'fork-turn',
     ]);
   });
 

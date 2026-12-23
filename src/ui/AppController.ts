@@ -63,6 +63,7 @@ import {
   formatRunbookDraftYaml,
   runbookFilePath,
   runbookPathExists,
+  canSaveTurnAsRunbook,
   saveRunbookYaml,
   suggestRunbookId,
   type RunbookDraft,
@@ -215,6 +216,10 @@ export class AppController {
     removableModels: () => this.models.removable(),
     runbooks: () => this.runbookChoices(),
     runRunbook: (id, variables) => this.runRunbook(id, variables),
+    canSaveRunbook: (turnId) => {
+      const turn = this.sessions.turnFor(turnId);
+      return turn !== undefined && canSaveTurnAsRunbook(turn);
+    },
     saveRunbookFromTurn: (turnId) => this.saveRunbookFromTurn(turnId),
     chooseRunbookSaveLocation: (location) => this.chooseRunbookSaveLocation(location),
     providers: () => this.models.providers(),
@@ -972,11 +977,7 @@ export class AppController {
     }
     const draft = buildRunbookDraftFromTurn(turn);
     if (draft.steps.length === 0) {
-      const detail =
-        draft.skipped.length > 0
-          ? ` ${draft.skipped.map((entry) => `${entry.tool}: ${entry.reason}`).join('; ')}`
-          : '';
-      this.error(`This turn has no successful run_command steps to save as a runbook.${detail}`);
+      this.error('This turn has no successful remote commands to save as a runbook.');
       return;
     }
     this.pendingRunbookSave = { draft, suggestedId: suggestRunbookId(turn) };

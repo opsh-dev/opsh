@@ -86,6 +86,18 @@ function successfulHosts(action: ContextAction): string[] | undefined {
   return [...new Set(action.hosts ?? [])];
 }
 
+/**
+ * Local commands are stored under the host name `local`. Runbook steps always
+ * run on the target hosts, so saving one would run it on the wrong machines. An
+ * inventory host with that name is indistinguishable here and is skipped too.
+ */
+function ranLocally(action: ContextAction): boolean {
+  return (
+    action.hosts?.includes('local') === true ||
+    action.results?.some((entry) => entry.host === 'local') === true
+  );
+}
+
 function draftStepName(action: ContextAction, index: number): string {
   const label = oneLine(action.label ?? '').replace(/^(?:read-only|modifying|destructive):\s*/i, '');
   const command = oneLine(action.command ?? '');
@@ -115,8 +127,8 @@ export function suggestRunbookId(turn: ContextTurn): string {
 
 /**
  * Build a reviewable runbook draft from one stored session turn. Only
- * successful run_command actions become steps; unsupported or failed actions
- * are reported as skipped, never guessed at.
+ * successful remote run_command actions become steps; local, unsupported, or
+ * failed actions are reported as skipped, never guessed at.
  */
 export function buildRunbookDraftFromTurn(turn: ContextTurn): RunbookDraft {
   const steps: RunbookStep[] = [];
@@ -126,6 +138,10 @@ export function buildRunbookDraftFromTurn(turn: ContextTurn): RunbookDraft {
   for (const action of turn.actions) {
     if (action.tool !== 'run_command') {
       skipped.push({ tool: action.tool, reason: 'only run_command steps are saved' });
+      continue;
+    }
+    if (ranLocally(action)) {
+      skipped.push({ tool: action.tool, reason: "local commands can't be saved" });
       continue;
     }
     const command = action.command?.trim() ?? '';
@@ -169,6 +185,11 @@ export function buildRunbookDraftFromTurn(turn: ContextTurn): RunbookDraft {
     skipped,
     warnings,
   };
+}
+
+/** Whether a turn has at least one action that can become a runbook step. */
+export function canSaveTurnAsRunbook(turn: ContextTurn): boolean {
+  return buildRunbookDraftFromTurn(turn).steps.length > 0;
 }
 
 /** Serialize a draft as a versioned runbook YAML document. */

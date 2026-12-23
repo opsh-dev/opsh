@@ -53,6 +53,7 @@ export interface MenuDeps extends UiStateDeps, UiNoticeDeps, UiErrorDeps {
   removableModels: () => ModelChoice[];
   runbooks: () => readonly RunbookChoice[];
   runRunbook: (id: string, variables: string) => Promise<boolean>;
+  canSaveRunbook: (turnId: string) => boolean;
   saveRunbookFromTurn: (turnId: string) => Promise<void>;
   chooseRunbookSaveLocation: (location: 'user' | 'project') => Promise<void>;
   sessions: () => SessionSummary[];
@@ -387,7 +388,10 @@ export function menuDefinitions(
     'turn-actions': {
       build: (args) =>
         args.turnId
-          ? buildTurnActionsMenu(args.turnId === deps.leafId())
+          ? buildTurnActionsMenu(
+              args.turnId === deps.leafId(),
+              deps.canSaveRunbook(args.turnId),
+            )
           : undefined,
       choose: (item, menu) => {
         const turnId = menu.args?.turnId;

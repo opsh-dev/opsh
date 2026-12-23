@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { ContextTurn } from '../../../src/schema/session.js';
 import {
   buildRunbookDraftFromTurn,
+  canSaveTurnAsRunbook,
   formatRunbookDraftReview,
   formatRunbookDraftYaml,
   runbookFilePath,
@@ -113,6 +114,43 @@ describe('runbook from session turn', () => {
     expect(draft.warnings).toEqual([
       expect.stringContaining('redacted or placeholder value'),
     ]);
+  });
+
+  it('is only available for a turn with a successful command', () => {
+    const read = (tool: string) => ({ tool, ok: true, summary: 'ok', outcomes: [] });
+    const command = (ok: boolean) => ({
+      tool: 'run_command',
+      command: 'uptime',
+      ok,
+      summary: '',
+      outcomes: [],
+      results: [ok ? okResult('web-01') : failedResult('web-01')],
+    });
+    expect(canSaveTurnAsRunbook(turn([]))).toBe(false);
+    expect(canSaveTurnAsRunbook(turn([read('glob'), read('glob'), read('read_file')]))).toBe(false);
+    expect(canSaveTurnAsRunbook(turn([command(false)]))).toBe(false);
+    expect(canSaveTurnAsRunbook(turn([read('glob'), command(true)]))).toBe(true);
+  });
+
+  it('never turns a local command into a remote step', () => {
+    const run = (command: string, host: string) => ({
+      tool: 'run_command',
+      command,
+      ok: true,
+      summary: 'ok',
+      outcomes: [],
+      results: [okResult(host)],
+    });
+    const mixed = buildRunbookDraftFromTurn(
+      turn([run('rm -rf build', 'local'), run('uptime', 'web-01')]),
+    );
+    expect(mixed.steps.map((step) => step.command)).toEqual(['uptime']);
+    expect(mixed.skipped).toEqual([
+      { tool: 'run_command', reason: "local commands can't be saved" },
+    ]);
+    expect(canSaveTurnAsRunbook(turn([run('rm -rf build', 'local')]))).toBe(false);
+    const { results: _results, ...withoutResults } = run('rm -rf build', 'local');
+    expect(canSaveTurnAsRunbook(turn([{ ...withoutResults, hosts: ['local'] }]))).toBe(false);
   });
 
   it('produces reviewable YAML with warnings and skipped actions', () => {

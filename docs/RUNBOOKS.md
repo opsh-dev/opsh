@@ -234,9 +234,10 @@ During the run:
 
 ## Saving a session turn as a runbook
 
-Right-click a prompt in the TUI and choose **Save as runbook**. The draft is built from successful `run_command` actions in that stored turn, in order:
+Right-click a prompt in the TUI and choose **Save as runbook**. The draft is built from successful remote `run_command` actions in that stored turn, in order. The option is hidden when the turn has none, for example when it only read files, only ran local commands, or every command failed:
 
 - unsupported actions (file writes, edits, transfers, and other tools) are skipped and listed in the review;
+- local commands are skipped, because runbook steps run on the target hosts; a command on an inventory host named `local` is skipped too;
 - failed or partially failed commands are skipped rather than guessed at;
 - host narrowing is preserved when a command ran on a subset of the turn's target hosts;
 - `sudo` and `timeout` are preserved when recorded;
