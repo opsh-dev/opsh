@@ -193,6 +193,83 @@ describe('ssh config includes', () => {
     expect(hosts[0]?.address).toBe('10.0.0.1');
   });
 
+  it('expands tokens in HostName and IdentityFile', async () => {
+    const { ssh, hosts, warnings } = await importHome({
+      config: [
+        'Host web',
+        '  HostName %h.example.com',
+        '  User ops',
+        '  Port 2200',
+        '  IdentityFile %d/.ssh/%n-%h-%r-%p-100%%',
+        'Host odd',
+        '  IdentityFile ~/.ssh/%C',
+        '',
+      ].join('\n'),
+    });
+    expect(hosts[0]).toMatchObject({
+      address: 'web.example.com',
+      auth: { type: 'key', keyPath: path.join(ssh, 'web-web.example.com-ops-2200-100%') },
+    });
+    expect(hosts[1]?.auth).toEqual({ type: 'agent' });
+    expect(warnings).toEqual([
+      'IdentityFile ~/.ssh/%C was skipped: it uses a token or variable opsh does not support',
+    ]);
+  });
+
+  it('picks the first IdentityFile that exists and ignores none', async () => {
+    const { ssh, hosts, warnings } = await importHome({
+      config: [
+        'Host several',
+        '  IdentityFile ~/.ssh/missing',
+        '  IdentityFile ~/.ssh/one',
+        '  IdentityFile ~/.ssh/two',
+        'Host missing',
+        '  IdentityFile ~/.ssh/missing',
+        'Host none',
+        '  IdentityFile none',
+        '',
+      ].join('\n'),
+      one: 'key',
+      two: 'key',
+    });
+    expect(hosts.map((host) => host.auth)).toEqual([
+      { type: 'key', keyPath: path.join(ssh, 'one') },
+      { type: 'key', keyPath: path.join(ssh, 'missing') },
+      { type: 'agent' },
+    ]);
+    expect(warnings).toEqual(['only the first existing IdentityFile is used for: several']);
+  });
+
+  it('warns once per unsupported option and names the hosts', async () => {
+    const { hosts, warnings } = await importHome({
+      config: [
+        'Host a',
+        '  ProxyCommand ssh -W %h:%p gw',
+        '  ProxyJump ignored',
+        'Host b',
+        '  ProxyCommand nc %h %p',
+        '  HostKeyAlias real-b',
+        'Host c',
+        '  ProxyJump gw',
+        'Host d',
+        '  ProxyCommand none',
+        'Match user x',
+        '  Port 1',
+        'Match user y',
+        '  Port 2',
+        'Host *',
+        '  ProxyCommand nc %h %p',
+        '',
+      ].join('\n'),
+    });
+    expect(hosts.map((host) => host.proxyJump)).toEqual([undefined, undefined, 'gw', undefined]);
+    expect(warnings).toEqual([
+      'Match blocks are not supported; their settings were ignored',
+      'ProxyCommand is not supported, so these hosts connect directly; use ProxyJump instead: a, b',
+      'HostKeyAlias is not supported; known_hosts must list the address of: b',
+    ]);
+  });
+
   it('limits an include inside a Host block to that host', async () => {
     const { hosts, skipped } = await importHome({
       config: 'Host web\n  Include web.conf\n  Port 2222\nHost db\nHost *.lan\n  Include web.conf\n  Port 1\n',
