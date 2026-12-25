@@ -23,6 +23,7 @@ function managerFor(hosts: HostConfig[]): ConnectionManager {
     prompts: {
       password: async () => '',
       passphrase: async () => '',
+      challenge: async () => '',
     },
     knownHosts: {} as KnownHosts,
   });

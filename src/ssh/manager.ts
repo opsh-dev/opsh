@@ -176,6 +176,7 @@ export class ConnectionManager extends EventEmitter {
       this.passphraseCache.set(key, passphrase);
       return passphrase;
     },
+    challenge: (host, question, signal) => this.options.prompts.challenge(host, question, signal),
   };
 
   private clearCredentialCaches(name: string): void {

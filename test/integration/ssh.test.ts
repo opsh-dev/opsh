@@ -144,6 +144,20 @@ describe.skipIf(!sshdAvailable)('real OpenSSH integration', () => {
     await fs.unlink(combined).catch(() => undefined);
   });
 
+  it('connects through a jump host alias with an explicit user and port', async () => {
+    const combined = path.join(os.tmpdir(), `opsh-known-hop-${process.pid}-${Date.now()}`);
+    await fs.writeFile(combined, `${jump.knownHostsLine()}${target.knownHostsLine()}`);
+    const real = jump.hostConfig('bastion');
+    // Wrong user and port in the inventory prove that the hop overrides both.
+    const jumpHost = { ...real, user: 'nobody', port: 1 };
+    const through = target.hostConfig('behind-jump', { proxyJump: `${real.user}@bastion:${real.port}` });
+    const manager = managerFor([jumpHost, through], combined);
+    await manager.connect('behind-jump');
+    expect(manager.status('behind-jump')).toBe('connected');
+    await manager.shutdown();
+    await fs.unlink(combined).catch(() => undefined);
+  });
+
   async function readPid(file: string): Promise<number | undefined> {
     for (let i = 0; i < 20; i++) {
       try {

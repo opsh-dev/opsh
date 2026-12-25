@@ -297,13 +297,13 @@ Every step is a normal opsh command:
 - each step writes the normal audit line and run-journal record;
 - the runbook turn is recorded in the session context and task history.
 
-Do not put secrets in runbook YAML or variable values. Redaction is pattern-based and may not recognize every secret. Use interactive SSH and sudo prompts, or have the command read a secret from a protected file on the host.
+Do not put secrets in runbook YAML or ordinary variable values. Redaction of those is pattern-based and may not recognize every secret. Use secret variables, interactive SSH and sudo prompts, or have the command read a secret from a protected file on the host.
 
 ## Limitations
 
-- Sequential only: no parallel groups, conditions, loops, or dependency graph.
+- Sequential only: no parallel groups, loops, or dependency graph. The only condition is `when`, based on the previous step's result on the same host.
 - No desired-state management and no automatic idempotency. A restart step runs every time.
 - No rollback engine. File writes keep their normal `.opsh.bak` behavior, but runbooks do not coordinate multi-step rollback.
 - Variables are literal shell values. If a command needs a variable to be a command fragment or a list of options, keep that fixed in the runbook.
 - A step has one command. Use a pipeline when the output needs shaping; do not join independent steps with `;`.
-- There is no secret-variable type yet. Treat runbook variables as non-secret configuration.
+- Ordinary variables are not secret. Use a [secret variable](#secret-variables) for credentials; its value can still be visible in a remote process list.

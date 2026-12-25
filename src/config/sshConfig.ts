@@ -307,7 +307,7 @@ export async function importSshConfig(file = sshConfigPath()): Promise<ImportRes
         port: Number.isFinite(port) && port > 0 ? port : 22,
         user,
         auth,
-        ...(proxy && proxy !== 'none' ? { proxyJump: proxy.replace(/^[^@]+@/, '').split(':')[0] } : {}),
+        ...(proxy && proxy.toLowerCase() !== 'none' ? { proxyJump: proxy } : {}),
         tags: [],
       });
     }

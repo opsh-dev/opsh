@@ -210,6 +210,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
               askSecret(key, 'SSH authentication', `${label} for ${host}:`, host, signal),
             passphrase: (host, keyPath, signal) =>
               askSecret(key, 'SSH key passphrase', `Passphrase for ${keyPath} (${host}):`, host, signal),
+            challenge: (host, question, signal) =>
+              askSecret(key, 'SSH authentication', `${host} asks:\n${question}`, host, signal),
           },
           promptSecret: (title, label, host, signal) => askSecret(key, title, label, host, signal),
         }),

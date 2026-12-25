@@ -42,6 +42,9 @@ export function nonInteractivePrompts(): SshSecretPrompts {
     passphrase: async (host: string, keyPath: string): Promise<string> => {
       throw new Error(`opsh: ${keyPath} needs a passphrase for ${host}; run opsh interactively instead.`);
     },
+    challenge: async (host: string): Promise<string> => {
+      throw new Error(`opsh: ${host} asks for a login code; run opsh interactively instead.`);
+    },
   };
 }
 
