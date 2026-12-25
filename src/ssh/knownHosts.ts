@@ -4,7 +4,7 @@ import { createHash, createHmac } from 'node:crypto';
 import type { HostKeyPolicy } from '../config/types.js';
 import { expandHome } from '../util/paths.js';
 
-type HostKeyStatus = 'match' | 'mismatch' | 'unknown';
+type HostKeyStatus = 'match' | 'mismatch' | 'unknown' | 'revoked';
 
 export interface HostKeyVerification {
   status: HostKeyStatus;
@@ -108,7 +108,17 @@ export class KnownHosts {
 
   async verify(host: string, port: number, key: Buffer): Promise<HostKeyVerification> {
     const entries = await this.load();
-    const candidates = entries.filter((entry) => entryMatches(entry, host, port));
+    const matches = entries.filter((entry) => entryMatches(entry, host, port));
+    // As in OpenSSH, a revoked key is refused even when another line lists it.
+    if (matches.some((entry) => entry.revoked && entry.key.equals(key))) {
+      return {
+        status: 'revoked',
+        expectedFingerprints: [],
+        message: `REVOKED HOST KEY for ${host}:${port}. Refusing to connect. ${this.file} marks the presented key ${sha256Fingerprint(key)} as @revoked.`,
+      };
+    }
+    // A revoked line only bans its own key. It says nothing about which key is expected.
+    const candidates = matches.filter((entry) => !entry.revoked);
     if (candidates.length === 0) {
       return {
         status: 'unknown',
@@ -119,7 +129,7 @@ export class KnownHosts {
             : `First-seen host key for ${host}:${port} will be trusted (accept-new).`,
       };
     }
-    const matching = candidates.filter((entry) => !entry.revoked && entry.key.equals(key));
+    const matching = candidates.filter((entry) => entry.key.equals(key));
     if (matching.length > 0) return { status: 'match', expectedFingerprints: [sha256Fingerprint(key)] };
     return {
       status: 'mismatch',
