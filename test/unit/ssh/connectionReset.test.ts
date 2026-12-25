@@ -37,7 +37,7 @@ it('reconnects instead of crashing when an open connection is reset', async () =
     },
     ssh: DEFAULT_CONFIG.ssh,
     prompts: { password: async () => 'x', passphrase: async () => '', challenge: async () => '' },
-    knownHosts: { verify: async () => ({ status: 'match' }) } as unknown as KnownHosts,
+    knownHosts: { keyTypes: async () => [], verify: async () => ({ status: 'match' }) } as unknown as KnownHosts,
   });
   try {
     await manager.connect('web');

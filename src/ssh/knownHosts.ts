@@ -111,6 +111,18 @@ export class KnownHosts {
     }
   }
 
+  /** Key types listed for a host, without revoked keys. */
+  async keyTypes(host: string, port: number): Promise<string[]> {
+    const entries = await this.load();
+    return [
+      ...new Set(
+        entries
+          .filter((entry) => !entry.revoked && entryMatches(entry, host, port))
+          .map((entry) => entry.keyType),
+      ),
+    ];
+  }
+
   async verify(host: string, port: number, key: Buffer): Promise<HostKeyVerification> {
     const entries = await this.load();
     const matches = entries.filter((entry) => entryMatches(entry, host, port));
