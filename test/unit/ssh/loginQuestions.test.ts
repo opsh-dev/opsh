@@ -47,7 +47,7 @@ async function setup(options: {
     app: { ...DEFAULT_CONFIG.app, reconnect: { ...DEFAULT_CONFIG.app.reconnect, enabled: false } },
     ssh: { ...DEFAULT_CONFIG.ssh, connectTimeoutMs: options.connectTimeoutMs ?? 5_000 },
     prompts: { password, passphrase: async () => '', challenge },
-    knownHosts: { verify: async () => ({ status: 'match' }) } as unknown as KnownHosts,
+    knownHosts: { keyTypes: async () => [], verify: async () => ({ status: 'match' }) } as unknown as KnownHosts,
   });
   cleanups.push(
     () => server.close(),

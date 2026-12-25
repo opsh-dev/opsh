@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import type { Client as SshClient, ClientChannel, ConnectConfig, Prompt, SFTPWrapper, Stats } from 'ssh2';
+import type { Client as SshClient, ClientChannel, ConnectConfig, Prompt, ServerHostKeyAlgorithm, SFTPWrapper, Stats } from 'ssh2';
 import type { HostConfig, SshConfig, TargetPlatform } from '../config/types.js';
 import { expandHome } from '../util/paths.js';
 import type {
@@ -65,6 +65,33 @@ function isMissingFileError(error: unknown): boolean {
 
 type Ssh2 = typeof import('ssh2');
 let ssh2Module: Ssh2 | undefined;
+
+/** Signature algorithms ssh2 offers, by the key type written in known_hosts. */
+const HOST_KEY_ALGORITHMS: Readonly<Record<string, readonly ServerHostKeyAlgorithm[]>> = {
+  'ssh-ed25519': ['ssh-ed25519'],
+  'ecdsa-sha2-nistp256': ['ecdsa-sha2-nistp256'],
+  'ecdsa-sha2-nistp384': ['ecdsa-sha2-nistp384'],
+  'ecdsa-sha2-nistp521': ['ecdsa-sha2-nistp521'],
+  'ssh-rsa': ['rsa-sha2-512', 'rsa-sha2-256', 'ssh-rsa'],
+};
+
+/**
+ * Prefer the key types already known for a host, as OpenSSH does. A server with
+ * several keys would otherwise present one that is not in known_hosts, which
+ * looks like a changed key. The other types stay available at the end, so a
+ * server that no longer has the known key is still refused as a mismatch.
+ */
+function preferKnownKeyTypes(knownTypes: readonly string[]): ConnectConfig['algorithms'] {
+  if (!knownTypes.some((type) => HOST_KEY_ALGORITHMS[type])) return undefined;
+  const others = Object.entries(HOST_KEY_ALGORITHMS)
+    .filter(([type]) => !knownTypes.includes(type))
+    .flatMap(([, algorithms]) => algorithms);
+  if (others.length === 0) return undefined;
+  // A pattern skips an algorithm this runtime lacks; a plain name would throw.
+  // ssh2 accepts patterns here, but its types do not list them.
+  const append = others.map((name) => new RegExp(`^${name}$`)) as unknown as ServerHostKeyAlgorithm[];
+  return { serverHostKey: { remove: others, append } } as ConnectConfig['algorithms'];
+}
 
 /** ssh2 is only needed once a host connects, so it does not delay startup. */
 async function loadSsh2(): Promise<Ssh2> {
@@ -165,6 +192,7 @@ export class SshConnection {
     sock: any,
     signal?: AbortSignal,
   ): Promise<void> {
+    const algorithms = preferKnownKeyTypes(await this.knownHosts.keyTypes(target.address, target.port));
     const config: ConnectConfig = {
       host: target.address,
       port: target.port,
@@ -174,6 +202,7 @@ export class SshConnection {
       keepaliveInterval: this.sshConfig.keepaliveIntervalMs,
       keepaliveCountMax: this.sshConfig.keepaliveCountMax,
       ...(sock ? { sock } : {}),
+      ...(algorithms ? { algorithms } : {}),
       hostVerifier: (key: Buffer, callback: (valid: boolean) => void) => {
         void this.knownHosts
           .verify(target.address, target.port, key)

@@ -192,7 +192,7 @@ Each command is a supervised run with an id. Start and exit records are written 
 
 ### Host key verification
 
-`ssh.hostKeyPolicy` defaults to `strict`. `KnownHosts` parses plain, wildcard, negated, and hashed `known_hosts` entries. Unknown keys are refused in strict mode. `accept-new` trusts a first-seen key but still refuses a **changed** key. A mismatch is surfaced in the sidebar and connection error text; `opsh` never silently accepts a changed key.
+`ssh.hostKeyPolicy` defaults to `strict`. `KnownHosts` parses plain, wildcard, negated, and hashed `known_hosts` entries. Unknown keys are refused in strict mode. `accept-new` trusts a first-seen key but still refuses a **changed** key. Like OpenSSH, opsh asks the server for the key types already listed for the host, so a server with several keys is checked against the one you verified. A key marked `@revoked` for the host is refused in both modes, even when another line trusts it. A mismatch is surfaced in the sidebar and connection error text; `opsh` never silently accepts a changed key.
 
 ### Audit
 

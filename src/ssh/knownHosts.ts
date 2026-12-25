@@ -4,7 +4,7 @@ import { createHash, createHmac } from 'node:crypto';
 import type { HostKeyPolicy } from '../config/types.js';
 import { expandHome } from '../util/paths.js';
 
-type HostKeyStatus = 'match' | 'mismatch' | 'unknown';
+type HostKeyStatus = 'match' | 'mismatch' | 'unknown' | 'revoked';
 
 export interface HostKeyVerification {
   status: HostKeyStatus;
@@ -88,27 +88,54 @@ export function keyTypeFromBlob(key: Buffer): string {
 }
 
 export class KnownHosts {
-  private entries: KnownHostEntry[] | undefined;
+  private cache: { version: string; entries: KnownHostEntry[] } | undefined;
 
   constructor(
     readonly file: string,
     readonly policy: HostKeyPolicy = 'strict',
   ) {}
 
+  /** Parsed again whenever the file changes, so an edit applies without a restart. */
   private async load(): Promise<KnownHostEntry[]> {
-    if (this.entries) return this.entries;
+    const file = expandHome(this.file);
     try {
-      this.entries = parseKnownHosts(await fs.readFile(expandHome(this.file), 'utf8'));
+      const { ino, size, mtimeMs } = await fs.stat(file);
+      const version = `${ino}:${size}:${mtimeMs}`;
+      if (this.cache?.version !== version) {
+        this.cache = { version, entries: parseKnownHosts(await fs.readFile(file, 'utf8')) };
+      }
+      return this.cache.entries;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') this.entries = [];
-      else throw error;
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
     }
-    return this.entries;
+  }
+
+  /** Key types listed for a host, without revoked keys. */
+  async keyTypes(host: string, port: number): Promise<string[]> {
+    const entries = await this.load();
+    return [
+      ...new Set(
+        entries
+          .filter((entry) => !entry.revoked && entryMatches(entry, host, port))
+          .map((entry) => entry.keyType),
+      ),
+    ];
   }
 
   async verify(host: string, port: number, key: Buffer): Promise<HostKeyVerification> {
     const entries = await this.load();
-    const candidates = entries.filter((entry) => entryMatches(entry, host, port));
+    const matches = entries.filter((entry) => entryMatches(entry, host, port));
+    // As in OpenSSH, a revoked key is refused even when another line lists it.
+    if (matches.some((entry) => entry.revoked && entry.key.equals(key))) {
+      return {
+        status: 'revoked',
+        expectedFingerprints: [],
+        message: `REVOKED HOST KEY for ${host}:${port}. Refusing to connect. ${this.file} marks the presented key ${sha256Fingerprint(key)} as @revoked.`,
+      };
+    }
+    // A revoked line only bans its own key. It says nothing about which key is expected.
+    const candidates = matches.filter((entry) => !entry.revoked);
     if (candidates.length === 0) {
       return {
         status: 'unknown',
@@ -119,7 +146,7 @@ export class KnownHosts {
             : `First-seen host key for ${host}:${port} will be trusted (accept-new).`,
       };
     }
-    const matching = candidates.filter((entry) => !entry.revoked && entry.key.equals(key));
+    const matching = candidates.filter((entry) => entry.key.equals(key));
     if (matching.length > 0) return { status: 'match', expectedFingerprints: [sha256Fingerprint(key)] };
     return {
       status: 'mismatch',
@@ -135,7 +162,7 @@ export class KnownHosts {
     await fs.mkdir(path.dirname(target), { recursive: true });
     const hostField = port === 22 ? host : `[${host}]:${port}`;
     await fs.appendFile(target, `${hostField} ${keyType} ${key.toString('base64')}\n`, { mode: 0o600 });
-    this.entries = undefined;
+    this.cache = undefined;
   }
 }
 
