@@ -188,7 +188,7 @@ export async function createServices(options: ServiceOptions): Promise<Services>
   const targets = new TargetRuntime({
     hosts: hostConfigs,
     status: (host) => manager.status(host),
-    connect: (host) => manager.connect(host),
+    connect: (host, signal) => manager.connect(host, signal),
     probe: (host, timeoutMs) => manager.probePlatform(host, timeoutMs),
     audit: async (result, context) => {
       await audit.append({

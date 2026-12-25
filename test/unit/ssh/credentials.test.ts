@@ -118,4 +118,69 @@ describe('SSH credentials', () => {
     await manager.connect('web');
     expect(passphrase).toHaveBeenCalledTimes(2);
   });
+
+  describe('cancelling a login', () => {
+    /** A password prompt that stays open until it is answered or withdrawn. */
+    function openPrompt() {
+      const signals: AbortSignal[] = [];
+      const answers: Array<(value: string) => void> = [];
+      const password = vi.fn((_host: string, _label: string, signal?: AbortSignal) => {
+        signals.push(signal!);
+        return new Promise<string>((resolve) => answers.push(resolve));
+      });
+      return { password, signals, answers };
+    }
+
+    it('withdraws the prompt on disconnect and can connect again at once', async () => {
+      const prompt = openPrompt();
+      const { manager } = await setup({ password: prompt.password });
+      const first = manager.connect('web');
+      await vi.waitFor(() => expect(prompt.signals).toHaveLength(1));
+      const second = manager.reconnect('web');
+      expect(prompt.signals[0]!.aborted).toBe(true);
+      await first;
+      await vi.waitFor(() => expect(prompt.signals).toHaveLength(2));
+      prompt.answers[1]!('good');
+      await second;
+      expect(manager.status('web')).toBe('connected');
+    });
+
+    it('withdraws the prompt when the only waiting task stops', async () => {
+      const prompt = openPrompt();
+      const { manager } = await setup({ password: prompt.password });
+      const task = new AbortController();
+      const outcome = expect(manager.connect('web', task.signal)).rejects.toThrow('connection cancelled');
+      await vi.waitFor(() => expect(prompt.signals).toHaveLength(1));
+      task.abort();
+      await outcome;
+      expect(prompt.signals[0]!.aborted).toBe(true);
+      await settle();
+      expect(manager.status('web')).toBe('disconnected');
+      expect(prompt.password).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the login while another task waits for it', async () => {
+      const prompt = openPrompt();
+      const { manager } = await setup({ password: prompt.password });
+      const stopped = new AbortController();
+      const outcome = expect(manager.connect('web', stopped.signal)).rejects.toThrow('connection cancelled');
+      const other = manager.connect('web', new AbortController().signal);
+      await vi.waitFor(() => expect(prompt.signals).toHaveLength(1));
+      stopped.abort();
+      await outcome;
+      expect(prompt.signals[0]!.aborted).toBe(false);
+      prompt.answers[0]!('good');
+      await other;
+      expect(manager.status('web')).toBe('connected');
+    });
+
+    it('keeps an open connection when a finished task aborts', async () => {
+      const { manager } = await setup({});
+      const task = new AbortController();
+      await manager.connect('web', task.signal);
+      task.abort();
+      await settle();
+      expect(manager.status('web')).toBe('connected');
+    });
+  });
 });

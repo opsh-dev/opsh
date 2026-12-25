@@ -124,6 +124,8 @@ Rules that apply to every non-Linux profile:
 
 When a server asks for something else during login, such as a one-time code, opsh shows its question in the hidden prompt and sends your answer. This works with `keyboard-interactive`, and with `agent` or `key` when the server wants a second factor after accepting the key. An `agent` host refuses password questions; use `key` or `keyboard-interactive` when the server wants a password as well. Answers are never cached, so a reconnect asks again. The connection timeout pauses while you type, but the server's own login time limit still applies. Headless runs fail instead of asking.
 
+Disconnecting a host closes its open login prompt. Stopping a task does the same, unless another task is waiting for that connection.
+
 Optional `passphraseEnv` names an environment variable containing a key passphrase. The value is read from memory at connection time and is never written to disk.
 
 ## Import from `~/.ssh/config`

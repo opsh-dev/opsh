@@ -16,6 +16,13 @@ export function reconnectDelay(attempt: number, initialDelayMs: number, maxDelay
   return Math.min(maxDelayMs, initialDelayMs * 2 ** (safeAttempt - 1));
 }
 
+/** One connection attempt, shared by every caller that asks for the host meanwhile. */
+interface ConnectAttempt {
+  promise: Promise<void>;
+  /** Callers still interested. The attempt is cancelled when the last one aborts. */
+  waiters: number;
+}
+
 interface Managed {
   connection?: SshConnection;
   status: ConnectionStatus;
@@ -25,7 +32,7 @@ interface Managed {
   timer?: NodeJS.Timeout;
   generation: number;
   desired: boolean;
-  connecting?: Promise<void>;
+  connecting?: ConnectAttempt;
   closeHandler?: () => void;
 }
 
@@ -196,19 +203,50 @@ export class ConnectionManager extends EventEmitter {
     );
   }
 
-  async connect(name: string): Promise<void> {
+  /**
+   * Connect a host, or join the attempt in progress. Aborting `signal` returns
+   * at once, and ends the attempt only when no other caller waits for it.
+   */
+  async connect(name: string, signal?: AbortSignal): Promise<void> {
     const managed = this.managed.get(name);
     if (!managed) throw new Error(`opsh: unknown host "${name}"`);
     if (managed.status === 'connected' && managed.connection?.isConnected) return;
-    if (managed.connecting) return managed.connecting;
+    if (signal?.aborted) throw new Error('opsh: connection cancelled');
+    if (managed.connecting) return this.waitFor(name, managed.connecting, signal);
     managed.desired = true;
     managed.attempt = 0;
     managed.generation++;
     this.clearTimer(managed);
-    managed.connecting = this.connectFresh(name, managed.generation, false).finally(() => {
-      managed.connecting = undefined;
+    return this.waitFor(name, this.track(managed, this.connectFresh(name, managed.generation, false)), signal);
+  }
+
+  private track(managed: Managed, promise: Promise<void>, waiters = 0): ConnectAttempt {
+    const attempt: ConnectAttempt = { promise, waiters };
+    managed.connecting = attempt;
+    const clear = (): void => {
+      if (managed.connecting === attempt) managed.connecting = undefined;
+    };
+    promise.then(clear, clear);
+    return attempt;
+  }
+
+  private async waitFor(name: string, attempt: ConnectAttempt, signal?: AbortSignal): Promise<void> {
+    attempt.waiters++;
+    if (!signal) return attempt.promise;
+    let onAbort: () => void = () => undefined;
+    const aborted = new Promise<never>((_resolve, reject) => {
+      onAbort = () => {
+        attempt.waiters--;
+        if (attempt.waiters === 0 && this.managed.get(name)?.connecting === attempt) void this.disconnect(name);
+        reject(new Error('opsh: connection cancelled'));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
     });
-    return managed.connecting;
+    try {
+      await Promise.race([attempt.promise, aborted]);
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
   }
 
   private async connectFresh(name: string, generation: number, reconnecting: boolean): Promise<void> {
@@ -226,6 +264,8 @@ export class ConnectionManager extends EventEmitter {
         managed.closeHandler = undefined;
       }
       await managed.connection?.close();
+      // Disconnected meanwhile: do not start a login nobody wants.
+      if (managed.generation !== generation) return;
       const connection = new SshConnection(host, this.options.ssh, this.hostMap, this.prompts, this.knownHosts);
       managed.connection = connection;
       managed.closeHandler = () => {
@@ -287,11 +327,8 @@ export class ConnectionManager extends EventEmitter {
     this.clearTimer(managed);
     managed.timer = setTimeout(() => {
       if (managed.generation !== generation || this.shuttingDown || !managed.desired) return;
-      managed.connecting = this.connectFresh(name, generation, true)
-        .catch(() => undefined)
-        .finally(() => {
-          managed.connecting = undefined;
-        });
+      // The reconnect itself counts as a waiter, so stopping a task that joined it does not end it.
+      this.track(managed, this.connectFresh(name, generation, true).catch(() => undefined), 1);
     }, delay);
     managed.timer.unref?.();
   }
@@ -305,7 +342,8 @@ export class ConnectionManager extends EventEmitter {
     const managed = this.managed.get(name);
     if (!managed) return;
     managed.desired = false;
-    managed.generation++;
+    const generation = ++managed.generation;
+    managed.connecting = undefined;
     this.clearTimer(managed);
     const connection = managed.connection;
     managed.connection = undefined;
@@ -314,6 +352,8 @@ export class ConnectionManager extends EventEmitter {
       managed.closeHandler = undefined;
     }
     await connection?.close();
+    // A new connection may have started while this one closed.
+    if (managed.generation !== generation) return;
     this.setStatus(name, 'disconnected', { error: undefined, attempt: 0 });
   }
 
