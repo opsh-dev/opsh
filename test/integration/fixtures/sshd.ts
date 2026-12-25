@@ -172,4 +172,7 @@ export const noPrompts: SshSecretPrompts = {
   passphrase: async () => {
     throw new Error('unexpected passphrase prompt');
   },
+  challenge: async () => {
+    throw new Error('unexpected login question');
+  },
 };

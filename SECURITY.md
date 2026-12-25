@@ -140,6 +140,7 @@ The `webfetch` tool, available in `build` only, applies the same destination pol
 ### Sudo and SSH secrets
 
 - SSH passwords and key passphrases are prompted hidden, used for the connection attempt, and cached only in process memory.
+- Other questions a server asks during login, such as one-time codes, are prompted hidden and never cached. The question text comes from the server and the dialog names the host that asked. A rejected key does not become a password prompt: `key` hosts show questions only after the server accepts the key, and `agent` hosts never show a password question.
 - Sudo passwords are prompted hidden, stored only in `InMemorySudo`, and sent over the encrypted SSH channel via stdin. They are not placed in command text, transcripts, audit lines, task files, or model requests.
 - SSH and sudo credentials always prompt because they cannot be auto-approved; use non-interactive auth and passwordless sudo if you want no credential prompts.
 - Model API keys come from the environment variable named by `apiKeyEnv`, or from `~/.local/share/opsh/auth.json` written by `/models`. The file is created with mode `0600` and contains only environment-variable names and keys. Environment variables take precedence. Keys are never written to `config.yaml`, `state.json`, transcripts, audit lines, task files, or model requests.

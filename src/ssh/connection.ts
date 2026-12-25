@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import type { Client as SshClient, ClientChannel, ConnectConfig, SFTPWrapper, Stats } from 'ssh2';
+import type { Client as SshClient, ClientChannel, ConnectConfig, Prompt, SFTPWrapper, Stats } from 'ssh2';
 import type { HostConfig, SshConfig, TargetPlatform } from '../config/types.js';
 import { expandHome } from '../util/paths.js';
 import type {
@@ -34,6 +34,21 @@ export class SshHostKeyError extends Error {
 export interface SshSecretPrompts {
   password(host: string, label: string, signal?: AbortSignal): Promise<string>;
   passphrase(host: string, keyPath: string, signal?: AbortSignal): Promise<string>;
+  /** Answer one question the server asks during login, such as a one-time code. Never cached. */
+  challenge(host: string, question: string, signal?: AbortSignal): Promise<string>;
+}
+
+/** Server-controlled text is bounded so the input stays visible at 80x24. */
+const MAX_CHALLENGE_CHARS = 500;
+const MAX_CHALLENGE_LINES = 10;
+
+/** Whether a login question asks for the account password rather than a one-time code. */
+function asksForPassword(prompt: Prompt): boolean {
+  return (
+    prompt.echo !== true &&
+    /password/i.test(prompt.prompt) &&
+    !/one[- ]?time|otp|token|code|verification|new password/i.test(prompt.prompt)
+  );
 }
 
 function isEncryptedKeyError(error: unknown): boolean {
@@ -154,7 +169,8 @@ export class SshConnection {
       host: target.address,
       port: target.port,
       username: target.user,
-      readyTimeout: this.sshConfig.connectTimeoutMs,
+      // connectClient runs its own timer, which pauses while the operator answers.
+      readyTimeout: 0,
       keepaliveInterval: this.sshConfig.keepaliveIntervalMs,
       keepaliveCountMax: this.sshConfig.keepaliveCountMax,
       ...(sock ? { sock } : {}),
@@ -205,26 +221,74 @@ export class SshConnection {
       config.password = await this.prompts.password(target.name, 'SSH password', signal);
     }
 
-    if (target.auth.type !== 'password' && target.auth.type !== 'keyboard-interactive') {
+    if (target.auth.type === 'agent') {
       config.tryKeyboard = true;
+    } else if (target.auth.type === 'key') {
+      config.tryKeyboard = true;
+      // Answer questions only as a second factor, after the server accepted the
+      // key. A rejected key must not turn into a password prompt.
+      const methods = ['none', 'publickey', 'keyboard-interactive'] as const;
+      let index = 0;
+      config.authHandler = ((_left: unknown, partialSuccess: boolean | null) => {
+        const method = methods[index++];
+        return method && (method !== 'keyboard-interactive' || partialSuccess) ? method : false;
+      }) as ConnectConfig['authHandler'];
     }
 
-    const password = config.password;
-    if (target.auth.type === 'keyboard-interactive') {
-      config.tryKeyboard = true;
-      client.on('keyboard-interactive', (_name, _instructions, _lang, prompts, finish) => {
-        finish(prompts.map(() => password ?? ''));
-      });
-    }
+    // The entered password answers one password question. If the server asks
+    // again, it was wrong or something else is wanted, so the operator decides.
+    let password = config.password;
+    const answerQuestions = async (
+      name: string,
+      instructions: string,
+      prompts: Prompt[],
+      promptSignal: AbortSignal,
+    ): Promise<string[]> => {
+      const answers: string[] = [];
+      for (const prompt of prompts) {
+        if (password !== undefined && asksForPassword(prompt)) {
+          answers.push(password);
+          password = undefined;
+          continue;
+        }
+        // ssh2 does not report whether an agent key was accepted, so a password
+        // question here usually means that every key was rejected.
+        if (target.auth.type === 'agent' && asksForPassword(prompt)) {
+          throw new Error(`opsh: authentication failed for ${target.name}: no ssh-agent key was enough and the server asks for a password.`);
+        }
+        const question = [name, instructions, prompt.prompt]
+          .flatMap((part) => part.split(/\r\n|\r|\n/))
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .slice(-MAX_CHALLENGE_LINES)
+          .join('\n')
+          .slice(-MAX_CHALLENGE_CHARS);
+        answers.push(await this.prompts.challenge(target.name, question, promptSignal));
+      }
+      return answers;
+    };
 
     await new Promise<void>((resolve, reject) => {
       let settled = false;
+      let timer: NodeJS.Timeout | undefined;
+      const prompting = new AbortController();
+      const startTimer = (): void => {
+        clearTimeout(timer);
+        timer = setTimeout(
+          () => finish(new Error('Timed out while waiting for handshake')),
+          this.sshConfig.connectTimeoutMs,
+        );
+      };
       const finish = (error?: Error): void => {
         if (settled) return;
         settled = true;
         cleanup();
-        if (error) reject(error);
-        else resolve();
+        if (error) {
+          reject(error);
+          // Late socket errors have no other listener on an abandoned client.
+          client.on('error', () => undefined);
+          client.destroy();
+        } else resolve();
       };
       const onReady = (): void => finish();
       const onError = (error: Error & { level?: string }): void => {
@@ -239,15 +303,41 @@ export class SshConnection {
         }
         finish(error);
       };
+      const onClose = (): void => finish(new Error('opsh: connection closed before login finished'));
       const onAbort = (): void => finish(new Error('opsh: connection cancelled'));
+      const onQuestions = (
+        name: string,
+        instructions: string,
+        _lang: string,
+        prompts: Prompt[],
+        answer: (answers: string[]) => void,
+      ): void => {
+        clearTimeout(timer);
+        answerQuestions(name, instructions, prompts, prompting.signal).then(
+          (answers) => {
+            if (settled) return;
+            startTimer();
+            answer(answers);
+          },
+          // An auth error is not retried, so a cancelled prompt does not come back.
+          (error: unknown) => finish(new SshAuthError(error instanceof Error ? error.message : String(error))),
+        );
+      };
       const cleanup = (): void => {
+        clearTimeout(timer);
+        prompting.abort();
+        client.removeListener('close', onClose);
+        client.removeListener('keyboard-interactive', onQuestions);
         client.removeListener('ready', onReady);
         client.removeListener('error', onError);
         signal?.removeEventListener('abort', onAbort);
       };
       client.once('ready', onReady);
       client.on('error', onError);
+      client.once('close', onClose);
+      client.on('keyboard-interactive', onQuestions);
       signal?.addEventListener('abort', onAbort, { once: true });
+      startTimer();
       try {
         client.connect(config);
       } catch (error) {
