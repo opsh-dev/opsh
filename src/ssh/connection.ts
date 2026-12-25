@@ -18,7 +18,11 @@ import { resolveProxyJump } from './proxyJump.js';
 import { RemoteTerminal, type TerminalHandlers, type TerminalOptions } from './terminal.js';
 
 export class SshAuthError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** The host that refused the login, which can be a jump host. */
+    readonly host: string,
+  ) {
     super(message);
     this.name = 'SshAuthError';
   }
@@ -65,6 +69,21 @@ function isMissingFileError(error: unknown): boolean {
 
 type Ssh2 = typeof import('ssh2');
 let ssh2Module: Ssh2 | undefined;
+
+/** Settle with `promise`, or reject as soon as `signal` aborts. */
+async function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  let onAbort: () => void = () => undefined;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(new Error('opsh: connection cancelled'));
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([promise, aborted]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
 
 /** Signature algorithms ssh2 offers, by the key type written in known_hosts. */
 const HOST_KEY_ALGORITHMS: Readonly<Record<string, readonly ServerHostKeyAlgorithm[]>> = {
@@ -139,6 +158,8 @@ export class SshConnection {
   private connected = false;
   private jumpClients: SshClient[] = [];
   private lastHostKey?: HostKeyVerification;
+  /** Aborted by `close()`, so a pending login and its prompts end with it. */
+  private connecting?: AbortController;
   readonly events = new EventEmitter();
 
   constructor(
@@ -153,9 +174,19 @@ export class SshConnection {
     return this.connected;
   }
 
-  async connect(signal?: AbortSignal): Promise<void> {
+  async connect(): Promise<void> {
     if (this.connected && this.client) return;
     await this.close();
+    const connecting = new AbortController();
+    this.connecting = connecting;
+    try {
+      await this.login(connecting.signal);
+    } finally {
+      if (this.connecting === connecting) this.connecting = undefined;
+    }
+  }
+
+  private async login(signal: AbortSignal): Promise<void> {
     const ssh2 = await loadSsh2();
     const proxies = this.host.proxyJump ? resolveProxyJump(this.host.proxyJump, this.hostMap) : [];
     let sock: any;
@@ -164,12 +195,13 @@ export class SshConnection {
       await this.connectClient(jumpClient, proxy, sock, signal);
       this.jumpClients.push(jumpClient);
       const next = proxies[index + 1] ?? this.host;
-      sock = await new Promise((resolve, reject) => {
+      const forwarded = new Promise((resolve, reject) => {
         jumpClient.forwardOut('127.0.0.1', 0, next.address, next.port, (error, stream) => {
           if (error) reject(error);
           else resolve(stream);
         });
       });
+      sock = await abortable(forwarded, signal);
     }
 
     const client = this.makeClient(ssh2);
@@ -190,7 +222,7 @@ export class SshConnection {
     client: SshClient,
     target: HostConfig,
     sock: any,
-    signal?: AbortSignal,
+    signal: AbortSignal,
   ): Promise<void> {
     const algorithms = preferKnownKeyTypes(await this.knownHosts.keyTypes(target.address, target.port));
     const config: ConnectConfig = {
@@ -211,6 +243,8 @@ export class SshConnection {
             if (verification.status === 'match') return callback(true);
             if (verification.status === 'unknown' && this.sshConfig.hostKeyPolicy === 'accept-new') {
               await this.knownHosts.trust(target.address, target.port, key, keyTypeFromBlob(key));
+              // Trusted now, so a later login failure is not a host key failure.
+              this.lastHostKey = { ...verification, status: 'match' };
               return callback(true);
             }
             callback(false);
@@ -219,10 +253,21 @@ export class SshConnection {
       },
     };
 
+    // A prompt that was cancelled or cannot be shown is not a network failure.
+    // An auth error is not retried, so the prompt does not come back by itself.
+    const ask = async (prompt: () => Promise<string>): Promise<string> => {
+      try {
+        return await abortable(prompt(), signal);
+      } catch (error) {
+        throw new SshAuthError(error instanceof Error ? error.message : String(error), target.name);
+      }
+    };
+
     if (target.auth.type === 'agent') {
       if (!process.env.SSH_AUTH_SOCK) {
         throw new SshAuthError(
           `opsh: ${target.name} uses ssh-agent but SSH_AUTH_SOCK is not set. Start an agent or configure a key in hosts.yaml.`,
+          target.name,
         );
       }
       config.agent = process.env.SSH_AUTH_SOCK;
@@ -232,7 +277,7 @@ export class SshConnection {
       try {
         key = await fs.readFile(keyPath);
       } catch {
-        throw new SshAuthError(`opsh: cannot read private key ${keyPath} for ${target.name}`);
+        throw new SshAuthError(`opsh: cannot read private key ${keyPath} for ${target.name}`, target.name);
       }
       config.privateKey = key;
       if (target.auth.passphraseEnv && process.env[target.auth.passphraseEnv]) {
@@ -240,14 +285,18 @@ export class SshConnection {
       } else {
         const parsed = (await loadSsh2()).utils.parseKey(key);
         if (parsed instanceof Error && isEncryptedKeyError(parsed)) {
-          config.passphrase = await this.prompts.passphrase(target.name, keyPath, signal);
+          config.passphrase = await ask(() => this.prompts.passphrase(target.name, keyPath, signal));
         }
       }
+      // ssh2 reports a wrong passphrase like any other error, which would retry with it.
+      if (config.passphrase && (await loadSsh2()).utils.parseKey(key, config.passphrase) instanceof Error) {
+        throw new SshAuthError(`opsh: cannot unlock ${keyPath} for ${target.name}: wrong passphrase?`, target.name);
+      }
     } else if (target.auth.type === 'password') {
-      config.password = await this.prompts.password(target.name, 'SSH password', signal);
+      config.password = await ask(() => this.prompts.password(target.name, 'SSH password', signal));
     } else {
       config.tryKeyboard = true;
-      config.password = await this.prompts.password(target.name, 'SSH password', signal);
+      config.password = await ask(() => this.prompts.password(target.name, 'SSH password', signal));
     }
 
     if (target.auth.type === 'agent') {
@@ -297,6 +346,8 @@ export class SshConnection {
       return answers;
     };
 
+    // An abort during the steps above fired before the listener below exists.
+    signal.throwIfAborted();
     await new Promise<void>((resolve, reject) => {
       let settled = false;
       let timer: NodeJS.Timeout | undefined;
@@ -325,7 +376,7 @@ export class SshConnection {
           return;
         }
         if (error.level === 'client-authentication' || /authentication methods failed|authentication failed/i.test(error.message)) {
-          finish(new SshAuthError(`opsh: authentication failed for ${target.name} (${target.user}@${target.address}:${target.port}).`));
+          finish(new SshAuthError(`opsh: authentication failed for ${target.name} (${target.user}@${target.address}:${target.port}).`, target.name));
           return;
         }
         finish(error);
@@ -347,7 +398,7 @@ export class SshConnection {
             answer(answers);
           },
           // An auth error is not retried, so a cancelled prompt does not come back.
-          (error: unknown) => finish(new SshAuthError(error instanceof Error ? error.message : String(error))),
+          (error: unknown) => finish(new SshAuthError(error instanceof Error ? error.message : String(error), target.name)),
         );
       };
       const cleanup = (): void => {
@@ -356,7 +407,7 @@ export class SshConnection {
         client.removeListener('close', onClose);
         client.removeListener('keyboard-interactive', onQuestions);
         client.removeListener('ready', onReady);
-        signal?.removeEventListener('abort', onAbort);
+        signal.removeEventListener('abort', onAbort);
       };
       client.once('ready', onReady);
       // Stays attached after login: a reset or keepalive failure emits 'error',
@@ -364,7 +415,7 @@ export class SshConnection {
       client.on('error', onError);
       client.once('close', onClose);
       client.on('keyboard-interactive', onQuestions);
-      signal?.addEventListener('abort', onAbort, { once: true });
+      signal.addEventListener('abort', onAbort, { once: true });
       startTimer();
       try {
         client.connect(config);
@@ -1292,6 +1343,7 @@ export class SshConnection {
   }
 
   async close(): Promise<void> {
+    this.connecting?.abort(new Error('opsh: connection cancelled'));
     const client = this.client;
     this.client = undefined;
     this.connected = false;
