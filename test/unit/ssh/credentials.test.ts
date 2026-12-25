@@ -85,4 +85,37 @@ describe('SSH credentials', () => {
     await manager.connect('web');
     expect(password).toHaveBeenCalledTimes(2);
   });
+
+  it('forgets a rejected jump host password and keeps the accepted ones', async () => {
+    const answers: Record<string, string[]> = { jump: ['bad', 'good'], web: ['good'] };
+    const password = vi.fn(async (host: string) => answers[host]!.shift()!);
+    const { manager } = await setup({ password }, [{ name: 'jump' }, { proxyJump: 'jump' }]);
+    await manager.connect('web');
+    expect(manager.status('web')).toBe('auth-failed');
+    expect(manager.error('web')).toContain('authentication failed for jump');
+    // This server does not forward ports, so stop at the jump host itself.
+    await manager.connect('jump');
+    expect(manager.status('jump')).toBe('connected');
+    expect(password.mock.calls.map(([host]) => host)).toEqual(['jump', 'jump']);
+    await manager.reconnect('jump');
+    expect(password).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks again after a wrong key passphrase, without retrying it', async () => {
+    const passphrase = vi.fn(async () => 'wrong');
+    const { manager, dir } = await setup({ passphrase }, [{ auth: { type: 'key', keyPath: '' } }]);
+    const keyPath = path.join(dir, 'id');
+    await fs.writeFile(
+      keyPath,
+      ssh2.utils.generateKeyPairSync('ed25519', { cipher: 'aes256-ctr', passphrase: 'right', rounds: 4 }).private,
+    );
+    manager.getHost('web')!.auth = { type: 'key', keyPath };
+    await manager.connect('web');
+    await settle();
+    expect(manager.status('web')).toBe('auth-failed');
+    expect(manager.error('web')).toContain('wrong passphrase');
+    expect(passphrase).toHaveBeenCalledTimes(1);
+    await manager.connect('web');
+    expect(passphrase).toHaveBeenCalledTimes(2);
+  });
 });

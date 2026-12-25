@@ -248,7 +248,7 @@ export class ConnectionManager extends EventEmitter {
       const message = error instanceof Error ? error.message : String(error);
       if (error instanceof SshAuthError) {
         managed.desired = false;
-        this.clearCredentialCaches(name);
+        this.clearCredentialCaches(error.host);
         this.setStatus(name, 'auth-failed', { error: message });
         return;
       }

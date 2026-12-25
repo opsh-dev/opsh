@@ -18,7 +18,11 @@ import { resolveProxyJump } from './proxyJump.js';
 import { RemoteTerminal, type TerminalHandlers, type TerminalOptions } from './terminal.js';
 
 export class SshAuthError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** The host that refused the login, which can be a jump host. */
+    readonly host: string,
+  ) {
     super(message);
     this.name = 'SshAuthError';
   }
@@ -227,7 +231,7 @@ export class SshConnection {
       try {
         return await prompt();
       } catch (error) {
-        throw new SshAuthError(error instanceof Error ? error.message : String(error));
+        throw new SshAuthError(error instanceof Error ? error.message : String(error), target.name);
       }
     };
 
@@ -235,6 +239,7 @@ export class SshConnection {
       if (!process.env.SSH_AUTH_SOCK) {
         throw new SshAuthError(
           `opsh: ${target.name} uses ssh-agent but SSH_AUTH_SOCK is not set. Start an agent or configure a key in hosts.yaml.`,
+          target.name,
         );
       }
       config.agent = process.env.SSH_AUTH_SOCK;
@@ -244,7 +249,7 @@ export class SshConnection {
       try {
         key = await fs.readFile(keyPath);
       } catch {
-        throw new SshAuthError(`opsh: cannot read private key ${keyPath} for ${target.name}`);
+        throw new SshAuthError(`opsh: cannot read private key ${keyPath} for ${target.name}`, target.name);
       }
       config.privateKey = key;
       if (target.auth.passphraseEnv && process.env[target.auth.passphraseEnv]) {
@@ -254,6 +259,10 @@ export class SshConnection {
         if (parsed instanceof Error && isEncryptedKeyError(parsed)) {
           config.passphrase = await ask(() => this.prompts.passphrase(target.name, keyPath, signal));
         }
+      }
+      // ssh2 reports a wrong passphrase like any other error, which would retry with it.
+      if (config.passphrase && (await loadSsh2()).utils.parseKey(key, config.passphrase) instanceof Error) {
+        throw new SshAuthError(`opsh: cannot unlock ${keyPath} for ${target.name}: wrong passphrase?`, target.name);
       }
     } else if (target.auth.type === 'password') {
       config.password = await ask(() => this.prompts.password(target.name, 'SSH password', signal));
@@ -337,7 +346,7 @@ export class SshConnection {
           return;
         }
         if (error.level === 'client-authentication' || /authentication methods failed|authentication failed/i.test(error.message)) {
-          finish(new SshAuthError(`opsh: authentication failed for ${target.name} (${target.user}@${target.address}:${target.port}).`));
+          finish(new SshAuthError(`opsh: authentication failed for ${target.name} (${target.user}@${target.address}:${target.port}).`, target.name));
           return;
         }
         finish(error);
@@ -359,7 +368,7 @@ export class SshConnection {
             answer(answers);
           },
           // An auth error is not retried, so a cancelled prompt does not come back.
-          (error: unknown) => finish(new SshAuthError(error instanceof Error ? error.message : String(error))),
+          (error: unknown) => finish(new SshAuthError(error instanceof Error ? error.message : String(error), target.name)),
         );
       };
       const cleanup = (): void => {
