@@ -252,17 +252,34 @@ function option(blocks: Block[], key: string, alias: string): string | undefined
   return undefined;
 }
 
-function identityPath(value: string): string {
-  const expanded = value
-    .replace(/^%d(?=[\\/]|$)/, os.homedir())
-    .replace(/^%u(?=[\\/]|$)/, os.userInfo().username);
-  return expandHome(expanded);
+/** Every value of an option that accumulates, such as IdentityFile, in reading order. */
+function allOptions(blocks: Block[], key: string, alias: string): string[] {
+  return blocks.filter((block) => blockApplies(block, alias)).flatMap((block) => block.options.get(key) ?? []);
+}
+
+/** Expand `%` tokens in one pass. Undefined when the value uses one opsh does not know. */
+function expandTokens(value: string, tokens: Readonly<Record<string, string>>): string | undefined {
+  let known = true;
+  const expanded = value.replace(/%(.?)/g, (_match, token: string) => {
+    if (token === '%') return '%';
+    const replacement = tokens[token];
+    if (replacement === undefined) known = false;
+    return replacement ?? '';
+  });
+  return known ? expanded : undefined;
+}
+
+async function fileExists(file: string): Promise<boolean> {
+  return fs.access(file).then(
+    () => true,
+    () => false,
+  );
 }
 
 export interface ImportResult {
   hosts: HostConfig[];
   skipped: string[];
-  /** Included files that could not be used. */
+  /** Settings and included files that could not be used. */
   warnings: string[];
 }
 
@@ -281,6 +298,7 @@ export async function importSshConfig(file = sshConfigPath()): Promise<ImportRes
   const hosts: HostConfig[] = [];
   const skipped: string[] = [];
   const seen = new Set<string>();
+  const severalKeys: string[] = [];
   for (const [index, block] of blocks.entries()) {
     if (index === 0 || block.continued) continue;
     if (block.patterns.length === 0) continue;
@@ -293,24 +311,51 @@ export async function importSshConfig(file = sshConfigPath()): Promise<ImportRes
       // A Host inside a file included by another Host block may never apply.
       if (!blockApplies(block, alias)) continue;
       seen.add(alias);
-      const address = option(blocks, 'hostname', alias) ?? alias;
+      const hostname = option(blocks, 'hostname', alias);
+      const address = (hostname && expandTokens(hostname, { h: alias })) ?? hostname ?? alias;
       const user = option(blocks, 'user', alias) ?? os.userInfo().username;
-      const port = Number(option(blocks, 'port', alias) ?? '22');
-      const identity = option(blocks, 'identityfile', alias);
+      const configuredPort = Number(option(blocks, 'port', alias) ?? '22');
+      const port = Number.isFinite(configuredPort) && configuredPort > 0 ? configuredPort : 22;
+      const tokens = {
+        d: os.homedir(),
+        h: address,
+        n: alias,
+        p: String(port),
+        r: user,
+        u: os.userInfo().username,
+      };
+      const identities: string[] = [];
+      for (const value of allOptions(blocks, 'identityfile', alias)) {
+        if (value.toLowerCase() === 'none') continue;
+        const expanded = value.includes('${') ? undefined : expandTokens(value, tokens);
+        if (expanded === undefined) {
+          warnings.push(`IdentityFile ${value} was skipped: it uses a token or variable opsh does not support`);
+          continue;
+        }
+        identities.push(expandHome(expanded));
+      }
+      // A host has one key in opsh. OpenSSH skips missing files, so take the first that exists.
+      const existing: string[] = [];
+      for (const identity of new Set(identities)) if (await fileExists(identity)) existing.push(identity);
+      if (existing.length > 1) severalKeys.push(alias);
+      const identity = existing[0] ?? identities[0];
       const proxy = option(blocks, 'proxyjump', alias);
       const auth: AuthMethod = identity
-        ? { type: 'key', keyPath: identityPath(identity) }
+        ? { type: 'key', keyPath: identity }
         : { type: 'agent' };
       hosts.push({
         name: alias,
         address,
-        port: Number.isFinite(port) && port > 0 ? port : 22,
+        port,
         user,
         auth,
         ...(proxy && proxy.toLowerCase() !== 'none' ? { proxyJump: proxy } : {}),
         tags: [],
       });
     }
+  }
+  if (severalKeys.length > 0) {
+    warnings.push(`only the first existing IdentityFile is used for: ${severalKeys.join(', ')}`);
   }
   return { hosts, skipped, warnings: [...new Set(warnings)] };
 }
