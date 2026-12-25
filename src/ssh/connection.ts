@@ -285,8 +285,6 @@ export class SshConnection {
         cleanup();
         if (error) {
           reject(error);
-          // Late socket errors have no other listener on an abandoned client.
-          client.on('error', () => undefined);
           client.destroy();
         } else resolve();
       };
@@ -329,10 +327,11 @@ export class SshConnection {
         client.removeListener('close', onClose);
         client.removeListener('keyboard-interactive', onQuestions);
         client.removeListener('ready', onReady);
-        client.removeListener('error', onError);
         signal?.removeEventListener('abort', onAbort);
       };
       client.once('ready', onReady);
+      // Stays attached after login: a reset or keepalive failure emits 'error',
+      // which would end the process without a listener. 'close' then reconnects.
       client.on('error', onError);
       client.once('close', onClose);
       client.on('keyboard-interactive', onQuestions);
