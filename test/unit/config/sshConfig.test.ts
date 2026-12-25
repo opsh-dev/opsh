@@ -240,6 +240,36 @@ describe('ssh config includes', () => {
     expect(warnings).toEqual(['only the first existing IdentityFile is used for: several']);
   });
 
+  it('warns once per unsupported option and names the hosts', async () => {
+    const { hosts, warnings } = await importHome({
+      config: [
+        'Host a',
+        '  ProxyCommand ssh -W %h:%p gw',
+        '  ProxyJump ignored',
+        'Host b',
+        '  ProxyCommand nc %h %p',
+        '  HostKeyAlias real-b',
+        'Host c',
+        '  ProxyJump gw',
+        'Host d',
+        '  ProxyCommand none',
+        'Match user x',
+        '  Port 1',
+        'Match user y',
+        '  Port 2',
+        'Host *',
+        '  ProxyCommand nc %h %p',
+        '',
+      ].join('\n'),
+    });
+    expect(hosts.map((host) => host.proxyJump)).toEqual([undefined, undefined, 'gw', undefined]);
+    expect(warnings).toEqual([
+      'Match blocks are not supported; their settings were ignored',
+      'ProxyCommand is not supported, so these hosts connect directly; use ProxyJump instead: a, b',
+      'HostKeyAlias is not supported; known_hosts must list the address of: b',
+    ]);
+  });
+
   it('limits an include inside a Host block to that host', async () => {
     const { hosts, skipped } = await importHome({
       config: 'Host web\n  Include web.conf\n  Port 2222\nHost db\nHost *.lan\n  Include web.conf\n  Port 1\n',

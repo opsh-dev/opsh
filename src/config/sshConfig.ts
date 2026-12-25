@@ -99,6 +99,7 @@ async function parseInto(text: string, start: Block, state: ParseState): Promise
     }
     if (key === 'match') {
       // Importing conditional hosts is surprising.
+      state.warnings.push('Match blocks are not supported; their settings were ignored');
       current = undefined;
       continue;
     }
@@ -252,6 +253,19 @@ function option(blocks: Block[], key: string, alias: string): string | undefined
   return undefined;
 }
 
+/** OpenSSH uses whichever of ProxyJump and ProxyCommand it reads first, even when that one is `none`. */
+function firstProxy(blocks: Block[], alias: string): { key: string; value: string } | undefined {
+  for (const block of blocks) {
+    if (!blockApplies(block, alias)) continue;
+    // Options keep the order in which the block sets them.
+    for (const [key, values] of block.options) {
+      if ((key !== 'proxyjump' && key !== 'proxycommand') || !values[0]) continue;
+      return values[0].toLowerCase() === 'none' ? undefined : { key, value: values[0] };
+    }
+  }
+  return undefined;
+}
+
 /** Every value of an option that accumulates, such as IdentityFile, in reading order. */
 function allOptions(blocks: Block[], key: string, alias: string): string[] {
   return blocks.filter((block) => blockApplies(block, alias)).flatMap((block) => block.options.get(key) ?? []);
@@ -299,6 +313,8 @@ export async function importSshConfig(file = sshConfigPath()): Promise<ImportRes
   const skipped: string[] = [];
   const seen = new Set<string>();
   const severalKeys: string[] = [];
+  const proxyCommands: string[] = [];
+  const keyAliases: string[] = [];
   for (const [index, block] of blocks.entries()) {
     if (index === 0 || block.continued) continue;
     if (block.patterns.length === 0) continue;
@@ -339,7 +355,9 @@ export async function importSshConfig(file = sshConfigPath()): Promise<ImportRes
       for (const identity of new Set(identities)) if (await fileExists(identity)) existing.push(identity);
       if (existing.length > 1) severalKeys.push(alias);
       const identity = existing[0] ?? identities[0];
-      const proxy = option(blocks, 'proxyjump', alias);
+      const proxy = firstProxy(blocks, alias);
+      if (proxy?.key === 'proxycommand') proxyCommands.push(alias);
+      if (option(blocks, 'hostkeyalias', alias)) keyAliases.push(alias);
       const auth: AuthMethod = identity
         ? { type: 'key', keyPath: identity }
         : { type: 'agent' };
@@ -349,13 +367,23 @@ export async function importSshConfig(file = sshConfigPath()): Promise<ImportRes
         port,
         user,
         auth,
-        ...(proxy && proxy.toLowerCase() !== 'none' ? { proxyJump: proxy } : {}),
+        ...(proxy?.key === 'proxyjump' ? { proxyJump: proxy.value } : {}),
         tags: [],
       });
     }
   }
   if (severalKeys.length > 0) {
     warnings.push(`only the first existing IdentityFile is used for: ${severalKeys.join(', ')}`);
+  }
+  if (proxyCommands.length > 0) {
+    warnings.push(
+      `ProxyCommand is not supported, so these hosts connect directly; use ProxyJump instead: ${proxyCommands.join(', ')}`,
+    );
+  }
+  if (keyAliases.length > 0) {
+    warnings.push(
+      `HostKeyAlias is not supported; known_hosts must list the address of: ${keyAliases.join(', ')}`,
+    );
   }
   return { hosts, skipped, warnings: [...new Set(warnings)] };
 }
