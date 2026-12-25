@@ -42,6 +42,12 @@ export async function cmdHosts(args: string[]): Promise<void> {
   }
 }
 
+/** Keep the passphrase variable, which SSH config cannot express, while the key is the same. */
+function updatedAuth(existing: AuthMethod, imported: AuthMethod): AuthMethod {
+  const sameKey = existing.type === 'key' && imported.type === 'key' && existing.keyPath === imported.keyPath;
+  return sameKey ? existing : imported;
+}
+
 export async function cmdHostsImport(args: string[]): Promise<void> {
   await ensureInitialConfigFiles();
   const update = args.includes('--update');
@@ -55,20 +61,21 @@ export async function cmdHostsImport(args: string[]): Promise<void> {
     if (existing && !update) continue;
     if (existing) updated++;
     else added++;
-    // SSH config cannot express the target platform, shell, or vendor
-    // allowlist. A new import asks opsh to detect the platform; an update
-    // preserves the existing target metadata instead of resetting it.
+    if (!existing) {
+      byName.set(host.name, { ...host, platform: 'auto' });
+      continue;
+    }
+    // SSH config only describes the connection. Tags, group, platform, shell,
+    // and everything else set in opsh stay, because targets depend on them.
+    const { proxyJump: _replaced, ...kept } = existing;
+    const { address, port, user, proxyJump } = host;
     byName.set(host.name, {
-      ...host,
-      ...(existing
-        ? {
-            ...(existing.platform ? { platform: existing.platform } : {}),
-            ...(existing.shell ? { shell: existing.shell } : {}),
-            ...(existing.commandAllowlist
-              ? { commandAllowlist: existing.commandAllowlist }
-              : {}),
-          }
-        : { platform: 'auto' as const }),
+      ...kept,
+      address,
+      port,
+      user,
+      auth: updatedAuth(existing.auth, host.auth),
+      ...(proxyJump ? { proxyJump } : {}),
     });
   }
   const hosts = [...byName.values()];

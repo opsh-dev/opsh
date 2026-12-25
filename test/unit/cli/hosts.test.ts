@@ -133,4 +133,32 @@ describe('host CLI target metadata', () => {
       commandAllowlist: ['show version'],
     });
   });
+
+  it('replaces only connection fields when importing with --update', async () => {
+    const keyPath = path.join(home, '.ssh', 'id');
+    const web = {
+      name: 'web',
+      address: '10.0.0.4',
+      port: 2200,
+      user: 'old',
+      auth: { type: 'key', keyPath, passphraseEnv: 'WEB_PASSPHRASE' },
+      proxyJump: 'old-bastion',
+      tags: ['web', 'prod'],
+      group: 'eu-west',
+      connect: 'lazy',
+      platform: 'linux',
+    };
+    await fs.mkdir(path.dirname(hostsPath()), { recursive: true });
+    await fs.writeFile(hostsPath(), JSON.stringify({ groups: ['eu-west'], hosts: [web] }));
+    await fs.mkdir(path.join(home, '.ssh'), { recursive: true });
+    await fs.writeFile(
+      path.join(home, '.ssh', 'config'),
+      `Host web\n  HostName 10.0.0.5\n  User deploy\n  IdentityFile ${keyPath}\n`,
+    );
+
+    await cmdHostsImport(['--update']);
+
+    const { proxyJump: _removed, ...kept } = web;
+    expect(await storedHost('web')).toEqual({ ...kept, address: '10.0.0.5', port: 22, user: 'deploy' });
+  });
 });
