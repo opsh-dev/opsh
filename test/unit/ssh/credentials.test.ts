@@ -70,4 +70,19 @@ describe('SSH credentials', () => {
     expect(manager.status('web')).toBe('auth-failed');
     expect(manager.error('web')).toContain('authentication failed for web');
   });
+
+  it.each(['password', 'keyboard-interactive'] as const)('asks once when a %s prompt is cancelled', async (type) => {
+    const password = vi.fn(async () => {
+      throw new Error('opsh: SSH authentication for web was cancelled');
+    });
+    const { manager } = await setup({ password }, [{ auth: { type } }]);
+    await manager.connect('web');
+    await settle();
+    expect(password).toHaveBeenCalledTimes(1);
+    expect(manager.status('web')).toBe('auth-failed');
+    expect(manager.error('web')).toContain('was cancelled');
+    // Connecting again by hand still asks.
+    await manager.connect('web');
+    expect(password).toHaveBeenCalledTimes(2);
+  });
 });

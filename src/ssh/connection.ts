@@ -221,6 +221,16 @@ export class SshConnection {
       },
     };
 
+    // A prompt that was cancelled or cannot be shown is not a network failure.
+    // An auth error is not retried, so the prompt does not come back by itself.
+    const ask = async (prompt: () => Promise<string>): Promise<string> => {
+      try {
+        return await prompt();
+      } catch (error) {
+        throw new SshAuthError(error instanceof Error ? error.message : String(error));
+      }
+    };
+
     if (target.auth.type === 'agent') {
       if (!process.env.SSH_AUTH_SOCK) {
         throw new SshAuthError(
@@ -242,14 +252,14 @@ export class SshConnection {
       } else {
         const parsed = (await loadSsh2()).utils.parseKey(key);
         if (parsed instanceof Error && isEncryptedKeyError(parsed)) {
-          config.passphrase = await this.prompts.passphrase(target.name, keyPath, signal);
+          config.passphrase = await ask(() => this.prompts.passphrase(target.name, keyPath, signal));
         }
       }
     } else if (target.auth.type === 'password') {
-      config.password = await this.prompts.password(target.name, 'SSH password', signal);
+      config.password = await ask(() => this.prompts.password(target.name, 'SSH password', signal));
     } else {
       config.tryKeyboard = true;
-      config.password = await this.prompts.password(target.name, 'SSH password', signal);
+      config.password = await ask(() => this.prompts.password(target.name, 'SSH password', signal));
     }
 
     if (target.auth.type === 'agent') {

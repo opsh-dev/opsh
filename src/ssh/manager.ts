@@ -257,7 +257,7 @@ export class ConnectionManager extends EventEmitter {
         this.setStatus(name, 'error', { error: message });
         return;
       }
-      if (/prompt cancelled|connection cancelled/i.test(message)) {
+      if (/connection cancelled/i.test(message)) {
         managed.desired = false;
         this.clearCredentialCaches(name);
         this.setStatus(name, 'error', { error: message });
