@@ -84,4 +84,18 @@ describe('known_hosts verification', () => {
     expect((await known.verify('web-01', 22, good)).status).toBe('match');
     expect((await known.verify('unlisted', 22, good)).status).toBe('unknown');
   });
+
+  it('uses keys added or removed while running', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-known-'));
+    const file = path.join(dir, 'known_hosts');
+    const key = fakeKey('added');
+    const known = new KnownHosts(file, 'strict');
+    expect((await known.verify('web-01', 22, key)).status).toBe('unknown');
+    await fs.writeFile(file, `web-01 ssh-ed25519 ${key.toString('base64')}\n`);
+    expect((await known.verify('web-01', 22, key)).status).toBe('match');
+    await fs.appendFile(file, `@revoked * ssh-ed25519 ${key.toString('base64')}\n`);
+    expect((await known.verify('web-01', 22, key)).status).toBe('revoked');
+    await fs.rm(file);
+    expect((await known.verify('web-01', 22, key)).status).toBe('unknown');
+  });
 });

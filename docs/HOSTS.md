@@ -197,7 +197,7 @@ In the sidebar:
 - `strict` — unknown and changed keys are refused.
 - `accept-new` — a first-seen key is appended to `known_hosts`; a **changed** key is still refused.
 
-A mismatch is shown in the sidebar and connection error text. `opsh` never silently accepts a changed host key.
+Changes to `known_hosts` apply to the next connection attempt; no restart is needed. A mismatch is shown in the sidebar and connection error text. `opsh` never silently accepts a changed host key.
 
 ## Target expressions
 

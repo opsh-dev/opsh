@@ -88,22 +88,27 @@ export function keyTypeFromBlob(key: Buffer): string {
 }
 
 export class KnownHosts {
-  private entries: KnownHostEntry[] | undefined;
+  private cache: { version: string; entries: KnownHostEntry[] } | undefined;
 
   constructor(
     readonly file: string,
     readonly policy: HostKeyPolicy = 'strict',
   ) {}
 
+  /** Parsed again whenever the file changes, so an edit applies without a restart. */
   private async load(): Promise<KnownHostEntry[]> {
-    if (this.entries) return this.entries;
+    const file = expandHome(this.file);
     try {
-      this.entries = parseKnownHosts(await fs.readFile(expandHome(this.file), 'utf8'));
+      const { ino, size, mtimeMs } = await fs.stat(file);
+      const version = `${ino}:${size}:${mtimeMs}`;
+      if (this.cache?.version !== version) {
+        this.cache = { version, entries: parseKnownHosts(await fs.readFile(file, 'utf8')) };
+      }
+      return this.cache.entries;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') this.entries = [];
-      else throw error;
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
     }
-    return this.entries;
   }
 
   async verify(host: string, port: number, key: Buffer): Promise<HostKeyVerification> {
@@ -145,7 +150,7 @@ export class KnownHosts {
     await fs.mkdir(path.dirname(target), { recursive: true });
     const hostField = port === 22 ? host : `[${host}]:${port}`;
     await fs.appendFile(target, `${hostField} ${keyType} ${key.toString('base64')}\n`, { mode: 0o600 });
-    this.entries = undefined;
+    this.cache = undefined;
   }
 }
 
