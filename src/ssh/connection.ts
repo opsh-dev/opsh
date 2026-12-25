@@ -211,6 +211,8 @@ export class SshConnection {
             if (verification.status === 'match') return callback(true);
             if (verification.status === 'unknown' && this.sshConfig.hostKeyPolicy === 'accept-new') {
               await this.knownHosts.trust(target.address, target.port, key, keyTypeFromBlob(key));
+              // Trusted now, so a later login failure is not a host key failure.
+              this.lastHostKey = { ...verification, status: 'match' };
               return callback(true);
             }
             callback(false);
