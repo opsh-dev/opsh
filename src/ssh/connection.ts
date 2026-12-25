@@ -1,5 +1,4 @@
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import { createHash, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { Client as SshClient, ClientChannel, ConnectConfig, SFTPWrapper, Stats } from 'ssh2';
@@ -15,6 +14,7 @@ import type {
 import { resolveTargetProfile, type TargetProfile } from '../core/profile.js';
 import { CappedText } from './capture.js';
 import { KnownHosts, keyTypeFromBlob, hostKeyErrorMessage, type HostKeyVerification } from './knownHosts.js';
+import { resolveProxyJump } from './proxyJump.js';
 import { RemoteTerminal, type TerminalHandlers, type TerminalOptions } from './terminal.js';
 
 export class SshAuthError extends Error {
@@ -34,11 +34,6 @@ export class SshHostKeyError extends Error {
 export interface SshSecretPrompts {
   password(host: string, label: string, signal?: AbortSignal): Promise<string>;
   passphrase(host: string, keyPath: string, signal?: AbortSignal): Promise<string>;
-}
-
-interface ProxyTarget {
-  host: HostConfig;
-  via?: string;
 }
 
 function isEncryptedKeyError(error: unknown): boolean {
@@ -120,13 +115,13 @@ export class SshConnection {
     if (this.connected && this.client) return;
     await this.close();
     const ssh2 = await loadSsh2();
-    const proxies = this.resolveProxyChain();
+    const proxies = this.host.proxyJump ? resolveProxyJump(this.host.proxyJump, this.hostMap) : [];
     let sock: any;
     for (const [index, proxy] of proxies.entries()) {
       const jumpClient = this.makeClient(ssh2);
-      await this.connectClient(jumpClient, proxy.host, sock, signal);
+      await this.connectClient(jumpClient, proxy, sock, signal);
       this.jumpClients.push(jumpClient);
-      const next = proxies[index + 1]?.host ?? this.host;
+      const next = proxies[index + 1] ?? this.host;
       sock = await new Promise((resolve, reject) => {
         jumpClient.forwardOut('127.0.0.1', 0, next.address, next.port, (error, stream) => {
           if (error) reject(error);
@@ -143,34 +138,6 @@ export class SshConnection {
       this.connected = false;
       this.events.emit('close');
     });
-  }
-
-  private resolveProxyChain(): ProxyTarget[] {
-    if (!this.host.proxyJump) return [];
-    const chain: ProxyTarget[] = [];
-    for (const raw of this.host.proxyJump.split(',').map((item) => item.trim()).filter(Boolean)) {
-      const known = this.hostMap.get(raw);
-      if (known) {
-        chain.push({ host: known });
-        continue;
-      }
-      // Support user@address:port syntax for jump hosts not present in hosts.yaml.
-      const userMatch = /^([^@]+)@(.+)$/.exec(raw);
-      const user = userMatch ? userMatch[1]! : os.userInfo().username;
-      const rest = userMatch ? userMatch[2]! : raw;
-      const [address, portText] = rest.split(':');
-      chain.push({
-        host: {
-          name: raw,
-          address: address!,
-          port: Number(portText ?? '22') || 22,
-          user,
-          auth: { type: 'agent' },
-          tags: [],
-        },
-      });
-    }
-    return chain;
   }
 
   private makeClient(ssh2: Ssh2): SshClient {

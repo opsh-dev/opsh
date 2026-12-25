@@ -40,6 +40,27 @@ Host *.internal
 });
 
 describe('ssh config import', () => {
+  it('keeps every ProxyJump hop with its user and port', async () => {
+    const file = await tempConfig(`
+Host a
+  ProxyJump ops@bastion:2222
+Host b
+  ProxyJump ops@b1:2222,ops@b2
+Host c
+  ProxyJump b1,ops@b2
+Host d
+  ProxyJump none
+`);
+    const { hosts } = await importSshConfig(file);
+
+    expect(hosts.map((host) => host.proxyJump)).toEqual([
+      'ops@bastion:2222',
+      'ops@b1:2222,ops@b2',
+      'b1,ops@b2',
+      undefined,
+    ]);
+  });
+
   it('does not leak options from earlier hosts into later ones', async () => {
     const file = await tempConfig(`
 Host node1
