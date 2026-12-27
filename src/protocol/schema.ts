@@ -137,6 +137,7 @@ const runbookSchema = z
     steps: z.array(runbookStepSchema).min(1).max(1_000),
     path: z.string().max(4_096),
     source: z.enum(['user', 'project']),
+    packageName: z.string().min(1).max(256).optional(),
   })
   .strict();
 
