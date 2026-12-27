@@ -16,6 +16,7 @@ import { resolveTargetProfile, type TargetProfile } from '../core/profile.js';
 import { CappedText } from './capture.js';
 import { KnownHosts, keyTypeFromBlob, hostKeyErrorMessage, type HostKeyVerification } from './knownHosts.js';
 import { resolveProxyJump } from './proxyJump.js';
+import { killScript } from './remoteKill.js';
 import {
   readFileWithSudo,
   shellQuote,
@@ -154,6 +155,8 @@ function sftpPathFor(path: string, profile: TargetProfile): string {
   return profile.platform === 'windows' ? path.replace(/\\/g, '/') : path;
 }
 
+/** Time for sudo to check the password and for the kill to finish. */
+const SUDO_KILL_GRACE_MS = 5_000;
 const DELETE_ENTRY_LIMIT = 10_000;
 const DELETE_DEPTH_LIMIT = 32;
 
@@ -558,27 +561,28 @@ export class SshConnection {
         });
         return;
       }
-      if (profile.platform === 'linux') {
-        client.exec(
-          `kill -TERM -- -${killedPid} 2>/dev/null || kill -TERM ${killedPid} 2>/dev/null; sleep 0.3; kill -KILL -- -${killedPid} 2>/dev/null || kill -KILL ${killedPid} 2>/dev/null`,
-          (error, killStream) => {
-            if (error) return;
-            killStream.on('close', () => undefined);
-            killStream.resume();
-          },
-        );
-        return;
-      }
-      // macOS/BSD without util-linux setsid: kill the child tree we can see.
-      // A daemon that creates a new process group can escape this fallback.
-      client.exec(
-        `pkill -TERM -P ${killedPid} 2>/dev/null; kill -TERM ${killedPid} 2>/dev/null; sleep 0.3; pkill -KILL -P ${killedPid} 2>/dev/null; kill -KILL ${killedPid} 2>/dev/null`,
-        (error, killStream) => {
-          if (error) return;
-          killStream.on('close', () => undefined);
-          killStream.resume();
-        },
-      );
+      // The login user may not signal a root process, so a sudo command is killed through sudo.
+      const script = `sh -c ${shellQuote(killScript(killedPid, profile.platform))}`;
+      const { sudo } = options;
+      client.exec(sudo ? `${sudoPrefix(sudo)} ${script}` : script, (error, killStream) => {
+        if (error) return;
+        let killed = false;
+        killStream.on('exit', (code: number | null) => {
+          killed = code === 0;
+        });
+        killStream.on('close', () => {
+          if (killed || done) return;
+          remoteKilled = false;
+          const notice = '\nopsh: could not kill the command; it may still be running on the host.\n';
+          stderr.append(notice);
+          options.onStderr?.(notice);
+          stream?.close();
+          finalize();
+        });
+        killStream.resume();
+        killStream.stderr.resume();
+        killStream.end(sudo?.password === undefined ? undefined : `${sudo.password}\n`);
+      });
     };
 
     const requestStop = (reason: RunStopReason = 'killed'): void => {
@@ -612,13 +616,15 @@ export class SshConnection {
       }
       killRemote();
       // Cancellation closes at once; a timeout gets a moment for the remote
-      // kill to land and the channel to close on its own.
+      // kill to land and the channel to close on its own. A sudo kill always
+      // gets one: closing the connection before sudo reads its password would
+      // leave the command running.
       closeTimer = setTimeout(
         () => {
           stream?.close();
           finalize();
         },
-        stopReason === 'cancelled' ? 0 : 1500,
+        options.sudo ? SUDO_KILL_GRACE_MS : stopReason === 'cancelled' ? 0 : 1500,
       );
     };
 

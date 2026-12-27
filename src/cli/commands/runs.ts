@@ -61,10 +61,13 @@ export async function cmdRuns(args: string[]): Promise<void> {
     if (!hostConfigs.some((entry) => entry.name === record.host)) {
       fail(`opsh: host "${record.host}" is not configured; cannot reach the run.`);
     }
-    const [{ ConnectionManager }, { AuditLog }, { Redactor }] = await Promise.all([
+    const [{ ConnectionManager }, { AuditLog }, { Redactor }, { InMemorySudo }, { killRecordedRun }, { readTerminalLine }] = await Promise.all([
       import('../../ssh/manager.js'),
       import('../../safety/audit.js'),
       import('../../safety/redaction.js'),
+      import('../../safety/sudo.js'),
+      import('../../tools/runs/kill.js'),
+      import('../terminalPrompts.js'),
     ]);
     const manager = new ConnectionManager({
       hosts: hostConfigs,
@@ -73,25 +76,44 @@ export async function cmdRuns(args: string[]): Promise<void> {
       prompts: nonInteractivePrompts(),
     });
     const pid = record.pid;
-    const killCommand = `kill -TERM -- -${pid} 2>/dev/null || kill -TERM ${pid} 2>/dev/null; sleep 0.3; kill -KILL -- -${pid} 2>/dev/null || kill -KILL ${pid} 2>/dev/null`;
-    const result = await (async () => {
+    const sudo = new InMemorySudo(
+      async (host) =>
+        (await readTerminalLine(`Password for sudo on ${host}: `, new AbortController().signal, true)) ?? '',
+      (host) => manager.hasPasswordlessSudo(host),
+    );
+    const outcome = await (async () => {
       try {
         await manager.connect(record.host);
-        return await manager.exec(record.host, killCommand, { timeoutMs: 10_000 });
+        return await killRecordedRun(
+          (command, options) => manager.exec(record.host, command, options),
+          { ...record, pid },
+          sudo,
+        );
       } finally {
         await manager.disconnect(record.host);
       }
     })();
+    if (outcome.status === 'gone') {
+      process.stdout.write(`opsh: run ${id} is no longer running on ${record.host}.\n`);
+      return;
+    }
+    if (outcome.status === 'reused') {
+      fail(`opsh: pid ${pid} on ${record.host} now belongs to another process; nothing was killed.`);
+      return;
+    }
+    const { result } = outcome;
     const endedAt = new Date().toISOString();
-    await journal.record({
-      ...record,
-      status: 'killed',
-      stopReason: 'killed',
-      remoteKilled: true,
-      exitCode: result.exitCode,
-      durationMs: result.durationMs,
-      endedAt,
-    });
+    if (outcome.status === 'killed') {
+      await journal.record({
+        ...record,
+        status: 'killed',
+        stopReason: 'killed',
+        remoteKilled: true,
+        exitCode: result.exitCode,
+        durationMs: result.durationMs,
+        endedAt,
+      });
+    }
     const redactor = new Redactor(config.app.redactionPatterns);
     await new AuditLog(config.audit, redactor).append({
       ts: endedAt,
@@ -106,6 +128,10 @@ export async function cmdRuns(args: string[]): Promise<void> {
       userPrompt: `opsh runs kill ${record.id}`,
       cwd: process.cwd(),
     });
+    if (outcome.status === 'survived') {
+      const detail = redactor.redact(result.stderr.trim());
+      fail(`opsh: could not kill run ${id} on ${record.host}; it may still be running.${detail ? ` ${detail}` : ''}`);
+    }
     process.stdout.write(`opsh: killed run ${id} on ${record.host}.\n`);
     return;
   }

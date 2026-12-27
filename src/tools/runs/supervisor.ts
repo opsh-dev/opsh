@@ -117,6 +117,7 @@ export class RunSupervisor {
       risk: spec.risk,
       ...(spec.platform ? { platform: spec.platform } : {}),
       timeoutMs: spec.timeoutMs,
+      ...(spec.sudo ? { sudo: true as const } : {}),
       ownerPid: process.pid,
       startedAt: this.iso(),
       status: 'starting',

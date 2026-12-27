@@ -45,6 +45,8 @@ export interface RunRecord {
   command: string;
   risk: RiskLevel;
   timeoutMs: number;
+  /** The command runs through sudo, so only root can stop it. */
+  sudo?: true;
   /** Process-group leader on the target, once the marker line is parsed. */
   pid?: number;
   /** Effective target platform, when the run is remote. */

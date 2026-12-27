@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_RISK_RULES } from '../../src/config/defaults.js';
-import type { ApprovalRequest, AuditEntry } from '../../src/core/types.js';
+import type { ApprovalRequest, AuditEntry, ExecOptions, ExecResult } from '../../src/core/types.js';
 import { Workspace } from '../../src/core/workspace.js';
 import { ApprovalManager } from '../../src/safety/approval.js';
 import { Redactor } from '../../src/safety/redaction.js';
@@ -12,6 +12,7 @@ import { RiskClassifier } from '../../src/safety/risk.js';
 import { InMemorySudo } from '../../src/safety/sudo.js';
 import { ConnectionManager } from '../../src/ssh/manager.js';
 import { ToolExecutor, type ToolContext, type ToolResult } from '../../src/tools/executor.js';
+import { killRecordedRun } from '../../src/tools/runs/kill.js';
 import { targetRuntime } from '../support/targets.js';
 import { LocalSshd, noPrompts, testAppConfig, testSshConfig } from './fixtures/sshd.js';
 
@@ -172,6 +173,79 @@ describe.skipIf(!available)('sudo over SSH', () => {
   };
   const run = (hosts: string[], command: string): Promise<ToolResult> =>
     executor.runCommand({ scope: 'remote', hosts, command, sudo: true }, context());
+
+  const until = async (check: () => Promise<boolean>): Promise<void> => {
+    for (let attempt = 0; attempt < 50 && !(await check()); attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  };
+
+  it.each([HOST, PASSWORD_HOST])('kills a sudo command and its children on %s', async (host) => {
+    const sudo = host === HOST ? {} : { password: 'secret-pw' };
+    const pids = `${root}/pids`;
+    const command = `sleep 300 & echo $! $$ >${pids}; wait`;
+    const alive = async (): Promise<string> =>
+      sh(`for p in $(cat ${pids}); do [ -d /proc/$p ] && ! grep -q '^State:.Z' /proc/$p/status && echo $p; done; rm -f ${pids}`);
+    const timedOut = await manager.exec(host, command, { timeoutMs: 1_500, sudo });
+    expect(timedOut).toMatchObject({ timedOut: true, remoteKilled: true });
+    expect(await alive()).toBe('');
+
+    const abort = new AbortController();
+    const handle = await manager.startExec(host, command, { timeoutMs: 60_000, sudo, signal: abort.signal });
+    await until(async () => (await sh(`cat ${pids} 2>/dev/null || :`)) !== '');
+    abort.abort();
+    expect(await handle.result).toMatchObject({ stopReason: 'cancelled', remoteKilled: true });
+    expect(await alive()).toBe('');
+  });
+
+  it.skipIf(realPort !== undefined)('says so when a sudo command could not be killed', async () => {
+    const password = path.join(bin, PASSWORD_HOST, 'password');
+    const handle = await manager.startExec(PASSWORD_HOST, 'exec sleep 300', {
+      timeoutMs: 60_000,
+      sudo: { password: 'secret-pw' },
+    });
+    await until(async () => handle.pid !== undefined);
+    try {
+      await fs.writeFile(password, 'rotated');
+      handle.stop('cancelled');
+      const result = await handle.result;
+      expect(result.remoteKilled).toBe(false);
+      expect(result.stderr).toContain('may still be running on the host');
+    } finally {
+      await fs.writeFile(password, 'secret-pw');
+      process.kill(-handle.pid!, 'SIGKILL');
+    }
+  });
+
+  it('kills a recorded sudo run, but never a process that reused its pid', async () => {
+    const handle = await manager.startExec(HOST, 'sleep 300', { timeoutMs: 60_000, sudo: {} });
+    await until(async () => handle.pid !== undefined);
+    const record = {
+      id: 'run_test',
+      taskId: 'task',
+      host: HOST,
+      command: 'sleep 300',
+      risk: 'modifying' as const,
+      timeoutMs: 60_000,
+      sudo: true as const,
+      platform: 'linux' as const,
+      ownerPid: 1,
+      startedAt: new Date().toISOString(),
+      status: 'interrupted' as const,
+      pid: handle.pid!,
+    };
+    const exec = (command: string, options: ExecOptions): Promise<ExecResult> => manager.exec(HOST, command, options);
+    const sudo = new InMemorySudo(async () => '', async () => true);
+    const old = { ...record, startedAt: new Date(Date.now() - 3_600_000).toISOString() };
+    expect(await killRecordedRun(exec, old, sudo)).toEqual({ status: 'reused' });
+    if (realPort) {
+      const { sudo: _sudo, ...unprivileged } = record;
+      expect(await killRecordedRun(exec, unprivileged, sudo)).toMatchObject({ status: 'survived' });
+    }
+    expect(await killRecordedRun(exec, record, sudo)).toMatchObject({ status: 'killed' });
+    await handle.result;
+    expect(await killRecordedRun(exec, record, sudo)).toEqual({ status: 'gone' });
+  });
 
   it('asks for a password only on the host that needs one, and never passes it to the command', async () => {
     const result = await run([HOST, PASSWORD_HOST], 'cat; echo done');

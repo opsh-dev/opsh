@@ -183,11 +183,11 @@ Resolved secret values are carried separately from ordinary runbook variables an
 
 ### Remote timeout kill
 
-Commands run in a new remote session/process group and print their remote PID. On timeout or an explicit stop, `opsh` opens a separate SSH channel and sends TERM then KILL to the group, so a remote `sleep` or build process is not merely abandoned. Integration tests verify the PID disappears.
+Commands run in a new remote session/process group and print their remote PID. On timeout or an explicit stop, `opsh` opens a separate SSH channel and sends TERM then KILL to the group, so a remote `sleep` or build process is not merely abandoned. A command started with `sudo: true` is killed through sudo with the same credentials, because the login user may not signal a root process. If the process is still there afterwards, the result says that it may still be running. Integration tests verify the PID disappears. A command that calls `sudo` in its own text is killed only as the login user, so its root processes can survive.
 
 ### Run journal and orphan cleanup
 
-Each command is a supervised run with an id. Start and exit records are written atomically to `~/.local/share/opsh/runs/` with mode `0600`. A record contains the redacted command, host, pid, status, exit code, duration, and byte counts, never captured output. On startup, a run whose recorded owner process is gone is marked `interrupted`; a record owned by a live process is left alone. `opsh runs list` and `opsh runs show <id>` read the journal. `opsh runs kill <id> --yes` reconnects to the host, kills the recorded process group, and appends an audit entry; without `--yes` it only prints what it would do. The journal does not resume a crashed run: it records what happened and lets the operator stop an orphan.
+Each command is a supervised run with an id. Start and exit records are written atomically to `~/.local/share/opsh/runs/` with mode `0600`. A record contains the redacted command, host, pid, status, exit code, duration, and byte counts, never captured output. On startup, a run whose recorded owner process is gone is marked `interrupted`; a record owned by a live process is left alone. `opsh runs list` and `opsh runs show <id>` read the journal. `opsh runs kill <id> --yes` reconnects to the host, kills the recorded process group, and appends an audit entry; without `--yes` it only prints what it would do. It reports a failure when the process survives. For a sudo run it kills through sudo, asking for the password when the host needs one, and first compares the process's age with the record, so a reused pid is never signalled as root. The journal does not resume a crashed run: it records what happened and lets the operator stop an orphan.
 
 ### Kill switch
 
