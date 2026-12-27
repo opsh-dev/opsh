@@ -62,7 +62,7 @@ export class LocalSshd {
     readonly knownHostsFile: string,
   ) {}
 
-  static async create(options: { path?: string } = {}): Promise<LocalSshd> {
+  static async create(options: { path?: string; sftpArgs?: string } = {}): Promise<LocalSshd> {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-sshd-'));
     const hostKey = path.join(dir, 'host_ed25519');
     const userKey = path.join(dir, 'user_ed25519');
@@ -96,7 +96,7 @@ PermitRootLogin no
 AllowTcpForwarding yes
 AllowAgentForwarding no
 GatewayPorts no
-Subsystem sftp internal-sftp
+Subsystem sftp internal-sftp${options.sftpArgs ? ` ${options.sftpArgs}` : ''}
 MaxStartups 100
 MaxSessions 100
 LogLevel ERROR

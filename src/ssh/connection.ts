@@ -16,6 +16,15 @@ import { resolveTargetProfile, type TargetProfile } from '../core/profile.js';
 import { CappedText } from './capture.js';
 import { KnownHosts, keyTypeFromBlob, hostKeyErrorMessage, type HostKeyVerification } from './knownHosts.js';
 import { ProxyCommandStream } from './proxyCommand.js';
+import {
+  downloadOverSftp,
+  renameOver,
+  statOverSftp,
+  uploadOverSftp,
+  type RemoteFileStat,
+  type TransferLimits,
+  type UploadOptions,
+} from './sftpTransfer.js';
 import { resolveProxyJump } from './proxyJump.js';
 import { killScript } from './remoteKill.js';
 import {
@@ -954,8 +963,6 @@ export class SshConnection {
       callVoid((done) => sftp.unlink(target, done));
     const rename = (from: string, to: string): Promise<void> =>
       callVoid((done) => sftp.rename(from, to, done));
-    const posixRename = (from: string, to: string): Promise<void> =>
-      callVoid((done) => sftp.ext_openssh_rename(from, to, done));
     const fsync = async (target: string): Promise<void> => {
       const handle = await new Promise<Buffer>((resolve, reject) =>
         sftp.open(target, 'r', (error, value) => (error ? reject(error) : resolve(value))),
@@ -1053,26 +1060,7 @@ export class SshConnection {
       if (cancelled) throw new Error(`opsh: write_file timed out on ${this.host.name}`);
 
       if (previous) {
-        try {
-          await posixRename(tempPath, targetPath);
-        } catch (error) {
-          // Older servers may not expose OpenSSH's atomic overwrite rename.
-          // Move the current file aside, install the new one, then remove the
-          // displaced copy; restore it if the install fails.
-          const displaced = `${targetPath}.opsh.${token}.old`;
-          try {
-            await rename(targetPath, displaced);
-            try {
-              await rename(tempPath, targetPath);
-              await unlink(displaced).catch(() => {});
-            } catch (installError) {
-              await rename(displaced, targetPath).catch(() => {});
-              throw installError;
-            }
-          } catch {
-            throw error;
-          }
-        }
+        await renameOver(sftp, tempPath, targetPath, token);
       } else {
         await rename(tempPath, targetPath);
       }
@@ -1094,6 +1082,35 @@ export class SshConnection {
       if (!renamed) await unlink(tempPath).catch(() => {});
       sftp.end();
     }
+  }
+
+  /** Size and modification time of a regular file. */
+  async statFile(path: string, limits: TransferLimits): Promise<RemoteFileStat> {
+    const sftp = await this.openSftp(limits.idleTimeoutMs);
+    return statOverSftp(sftp, sftpPathFor(path, resolveTargetProfile(this.host)), limits);
+  }
+
+  /** Stream any file to the host and replace the target atomically. */
+  async uploadFile(
+    path: string,
+    source: AsyncIterable<Buffer>,
+    options: UploadOptions,
+  ): Promise<{ backupPath?: string }> {
+    const profile = resolveTargetProfile(this.host);
+    const sftp = await this.openSftp(options.idleTimeoutMs);
+    const token = `${process.pid}.${randomBytes(4).toString('hex')}`;
+    return uploadOverSftp(sftp, sftpPathFor(path, profile), source, token, profile.supportsPosixMetadata, options);
+  }
+
+  /** Stream the approved size of any remote file into `write`. */
+  async downloadFile(
+    path: string,
+    approved: RemoteFileStat,
+    write: (chunk: Buffer) => Promise<void>,
+    limits: TransferLimits,
+  ): Promise<{ changed: boolean }> {
+    const sftp = await this.openSftp(limits.idleTimeoutMs);
+    return downloadOverSftp(sftp, sftpPathFor(path, resolveTargetProfile(this.host)), approved, write, limits);
   }
 
   /** Open an SFTP session with a bounded wait. */

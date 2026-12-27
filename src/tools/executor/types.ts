@@ -20,6 +20,7 @@ import type { EgressOptions } from '../../safety/egress.js';
 import type { AuditLog } from '../../safety/audit.js';
 import type { Redactor } from '../../safety/redaction.js';
 import type { RiskClassifier } from '../../safety/risk.js';
+import type { RemoteFileStat, TransferLimits, UploadOptions } from '../../ssh/sftpTransfer.js';
 import type { RunSupervisor } from '../runs/supervisor.js';
 import type { McpManager } from '../mcp/manager.js';
 
@@ -80,6 +81,21 @@ interface RemoteSessions {
     sudo: SudoAccess,
     timeoutMs?: number,
   ): Promise<Omit<RemoteFileInfo, 'truncated'> | undefined>;
+  /** Streaming transfers of any content; absent on transports without them. */
+  statFile?(host: string, path: string, limits: TransferLimits): Promise<RemoteFileStat>;
+  uploadFile?(
+    host: string,
+    path: string,
+    source: AsyncIterable<Buffer>,
+    options: UploadOptions,
+  ): Promise<AtomicWriteResult>;
+  downloadFile?(
+    host: string,
+    path: string,
+    approved: RemoteFileStat,
+    write: (chunk: Buffer) => Promise<void>,
+    limits: TransferLimits,
+  ): Promise<{ changed: boolean }>;
   /** SFTP directory listing; absent on transports that cannot list. */
   listDirectory?(host: string, path: string, timeoutMs?: number): Promise<RemoteDirectoryEntry[]>;
   deletePath?(host: string, path: string, recursive: boolean, timeoutMs?: number): Promise<void>;

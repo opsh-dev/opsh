@@ -1,5 +1,6 @@
 import type { ApprovalConfig, ApprovalMode, RiskLevel } from '../config/types.js';
 import { UserError } from '../util/errors.js';
+import { formatBytes } from '../util/progress.js';
 import type { HookRegistry } from '../core/hooks.js';
 import type { ApprovalDecision, ApprovalRequest, Approver, Capability, OperationScope } from '../core/types.js';
 import { Redactor } from './redaction.js';
@@ -815,7 +816,8 @@ export class ApprovalManager {
     remotePath: string,
     hosts: string[],
     size: number,
-    hash: string,
+    /** Unknown for a download, whose content is not read before the approval. */
+    hash: string | undefined,
     diff?: string,
     signal?: AbortSignal,
     platform: TargetPlatform = 'linux',
@@ -839,8 +841,9 @@ export class ApprovalManager {
           upload ? `Local: ${localPath}` : `Local destination: ${localPath}`,
           upload ? `Remote: ${remotePath}` : `Remote source: ${remotePath}`,
           `Hosts (${hosts.length}): ${hosts.join(', ')}`,
-          `Size: ${size} bytes`,
-          `SHA-256: ${hash}`,
+          `Size: ${size < 1024 ? '' : `${formatBytes(size)}, `}${size} bytes`,
+          `SHA-256: ${hash ?? 'computed while downloading'}`,
+          ...(upload && !safeDiff ? ['Content: not shown (empty, binary, or larger than 20 kB)'] : []),
           line.capabilities,
           line.policy,
           ...(safeDiff ? ['', safeDiff] : []),

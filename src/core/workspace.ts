@@ -45,6 +45,16 @@ function within(base: string, target: string): boolean {
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 }
 
+/** The text in `bytes`, or undefined when they are not UTF-8 text. */
+function decodeText(bytes: Buffer): string | undefined {
+  if (bytes.includes(0)) return undefined;
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
 function hashText(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex');
 }
@@ -267,16 +277,97 @@ export class Workspace {
     return file;
   }
 
-  async writeAtomic(
+  /** Real path and metadata of a regular file inside the workspace. */
+  private async regularFile(input: string): Promise<{ real: string; stat: fs.Stats }> {
+    const base = await this.realActive();
+    const real = await fsp.realpath(this.resolve(input));
+    if (!within(base, real)) throw new UserError(`opsh: path escapes the workspace: ${input}`);
+    const stat = await fsp.stat(real);
+    if (!stat.isFile()) throw new UserError(`opsh: not a regular file: ${input}`);
+    return { real, stat };
+  }
+
+  /** The bytes of a workspace file in order, in chunks of at most `chunkBytes`. */
+  async *stream(input: string, chunkBytes: number): AsyncGenerator<Buffer> {
+    const { real } = await this.regularFile(input);
+    yield* fs.createReadStream(real, { highWaterMark: chunkBytes }) as AsyncIterable<Buffer>;
+  }
+
+  /** Size and SHA-256 of a file's bytes, and its content when it is a text of at most `textBytes`. */
+  async inspect(
     input: string,
-    content: string,
-    options: {
-      mode?: number;
-      backup?: boolean;
-      /** Verify the file still matches what the operator approved. */
-      expected?: { exists: boolean; hash: string };
-    } = {},
-  ): Promise<WorkspaceWriteResult> {
+    limits: { maxBytes?: number; textBytes?: number } = {},
+  ): Promise<{ size: number; hash: string; text?: string }> {
+    const { stat } = await this.regularFile(input);
+    const { maxBytes = Infinity, textBytes = 0 } = limits;
+    if (stat.size > maxBytes) throw new UserError(`opsh: file is larger than ${maxBytes} bytes: ${input}`);
+    const hash = createHash('sha256');
+    const head: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of this.stream(input, 1024 * 1024)) {
+      size += chunk.length;
+      if (size > maxBytes) throw new UserError(`opsh: file is larger than ${maxBytes} bytes: ${input}`);
+      hash.update(chunk);
+      if (size <= textBytes) head.push(chunk);
+    }
+    const text = size > 0 && size <= textBytes ? decodeText(Buffer.concat(head)) : undefined;
+    return { size, hash: hash.digest('hex'), ...(text !== undefined ? { text } : {}) };
+  }
+
+  /**
+   * Fill a file from a stream. `fill` writes to a temporary file, which only
+   * replaces the target when `fill` succeeds and the target is still what
+   * `expected` describes. A replaced file is kept as `.opsh.bak`.
+   */
+  async receive(
+    input: string,
+    expected: { exists: boolean; hash?: string },
+    fill: (write: (chunk: Buffer) => Promise<void>) => Promise<void>,
+  ): Promise<{ path: string; size: number; hash: string; backupPath?: string }> {
+    const { target, parent, previous } = await this.writeTarget(input);
+    const mode = previous ? previous.mode & 0o777 : 0o644;
+    const temp = path.join(parent, `.opsh-${process.pid}.${randomBytes(4).toString('hex')}.tmp`);
+    const hash = createHash('sha256');
+    let size = 0;
+    try {
+      const handle = await fsp.open(temp, 'wx', mode);
+      try {
+        await fill(async (chunk) => {
+          hash.update(chunk);
+          size += chunk.length;
+          await handle.writeFile(chunk);
+        });
+      } finally {
+        await handle.close();
+      }
+      await fsp.chmod(temp, mode).catch(() => {});
+      const now = await this.writeTarget(input);
+      const unchanged =
+        now.parent === parent &&
+        Boolean(now.previous) === expected.exists &&
+        (!now.previous || (await this.inspect(input)).hash === expected.hash);
+      if (!unchanged) throw new UserError(`opsh: ${input} changed during the transfer`);
+      const backupPath = `${target}.opsh.bak`;
+      if (now.previous) {
+        await fsp.copyFile(target, backupPath);
+        await fsp.chmod(backupPath, now.previous.mode & 0o777).catch(() => {});
+      }
+      await fsp.rename(temp, target);
+      return {
+        path: this.relative(target),
+        size,
+        hash: hash.digest('hex'),
+        ...(now.previous ? { backupPath: this.relative(backupPath) } : {}),
+      };
+    } finally {
+      await fsp.unlink(temp).catch(() => {});
+    }
+  }
+
+  /** Where a write lands: contained, in an existing directory, and never over a link or special file. */
+  private async writeTarget(
+    input: string,
+  ): Promise<{ target: string; parent: string; previous: fs.Stats | undefined }> {
     const target = this.resolve(input);
     const base = await this.realActive();
     const parent = path.dirname(target);
@@ -301,6 +392,20 @@ export class Workspace {
     if (previous && !previous.isFile()) {
       throw new UserError(`opsh: not a regular file: ${input}`);
     }
+    return { target, parent: realParent, previous };
+  }
+
+  async writeAtomic(
+    input: string,
+    content: string,
+    options: {
+      mode?: number;
+      backup?: boolean;
+      /** Verify the file still matches what the operator approved. */
+      expected?: { exists: boolean; hash: string };
+    } = {},
+  ): Promise<WorkspaceWriteResult> {
+    const { target, parent: realParent, previous } = await this.writeTarget(input);
     if (options.expected) {
       if (Boolean(previous) !== options.expected.exists) {
         throw new UserError(`opsh: ${input} changed during approval`);

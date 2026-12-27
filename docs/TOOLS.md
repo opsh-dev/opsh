@@ -31,12 +31,30 @@ approval, and audit rules.
 
 Two transfer tools remain deliberately cross-scope:
 
-- `upload_file` copies a UTF-8 workspace file to remote hosts.
-- `download_file` copies a remote UTF-8 file into the workspace and returns
-  only its path, size, and SHA-256.
+- `upload_file` copies a workspace file to remote hosts.
+- `download_file` copies a file from one remote host into the workspace. The
+  model gets its path and size, not its content.
 
-Transfers are limited to text up to 1 MiB. Use `read_file` with scope `local`
-to inspect downloaded content.
+Both copy one file of any type, byte for byte, up to 1 GiB. For a directory,
+create an archive first. Content is streamed, so a large file does not need
+memory, and a transfer has no total time limit: it stops when nothing moves for
+`app.commandTimeoutMs`, or when you cancel.
+
+- An upload is written beside the target and replaces it only when it is
+  complete and matches the approved SHA-256. A replaced file keeps its mode and
+  owner; a new one gets mode `0644`. The dialog shows a text up to 20 kB.
+- Nothing is read from the host before you approve a download, so its dialog
+  shows the size but not the hash. If the file changed meanwhile, for example a
+  growing log, the approved size is copied and the result says so.
+- A replaced file is kept as `<name>.opsh.bak` on both sides. A cancelled or
+  failed transfer leaves the target unchanged and removes the partial file; if
+  the connection is lost, a `<name>.opsh.*.tmp` file can remain on the host.
+- Transfers do not use `sudo`. Upload to a writable directory, then move the
+  file with a `sudo` command.
+
+The result also contains the SHA-256, which the default redaction patterns mask
+like any 64-character key. Use `read_file` with scope `local` to inspect a
+downloaded text file.
 
 ### Output and background jobs
 

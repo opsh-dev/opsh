@@ -686,7 +686,7 @@ const TOOLS: ToolSpec[] = [
       verb: 'upload',
     }),
     description:
-      'Upload a UTF-8 file from the active local workspace to remote hosts. The operator must approve the transfer, and the remote write is atomic.',
+      'Upload one file of any type, up to 1 GiB, from the active local workspace to remote hosts. The operator must approve the transfer, and the remote write is atomic. A new file gets mode 0644; a replaced file keeps its mode and owner. Use this for archives, packages, and binaries instead of encoding them into commands.',
     input: z
       .object({
         hosts: z.array(z.string()).min(1),
@@ -710,7 +710,7 @@ const TOOLS: ToolSpec[] = [
       verb: 'download',
     }),
     description:
-      'Download a UTF-8 file from a remote host into the active local workspace. The operator must approve the transfer. Returns the local path, size, and SHA-256; use read_file with scope "local" to inspect the contents.',
+      'Download one file of any type, up to 1 GiB, from a remote host into the active local workspace. The operator must approve the transfer. Returns the local path, size, and SHA-256; use read_file with scope "local" to inspect a text file.',
     input: z
       .object({
         hosts: z.array(z.string()).min(1),

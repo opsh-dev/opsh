@@ -27,7 +27,21 @@ async function setup() {
     mode: 0o644,
   }));
   const writeFileAtomic = vi.fn(async () => ({}));
+  const uploaded: Buffer[] = [];
+  const uploadFile = vi.fn(async (_host: string, _path: string, source: AsyncIterable<Buffer>, _options: unknown) => {
+    for await (const chunk of source) uploaded.push(chunk);
+    return {};
+  });
+  const remote = { content: Buffer.from('old remote'), changed: false };
+  const statFile = vi.fn(async () => ({ size: remote.content.length, mtimeMs: 1 }));
+  const downloadFile = vi.fn(async (_host: string, _path: string, _stat: unknown, write: (chunk: Buffer) => Promise<void>) => {
+    await write(remote.content);
+    return { changed: remote.changed };
+  });
   const sessions = {
+    uploadFile,
+    statFile,
+    downloadFile,
     status: () => 'connected' as const,
     exec: vi.fn(),
     readFile,
@@ -74,6 +88,11 @@ async function setup() {
     writeFileAtomic,
     readFile,
     append,
+    uploadFile,
+    uploaded,
+    downloadFile,
+    statFile,
+    remote,
   };
 }
 
@@ -138,7 +157,7 @@ describe('local tools', () => {
   });
 
   it('uploads a workspace file after a transfer approval', async () => {
-    const { executor, context, approveTransfer, writeFileAtomic } = await setup();
+    const { executor, context, approveTransfer, uploadFile, uploaded } = await setup();
     const result = await executor.uploadFile(
       { hosts: ['web-01'], local_path: 'deploy.sh', remote_path: '/tmp/deploy.sh' },
       context,
@@ -150,18 +169,19 @@ describe('local tools', () => {
       'deploy.sh',
       '/tmp/deploy.sh',
       ['web-01'],
-      expect.any(Number),
-      expect.any(String),
-      expect.any(String),
+      22,
+      expect.stringMatching(/^[0-9a-f]{64}$/),
+      '#!/bin/sh\necho deploy\n',
       expect.anything(),
       'linux',
     );
-    expect(writeFileAtomic).toHaveBeenCalledWith(
+    expect(uploadFile).toHaveBeenCalledWith(
       'web-01',
       '/tmp/deploy.sh',
-      expect.stringContaining('echo deploy'),
-      expect.objectContaining({ mode: 0o644, backup: true }),
+      expect.anything(),
+      expect.objectContaining({ size: 22, idleTimeoutMs: 30_000, signal: context.signal }),
     );
+    expect(Buffer.concat(uploaded).toString()).toBe('#!/bin/sh\necho deploy\n');
   });
 
   it('downloads a remote file without returning its contents', async () => {
@@ -196,21 +216,85 @@ describe('local tools', () => {
     await expect(fs.access(path.join(context.workspace!.root, 'app.conf'))).rejects.toThrow();
   });
 
-  it('refuses a binary download before asking for approval', async () => {
-    const { executor, context, approveTransfer, readFile } = await setup();
-    readFile.mockResolvedValueOnce({
-      content: 'a\u0000b',
-      truncated: false,
-      size: 3,
-      mode: 0o644,
+  const binary = Buffer.from([0, 255, 254, 1, 0xc3, 0x28, 10, 13]);
+
+  it('uploads and downloads binary content byte for byte, without showing it', async () => {
+    const { executor, context, root, approveTransfer, uploaded, remote } = await setup();
+    await fs.writeFile(path.join(root, 'app.bin'), binary);
+    const up = await executor.uploadFile({ hosts: ['web-01'], local_path: 'app.bin', remote_path: '/tmp/app.bin' }, context);
+    expect(up.ok).toBe(true);
+    expect(Buffer.concat(uploaded)).toEqual(binary);
+    expect((approveTransfer.mock.calls[0] as unknown[])[6]).toBeUndefined();
+
+    remote.content = binary;
+    const down = await executor.downloadFile({ hosts: ['web-01'], remote_path: '/tmp/app.bin', local_path: 'copy.bin' }, context);
+    expect(down.ok).toBe(true);
+    expect(await fs.readFile(path.join(root, 'copy.bin'))).toEqual(binary);
+  });
+
+  it('reads nothing from the host before a download is approved', async () => {
+    const { executor, context, approveTransfer, downloadFile } = await setup();
+    approveTransfer.mockImplementationOnce(async () => {
+      expect(downloadFile).not.toHaveBeenCalled();
+      return { approved: false, source: 'user' as const };
     });
-    const result = await executor.downloadFile(
-      { hosts: ['web-01'], remote_path: '/etc/blob', local_path: 'blob.bin' },
-      context,
-    );
-    expect(result.ok).toBe(false);
-    expect(result.summary).toMatch(/binary/i);
+    await executor.downloadFile({ hosts: ['web-01'], remote_path: '/etc/app.conf', local_path: 'app.conf' }, context);
+    expect(approveTransfer).toHaveBeenCalledTimes(1);
+    expect(downloadFile).not.toHaveBeenCalled();
+  });
+
+  it('refuses a file above the limit before asking', async () => {
+    const { executor, context, approveTransfer, statFile } = await setup();
+    statFile.mockResolvedValueOnce({ size: 1024 ** 3 + 1, mtimeMs: 1 });
+    const result = await executor.downloadFile({ hosts: ['web-01'], remote_path: '/big', local_path: 'big' }, context);
+    expect(result.summary).toContain('larger than 1073741824 bytes');
     expect(approveTransfer).not.toHaveBeenCalled();
+  });
+
+  it('keeps the local file when a download fails, and audits the failure', async () => {
+    const { executor, context, root, downloadFile, append } = await setup();
+    downloadFile.mockImplementationOnce(async (_host, _path, _stat, write) => {
+      await write(Buffer.from('half'));
+      throw new Error('connection lost');
+    });
+    const result = await executor.downloadFile({ hosts: ['web-01'], remote_path: '/a', local_path: 'deploy.sh' }, context);
+    expect(result).toMatchObject({ ok: false, summary: 'connection lost' });
+    expect(await fs.readFile(path.join(root, 'deploy.sh'), 'utf8')).toContain('echo deploy');
+    expect(await fs.readdir(root)).toEqual(['deploy.sh']);
+    expect(append).toHaveBeenLastCalledWith(expect.objectContaining({ decision: 'allow', exitCode: 1 }));
+  });
+
+  it('keeps a backup, and refuses to replace a local file that changed meanwhile', async () => {
+    const { executor, context, root, approveTransfer } = await setup();
+    const target = path.join(root, 'deploy.sh');
+    const download = () =>
+      executor.downloadFile({ hosts: ['web-01'], remote_path: '/a', local_path: 'deploy.sh' }, context);
+    approveTransfer.mockImplementationOnce(async () => {
+      await fs.writeFile(target, 'edited');
+      return { approved: true, source: 'user' as const };
+    });
+    expect((await download()).summary).toContain('changed during the transfer');
+    expect(await fs.readFile(target, 'utf8')).toBe('edited');
+
+    expect((await download()).ok).toBe(true);
+    expect(await fs.readFile(target, 'utf8')).toBe('old remote');
+    expect(await fs.readFile(`${target}.opsh.bak`, 'utf8')).toBe('edited');
+  });
+
+  it('says when the remote file changed while it was copied', async () => {
+    const { executor, context, remote } = await setup();
+    remote.changed = true;
+    const result = await executor.downloadFile({ hosts: ['web-01'], remote_path: '/var/log/app.log', local_path: 'app.log' }, context);
+    expect(result.results[0]?.stdout).toContain('note: the remote file changed during the transfer');
+  });
+
+  it('does not follow a link out of the workspace in either direction', async () => {
+    const { executor, context, root, uploadFile } = await setup();
+    await fs.symlink('/etc/hostname', path.join(root, 'link'));
+    const up = await executor.uploadFile({ hosts: ['web-01'], local_path: 'link', remote_path: '/tmp/x' }, context);
+    const down = await executor.downloadFile({ hosts: ['web-01'], remote_path: '/a', local_path: 'link' }, context);
+    expect(up.ok || down.ok).toBe(false);
+    expect(uploadFile).not.toHaveBeenCalled();
   });
 
   it('matches a glob whose pattern repeats the search path', async () => {
