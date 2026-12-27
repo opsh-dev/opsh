@@ -45,6 +45,13 @@ export interface HostConfig {
   user: string;
   auth: AuthMethod;
   proxyJump?: string;
+  /**
+   * Local shell command whose standard input and output carry the connection.
+   * Only `hosts.yaml` may set it; a project file cannot.
+   */
+  proxyCommand?: string;
+  /** Name to look up in `known_hosts` instead of the address and port. */
+  hostKeyAlias?: string;
   tags: string[];
   group?: string;
   connect?: 'eager' | 'lazy';

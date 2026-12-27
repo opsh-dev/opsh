@@ -197,6 +197,17 @@ Each command is a supervised run with an id. Start and exit records are written 
 
 `ssh.hostKeyPolicy` defaults to `strict`. `KnownHosts` parses plain, wildcard, negated, and hashed `known_hosts` entries. Unknown keys are refused in strict mode. `accept-new` trusts a first-seen key but still refuses a **changed** key. Like OpenSSH, opsh asks the server for the key types already listed for the host, so a server with several keys is checked against the one you verified. A key marked `@revoked` for the host is refused in both modes, even when another line trusts it. A mismatch is surfaced in the sidebar and connection error text; `opsh` never silently accepts a changed key.
 
+With `hostKeyAlias`, the key is checked under that name instead of the address. The policy is unchanged: an unknown or changed key under the alias is refused in the same way.
+
+### Proxy commands
+
+A host's `proxyCommand` runs a local command each time opsh connects to that host. It is operator configuration, like `ProxyCommand` in `~/.ssh/config`, so it runs without an approval, also in `plan`, and is not written to the audit log.
+
+- Only `hosts.yaml` can set it, including through the import of your own `~/.ssh/config`. A project `opsh.yaml` that sets `proxyCommand` or `hostKeyAlias` is refused, so a cloned repository cannot run a command on connect or have a key recorded under another host's name. No agent tool manages the inventory, but opsh does not protect `hosts.yaml` from ordinary local writes: a write or local command that you approve can change it, so review one that touches opsh's configuration.
+- Host, user, port, and name are placed in the command only when they contain no shell characters and do not start with `-`. This also covers a project host that jumps through one of your hosts with a crafted user name.
+- The command runs in the home directory, not in the workspace, and without a terminal, so it cannot read what you type or draw over an approval. Its error output is shown with control characters made visible.
+- It has your privileges and the full environment of opsh, and is not sandboxed.
+
 ### Audit
 
 Every gated action is appended to `~/.local/share/opsh/audit.jsonl` as JSON Lines: executed commands, denied commands, target-containment blocks, file reads, file writes, deletes, moves, mkdir, transfers, and local commands. Each record carries the task id, host, scope (`local`, `remote`, or `transfer`), redacted command or path, risk, approval source, decision (`allow` or `deny` after the ask is resolved), classifier rule, capability-policy rule, capabilities, the approved plan hash when one exists, exit code, duration, timeout flag, redacted prompt, and cwd. The file is created with mode `0600`. Task history files containing fuller output are also `0600`. Auditing cannot be disabled.

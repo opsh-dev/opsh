@@ -20,6 +20,8 @@ function values(overrides: Partial<HostFormValues> = {}): HostFormValues {
     tags: '',
     group: '',
     proxyJump: '',
+    proxyCommand: '',
+    hostKeyAlias: '',
     ...overrides,
   };
 }

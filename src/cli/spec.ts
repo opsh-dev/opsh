@@ -135,6 +135,7 @@ export const COMMAND_SPECS: readonly CliCommandSpec[] = [
           { flags: '--name <name> --address <host> --user <user> [--port 22]' },
           { flags: '--tags web,prod --group eu-west --key ~/.ssh/id_ed25519' },
           { flags: '--password | --keyboard-interactive | --agent --proxy-jump bastion' },
+          { flags: '--proxy-command "nc -X 5 -x proxy:1080 %h %p" --host-key-alias <name>' },
           { flags: '--platform auto|linux|darwin|freebsd|windows|esxi|ios|junos|generic' },
           { flags: '--shell sh|bash|powershell|cmd|vendor' },
           { flags: '--allow-command "show version,show ip interface brief"' },

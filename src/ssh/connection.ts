@@ -15,6 +15,7 @@ import type {
 import { resolveTargetProfile, type TargetProfile } from '../core/profile.js';
 import { CappedText } from './capture.js';
 import { KnownHosts, keyTypeFromBlob, hostKeyErrorMessage, type HostKeyVerification } from './knownHosts.js';
+import { ProxyCommandStream } from './proxyCommand.js';
 import { resolveProxyJump } from './proxyJump.js';
 import { killScript } from './remoteKill.js';
 import {
@@ -164,6 +165,7 @@ export class SshConnection {
   private client?: SshClient;
   private connected = false;
   private jumpClients: SshClient[] = [];
+  private proxyCommand?: ProxyCommandStream;
   private lastHostKey?: HostKeyVerification;
   /** Aborted by `close()`, so a pending login and its prompts end with it. */
   private connecting?: AbortController;
@@ -188,6 +190,13 @@ export class SshConnection {
     this.connecting = connecting;
     try {
       await this.login(connecting.signal);
+    } catch (error) {
+      const proxy = this.endProxyCommand();
+      // The proxy usually knows why the server was not reached.
+      if (proxy?.detail && error instanceof Error && !(error instanceof SshAuthError || error instanceof SshHostKeyError)) {
+        if (!error.message.includes(proxy.detail)) error.message += `${proxy.detail}`;
+      }
+      throw error;
     } finally {
       if (this.connecting === connecting) this.connecting = undefined;
     }
@@ -197,6 +206,9 @@ export class SshConnection {
     const ssh2 = await loadSsh2();
     const proxies = this.host.proxyJump ? resolveProxyJump(this.host.proxyJump, this.hostMap) : [];
     let sock: any;
+    // Later hops are reached through the first one, so only its command applies.
+    const first = proxies[0] ?? this.host;
+    if (first.proxyCommand) sock = this.proxyCommand = new ProxyCommandStream(first);
     for (const [index, proxy] of proxies.entries()) {
       const jumpClient = this.makeClient(ssh2);
       await this.connectClient(jumpClient, proxy, sock, signal);
@@ -217,8 +229,16 @@ export class SshConnection {
     this.connected = true;
     client.on('close', () => {
       this.connected = false;
+      this.endProxyCommand();
       this.events.emit('close');
     });
+  }
+
+  private endProxyCommand(): ProxyCommandStream | undefined {
+    const proxy = this.proxyCommand;
+    this.proxyCommand = undefined;
+    proxy?.destroy();
+    return proxy;
   }
 
   private makeClient(ssh2: Ssh2): SshClient {
@@ -231,7 +251,10 @@ export class SshConnection {
     sock: any,
     signal: AbortSignal,
   ): Promise<void> {
-    const algorithms = preferKnownKeyTypes(await this.knownHosts.keyTypes(target.address, target.port));
+    // OpenSSH looks an alias up as it is, without the port.
+    const [keyHost, keyPort] = target.hostKeyAlias ? [target.hostKeyAlias, 22] : [target.address, target.port];
+    const proxied = Boolean(target.hostKeyAlias || target.proxyCommand);
+    const algorithms = preferKnownKeyTypes(await this.knownHosts.keyTypes(keyHost, keyPort));
     const config: ConnectConfig = {
       host: target.address,
       port: target.port,
@@ -244,12 +267,12 @@ export class SshConnection {
       ...(algorithms ? { algorithms } : {}),
       hostVerifier: (key: Buffer, callback: (valid: boolean) => void) => {
         void this.knownHosts
-          .verify(target.address, target.port, key)
+          .verify(keyHost, keyPort, key, proxied)
           .then(async (verification) => {
             this.lastHostKey = verification;
             if (verification.status === 'match') return callback(true);
             if (verification.status === 'unknown' && this.sshConfig.hostKeyPolicy === 'accept-new') {
-              await this.knownHosts.trust(target.address, target.port, key, keyTypeFromBlob(key));
+              await this.knownHosts.trust(keyHost, keyPort, key, keyTypeFromBlob(key));
               // Trusted now, so a later login failure is not a host key failure.
               this.lastHostKey = { ...verification, status: 'match' };
               return callback(true);
@@ -382,7 +405,9 @@ export class SshConnection {
           finish(new SshHostKeyError(hostKeyErrorMessage(this.lastHostKey!)));
           return;
         }
-        if (error.level === 'client-authentication' || /authentication methods failed|authentication failed/i.test(error.message)) {
+        // A proxy command can fail with its own authentication message.
+        const fromSocket = error.level === 'client-socket';
+        if (error.level === 'client-authentication' || (!fromSocket && /authentication methods failed|authentication failed/i.test(error.message))) {
           finish(new SshAuthError(`opsh: authentication failed for ${target.name} (${target.user}@${target.address}:${target.port}).`, target.name));
           return;
         }
@@ -1396,5 +1421,6 @@ export class SshConnection {
         }
       });
     }
+    this.endProxyCommand();
   }
 }

@@ -6,6 +6,7 @@ import {
   saveHostsFile,
 } from '../../config/loader.js';
 import { importSshConfig } from '../../config/sshConfig.js';
+import { isHostKeyAlias } from '../../config/hostKeyAlias.js';
 import { hostsPath } from '../../util/paths.js';
 import { fail } from '../../startup.js';
 import type { AuthMethod, HostConfig, HostPlatform, TargetPlatform, TargetShell } from '../../config/types.js';
@@ -67,8 +68,8 @@ export async function cmdHostsImport(args: string[]): Promise<void> {
     }
     // SSH config only describes the connection. Tags, group, platform, shell,
     // and everything else set in opsh stay, because targets depend on them.
-    const { proxyJump: _replaced, ...kept } = existing;
-    const { address, port, user, proxyJump } = host;
+    const { proxyJump: _jump, proxyCommand: _command, hostKeyAlias: _alias, ...kept } = existing;
+    const { address, port, user, proxyJump, proxyCommand, hostKeyAlias } = host;
     byName.set(host.name, {
       ...kept,
       address,
@@ -76,6 +77,8 @@ export async function cmdHostsImport(args: string[]): Promise<void> {
       user,
       auth: updatedAuth(existing.auth, host.auth),
       ...(proxyJump ? { proxyJump } : {}),
+      ...(proxyCommand ? { proxyCommand } : {}),
+      ...(hostKeyAlias ? { hostKeyAlias } : {}),
     });
   }
   const hosts = [...byName.values()];
@@ -105,6 +108,16 @@ export async function cmdHostsAdd(args: string[]): Promise<void> {
   else if (flags.has('password')) auth = { type: 'password' };
   else if (flags.has('keyboard-interactive')) auth = { type: 'keyboard-interactive' };
   else if (flags.has('agent')) auth = { type: 'agent' };
+
+  const text = (flag: string): string | undefined => {
+    const value = flags.get(flag);
+    return typeof value === 'string' ? value : undefined;
+  };
+  const proxyJump = text('proxy-jump');
+  const proxyCommand = text('proxy-command');
+  const hostKeyAlias = text('host-key-alias');
+  if (proxyJump && proxyCommand) fail('opsh: use either --proxy-jump or --proxy-command, not both.');
+  if (hostKeyAlias && !isHostKeyAlias(hostKeyAlias)) fail('opsh: --host-key-alias must be a plain name, without spaces or wildcards.');
 
   const file = await loadHostsFile();
   const index = file.hosts.findIndex((entry) => entry.name === name);
@@ -148,7 +161,9 @@ export async function cmdHostsAdd(args: string[]): Promise<void> {
       .map((tag) => tag.trim())
       .filter(Boolean),
     ...(typeof flags.get('group') === 'string' ? { group: String(flags.get('group')) } : {}),
-    ...(typeof flags.get('proxy-jump') === 'string' ? { proxyJump: String(flags.get('proxy-jump')) } : {}),
+    ...(proxyJump ? { proxyJump } : {}),
+    ...(proxyCommand ? { proxyCommand } : {}),
+    ...(hostKeyAlias ? { hostKeyAlias } : {}),
     ...normalizeHostTarget({ platform, shell, commandAllowlist: allowCommands }),
   };
   if (index >= 0) file.hosts[index] = host;
@@ -264,7 +279,7 @@ export async function cmdHostsList(): Promise<void> {
     process.stdout.write(
       `${host.name.padEnd(18)} ${`${host.user}@${host.address}:${host.port}`.padEnd(36)} ${auth.padEnd(20)} platform=${profile.padEnd(18)} tags=${host.tags.join(',') || '-'} group=${host.group ?? '-'}${
         host.proxyJump ? ` jump=${host.proxyJump}` : ''
-      }\n`,
+      }${host.proxyCommand ? ` proxy=${JSON.stringify(host.proxyCommand)}` : ''}${host.hostKeyAlias ? ` key-alias=${host.hostKeyAlias}` : ''}\n`,
     );
   }
   if (loaded.projectFile) process.stdout.write(`opsh: project overrides active from ${loaded.projectFile}\n`);

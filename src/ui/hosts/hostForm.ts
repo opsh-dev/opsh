@@ -18,6 +18,8 @@ export interface HostFormValues {
   tags: string;
   group: string;
   proxyJump: string;
+  proxyCommand: string;
+  hostKeyAlias: string;
 }
 
 export const HOST_AUTH_OPTIONS = [
@@ -44,6 +46,8 @@ const HOST_FORM_KEYS: Array<keyof HostFormValues> = [
   'tags',
   'group',
   'proxyJump',
+  'proxyCommand',
+  'hostKeyAlias',
 ];
 
 /** Fields shown for the selected auth method and platform. */

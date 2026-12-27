@@ -3,6 +3,7 @@ import path from 'node:path';
 import YAML from 'yaml';
 import { z } from 'zod';
 import { DEFAULT_CONFIG, DEFAULT_RISK_RULES, CONFIG_TEMPLATE, CONFIG_FORMAT, HOSTS_FORMAT } from './defaults.js';
+import { isHostKeyAlias } from './hostKeyAlias.js';
 import {
   configDir,
   configPath,
@@ -199,6 +200,12 @@ const hostSchema = z
     user: z.string().min(1),
     auth: authSchema,
     proxyJump: z.string().min(1).optional(),
+    proxyCommand: z
+      .string()
+      .min(1)
+      .regex(/^[^\r\n\0]*$/, 'must be one line')
+      .optional(),
+    hostKeyAlias: z.string().refine(isHostKeyAlias, 'must be a plain name, without spaces or wildcards').optional(),
     tags: z.array(z.string().min(1)).default([]),
     group: z.string().min(1).optional(),
     connect: z.enum(['eager', 'lazy']).optional(),
@@ -206,7 +213,11 @@ const hostSchema = z
     shell: z.enum(TARGET_SHELLS).optional(),
     commandAllowlist: z.array(z.string().min(1)).optional(),
   })
-  .strict();
+  .strict()
+  .refine((host) => !(host.proxyJump && host.proxyCommand), {
+    path: ['proxyCommand'],
+    message: 'use either proxyJump or proxyCommand, not both',
+  });
 
 const hostsFileSchema = z
   .object({
@@ -441,6 +452,14 @@ export async function loadProjectHosts(cwd = process.cwd()): Promise<HostConfig[
   if (hosts === undefined) return [];
   const parsed = z.array(hostSchema).safeParse(hosts);
   if (!parsed.success) throw formatZodError(parsed.error, file);
+  // A project comes from someone else: it must not run local commands when a
+  // host connects, or record a key under another host's name.
+  for (const host of parsed.data) {
+    const field = host.proxyCommand ? 'proxyCommand' : host.hostKeyAlias ? 'hostKeyAlias' : undefined;
+    if (field) {
+      throw new UserError(`opsh: ${file}: host "${host.name}" sets ${field}, which is only allowed in ${hostsPath()}.`);
+    }
+  }
   return parsed.data;
 }
 

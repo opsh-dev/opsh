@@ -466,6 +466,8 @@ export class InteractionController {
       tags: existing?.tags.join(',') ?? '',
       group: existing?.group ?? defaults?.group ?? '',
       proxyJump: existing?.proxyJump ?? '',
+      proxyCommand: existing?.proxyCommand ?? '',
+      hostKeyAlias: existing?.hostKeyAlias ?? '',
     };
     this.enqueueInteraction({
       type: 'host-form',

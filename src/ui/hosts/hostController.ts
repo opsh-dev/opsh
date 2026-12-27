@@ -1,4 +1,5 @@
 import type { HostConfig, HostPlatform, TargetShell } from '../../config/types.js';
+import { isHostKeyAlias } from '../../config/hostKeyAlias.js';
 import {
   normalizeHostTarget,
   parseCommandAllowlist,
@@ -54,6 +55,17 @@ export class HostController {
       this.deps.error('Key auth requires a key path.');
       return;
     }
+    const proxyJump = values.proxyJump.trim();
+    const proxyCommand = values.proxyCommand.trim();
+    const hostKeyAlias = values.hostKeyAlias.trim();
+    if (proxyJump && proxyCommand) {
+      this.deps.error('Use either a proxy jump or a proxy command, not both.');
+      return;
+    }
+    if (hostKeyAlias && !isHostKeyAlias(hostKeyAlias)) {
+      this.deps.error('The host key alias must be a plain name, without spaces or wildcards.');
+      return;
+    }
     const platform = values.platform as HostPlatform;
     const shell = values.shell.trim() ? (values.shell as TargetShell) : undefined;
     const validationError = validateHostTarget(values.platform, shell);
@@ -80,7 +92,9 @@ export class HostController {
             : values.auth === 'keyboard-interactive'
               ? { type: 'keyboard-interactive' }
               : { type: 'agent' },
-      ...(values.proxyJump.trim() ? { proxyJump: values.proxyJump.trim() } : {}),
+      ...(proxyJump ? { proxyJump } : {}),
+      ...(proxyCommand ? { proxyCommand } : {}),
+      ...(hostKeyAlias ? { hostKeyAlias } : {}),
       ...normalizeHostTarget({ platform, shell, commandAllowlist }),
       tags: values.tags
         .split(',')

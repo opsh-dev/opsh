@@ -263,11 +263,26 @@ describe('ssh config includes', () => {
       ].join('\n'),
     });
     expect(hosts.map((host) => host.proxyJump)).toEqual([undefined, undefined, 'gw', undefined]);
-    expect(warnings).toEqual([
-      'Match blocks are not supported; their settings were ignored',
-      'ProxyCommand is not supported, so these hosts connect directly; use ProxyJump instead: a, b',
-      'HostKeyAlias is not supported; known_hosts must list the address of: b',
-    ]);
+    expect(hosts.map((host) => host.proxyCommand)).toEqual(['ssh -W %h:%p gw', 'nc %h %p', undefined, undefined]);
+    expect(hosts.map((host) => host.hostKeyAlias)).toEqual([undefined, 'real-b', undefined, undefined]);
+    expect(warnings).toEqual(['Match blocks are not supported; their settings were ignored']);
+  });
+
+  it('keeps a ProxyCommand exactly as written and skips an unusable HostKeyAlias', async () => {
+    const { hosts, warnings } = await importHome({
+      config: [
+        'Host a',
+        `  ProxyCommand = sh -c "aws ssm start-session --target %h --parameters 'portNumber=%p' # x"`,
+        '  ProxyCommand ignored',
+        '  HostKeyAlias *',
+        '',
+      ].join('\n'),
+    });
+    expect(hosts[0]?.proxyCommand).toBe(
+      `sh -c "aws ssm start-session --target %h --parameters 'portNumber=%p' # x"`,
+    );
+    expect(hosts[0]?.hostKeyAlias).toBeUndefined();
+    expect(warnings).toEqual(['HostKeyAlias * of a was skipped: it is not a plain name']);
   });
 
   it('limits an include inside a Host block to that host', async () => {
