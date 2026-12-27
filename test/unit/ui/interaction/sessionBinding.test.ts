@@ -32,6 +32,7 @@ function setup(titles: Record<string, string> = {}, sessionId = 'ses_a') {
     renameGroup: vi.fn(),
     deleteGroup: vi.fn(),
     saveHostForm: vi.fn(),
+    isProjectHost: () => false,
     getPrivateKeys: () => [],
     setPrivateKeys: vi.fn(),
     isInitialized: () => false,

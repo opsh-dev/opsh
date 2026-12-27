@@ -22,6 +22,11 @@ export interface HostFormValues {
   hostKeyAlias: string;
 }
 
+/** Connections use the project's entry, so a change made here would have no effect. */
+export function projectHostError(name: string): string {
+  return `Host ${name} is defined in the project opsh.yaml. Edit that file to change it.`;
+}
+
 export const HOST_AUTH_OPTIONS = [
   'agent',
   'key',

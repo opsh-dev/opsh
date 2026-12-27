@@ -112,6 +112,8 @@ export interface LoadedWorkspace {
   groups: string[];
   privateKeys: string[];
   projectHostNames: Set<string>;
+  /** Entries of `hosts.yaml` that a project host of the same name replaces. */
+  shadowedHosts: HostConfig[];
   redactor: Redactor;
   savedState: OpshState;
   catalogStatus: CatalogLoadResult;
@@ -142,6 +144,7 @@ export async function loadWorkspace(
     groups: latest.groups ?? [],
     privateKeys: await discoverPrivateKeys().catch(() => []),
     projectHostNames,
+    shadowedHosts: latest.hosts.filter((host) => projectHostNames.has(host.name)),
     redactor: new Redactor(config.app.redactionPatterns),
     savedState: await loadState(),
     catalogStatus,

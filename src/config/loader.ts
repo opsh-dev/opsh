@@ -438,6 +438,27 @@ export function mergeHosts(
   return [...byName.values()];
 }
 
+/**
+ * The part of a merged inventory that belongs in `hosts.yaml`: no project
+ * host, and the user's own entries that project hosts replace (`shadowed`)
+ * as they were loaded.
+ */
+export function userHosts(
+  merged: HostConfig[],
+  projectNames: ReadonlySet<string>,
+  shadowed: readonly HostConfig[],
+): HostConfig[] {
+  const kept = new Map(shadowed.map((host) => [host.name, host]));
+  const hosts: HostConfig[] = [];
+  for (const host of merged) {
+    const own = projectNames.has(host.name) ? kept.get(host.name) : host;
+    if (own) hosts.push(own);
+    kept.delete(host.name);
+  }
+  // A project host removed from the list for this session still hides its entry.
+  return [...hosts, ...kept.values()];
+}
+
 export async function loadProjectHosts(cwd = process.cwd()): Promise<HostConfig[]> {
   const file = projectConfigPath(cwd);
   let raw: unknown;

@@ -10,7 +10,7 @@ import { renameTargetHost } from './targetRename.js';
 import type { HostConnections } from '../remote/types.js';
 import type { UiErrorDeps, UiNoticeDeps, UiStateDeps } from '../controllerDeps.js';
 import type { Tone } from '../format.js';
-import { HOST_AUTH_OPTIONS, type HostAuthOption, type HostFormValues } from './hostForm.js';
+import { HOST_AUTH_OPTIONS, projectHostError, type HostAuthOption, type HostFormValues } from './hostForm.js';
 import type { Interaction } from '../interaction/types.js';
 
 export interface HostControllerDeps extends UiStateDeps, UiNoticeDeps, UiErrorDeps {
@@ -79,6 +79,14 @@ export class HostController {
       this.deps.error(`A host named ${values.name} already exists.`);
       return;
     }
+    // Also a name whose project host was removed from the list for this session.
+    const projectName = [originalName, values.name.trim()].find(
+      (name) => name !== undefined && this.deps.projectHostNames().has(name),
+    );
+    if (projectName !== undefined) {
+      this.deps.error(projectHostError(projectName));
+      return;
+    }
     const host: HostConfig = {
       name: values.name.trim(),
       address: values.address.trim(),
@@ -120,12 +128,6 @@ export class HostController {
     } else {
       hosts.push(host);
       manager.addHost(host);
-    }
-    if (this.deps.projectHostNames().has(originalName ?? '') || this.deps.projectHostNames().has(host.name)) {
-      this.announce(
-        `Host ${host.name} also exists in the project opsh.yaml, which has higher precedence. Edit that file for the change to persist.`,
-        'warn',
-      );
     }
     void this.deps.persistHosts();
     this.deps.syncHosts();

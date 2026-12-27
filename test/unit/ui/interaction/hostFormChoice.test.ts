@@ -43,6 +43,7 @@ function setup() {
     renameGroup: vi.fn(),
     deleteGroup: vi.fn(),
     saveHostForm: vi.fn(),
+    isProjectHost: () => false,
     getPrivateKeys: () => [],
     setPrivateKeys: vi.fn(),
     isInitialized: () => false,

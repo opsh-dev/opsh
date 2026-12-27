@@ -186,7 +186,7 @@ When `hosts add` updates an existing host, omitted `--platform`, `--shell`, and 
 
 `opsh hosts detect <name>` connects and runs fixed, read-only probes (`uname -s`, `cmd /c ver`, and the PowerShell OS platform value) through a raw SSH channel, then prints the `platform` and `shell` to set. `--write` stores the detected platform in `hosts.yaml`. It is operator-initiated, never an agent tool, and detection is recorded in the audit log. It intentionally does not guess IOS/Junos: those still need an explicit `platform`. It also cannot bypass password/key prompts, so use key or agent auth for non-interactive detection.
 
-Project-local `hosts:` entries in `./opsh.yaml` are merged over `hosts.yaml` by name; the project entry wins.
+Project-local `hosts:` entries in `./opsh.yaml` are merged over `hosts.yaml` by name; the project entry wins. It is never written to `hosts.yaml`: the TUI cannot edit a project host, and moving one to another group or deleting it lasts until opsh restarts. An entry of your own that a project host replaces stays in `hosts.yaml` unchanged.
 
 ## Editing hosts
 

@@ -67,6 +67,7 @@ describe('host form proxy fields', () => {
       update: (patch: Partial<UIState>) => {
         state = { ...state, ...patch };
       },
+      isProjectHost: () => false,
       getPrivateKeys: () => [],
       isInitialized: () => false,
       setSessionAttention: vi.fn(),

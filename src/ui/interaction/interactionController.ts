@@ -6,6 +6,7 @@ import {
   HOST_PLATFORM_OPTIONS,
   HOST_SHELL_OPTIONS,
   hostFormFields,
+  projectHostError,
   type HostAuthOption,
   type HostFormValues,
 } from '../hosts/hostForm.js';
@@ -24,6 +25,8 @@ export interface InteractionDeps extends UiStateDeps, UiNoticeDeps, UiErrorDeps 
   renameGroup: (oldName: string, name: string) => void;
   deleteGroup: (name: string) => void;
   saveHostForm: (mode: 'add' | 'edit', originalName: string | undefined, values: HostFormValues) => void;
+  /** Hosts from the project `opsh.yaml`, which the form cannot change. */
+  isProjectHost: (name: string) => boolean;
   getPrivateKeys: () => string[];
   setPrivateKeys: (keys: string[]) => void;
   isInitialized: () => boolean;
@@ -449,6 +452,10 @@ export class InteractionController {
         : undefined;
     if (mode === 'edit' && defaults?.host && !existing) {
       this.deps.error(`Host ${defaults.host} no longer exists.`);
+      return;
+    }
+    if (existing && this.deps.isProjectHost(existing.name)) {
+      this.deps.error(projectHostError(existing.name));
       return;
     }
     const auth = existing?.auth;
