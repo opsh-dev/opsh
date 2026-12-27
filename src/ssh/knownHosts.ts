@@ -123,7 +123,8 @@ export class KnownHosts {
     ];
   }
 
-  async verify(host: string, port: number, key: Buffer): Promise<HostKeyVerification> {
+  /** `proxied`: ssh-keyscan cannot fetch this key, because the host has an alias or a proxy command. */
+  async verify(host: string, port: number, key: Buffer, proxied = false): Promise<HostKeyVerification> {
     const entries = await this.load();
     const matches = entries.filter((entry) => entryMatches(entry, host, port));
     // As in OpenSSH, a revoked key is refused even when another line lists it.
@@ -141,9 +142,11 @@ export class KnownHosts {
         status: 'unknown',
         expectedFingerprints: [],
         message:
-          this.policy === 'strict'
-            ? `Host key for ${host}:${port} is not in ${this.file}. Add it with "ssh-keyscan -p ${port} ${host} >> ${this.file}" after verifying it out of band.`
-            : `First-seen host key for ${host}:${port} will be trusted (accept-new).`,
+          this.policy === 'strict' && proxied
+            ? `Host key for ${host}${port === 22 ? '' : `:${port}`} is not in ${this.file}. The server presented ${sha256Fingerprint(key)}. After verifying it out of band, record it by connecting once with ssh.`
+            : this.policy === 'strict'
+              ? `Host key for ${host}:${port} is not in ${this.file}. Add it with "ssh-keyscan -p ${port} ${host} >> ${this.file}" after verifying it out of band.`
+              : `First-seen host key for ${host}:${port} will be trusted (accept-new).`,
       };
     }
     const matching = candidates.filter((entry) => entry.key.equals(key));

@@ -1,5 +1,5 @@
 import type { HostConfig, OpshConfig } from '../config/types.js';
-import { saveHostsFile } from '../config/loader.js';
+import { saveHostsFile, userHosts } from '../config/loader.js';
 import { Redactor } from '../safety/redaction.js';
 import { modelApiKeyEnv, modelDisplay, modelKeySource } from '../llm/registry.js';
 import { refreshModelCatalogIfStale } from '../llm/catalogSource.js';
@@ -150,6 +150,7 @@ export class AppController {
     renameGroup: (oldName, name) => this.hostsUi.renameGroup(oldName, name),
     deleteGroup: (name) => this.hostsUi.deleteGroup(name),
     saveHostForm: (mode, originalName, values) => this.hostsUi.saveHostForm(mode, originalName, values),
+    isProjectHost: (name) => this.projectHostNames.has(name),
     getPrivateKeys: () => this.privateKeys,
     setPrivateKeys: (keys) => {
       this.privateKeys = keys;
@@ -329,6 +330,7 @@ export class AppController {
   private pendingRunbookSave?: { draft: RunbookDraft; suggestedId: string };
   private privateKeys: string[] = [];
   private projectHostNames = new Set<string>();
+  private shadowedHosts: HostConfig[] = [];
   private seenHostErrors = new Set<string>();
   private cancelArmTimer?: ReturnType<typeof setTimeout>;
 
@@ -442,6 +444,7 @@ export class AppController {
       this.mcpStatus = undefined;
       this.warnings = [...services.warnings, ...themeLoad.warnings];
       this.projectHostNames = services.projectHostNames;
+      this.shadowedHosts = services.shadowedHosts;
       this.hostConfigs = services.hostConfigs;
       this.groups = services.groups;
       this.privateKeys = services.privateKeys;
@@ -1297,7 +1300,7 @@ export class AppController {
 
   private async persistHosts(): Promise<void> {
     try {
-      await saveHostsFile(this.hostConfigs, this.groups);
+      await saveHostsFile(userHosts(this.hostConfigs, this.projectHostNames, this.shadowedHosts), this.groups);
       await this.daemonUi?.refreshContext();
     } catch (error) {
       this.error(`Could not save hosts.yaml: ${(error as Error).message}`);

@@ -161,4 +161,27 @@ describe('host CLI target metadata', () => {
     const { proxyJump: _removed, ...kept } = web;
     expect(await storedHost('web')).toEqual({ ...kept, address: '10.0.0.5', port: 22, user: 'deploy' });
   });
+
+  it('stores proxy command and host key alias, and updates them on import', async () => {
+    await cmdHostsAdd([
+      '--name', 'web', '--address', '10.0.0.1', '--user', 'ops',
+      '--proxy-command', 'nc %h %p', '--host-key-alias', 'web-key',
+    ]);
+    expect(await storedHost('web')).toMatchObject({ proxyCommand: 'nc %h %p', hostKeyAlias: 'web-key' });
+
+    const config = path.join(home, '.ssh', 'config');
+    await fs.mkdir(path.dirname(config), { recursive: true });
+    await fs.writeFile(config, 'Host web\n  ProxyCommand relay "%h" %p\n  HostKeyAlias other\n');
+    await cmdHostsImport([]);
+    expect(await storedHost('web')).toMatchObject({ proxyCommand: 'nc %h %p' });
+    await cmdHostsImport(['--update']);
+    expect(await storedHost('web')).toMatchObject({ proxyCommand: 'relay "%h" %p', hostKeyAlias: 'other' });
+
+    await fs.writeFile(config, 'Host web\n  ProxyJump gw\n');
+    await cmdHostsImport(['--update']);
+    const jumped = await storedHost('web');
+    expect(jumped).toMatchObject({ proxyJump: 'gw' });
+    expect(jumped).not.toHaveProperty('proxyCommand');
+    expect(jumped).not.toHaveProperty('hostKeyAlias');
+  });
 });

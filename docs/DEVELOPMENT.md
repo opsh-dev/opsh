@@ -64,7 +64,7 @@ src/
   core/           target resolution, groups, local workspace, shared task and approval types,
                   and the observer-only hook registry (core/hooks.ts)
   safety/         risk classifier, capability policy, path rules, approvals, redaction, hash-chained audit, sudo
-  ssh/            ssh2 connection manager, jump hosts, known hosts, operator PTY
+  ssh/            ssh2 connection manager, jump hosts, proxy commands, known hosts, operator PTY
   tools/          tool facade, target enforcement
     executor/     run_command, file backend/operations, ask/plan/summarize handlers, shared result/audit/diff helpers
     runs/         run supervisor (ids, lifecycle, stop) and durable run journal

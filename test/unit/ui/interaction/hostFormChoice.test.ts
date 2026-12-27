@@ -20,6 +20,8 @@ function values(overrides: Partial<HostFormValues> = {}): HostFormValues {
     tags: '',
     group: '',
     proxyJump: '',
+    proxyCommand: '',
+    hostKeyAlias: '',
     ...overrides,
   };
 }
@@ -41,6 +43,7 @@ function setup() {
     renameGroup: vi.fn(),
     deleteGroup: vi.fn(),
     saveHostForm: vi.fn(),
+    isProjectHost: () => false,
     getPrivateKeys: () => [],
     setPrivateKeys: vi.fn(),
     isInitialized: () => false,

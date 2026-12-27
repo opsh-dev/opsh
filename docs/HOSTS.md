@@ -59,6 +59,15 @@ hosts:
     auth:
       type: agent
     proxyJump: bastion
+
+  - name: ssm-app
+    address: i-0123456789abcdef0
+    user: ec2-user
+    auth:
+      type: key
+      keyPath: ~/.ssh/id_ed25519
+    proxyCommand: aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters portNumber=%p
+    hostKeyAlias: app-prod
 ```
 
 Fields:
@@ -72,6 +81,8 @@ Fields:
 | `user` | yes | SSH user. |
 | `auth` | yes | See authentication below. |
 | `proxyJump` | no | Configured host name, `user@address:port`, or a comma-separated chain. |
+| `proxyCommand` | no | Local command that carries the connection. Not together with `proxyJump`. See [proxy commands](#proxy-commands). |
+| `hostKeyAlias` | no | Name to look up in `known_hosts` instead of the address and port. See [host keys](#host-keys). |
 | `tags` | no | List of strings used by `tag:` targets. |
 | `group` | no | Group name used by `group:` targets. |
 | `connect` | no | `eager` or `lazy`; overrides `app.connectMode` for this host. |
@@ -143,9 +154,20 @@ opsh hosts import --update
 - `Include` files are read in place, with the same rules as OpenSSH: `*`, `?`, and `[...]` wildcards, several paths on one line, `~`, and relative paths starting at `~/.ssh`. An `Include` inside a `Host` block applies only to that host. Missing files are ignored; files that cannot be read, include themselves, or use `%` tokens or `${VAR}` in the path are skipped with a warning.
 - `ProxyJump` keeps every hop with its user and port, for example `ops@b1:2222,b2`. A hop that names a host in the inventory uses that host's settings; a user or port in the hop overrides them. If an earlier opsh version imported a shortened value, run `opsh hosts import --update`.
 - `HostName` expands `%h`, and `IdentityFile` expands `%d`, `%h`, `%n`, `%p`, `%r`, and `%u`. A host in opsh has one key: the first `IdentityFile` that exists is used, with a warning when there are several. `IdentityFile none` adds no key, and a host without any key uses the agent.
-- `ProxyCommand` and `HostKeyAlias` are not supported. The import names the hosts that use them: a `ProxyCommand` host connects directly unless you set a proxy jump, and a `HostKeyAlias` host needs its address in `known_hosts`. When a host sets both `ProxyJump` and `ProxyCommand`, the first one read counts, as in OpenSSH.
+- `ProxyCommand` is imported as it is written, and `HostKeyAlias` too. Hosts imported by an earlier opsh version connect directly until you run `opsh hosts import --update`. When a host sets both `ProxyJump` and `ProxyCommand`, the first one read counts, as in OpenSSH.
 - Values follow OpenSSH's first-match rule: the first value found while reading the file wins. Put specific `Host` entries before general `Host *` defaults, or override the value in the specific entry.
 - Newly imported hosts are marked `platform: auto`, so opsh detects their platform when they connect. Edit `platform`/`shell` if you prefer a fixed profile, or run `opsh hosts detect <name> --write`.
+
+### Proxy commands
+
+`proxyCommand` runs a command on this machine and speaks SSH over its standard input and output, like OpenSSH's `ProxyCommand`. Use it for AWS Session Manager, `cloudflared`, SOCKS or HTTP proxies, and similar tools. Prefer `proxyJump` for a plain SSH bastion.
+
+- `%h`, `%p`, `%r`, and `%n` become the host's address, port, user, and name; `%%` is a percent sign. A value with spaces or shell characters is refused instead of being placed in the command.
+- The command runs in your `$SHELL` (`cmd.exe` on Windows), in your home directory, with the environment of opsh. With the [background daemon](DAEMON.md) that is the daemon's environment, so start the daemon from a shell that has, for example, `AWS_PROFILE`.
+- It has no terminal, so it cannot ask questions. Log in to the tool first, for example with `aws sso login`. If it fails, its error output is shown with the connection error.
+- opsh starts it on each connection attempt and ends it, with the processes it started, when the connection closes.
+- When a `proxyJump` chain is used, only the first hop's `proxyCommand` runs; the other hops are reached through it.
+- Only `hosts.yaml` can set `proxyCommand` and `hostKeyAlias`. A project `opsh.yaml` that sets either is refused.
 
 Other host commands:
 
@@ -156,6 +178,7 @@ opsh hosts detect web-01
 opsh hosts detect web-01 --write
 opsh hosts add --name win-dc-01 --address 10.0.0.30 --user administrator --key ~/.ssh/id_ed25519 --platform windows --shell powershell --tags windows,dc
 opsh hosts add --name edge-router --address 10.0.0.1 --user ops --key ~/.ssh/id_ed25519 --platform ios --allow-command "show version,show ip interface brief"
+opsh hosts add --name web-02 --address web-02.internal --user deploy --proxy-command "nc -X 5 -x proxy:1080 %h %p" --host-key-alias web-02
 opsh hosts remove web-01
 ```
 
@@ -163,7 +186,7 @@ When `hosts add` updates an existing host, omitted `--platform`, `--shell`, and 
 
 `opsh hosts detect <name>` connects and runs fixed, read-only probes (`uname -s`, `cmd /c ver`, and the PowerShell OS platform value) through a raw SSH channel, then prints the `platform` and `shell` to set. `--write` stores the detected platform in `hosts.yaml`. It is operator-initiated, never an agent tool, and detection is recorded in the audit log. It intentionally does not guess IOS/Junos: those still need an explicit `platform`. It also cannot bypass password/key prompts, so use key or agent auth for non-interactive detection.
 
-Project-local `hosts:` entries in `./opsh.yaml` are merged over `hosts.yaml` by name; the project entry wins.
+Project-local `hosts:` entries in `./opsh.yaml` are merged over `hosts.yaml` by name; the project entry wins. It is never written to `hosts.yaml`: the TUI cannot edit a project host, and moving one to another group or deleting it lasts until opsh restarts. An entry of your own that a project host replaces stays in `hosts.yaml` unchanged.
 
 ## Editing hosts
 
@@ -200,6 +223,8 @@ In the sidebar:
 
 - `strict` — unknown and changed keys are refused.
 - `accept-new` — a first-seen key is appended to `known_hosts`; a **changed** key is still refused.
+
+With `hostKeyAlias`, the key is checked and recorded under that name, without a port, as OpenSSH does. This suits addresses that change or are shared, such as a forwarded port on `127.0.0.1`.
 
 Changes to `known_hosts` apply to the next connection attempt; no restart is needed. A mismatch is shown in the sidebar and connection error text. `opsh` never silently accepts a changed host key.
 

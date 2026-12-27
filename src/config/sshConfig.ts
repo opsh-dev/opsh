@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { expandHome, sshConfigPath } from '../util/paths.js';
+import { isHostKeyAlias } from './hostKeyAlias.js';
 import type { AuthMethod, HostConfig } from './types.js';
 
 interface Block {
@@ -48,6 +49,11 @@ function tokenize(value: string): string[] {
   return out;
 }
 
+/** OpenSSH takes the rest of the line as it is, with quotes and `#`. */
+function rawProxyCommand(line: string): string {
+  return line.trim().replace(/^proxycommand[\s=]+/i, '');
+}
+
 /** OpenSSH refuses deeper nesting; it also bounds files that include each other. */
 const MAX_INCLUDE_DEPTH = 16;
 /** Total included files, so wildcards that include each other cannot multiply. */
@@ -91,7 +97,7 @@ async function parseInto(text: string, start: Block, state: ParseState): Promise
     const match = /^([A-Za-z][A-Za-z0-9]*)\s*(?:=|\s)\s*(.*)$/.exec(line);
     if (!match) continue;
     const key = match[1]!.toLowerCase();
-    const values = tokenize(match[2] ?? '');
+    const values = key === 'proxycommand' ? [rawProxyCommand(rawLine)] : tokenize(match[2] ?? '');
     if (key === 'host') {
       current = { patterns: values, within: start.within, options: new Map() };
       state.blocks.push(current);
@@ -272,7 +278,7 @@ function allOptions(blocks: Block[], key: string, alias: string): string[] {
 }
 
 /** Expand `%` tokens in one pass. Undefined when the value uses one opsh does not know. */
-function expandTokens(value: string, tokens: Readonly<Record<string, string>>): string | undefined {
+export function expandTokens(value: string, tokens: Readonly<Record<string, string>>): string | undefined {
   let known = true;
   const expanded = value.replace(/%(.?)/g, (_match, token: string) => {
     if (token === '%') return '%';
@@ -313,8 +319,6 @@ export async function importSshConfig(file = sshConfigPath()): Promise<ImportRes
   const skipped: string[] = [];
   const seen = new Set<string>();
   const severalKeys: string[] = [];
-  const proxyCommands: string[] = [];
-  const keyAliases: string[] = [];
   for (const [index, block] of blocks.entries()) {
     if (index === 0 || block.continued) continue;
     if (block.patterns.length === 0) continue;
@@ -356,8 +360,9 @@ export async function importSshConfig(file = sshConfigPath()): Promise<ImportRes
       if (existing.length > 1) severalKeys.push(alias);
       const identity = existing[0] ?? identities[0];
       const proxy = firstProxy(blocks, alias);
-      if (proxy?.key === 'proxycommand') proxyCommands.push(alias);
-      if (option(blocks, 'hostkeyalias', alias)) keyAliases.push(alias);
+      const keyAlias = option(blocks, 'hostkeyalias', alias);
+      const usableAlias = keyAlias !== undefined && isHostKeyAlias(keyAlias);
+      if (keyAlias && !usableAlias) warnings.push(`HostKeyAlias ${keyAlias} of ${alias} was skipped: it is not a plain name`);
       const auth: AuthMethod = identity
         ? { type: 'key', keyPath: identity }
         : { type: 'agent' };
@@ -368,22 +373,14 @@ export async function importSshConfig(file = sshConfigPath()): Promise<ImportRes
         user,
         auth,
         ...(proxy?.key === 'proxyjump' ? { proxyJump: proxy.value } : {}),
+        ...(proxy?.key === 'proxycommand' ? { proxyCommand: proxy.value } : {}),
+        ...(usableAlias ? { hostKeyAlias: keyAlias } : {}),
         tags: [],
       });
     }
   }
   if (severalKeys.length > 0) {
     warnings.push(`only the first existing IdentityFile is used for: ${severalKeys.join(', ')}`);
-  }
-  if (proxyCommands.length > 0) {
-    warnings.push(
-      `ProxyCommand is not supported, so these hosts connect directly; use ProxyJump instead: ${proxyCommands.join(', ')}`,
-    );
-  }
-  if (keyAliases.length > 0) {
-    warnings.push(
-      `HostKeyAlias is not supported; known_hosts must list the address of: ${keyAliases.join(', ')}`,
-    );
   }
   return { hosts, skipped, warnings: [...new Set(warnings)] };
 }

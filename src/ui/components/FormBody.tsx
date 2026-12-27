@@ -31,6 +31,8 @@ const FORM_FIELDS: Array<{ key: keyof HostFormValues; label: string }> = [
   { key: 'tags', label: 'Tags' },
   { key: 'group', label: 'Group' },
   { key: 'proxyJump', label: 'Proxy jump' },
+  { key: 'proxyCommand', label: 'Proxy command' },
+  { key: 'hostKeyAlias', label: 'Host key alias' },
 ];
 
 const FORM_LABEL_WIDTH = Math.max(...FORM_FIELDS.map((field) => field.label.length));

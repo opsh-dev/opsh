@@ -1,4 +1,5 @@
 import type { HostConfig, HostPlatform, TargetShell } from '../../config/types.js';
+import { isHostKeyAlias } from '../../config/hostKeyAlias.js';
 import {
   normalizeHostTarget,
   parseCommandAllowlist,
@@ -9,7 +10,7 @@ import { renameTargetHost } from './targetRename.js';
 import type { HostConnections } from '../remote/types.js';
 import type { UiErrorDeps, UiNoticeDeps, UiStateDeps } from '../controllerDeps.js';
 import type { Tone } from '../format.js';
-import { HOST_AUTH_OPTIONS, type HostAuthOption, type HostFormValues } from './hostForm.js';
+import { HOST_AUTH_OPTIONS, projectHostError, type HostAuthOption, type HostFormValues } from './hostForm.js';
 import type { Interaction } from '../interaction/types.js';
 
 export interface HostControllerDeps extends UiStateDeps, UiNoticeDeps, UiErrorDeps {
@@ -54,6 +55,17 @@ export class HostController {
       this.deps.error('Key auth requires a key path.');
       return;
     }
+    const proxyJump = values.proxyJump.trim();
+    const proxyCommand = values.proxyCommand.trim();
+    const hostKeyAlias = values.hostKeyAlias.trim();
+    if (proxyJump && proxyCommand) {
+      this.deps.error('Use either a proxy jump or a proxy command, not both.');
+      return;
+    }
+    if (hostKeyAlias && !isHostKeyAlias(hostKeyAlias)) {
+      this.deps.error('The host key alias must be a plain name, without spaces or wildcards.');
+      return;
+    }
     const platform = values.platform as HostPlatform;
     const shell = values.shell.trim() ? (values.shell as TargetShell) : undefined;
     const validationError = validateHostTarget(values.platform, shell);
@@ -65,6 +77,14 @@ export class HostController {
     const hosts = this.deps.hosts();
     if (hosts.some((host) => host.name === values.name && host.name !== originalName)) {
       this.deps.error(`A host named ${values.name} already exists.`);
+      return;
+    }
+    // Also a name whose project host was removed from the list for this session.
+    const projectName = [originalName, values.name.trim()].find(
+      (name) => name !== undefined && this.deps.projectHostNames().has(name),
+    );
+    if (projectName !== undefined) {
+      this.deps.error(projectHostError(projectName));
       return;
     }
     const host: HostConfig = {
@@ -80,7 +100,9 @@ export class HostController {
             : values.auth === 'keyboard-interactive'
               ? { type: 'keyboard-interactive' }
               : { type: 'agent' },
-      ...(values.proxyJump.trim() ? { proxyJump: values.proxyJump.trim() } : {}),
+      ...(proxyJump ? { proxyJump } : {}),
+      ...(proxyCommand ? { proxyCommand } : {}),
+      ...(hostKeyAlias ? { hostKeyAlias } : {}),
       ...normalizeHostTarget({ platform, shell, commandAllowlist }),
       tags: values.tags
         .split(',')
@@ -106,12 +128,6 @@ export class HostController {
     } else {
       hosts.push(host);
       manager.addHost(host);
-    }
-    if (this.deps.projectHostNames().has(originalName ?? '') || this.deps.projectHostNames().has(host.name)) {
-      this.announce(
-        `Host ${host.name} also exists in the project opsh.yaml, which has higher precedence. Edit that file for the change to persist.`,
-        'warn',
-      );
     }
     void this.deps.persistHosts();
     this.deps.syncHosts();
