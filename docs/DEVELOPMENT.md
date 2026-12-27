@@ -166,7 +166,7 @@ npm run build
 node scripts/tui-smoke.mjs     # prompt, approval, and finished turn at 80x24 and 160x50
 ```
 
-Pass steps to check something else. They run in order at each size, and the script exits `1` with the current screen when a `wait:` or `gone:` step times out:
+Pass steps to check something else. They run in order at each size, and the script exits `1` with the current screen when a `wait:` or `gone:` step times out. After the steps it closes the terminal and fails if opsh is still running 10 seconds later:
 
 ```bash
 node scripts/tui-smoke.mjs --size 80x24 'wait:Ask anything' key:C-p sleep:300 shot:palette
