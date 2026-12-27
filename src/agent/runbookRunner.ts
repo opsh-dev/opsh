@@ -254,8 +254,6 @@ export async function runRunbook(
           input: runRedactor.redactObject(input),
           result,
         });
-        // Steps cut short by a cancel are not host failures.
-        if (record && signal.aborted) throw new Error('cancelled');
         const resultByHost = new Map((result.results ?? []).map((entry) => [entry.host, entry]));
         const stepOutcomes = new Map<string, 'success' | 'failure'>();
         for (const host of activeHosts) {
@@ -266,6 +264,8 @@ export async function runRunbook(
         );
         outcomes.push(`${step.name}: ${result.summary}`);
         const failedHosts = activeHosts.filter((host) => stepOutcomes.get(host) !== 'success');
+        // A step cut short by a cancel is not a failure.
+        if (signal.aborted && failedHosts.length > 0) throw new Error('cancelled');
         if (result.ok && failedHosts.length === 0) continue;
         failedStep ??= step;
         if (!record) {

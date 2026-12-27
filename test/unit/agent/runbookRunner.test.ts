@@ -367,6 +367,42 @@ describe('runbook runner', () => {
   });
 });
 
+describe('cancelling an ordinary runbook', () => {
+  /** Cancels while the given step runs; the step then ends with `ok`. */
+  async function cancelDuring(step: number, ok: boolean) {
+    const abort = new AbortController();
+    const h = harness();
+    h.executor.runCommand.mockImplementation(async (input: Record<string, unknown>, context: unknown) => {
+      h.calls.push({ input, context });
+      if (h.calls.length !== step) return result();
+      abort.abort();
+      return result(ok);
+    });
+    const task = await runRunbook(h.runtime, {
+      runbook: runbook(),
+      variables: {},
+      targetExpression: 'web-01',
+      targetHosts: ['web-01'],
+      signal: abort.signal,
+    });
+    return { task, calls: h.calls.length };
+  }
+
+  it('is recorded as cancelled when a command was cut short', async () => {
+    for (const step of [1, 2]) {
+      const { task, calls } = await cancelDuring(step, false);
+      expect(calls).toBe(step);
+      expect(task.status).toBe('cancelled');
+      expect(task.summary).toBe('Runbook cancelled by the operator.');
+    }
+  });
+
+  it('is recorded as completed when the last step had already finished', async () => {
+    expect((await cancelDuring(2, true)).task.status).toBe('completed');
+    expect((await cancelDuring(1, true)).task.status).toBe('cancelled');
+  });
+});
+
 describe('rolling runbook', () => {
   const names = ['web-01', 'web-02', 'web-03', 'web-04'];
   const hosts = names.map((name) => host(name, { tags: name === 'web-04' ? ['web', 'last'] : ['web'] }));
