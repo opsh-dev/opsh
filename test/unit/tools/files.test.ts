@@ -262,6 +262,7 @@ describe('remote file writes', () => {
       '/etc/app.conf',
       expect.anything(),
       'critical',
+      false,
     );
     expect(writeFileAtomic).toHaveBeenCalledWith(
       'web-01',
@@ -292,6 +293,7 @@ describe('remote file writes', () => {
       '/srv/app.conf',
       expect.anything(),
       'normal',
+      false,
     );
     expect(writeFileAtomic.mock.calls.map((args: unknown[]) => args[0])).toEqual(['web-01', 'web-02']);
     expect(result.ok).toBe(false);

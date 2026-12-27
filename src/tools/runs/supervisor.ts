@@ -10,6 +10,7 @@ import type {
   RunStopReason,
   RunningCommand,
   RunStatus,
+  SudoAccess,
 } from '../../core/types.js';
 
 /** The slice of the SSH manager the registry needs. */
@@ -29,7 +30,8 @@ export interface RunSpec {
   risk: RiskLevel;
   platform?: TargetPlatform;
   timeoutMs: number;
-  sudoPassword?: string;
+  /** Run through sudo. */
+  sudo?: SudoAccess;
   maxCaptureBytes?: number;
   signal: AbortSignal;
   /** A transport-level operation (SFTP) that replaces the SSH exec. */
@@ -139,7 +141,7 @@ export class RunSupervisor {
     const execOptions: ExecOptions = {
       timeoutMs: spec.timeoutMs,
       signal: spec.signal,
-      ...(spec.sudoPassword ? { sudoPassword: spec.sudoPassword } : {}),
+      ...(spec.sudo ? { sudo: spec.sudo } : {}),
       ...(spec.maxCaptureBytes ? { maxCaptureBytes: spec.maxCaptureBytes } : {}),
       onPid: (pid) => {
         record.pid = pid;

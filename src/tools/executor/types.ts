@@ -11,6 +11,7 @@ import type {
   RemoteDirectoryEntry,
   RunId,
   RunningCommand,
+  SudoAccess,
   SudoPrompt,
   TaskPlan,
 } from '../../core/types.js';
@@ -50,6 +51,8 @@ export interface AtomicWriteOptions {
   /** Keep a `.opsh.bak` copy of the previous file. */
   backup: boolean;
   timeoutMs?: number;
+  /** Replace the file as root. */
+  sudo?: SudoAccess;
 }
 
 export interface AtomicWriteResult {
@@ -69,6 +72,14 @@ interface RemoteSessions {
     content: string,
     options: AtomicWriteOptions,
   ): Promise<AtomicWriteResult>;
+  /** Whole text file read through sudo, undefined when missing; absent on transports without sudo. */
+  readFileWithSudo?(
+    host: string,
+    path: string,
+    maxBytes: number,
+    sudo: SudoAccess,
+    timeoutMs?: number,
+  ): Promise<Omit<RemoteFileInfo, 'truncated'> | undefined>;
   /** SFTP directory listing; absent on transports that cannot list. */
   listDirectory?(host: string, path: string, timeoutMs?: number): Promise<RemoteDirectoryEntry[]>;
   deletePath?(host: string, path: string, recursive: boolean, timeoutMs?: number): Promise<void>;

@@ -1,9 +1,10 @@
 import type { RiskLevel } from '../../config/types.js';
-import type { AuditAction, Capability, CommandResult, ExecResult } from '../../core/types.js';
+import type { AuditAction, Capability, CommandResult, ExecResult, SudoAccess } from '../../core/types.js';
 import { mixedFamilyError, profileLabel } from '../../core/profile.js';
 import { commandCapabilities } from '../../safety/capabilities.js';
 import { findSensitiveReadPath } from '../../safety/paths.js';
 import { maxAssessment, type RiskAssessment } from '../../safety/risk.js';
+import { isSudoPasswordError } from '../../safety/sudo.js';
 import { mapLimit } from '../../util/mapLimit.js';
 import { auditTool, type ToolAuditOptions } from './audit.js';
 import type { ToolRuntime } from './runtime.js';
@@ -16,6 +17,13 @@ function approvalReason(
 ): string {
   if (sensitivePath) return `Reads a sensitive file: ${sensitivePath}`;
   return (assessment.known ? undefined : assessment.reason) ?? assessment.description;
+}
+
+/** Learn how to run sudo on every host: check them together, then ask for passwords one at a time. */
+export async function prepareSudo(runtime: ToolRuntime, hosts: readonly string[], signal: AbortSignal): Promise<void> {
+  const { sudo, config } = runtime.options;
+  await mapLimit(hosts, config.concurrency, (host) => sudo.probe(host, signal));
+  for (const host of hosts) await sudo.access(host, signal);
 }
 
 /** Classify one command for the hosts it would run on. Execution and plans share this. */
@@ -213,10 +221,8 @@ export async function runCommand(
     };
   }
 
-  if (sudo) {
-    // Prompt before starting any host so a cancelled prompt never leaves a partial run.
-    for (const host of connected) await options.sudo.getPassword(host, context.signal);
-  }
+  // Prompt before starting any host so a cancelled prompt never leaves a partial run.
+  if (sudo) await prepareSudo(runtime, connected, context.signal);
 
   const failFast = options.config.failFast;
   const background = input.background === true;
@@ -237,9 +243,9 @@ export async function runCommand(
     }
     const startedAt = new Date().toISOString();
     runtime.emit({ type: 'host-start', name: toolName, host, command: options.redactor.redact(command) });
-    let sudoPassword: string | undefined;
+    let sudoAccess: SudoAccess | undefined;
     try {
-      if (sudo) sudoPassword = await options.sudo.getPassword(host, combinedSignal);
+      if (sudo) sudoAccess = await options.sudo.access(host, combinedSignal);
     } catch (error) {
       const result = runtime.makeErrorResult(host, command, risk, startedAt, (error as Error).message);
       runtime.emit({ type: 'host-complete', result });
@@ -257,7 +263,7 @@ export async function runCommand(
         platform: profile.platform,
         timeoutMs,
         ...(options.config.maxCaptureBytes ? { maxCaptureBytes: options.config.maxCaptureBytes } : {}),
-        ...(sudoPassword ? { sudoPassword } : {}),
+        ...(sudoAccess ? { sudo: sudoAccess } : {}),
         ...(meta?.execute ? { execute: () => meta.execute!(host) } : {}),
         signal: combinedSignal,
         onStdout: (chunk: string) =>
@@ -293,6 +299,7 @@ export async function runCommand(
         return result;
       }
       const execResult = await runtime.runs.run(spec);
+      if (sudoAccess && execResult.exitCode !== 0 && isSudoPasswordError(execResult.stderr)) options.sudo.clear(host);
       const result: CommandResult = {
         host,
         command: options.redactor.redact(command),

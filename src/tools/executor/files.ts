@@ -1,14 +1,16 @@
+import { profileLabel } from '../../core/profile.js';
 import type { RemoteDirectoryEntry } from '../../core/types.js';
 import type { CommandApprovalResult } from '../../safety/approval.js';
 import { classifyReadPath, classifyWritePath } from '../../safety/paths.js';
 import { mapLimit } from '../../util/mapLimit.js';
 import { auditTool } from './audit.js';
-import { runCommand } from './commands.js';
+import { prepareSudo, runCommand } from './commands.js';
 import { hashContent } from './diff.js';
 import { applyEdit, applyEdits, type ApplyEditsResult, type FileEdit } from './edits.js';
 import {
   HostTarget,
   localPlatform,
+  missingFile,
   WorkspaceTarget,
   WRITE_LIMIT_BYTES,
   type FileSnapshot,
@@ -53,6 +55,8 @@ async function onTargets(
   scope: FileScope,
   call: {
     tool: string;
+    /** Read and replace remote files as root. */
+    sudo?: boolean;
     /** Shown while a host is working. */
     activity?: string;
     run(target: FileTarget, started: number): Promise<TargetOutcome>;
@@ -88,7 +92,7 @@ async function onTargets(
       host,
       ...(call.activity ? { command: redactor.redact(call.activity) } : {}),
     });
-    const outcome = await attempt(new HostTarget(runtime, host), started);
+    const outcome = await attempt(new HostTarget(runtime, host, call.sudo), started);
     if (outcome.status === 'failed') return failedHostResult(host, started, outcome.reason);
     const base = { host, durationMs: Date.now() - started, stderr: '' };
     if (outcome.status === 'blocked') {
@@ -252,6 +256,7 @@ async function approveChanges(
   scope: FileScope,
   path: string,
   prepared: ReadonlyMap<string, PreparedChange>,
+  sudo: boolean,
 ): Promise<CommandApprovalResult> {
   const { approvals } = runtime.options;
   if (scope.workspace) {
@@ -274,7 +279,16 @@ async function approveChanges(
   const critical = [...prepared.keys()].some(
     (host) => new HostTarget(runtime, host).writeSensitivity(path) === 'critical',
   );
-  return approvals.approveWrite([...changes.values()], path, context.signal, critical ? 'critical' : 'normal');
+  return approvals.approveWrite([...changes.values()], path, context.signal, critical ? 'critical' : 'normal', sudo);
+}
+
+/** Why a file change cannot use sudo here, checked before any I/O. */
+function sudoFileError(runtime: ToolRuntime, scope: FileScope, path: string): string | undefined {
+  if (scope.workspace) return 'sudo is only supported for remote hosts.';
+  if (!path.startsWith('/')) return 'path must be absolute when sudo is true';
+  const profiles = scope.hosts.map((host) => runtime.options.targets.profile(host));
+  const unsupported = profiles.find((profile) => !profile.resolved || !profile.supportsSudo);
+  return unsupported && `sudo is not supported on ${profileLabel(unsupported)}.`;
 }
 
 /**
@@ -309,8 +323,16 @@ async function changeFile(
   if ('blocked' in scope) return scope.blocked;
   if (!path) return scope.refuse('path must be a non-empty string');
   if (change.invalid) return scope.refuse(change.invalid);
+  const sudo = input.sudo === true;
+  const sudoError = sudo && sudoFileError(runtime, scope, path);
+  if (sudoError) return scope.refuse(sudoError);
+  // Plan mode refuses the write below. Do not use root before that.
+  const refusedByMode = sudo && runtime.options.approvals.getMode() === 'plan';
 
   const prepare = async (target: FileTarget): Promise<PreparedChange | string> => {
+    if (refusedByMode) {
+      return { previous: missingFile(), content: '', preview: { diff: '', abbreviated: false } };
+    }
     try {
       const previous = await target.snapshot(path);
       if (verb === 'edit' && !previous.exists) return `file ${path} does not exist`;
@@ -329,7 +351,14 @@ async function changeFile(
     ? [new WorkspaceTarget(scope.workspace)]
     : scope.hosts
         .filter((host) => sessions.status(host) === 'connected')
-        .map((host) => new HostTarget(runtime, host));
+        .map((host) => new HostTarget(runtime, host, sudo));
+  if (sudo && !refusedByMode) {
+    try {
+      await prepareSudo(runtime, targets.map((target) => target.host), context.signal);
+    } catch (error) {
+      return scope.refuse(runtime.options.redactor.redact((error as Error).message));
+    }
+  }
   const outcomes = await mapLimit(targets, config.concurrency, prepare);
   const prepared = new Map<string, PreparedChange>();
   const failures = new Map<string, string>();
@@ -341,7 +370,7 @@ async function changeFile(
   let approval: CommandApprovalResult | undefined;
   if (prepared.size > 0) {
     try {
-      approval = await approveChanges(runtime, context, scope, path, prepared);
+      approval = await approveChanges(runtime, context, scope, path, prepared, sudo);
     } catch (error) {
       const reason = runtime.options.redactor.redact((error as Error).message);
       for (const host of prepared.keys()) failures.set(host, reason);
@@ -350,7 +379,8 @@ async function changeFile(
 
   return onTargets(runtime, scope, {
     tool,
-    activity: `${verb} ${path}`,
+    sudo,
+    activity: `${verb} ${path}${sudo ? ' with sudo' : ''}`,
     run: async (target, started) => {
       const ready = prepared.get(target.host);
       const failure = failures.get(target.host);
@@ -382,7 +412,7 @@ async function changeFile(
       const { backupPath } = await target.writeAtomic(path, content, { mode, previous });
       const backup = backupPath ? `, backup ${backupPath}` : '';
       await audit({
-        command: `${tool} ${path} (${bytes} bytes, mode ${mode.toString(8)}${backup})`,
+        command: `${tool} ${path} (${bytes} bytes, mode ${mode.toString(8)}${backup}${sudo ? ', sudo' : ''})`,
         exitCode: 0,
         decision: 'allow',
       });

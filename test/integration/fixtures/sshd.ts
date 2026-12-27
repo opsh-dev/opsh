@@ -62,7 +62,7 @@ export class LocalSshd {
     readonly knownHostsFile: string,
   ) {}
 
-  static async create(): Promise<LocalSshd> {
+  static async create(options: { path?: string } = {}): Promise<LocalSshd> {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-sshd-'));
     const hostKey = path.join(dir, 'host_ed25519');
     const userKey = path.join(dir, 'user_ed25519');
@@ -100,7 +100,7 @@ Subsystem sftp internal-sftp
 MaxStartups 100
 MaxSessions 100
 LogLevel ERROR
-`,
+${options.path ? `SetEnv PATH=${options.path}\n` : ''}`,
     );
     const fixture = new LocalSshd(dir, port, hostKeyType, hostKeyBase64, userKey, unauthorizedKey, knownHostsFile);
     fixture.child = spawn('/usr/sbin/sshd', ['-D', '-e', '-f', configFile], {

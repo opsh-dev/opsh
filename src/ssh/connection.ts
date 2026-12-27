@@ -10,11 +10,19 @@ import type {
   RemoteDirectoryEntry,
   RunningCommand,
   RunStopReason,
+  SudoAccess,
 } from '../core/types.js';
 import { resolveTargetProfile, type TargetProfile } from '../core/profile.js';
 import { CappedText } from './capture.js';
 import { KnownHosts, keyTypeFromBlob, hostKeyErrorMessage, type HostKeyVerification } from './knownHosts.js';
 import { resolveProxyJump } from './proxyJump.js';
+import {
+  readFileWithSudo,
+  shellQuote,
+  sudoPrefix,
+  writeFileWithSudo,
+  type SudoFile,
+} from './sudoFiles.js';
 import { RemoteTerminal, type TerminalHandlers, type TerminalOptions } from './terminal.js';
 
 export class SshAuthError extends Error {
@@ -116,10 +124,6 @@ function preferKnownKeyTypes(knownTypes: readonly string[]): ConnectConfig['algo
 async function loadSsh2(): Promise<Ssh2> {
   ssh2Module ??= (await import('ssh2')).default as unknown as Ssh2;
   return ssh2Module;
-}
-
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 /**
@@ -479,7 +483,7 @@ export class SshConnection {
     });
 
     const profile = resolveTargetProfile(this.host);
-    if (options.sudoPassword && profile.family !== 'posix') {
+    if (options.sudo && profile.family !== 'posix') {
       throw new Error(`opsh: sudo is not supported on ${profile.platform} with the ${profile.shell} shell`);
     }
     const isVendor = profile.family === 'vendor';
@@ -509,8 +513,8 @@ export class SshConnection {
       ? command
       : isPowerShell
         ? powershellWrapper(command, profile.platform === 'windows' ? 'powershell.exe' : 'pwsh')
-        : options.sudoPassword
-          ? `sudo -S -p '' ${wrapper}`
+        : options.sudo
+          ? `${sudoPrefix(options.sudo)} ${wrapper}`
           : wrapper;
 
     const finalize = (error?: Error): void => {
@@ -632,8 +636,8 @@ export class SshConnection {
         options.signal?.addEventListener('abort', onAbort, { once: true });
       }
       timer = setTimeout(() => requestStop('timeout'), options.timeoutMs);
-      if (options.sudoPassword) {
-        channel.write(`${options.sudoPassword}\n`);
+      if (options.sudo?.password !== undefined) {
+        channel.write(`${options.sudo.password}\n`);
       }
       channel.end();
       channel.on('data', (chunk: Buffer) => {
@@ -799,6 +803,17 @@ export class SshConnection {
     });
   }
 
+  /** Read a whole text file through sudo; undefined when it does not exist. */
+  async readFileWithSudo(
+    path: string,
+    maxBytes: number,
+    sudo: SudoAccess,
+    timeoutMs = 30_000,
+  ): Promise<SudoFile | undefined> {
+    if (!this.client || !this.connected) throw new Error(`opsh: ${this.host.name} is not connected`);
+    return readFileWithSudo(this.client, path, { host: this.host.name, sudo, maxBytes, timeoutMs });
+  }
+
   async writeFile(path: string, content: string, mode = 0o644, timeoutMs = 30_000): Promise<void> {
     if (!this.client || !this.connected) throw new Error(`opsh: ${this.host.name} is not connected`);
     const profile = resolveTargetProfile(this.host);
@@ -858,12 +873,17 @@ export class SshConnection {
       };
       backup: boolean;
       timeoutMs?: number;
+      sudo?: SudoAccess;
     },
   ): Promise<{ backupPath?: string }> {
     if (!this.client || !this.connected) throw new Error(`opsh: ${this.host.name} is not connected`);
     const profile = resolveTargetProfile(this.host);
     const targetPath = sftpPathFor(path, profile);
     const timeoutMs = options.timeoutMs ?? 30_000;
+    if (options.sudo) {
+      const { mode, expected, sudo } = options;
+      return writeFileWithSudo(this.client, path, content, { host: this.host.name, sudo, mode, expected, timeoutMs });
+    }
     const sftp = await new Promise<SFTPWrapper>((resolve, reject) => {
       const timer = setTimeout(
         () => reject(new Error(`opsh: write_file timed out on ${this.host.name}`)),

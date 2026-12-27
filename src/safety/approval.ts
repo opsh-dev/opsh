@@ -530,6 +530,8 @@ export class ApprovalManager {
     path: string,
     signal?: AbortSignal,
     sensitivity: PathSensitivity = classifyWritePath(path),
+    /** The files are read and replaced as root. */
+    sudo = false,
   ): Promise<CommandApprovalResult> {
     const hosts = changes.flatMap((change) => change.hosts);
     const single = hosts.length === 1;
@@ -544,10 +546,11 @@ export class ApprovalManager {
         kind: 'write-file',
         tool: 'write_file',
         scope: 'remote',
-        capabilities: writeCapabilities(sensitivity),
+        capabilities: writeCapabilities(sensitivity, sudo),
         risk: sensitivity === 'critical' ? 'destructive' : 'modifying',
         hosts,
-        title: `Write ${path} on ${single ? hosts[0] : `${hosts.length} hosts`}?`,
+        // Sudo comes before the path, so a long path cannot hide it.
+        title: `Write ${sudo ? 'with sudo to ' : ''}${path} on ${single ? hosts[0] : `${hosts.length} hosts`}?`,
         detail: (line) => [
           `Path: ${path}`,
           single ? `Host: ${hosts[0]}` : `Hosts (${hosts.length}): ${hosts.join(', ')}`,

@@ -170,7 +170,7 @@ Only declared placeholders are replaced. Other `{{...}}` text is left alone, so 
 | `name` | Yes | Short label shown in the preview and transcript. |
 | `command` | Yes | Shell command with optional `{{variable}}` placeholders. |
 | `hosts` | No | Target expression that narrows the current target. It cannot add hosts. |
-| `sudo` | No | Run through sudo. This prompts for the sudo password once per host; the risk is that of the command itself. |
+| `sudo` | No | Run through sudo. This prompts for the sudo password once per host, and only on hosts that need one; the risk is that of the command itself. |
 | `timeout` | No | Timeout in seconds. The configured timeout ceiling still applies. |
 | `when` | No | Run the step based on the previous step's result on the same host: `always` (default), `success`, or `failure`. |
 | `on_failure` | No | What to do when the step fails: `stop` (default) or `continue`. |
@@ -283,7 +283,7 @@ opsh runbook run deploy --target tag:web --set "message=hello world"
 | `--allow-secret-command` | Run local `source: command` secret-source commands declared by the runbook. |
 | `--mode plan` | Read-only mode; change runbooks are refused. |
 
-Sudo, SSH password, and `source: prompt` secret prompts fail instead of waiting in headless CLI runs. A configured `plan` profile remains a hard lock. `--json` emits agent events and a final result as JSON lines. Exit status is `0` for completed, `1` for failed, and `130` for cancelled.
+Sudo password, SSH password, and `source: prompt` secret prompts fail instead of waiting in headless CLI runs. Sudo steps work there on hosts with passwordless sudo. A configured `plan` profile remains a hard lock. `--json` emits agent events and a final result as JSON lines. Exit status is `0` for completed, `1` for failed, and `130` for cancelled.
 
 ## Safety and audit
 

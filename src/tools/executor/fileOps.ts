@@ -1,6 +1,8 @@
 import type { Workspace } from '../../core/workspace.js';
 import { classifyWritePath, type PathSensitivity } from '../../safety/paths.js';
 import { hashContent, unifiedDiff } from './diff.js';
+import { isSudoPasswordError } from '../../safety/sudo.js';
+import type { SudoAccess } from '../../core/types.js';
 import type { ToolRuntime } from './runtime.js';
 import type { RemoteFileInfo } from './types.js';
 
@@ -132,7 +134,7 @@ export function localPlatform(): 'windows' | 'linux' {
   return process.platform === 'win32' ? 'windows' : 'linux';
 }
 
-function missingFile(): FileSnapshot {
+export function missingFile(): FileSnapshot {
   return { exists: false, content: '', size: 0, mode: 0o644, hash: hashContent('') };
 }
 
@@ -182,7 +184,31 @@ export class HostTarget implements FileTarget {
   constructor(
     private readonly runtime: ToolRuntime,
     readonly host: string,
+    /** Read and replace files as root. Set only for calls that asked for sudo. */
+    private readonly sudo = false,
   ) {}
+
+  /** Run one file operation as root, and forget a password that sudo refused. */
+  private async withSudo<T>(run: (access: SudoAccess) => Promise<T>): Promise<T> {
+    const { sudo } = this.runtime.options;
+    const access = await sudo.access(this.host);
+    try {
+      return await run(access);
+    } catch (error) {
+      if (isSudoPasswordError((error as Error).message)) sudo.clear(this.host);
+      throw error;
+    }
+  }
+
+  private async snapshotWithSudo(path: string): Promise<FileSnapshot> {
+    const { sessions, config } = this.runtime.options;
+    const file = await this.withSudo((access) => {
+      if (!sessions.readFileWithSudo) throw new Error('This transport does not support file access with sudo.');
+      return sessions.readFileWithSudo(this.host, path, WRITE_LIMIT_BYTES, access, config.commandTimeoutMs);
+    });
+    if (!file) return missingFile();
+    return { ...file, exists: true, mode: file.mode ?? 0o644, hash: hashContent(file.content) };
+  }
 
   read(path: string, maxBytes: number, offset = 0): Promise<RemoteFileInfo> {
     return this.runtime.options.sessions.readFile(
@@ -195,6 +221,7 @@ export class HostTarget implements FileTarget {
   }
 
   async snapshot(path: string): Promise<FileSnapshot> {
+    if (this.sudo) return this.snapshotWithSudo(path);
     try {
       const file = await this.read(path, WRITE_LIMIT_BYTES);
       if (file.truncated) {
@@ -232,11 +259,14 @@ export class HostTarget implements FileTarget {
     { mode, previous }: { mode: number; previous: FileSnapshot },
   ): Promise<{ backupPath?: string }> {
     const { content: _approved, ...expected } = previous;
-    return this.runtime.options.sessions.writeFileAtomic(this.host, path, content, {
-      mode,
-      expected,
-      backup: previous.exists,
-      timeoutMs: this.runtime.options.config.commandTimeoutMs,
-    });
+    const write = (sudo?: SudoAccess): Promise<{ backupPath?: string }> =>
+      this.runtime.options.sessions.writeFileAtomic(this.host, path, content, {
+        mode,
+        expected,
+        backup: previous.exists,
+        timeoutMs: this.runtime.options.config.commandTimeoutMs,
+        ...(sudo ? { sudo } : {}),
+      });
+    return this.sudo ? this.withSudo(write) : write();
   }
 }

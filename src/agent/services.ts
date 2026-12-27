@@ -176,8 +176,9 @@ export async function createServices(options: ServiceOptions): Promise<Services>
     approver: options.approver,
     hooks,
   } satisfies ApprovalManagerOptions);
-  const sudo = new InMemorySudo((host, signal) =>
-    options.promptSecret('sudo password', `Password for sudo on ${host}:`, host, signal),
+  const sudo = new InMemorySudo(
+    (host, signal) => options.promptSecret('sudo password', `Password for sudo on ${host}:`, host, signal),
+    (host, signal) => manager.hasPasswordlessSudo(host, signal),
   );
   const manager = new ConnectionManager({
     hosts: hostConfigs,

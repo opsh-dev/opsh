@@ -279,7 +279,7 @@ df -P -h
 
 Options go at the start of the field, before the command:
 
-- `--sudo` — run through sudo and prompt for the password (memory only).
+- `--sudo` — run through sudo; prompts for the password only when the host needs one (memory only).
 - `--timeout <seconds>` — override the command timeout.
 
 A `/run` command is shown as a prompt block containing the command and its per-host results, instead of a separate user message followed by a tool block. Its label is the mode it ran in (`Plan` or `Build`).

@@ -26,8 +26,12 @@ export function commandCapabilities(
   return [...capabilities];
 }
 
-export function writeCapabilities(sensitivity: PathSensitivity): Capability[] {
-  return sensitivity === 'critical' ? ['write', 'fs.write.critical'] : ['write'];
+export function writeCapabilities(sensitivity: PathSensitivity, sudo = false): Capability[] {
+  return [
+    'write',
+    ...(sensitivity === 'critical' ? (['fs.write.critical'] as const) : []),
+    ...(sudo ? (['priv.escalate'] as const) : []),
+  ];
 }
 
 export function readCapabilities(sensitivity: PathSensitivity): Capability[] {
