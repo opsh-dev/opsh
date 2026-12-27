@@ -2,6 +2,10 @@ import process from 'node:process';
 import type { EventEnvelope, RunInfo } from '../protocol/types.js';
 import { headlessEventRecord, serializeHeadlessRecord } from '../protocol/headless.js';
 import type { Redactor } from '../safety/redaction.js';
+import { describeProgress, percentOf } from '../util/progress.js';
+
+/** Text output may be a log file, so progress is printed as a line only this often. */
+const PROGRESS_STEP_PERCENT = 10;
 
 export interface HeadlessPrinterOptions {
   json: boolean;
@@ -24,6 +28,7 @@ export function headlessEventPrinter(
       );
     };
   }
+  const printed = new Map<string, number>();
   return (envelope) => {
     const event = envelope.event;
     switch (event.type) {
@@ -36,6 +41,12 @@ export function headlessEventPrinter(
           process.stdout.write(`\n$ ${tool.summary}\n`);
         } else if (tool.type === 'host-data') {
           process.stdout.write(tool.chunk);
+        } else if (tool.type === 'host-progress') {
+          const key = JSON.stringify([tool.callId, tool.host]);
+          const percent = percentOf(tool.done, tool.total);
+          if (percent - (printed.get(key) ?? 0) < PROGRESS_STEP_PERCENT) return;
+          printed.set(key, percent);
+          process.stdout.write(`[${tool.host}] ${describeProgress(tool.done, tool.total)}\n`);
         } else if (tool.type === 'host-complete') {
           const result = tool.result;
           const status = result.skipped

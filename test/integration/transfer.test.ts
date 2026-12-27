@@ -57,14 +57,21 @@ describe.skipIf(!sshdAvailable).each([
     for (const size of [0, 1, 32_768, 32_769, 20 * 1024 * 1024 + 7]) {
       const data = randomBytes(size);
       const target = path.join(dir, `file-${size}`);
-      expect(await upload(target, data)).toEqual({});
+      let sent = 0;
+      expect(await upload(target, data, { onProgress: (bytes) => (sent += bytes) })).toEqual({});
+      expect(sent).toBe(size);
       expect((await fs.readFile(target)).equals(data)).toBe(true);
 
       const received: Buffer[] = [];
       const stat = await manager.statFile('web-01', target, limits);
       expect(stat.size).toBe(size);
-      const result = await manager.downloadFile('web-01', target, stat, async (chunk) => void received.push(chunk), limits);
+      let copied = 0;
+      const result = await manager.downloadFile('web-01', target, stat, async (chunk) => void received.push(chunk), {
+        ...limits,
+        onProgress: (bytes) => (copied += bytes),
+      });
       expect(result).toEqual({ changed: false });
+      expect(copied).toBe(size);
       expect(Buffer.concat(received).equals(data)).toBe(true);
     }
   }, 30_000);

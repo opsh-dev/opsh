@@ -40,6 +40,8 @@ create an archive first. Content is streamed, so a large file does not need
 memory, and a transfer has no total time limit: it stops when nothing moves for
 `app.commandTimeoutMs`, or when you cancel.
 
+- While a transfer runs, the TUI shows its progress. Headless text output prints a
+  line at most every 10%, and JSON output has `host-progress` events.
 - An upload is written beside the target and replaces it only when it is
   complete and matches the approved SHA-256. A replaced file keeps its mode and
   owner; a new one gets mode `0644`. The dialog shows a text up to 20 kB.

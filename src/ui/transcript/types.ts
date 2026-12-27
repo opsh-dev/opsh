@@ -110,6 +110,8 @@ export type TranscriptItem =
       status: 'running' | 'ok' | 'failed' | 'timeout' | 'skipped' | 'blocked';
       exitCode: number | null;
       durationMs: number;
+      /** Bytes copied so far by a running transfer. */
+      progress?: { done: number; total: number };
       collapsed: boolean;
       /** Tool call this result belongs to, used to group results into one block. */
       toolId?: string;

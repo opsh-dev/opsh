@@ -146,6 +146,8 @@ export type ToolStreamEvent = { callId?: string } & (
     }
   | { type: 'host-start'; name: string; host: string; command?: string }
   | { type: 'host-data'; host: string; stream: 'stdout' | 'stderr'; chunk: string }
+  /** How far a file transfer is, at most a few times a second. */
+  | { type: 'host-progress'; host: string; done: number; total: number }
   | { type: 'host-complete'; result: CommandResult }
   | { type: 'tool-result'; name: string; result: ToolResult }
   | { type: 'blocked'; name: string; reason: string; hosts: string[] }

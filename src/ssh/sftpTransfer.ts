@@ -11,6 +11,8 @@ export interface TransferLimits {
   /** Give up when nothing moved for this long; a large file may take any time in total. */
   idleTimeoutMs: number;
   signal?: AbortSignal;
+  /** Bytes of the file that arrived since the last call. */
+  onProgress?: (bytes: number) => void;
 }
 
 export interface RemoteFileStat {
@@ -111,6 +113,7 @@ async function writeAll(
   handle: Buffer,
   source: AsyncIterable<Buffer>,
   guard: Guard,
+  onProgress?: (bytes: number) => void,
 ): Promise<{ size: number; hash: string }> {
   const hash = createHash('sha256');
   const pending: Promise<void>[] = [];
@@ -121,9 +124,10 @@ async function writeAll(
     hash.update(chunk);
     const position = size;
     size += chunk.length;
-    const write = call((done) => sftp.write(handle, chunk, 0, chunk.length, position, done)).then(() =>
-      guard.progress(),
-    );
+    const write = call((done) => sftp.write(handle, chunk, 0, chunk.length, position, done)).then(() => {
+      guard.progress();
+      onProgress?.(chunk.length);
+    });
     write.catch(() => {});
     pending.push(write);
     if (pending.length >= WINDOW) await pending.shift();
@@ -248,12 +252,13 @@ export async function uploadOverSftp(
     path: string,
     content: AsyncIterable<Buffer>,
     like: Stats | undefined,
+    onProgress?: (bytes: number) => void,
   ): Promise<{ size: number; hash: string }> => {
     guard.check();
     const mode = like ? like.mode & 0o777 : 0o644;
     leftovers.add(path);
     handle = await open(sftp, path, 'wx', mode);
-    const sent = await writeAll(sftp, handle, content, guard);
+    const sent = await writeAll(sftp, handle, content, guard, onProgress);
     if (posixMetadata) {
       await call((done) => sftp.chmod(path, mode, done));
       const created = await fstat(sftp, handle);
@@ -289,7 +294,7 @@ export async function uploadOverSftp(
   const work = (async () => {
     const previous = await lstat(sftp, target);
     regularFile(previous, target);
-    const sent = await create(temp, source, previous);
+    const sent = await create(temp, source, previous, options.onProgress);
     if (sent.size !== options.size || sent.hash !== options.hash) {
       throw new Error('the local file changed after it was approved');
     }
@@ -354,6 +359,7 @@ export async function downloadOverSftp(
     for await (const chunk of readAll(sftp, handle, approved.size, guard)) {
       await write(chunk);
       guard.check();
+      limits.onProgress?.(chunk.length);
     }
     const after = await fstat(sftp, handle);
     return { changed: after.size !== approved.size || after.mtime * 1000 !== approved.mtimeMs };

@@ -433,6 +433,22 @@ export class TranscriptStream {
         this.deps.update({ transcript });
         break;
       }
+      case 'host-progress': {
+        const toolId = this.toolIdFor(event.callId);
+        const transcript = [...this.deps.getState().transcript];
+        const index = transcript.findLastIndex(
+          (item) =>
+            item.kind === 'host-output' &&
+            item.host === event.host &&
+            item.status === 'running' &&
+            item.toolId === toolId,
+        );
+        const item = transcript[index];
+        if (item?.kind !== 'host-output') break;
+        transcript[index] = { ...item, progress: { done: event.done, total: event.total } };
+        this.deps.update({ transcript });
+        break;
+      }
       case 'host-complete': {
         const toolId = this.toolIdFor(event.callId);
         const transcript = [...this.deps.getState().transcript];

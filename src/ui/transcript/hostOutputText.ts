@@ -1,3 +1,4 @@
+import { describeProgress } from '../../util/progress.js';
 import { GLYPHS } from '../design.js';
 import { countLabel } from '../format.js';
 import type { HostOutputItem } from './blocks.js';
@@ -104,6 +105,11 @@ export function hostStatusLabel(item: HostOutputItem): string {
     default:
       return item.status;
   }
+}
+
+/** What a running host is doing. */
+export function hostActivity(item: HostOutputItem): string {
+  return item.progress ? describeProgress(item.progress.done, item.progress.total) : 'streaming';
 }
 
 export function hostStdout(item: HostOutputItem): string {

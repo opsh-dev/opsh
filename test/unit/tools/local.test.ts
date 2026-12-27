@@ -292,6 +292,15 @@ describe('local tools', () => {
     expect(await fs.readFile(`${target}.opsh.bak`, 'utf8')).toBe('edited');
   });
 
+  it('starts progress under the host names of the result, so no row stays running', async () => {
+    const { executor, context } = await setup();
+    const started: string[] = [];
+    executor.setEventHandlers({ onEvent: (event) => void (event.type === 'host-start' && started.push(event.host)) });
+    const up = await executor.uploadFile({ hosts: ['web-01'], local_path: 'deploy.sh', remote_path: '/a' }, context);
+    const down = await executor.downloadFile({ hosts: ['web-01'], remote_path: '/a', local_path: 'a' }, context);
+    expect(started).toEqual([up, down].map((result) => result.results[0]!.host));
+  });
+
   it('says when the remote file changed while it was copied', async () => {
     const { executor, context, remote } = await setup();
     remote.changed = true;

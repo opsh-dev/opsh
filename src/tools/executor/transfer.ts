@@ -19,6 +19,26 @@ const PREVIEW_BYTES = 20_000;
 const shortHash = (hash: string): string => hash.slice(0, 32);
 const UNSUPPORTED = 'This transport does not support file transfers.';
 
+const PROGRESS_INTERVAL_MS = 500;
+
+/** Show the host as running, and return a callback that reports how far it is. */
+function startProgress(
+  runtime: ToolRuntime,
+  tool: string,
+  host: string,
+  total: number,
+): (bytes: number) => void {
+  runtime.emit({ type: 'host-start', name: tool, host });
+  let done = 0;
+  let last = Date.now();
+  return (bytes) => {
+    done += bytes;
+    if (Date.now() - last < PROGRESS_INTERVAL_MS) return;
+    last = Date.now();
+    runtime.emit({ type: 'host-progress', host, done, total });
+  };
+}
+
 /** Everything both directions validate and record in the same way. */
 async function openTransfer(
   runtime: ToolRuntime,
@@ -122,12 +142,13 @@ export async function uploadFile(
     // The approval wait is not part of the transfer.
     const started = Date.now();
     const results = await mapLimit(hosts, config.concurrency, async (host): Promise<ToolHostResult> => {
+      const onProgress = startProgress(runtime, 'upload_file', host, file.size);
       try {
         const { backupPath } = await sessions.uploadFile!(
           host,
           remotePath,
           workspace.stream(localPath, TRANSFER_CHUNK_BYTES),
-          { ...limits, size: file.size, hash: file.hash },
+          { ...limits, onProgress, size: file.size, hash: file.hash },
         );
         await audit(host, approval, 'allow', Date.now() - started);
         return {
@@ -202,10 +223,14 @@ export async function downloadFile(
     }
     // The approval wait is not part of the transfer.
     const started = Date.now();
+    const onProgress = startProgress(runtime, 'download_file', 'local', file.size);
     let changed = false;
     try {
       const written = await workspace.receive(localPath, previous, async (write) => {
-        ({ changed } = await sessions.downloadFile!(host, remotePath, file, write, limits));
+        ({ changed } = await sessions.downloadFile!(host, remotePath, file, write, {
+          ...limits,
+          onProgress,
+        }));
       });
       await audit(host, approval, 'allow', Date.now() - started);
       return {

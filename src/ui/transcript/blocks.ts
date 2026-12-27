@@ -64,6 +64,8 @@ export interface AgentTurnBlock {
   waitingSince?: number;
   expanded: boolean;
   counts: TurnCounts;
+  /** A file transfer the turn is waiting for. */
+  transfer?: string;
   retry?: AgentTurnRetryState;
 }
 

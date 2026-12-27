@@ -26,3 +26,8 @@ export function percentOf(received: number, total: number): number {
   const fraction = Number.isFinite(received) ? received / total : 0;
   return Math.min(100, Math.max(0, Math.floor(fraction * 100)));
 }
+
+/** `412 MB of 1.0 GB, 40%`. */
+export function describeProgress(done: number, total: number): string {
+  return `${formatBytes(done)} of ${formatBytes(total)}, ${percentOf(done, total)}%`;
+}

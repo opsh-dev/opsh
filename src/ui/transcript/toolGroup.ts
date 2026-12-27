@@ -1,3 +1,4 @@
+import { describeProgress } from '../../util/progress.js';
 import { toolLabel } from '../../tools/registry.js';
 import { GLYPHS, SPINNER_FRAMES } from '../design.js';
 import { countLabel } from '../format.js';
@@ -97,7 +98,17 @@ export function toolStepLine(group: ToolGroup): string {
   return `${icon} ${parts.label}${parts.summary ? ` · ${parts.summary}` : ''}${suffix}`;
 }
 
-/** Concise reason shown inline when a collapsed tool result needs attention. */
+/** Progress of the transfers still running, as one total over their hosts. */
+export function transferProgress(
+  outputs: readonly HostOutputItem[],
+): { done: number; total: number } | undefined {
+  const running = outputs.flatMap((item) => (item.status === 'running' && item.progress ? [item.progress] : []));
+  if (running.length === 0) return undefined;
+  const sum = (key: 'done' | 'total'): number => running.reduce((total, item) => total + item[key], 0);
+  return { done: sum('done'), total: sum('total') };
+}
+
+/** Concise reason shown inline when a collapsed tool result needs attention, or the progress of a transfer. */
 export function toolNote(group: ToolGroup): string | undefined {
   for (const output of group.outputs) {
     if (output.error) return output.error;
@@ -106,5 +117,6 @@ export function toolNote(group: ToolGroup): string | undefined {
     if (output.status === 'skipped') return `skipped: ${output.skippedReason}`;
     return output.skippedReason;
   }
-  return undefined;
+  const progress = transferProgress(group.outputs);
+  return progress && describeProgress(progress.done, progress.total);
 }
