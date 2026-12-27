@@ -88,6 +88,8 @@ export class TransferGuard {
 
   progress(): void {
     clearTimeout(this.timer);
+    // Late chunks of an ended transfer must not start a timer that keeps opsh running.
+    if (this.error) return;
     const seconds = Math.round(this.limits.idleTimeoutMs / 1000);
     this.timer = setTimeout(
       () => this.fail(new Error(`Transfer stalled: nothing moved for ${seconds}s`)),
