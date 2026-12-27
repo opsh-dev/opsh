@@ -1,24 +1,17 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { SFTPWrapper, Stats } from 'ssh2';
+import {
+  TRANSFER_CHUNK_BYTES,
+  TransferGuard,
+  type ApprovedUpload,
+  type RemoteFileStat,
+  type TransferLimits,
+  type TransferSession,
+} from './transfer.js';
 
-/** Every SFTP server must accept packets that carry this much data. */
-export const TRANSFER_CHUNK_BYTES = 32 * 1024;
 /** Requests in flight. One at a time would be limited by the round trip, not the bandwidth. */
 const WINDOW = 64;
 const CLEANUP_TIMEOUT_MS = 3_000;
-
-export interface TransferLimits {
-  /** Give up when nothing moved for this long; a large file may take any time in total. */
-  idleTimeoutMs: number;
-  signal?: AbortSignal;
-  /** Bytes of the file that arrived since the last call. */
-  onProgress?: (bytes: number) => void;
-}
-
-export interface RemoteFileStat {
-  size: number;
-  mtimeMs: number;
-}
 
 type Done = (error?: Error | null) => void;
 
@@ -41,59 +34,6 @@ async function lstat(sftp: SFTPWrapper, path: string): Promise<Stats | undefined
   }
 }
 
-/** Turns a cancel or a stall into an error, and tells the transfer loops to stop. */
-class Guard {
-  private error?: Error;
-  private timer?: ReturnType<typeof setTimeout>;
-  private reject!: (error: Error) => void;
-  private readonly failed: Promise<never>;
-  private readonly onAbort = (): void => this.fail(new Error('Transfer cancelled'));
-
-  constructor(private readonly limits: TransferLimits) {
-    this.failed = new Promise((_, reject) => (this.reject = reject));
-    this.failed.catch(() => {});
-    if (limits.signal?.aborted) this.onAbort();
-    limits.signal?.addEventListener('abort', this.onAbort, { once: true });
-    this.progress();
-  }
-
-  private fail(error: Error): void {
-    this.error ??= error;
-    this.reject(this.error);
-  }
-
-  progress(): void {
-    clearTimeout(this.timer);
-    const seconds = Math.round(this.limits.idleTimeoutMs / 1000);
-    this.timer = setTimeout(
-      () => this.fail(new Error(`Transfer stalled: nothing moved for ${seconds}s`)),
-      this.limits.idleTimeoutMs,
-    );
-  }
-
-  check(): void {
-    if (this.error) throw this.error;
-  }
-
-  /** From here on the target is being replaced; a cancel must not report that as undone. */
-  commit(): void {
-    this.check();
-    this.limits.signal?.removeEventListener('abort', this.onAbort);
-  }
-
-  async run<T>(work: Promise<T>): Promise<T> {
-    work.catch(() => {});
-    try {
-      return await Promise.race([work, this.failed]);
-    } finally {
-      // The loops may still be running after a stall or cancel.
-      this.error ??= new Error('Transfer ended');
-      clearTimeout(this.timer);
-      this.limits.signal?.removeEventListener('abort', this.onAbort);
-    }
-  }
-}
-
 /** Run cleanup, but never wait long for a connection that may be dead. */
 async function cleanUp(steps: (() => Promise<void>)[]): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -112,7 +52,7 @@ async function writeAll(
   sftp: SFTPWrapper,
   handle: Buffer,
   source: AsyncIterable<Buffer>,
-  guard: Guard,
+  guard: TransferGuard,
   onProgress?: (bytes: number) => void,
 ): Promise<{ size: number; hash: string }> {
   const hash = createHash('sha256');
@@ -142,7 +82,7 @@ async function* readAll(
   sftp: SFTPWrapper,
   handle: Buffer,
   size: number,
-  guard: Guard,
+  guard: TransferGuard,
 ): AsyncGenerator<Buffer> {
   const readChunk = async (position: number, length: number): Promise<Buffer> => {
     const buffer = Buffer.allocUnsafe(length);
@@ -215,26 +155,16 @@ const sameFile = (a: Stats | undefined, b: Stats | undefined): boolean =>
     a.uid === b.uid &&
     a.gid === b.gid);
 
-export interface UploadOptions extends TransferLimits {
-  /** What the operator approved. The target is not replaced by anything else. */
-  size: number;
-  hash: string;
-}
-
-/**
- * Stream a file to `target`. It is written beside the target and moved into
- * place only when complete and identical to what was approved. A replaced file
- * keeps its mode and owner, and stays available as `.opsh.bak`.
- */
-export async function uploadOverSftp(
+async function upload(
   sftp: SFTPWrapper,
   target: string,
   source: AsyncIterable<Buffer>,
   token: string,
   posixMetadata: boolean,
-  options: UploadOptions,
+  limits: TransferLimits,
+  file: ApprovedUpload,
 ): Promise<{ backupPath?: string }> {
-  const guard = new Guard(options);
+  const guard = new TransferGuard(limits);
   const temp = `${target}.opsh.${token}.tmp`;
   const backupTemp = `${target}.opsh.${token}.bak`;
   const backupPath = `${target}.opsh.bak`;
@@ -294,8 +224,8 @@ export async function uploadOverSftp(
   const work = (async () => {
     const previous = await lstat(sftp, target);
     regularFile(previous, target);
-    const sent = await create(temp, source, previous, options.onProgress);
-    if (sent.size !== options.size || sent.hash !== options.hash) {
+    const sent = await create(temp, source, previous, file.onProgress);
+    if (sent.size !== file.size || sent.hash !== file.hash) {
       throw new Error('the local file changed after it was approved');
     }
     if (previous) await backUp(previous);
@@ -318,38 +248,29 @@ export async function uploadOverSftp(
     return await guard.run(work);
   } finally {
     await cleanUp([closeHandle, ...[...leftovers].map((path) => () => unlink(path))]);
-    sftp.end();
   }
 }
 
-/** Size and time of a regular file, following links as reads do. */
-export async function statOverSftp(
+/** Follows links, as reads do. */
+async function stat(
   sftp: SFTPWrapper,
   path: string,
   limits: TransferLimits,
 ): Promise<RemoteFileStat> {
-  try {
-    const stats = await new Guard(limits).run(value<Stats>((done) => sftp.stat(path, done)));
-    if (!stats.isFile()) throw new Error(`${path} is not a regular file`);
-    return { size: stats.size, mtimeMs: stats.mtime * 1000 };
-  } finally {
-    sftp.end();
-  }
+  const stats = await new TransferGuard(limits).run(value<Stats>((done) => sftp.stat(path, done)));
+  if (!stats.isFile()) throw new Error(`${path} is not a regular file`);
+  return { size: stats.size, mtimeMs: stats.mtime * 1000 };
 }
 
-/**
- * Stream the approved size of a remote file into `write`, in order. A log can
- * grow while the operator decides, so a file that changed is still copied and
- * reported as `changed`; one that became shorter is refused.
- */
-export async function downloadOverSftp(
+async function download(
   sftp: SFTPWrapper,
   path: string,
   approved: RemoteFileStat,
   write: (chunk: Buffer) => Promise<void>,
   limits: TransferLimits,
+  onProgress?: (bytes: number) => void,
 ): Promise<{ changed: boolean }> {
-  const guard = new Guard(limits);
+  const guard = new TransferGuard(limits);
   let handle: Buffer | undefined;
   const work = (async () => {
     handle = await open(sftp, path, 'r');
@@ -359,7 +280,7 @@ export async function downloadOverSftp(
     for await (const chunk of readAll(sftp, handle, approved.size, guard)) {
       await write(chunk);
       guard.check();
-      limits.onProgress?.(chunk.length);
+      onProgress?.(chunk.length);
     }
     const after = await fstat(sftp, handle);
     return { changed: after.size !== approved.size || after.mtime * 1000 !== approved.mtimeMs };
@@ -368,6 +289,42 @@ export async function downloadOverSftp(
     return await guard.run(work);
   } finally {
     if (handle) await cleanUp([() => close(sftp, handle!)]);
-    sftp.end();
+  }
+}
+
+/** Transfers as the login user. */
+export class SftpTransfers implements TransferSession {
+  constructor(
+    private readonly sftp: SFTPWrapper,
+    /** Turns a path of the target platform into one SFTP understands. */
+    private readonly sftpPath: (path: string) => string,
+    private readonly posixMetadata: boolean,
+    private readonly limits: TransferLimits,
+  ) {}
+
+  stat(path: string): Promise<RemoteFileStat> {
+    return stat(this.sftp, this.sftpPath(path), this.limits);
+  }
+
+  upload(
+    path: string,
+    source: AsyncIterable<Buffer>,
+    file: ApprovedUpload,
+  ): Promise<{ backupPath?: string }> {
+    const token = `${process.pid}.${randomBytes(4).toString('hex')}`;
+    return upload(this.sftp, this.sftpPath(path), source, token, this.posixMetadata, this.limits, file);
+  }
+
+  download(
+    path: string,
+    approved: RemoteFileStat,
+    write: (chunk: Buffer) => Promise<void>,
+    onProgress?: (bytes: number) => void,
+  ): Promise<{ changed: boolean }> {
+    return download(this.sftp, this.sftpPath(path), approved, write, this.limits, onProgress);
+  }
+
+  close(): void {
+    this.sftp.end();
   }
 }

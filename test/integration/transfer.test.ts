@@ -3,9 +3,9 @@ import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConnectionManager } from '../../src/ssh/manager.js';
-import type { UploadOptions } from '../../src/ssh/sftpTransfer.js';
+import type { ApprovedUpload, RemoteFileStat, TransferLimits, TransferSession } from '../../src/ssh/transfer.js';
 import { LocalSshd, noPrompts, testAppConfig, testSshConfig } from './fixtures/sshd.js';
 
 const sshdAvailable = existsSync('/usr/sbin/sshd') && existsSync('/usr/bin/ssh-keygen');
@@ -19,16 +19,21 @@ async function* chunks(data: Buffer, onChunk: (offset: number) => void | Promise
 }
 
 describe.skipIf(!sshdAvailable).each([
-  ['OpenSSH', undefined],
-  ['a server without hard links and atomic rename', '-P hardlink,posix-rename,fsync'],
-])('streaming transfers over real SFTP: %s', (_name, sftpArgs) => {
+  { name: 'SFTP', sftpArgs: '' },
+  { name: 'SFTP without hard links and atomic rename', sftpArgs: '-P hardlink,posix-rename,fsync' },
+  // A stand-in that keeps the login user; sudo.test.ts can run against a real one.
+  { name: 'sudo', sftpArgs: '', sudo: {} },
+])('streaming transfers over real SSH: $name', ({ sftpArgs, sudo }) => {
   let fixture: LocalSshd;
   let manager: ConnectionManager;
   let dir: string;
+  let bin: string;
   const limits = { idleTimeoutMs: 5_000 };
 
   beforeAll(async () => {
-    fixture = await LocalSshd.create(sftpArgs ? { sftpArgs } : {});
+    bin = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-bin-'));
+    await fs.writeFile(path.join(bin, 'sudo'), '#!/bin/sh\nshift\nexec "$@"\n', { mode: 0o755 });
+    fixture = await LocalSshd.create({ sftpArgs, path: `${bin}:/usr/bin:/bin` });
     manager = new ConnectionManager({
       hosts: [fixture.hostConfig('web-01', { platform: 'linux' })],
       app: testAppConfig(),
@@ -40,18 +45,38 @@ describe.skipIf(!sshdAvailable).each([
   afterAll(async () => {
     await manager?.shutdown();
     await fixture?.stop();
+    await fs.rm(bin, { recursive: true, force: true });
   });
   beforeEach(async () => {
     dir = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-transfer-'));
   });
   afterEach(() => fs.rm(dir, { recursive: true, force: true }));
 
+  const session = async <T>(run: (transfers: TransferSession) => Promise<T>, patch: Partial<TransferLimits> = {}): Promise<T> => {
+    const transfers = await manager.openTransfers('web-01', { ...limits, ...patch }, sudo);
+    try {
+      return await run(transfers);
+    } finally {
+      transfers.close();
+    }
+  };
   const upload = (
     target: string,
     data: Buffer,
-    patch: Partial<UploadOptions> = {},
+    patch: Partial<ApprovedUpload & TransferLimits> = {},
     source: AsyncIterable<Buffer> = chunks(data),
-  ) => manager.uploadFile('web-01', target, source, { ...limits, size: data.length, hash: sha256(data), ...patch });
+  ) => session((transfers) => transfers.upload(target, source, { size: data.length, hash: sha256(data), ...patch }), patch);
+  const stat = (target: string) => session((transfers) => transfers.stat(target));
+  const download = (
+    target: string,
+    approved: RemoteFileStat,
+    write: (chunk: Buffer) => Promise<void>,
+    onProgress?: (bytes: number) => void,
+  ) => session((transfers) => transfers.download(target, approved, write, onProgress));
+  /** A script that lost its input cleans up on its own, just after the transfer failed. */
+  const files = async (expected: string[]): Promise<void> => {
+    await vi.waitFor(async () => expect((await fs.readdir(dir)).sort()).toEqual(expected), 3_000);
+  };
 
   it('copies binary files of any size both ways, byte for byte', async () => {
     for (const size of [0, 1, 32_768, 32_769, 20 * 1024 * 1024 + 7]) {
@@ -63,13 +88,15 @@ describe.skipIf(!sshdAvailable).each([
       expect((await fs.readFile(target)).equals(data)).toBe(true);
 
       const received: Buffer[] = [];
-      const stat = await manager.statFile('web-01', target, limits);
-      expect(stat.size).toBe(size);
+      const approved = await stat(target);
+      expect(approved.size).toBe(size);
       let copied = 0;
-      const result = await manager.downloadFile('web-01', target, stat, async (chunk) => void received.push(chunk), {
-        ...limits,
-        onProgress: (bytes) => (copied += bytes),
-      });
+      const result = await download(
+        target,
+        approved,
+        async (chunk) => void received.push(chunk),
+        (bytes) => (copied += bytes),
+      );
       expect(result).toEqual({ changed: false });
       expect(copied).toBe(size);
       expect(Buffer.concat(received).equals(data)).toBe(true);
@@ -85,7 +112,7 @@ describe.skipIf(!sshdAvailable).each([
       expect(await fs.readFile(`${target}.opsh.bak`, 'utf8')).toBe(previous);
       expect((await fs.stat(target)).mode & 0o777).toBe(0o750);
     }
-    expect((await fs.readdir(dir)).sort()).toEqual(['app', 'app.opsh.bak']);
+    await files(['app', 'app.opsh.bak']);
   });
 
   it('leaves the target alone when the content is not what was approved', async () => {
@@ -95,7 +122,7 @@ describe.skipIf(!sshdAvailable).each([
       'changed after it was approved',
     );
     expect(await fs.readFile(target, 'utf8')).toBe('old');
-    expect(await fs.readdir(dir)).toEqual(['app']);
+    await files(['app']);
   });
 
   it('does not overwrite a target that changed during the upload', async () => {
@@ -106,7 +133,7 @@ describe.skipIf(!sshdAvailable).each([
       upload(target, data, {}, chunks(data, (offset) => (offset === 65_536 ? fs.writeFile(target, 'someone else') : undefined))),
     ).rejects.toThrow('changed during the upload');
     expect(await fs.readFile(target, 'utf8')).toBe('someone else');
-    expect(await fs.readdir(dir)).toEqual(['app']);
+    await files(['app']);
   });
 
   it('stops on cancel and removes the partial file', async () => {
@@ -116,7 +143,7 @@ describe.skipIf(!sshdAvailable).each([
     await expect(
       upload(target, data, { signal: abort.signal }, chunks(data, (offset) => (offset === 5 * 1024 * 1024 ? abort.abort() : undefined))),
     ).rejects.toThrow('cancelled');
-    expect(await fs.readdir(dir)).toEqual([]);
+    await files([]);
   });
 
   it('gives up when nothing moves', async () => {
@@ -124,7 +151,7 @@ describe.skipIf(!sshdAvailable).each([
     await expect(
       upload(path.join(dir, 'app'), data, { idleTimeoutMs: 300 }, chunks(data, (offset) => (offset === 65_536 ? new Promise(() => {}) : undefined))),
     ).rejects.toThrow('stalled');
-    expect(await fs.readdir(dir)).toEqual([]);
+    await files([]);
   });
 
   it('refuses links and directories', async () => {
@@ -132,20 +159,20 @@ describe.skipIf(!sshdAvailable).each([
     await fs.symlink(path.join(dir, 'real'), path.join(dir, 'link'));
     await expect(upload(path.join(dir, 'link'), Buffer.from('y'))).rejects.toThrow('symbolic link');
     await expect(upload(dir, Buffer.from('y'))).rejects.toThrow('not a regular file');
-    await expect(manager.statFile('web-01', dir, limits)).rejects.toThrow('not a regular file');
-    await expect(manager.statFile('web-01', path.join(dir, 'none'), limits)).rejects.toThrow('No such file');
+    await expect(stat(dir)).rejects.toThrow('not a regular file');
+    await expect(stat(path.join(dir, 'none'))).rejects.toThrow('No such file');
   });
 
   it('copies the approved part of a growing file and says so, but refuses a shorter one', async () => {
     const target = path.join(dir, 'app.log');
     await fs.writeFile(target, 'line 1\n');
-    const stat = await manager.statFile('web-01', target, limits);
+    const approved = await stat(target);
     await fs.appendFile(target, 'line 2\n');
     let received = '';
     const write = async (chunk: Buffer): Promise<void> => void (received += chunk.toString());
-    expect(await manager.downloadFile('web-01', target, stat, write, limits)).toEqual({ changed: true });
+    expect(await download(target, approved, write)).toEqual({ changed: true });
     expect(received).toBe('line 1\n');
     await fs.writeFile(target, '');
-    await expect(manager.downloadFile('web-01', target, stat, write, limits)).rejects.toThrow('became shorter');
+    await expect(download(target, approved, write)).rejects.toThrow('became shorter');
   });
 });

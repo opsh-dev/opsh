@@ -16,15 +16,9 @@ import { resolveTargetProfile, type TargetProfile } from '../core/profile.js';
 import { CappedText } from './capture.js';
 import { KnownHosts, keyTypeFromBlob, hostKeyErrorMessage, type HostKeyVerification } from './knownHosts.js';
 import { ProxyCommandStream } from './proxyCommand.js';
-import {
-  downloadOverSftp,
-  renameOver,
-  statOverSftp,
-  uploadOverSftp,
-  type RemoteFileStat,
-  type TransferLimits,
-  type UploadOptions,
-} from './sftpTransfer.js';
+import { renameOver, SftpTransfers } from './sftpTransfer.js';
+import { SudoTransfers } from './sudoTransfer.js';
+import type { TransferLimits, TransferSession } from './transfer.js';
 import { resolveProxyJump } from './proxyJump.js';
 import { killScript } from './remoteKill.js';
 import {
@@ -1084,33 +1078,13 @@ export class SshConnection {
     }
   }
 
-  /** Size and modification time of a regular file. */
-  async statFile(path: string, limits: TransferLimits): Promise<RemoteFileStat> {
-    const sftp = await this.openSftp(limits.idleTimeoutMs);
-    return statOverSftp(sftp, sftpPathFor(path, resolveTargetProfile(this.host)), limits);
-  }
-
-  /** Stream any file to the host and replace the target atomically. */
-  async uploadFile(
-    path: string,
-    source: AsyncIterable<Buffer>,
-    options: UploadOptions,
-  ): Promise<{ backupPath?: string }> {
+  /** Transfer files of any type, as the login user or as root. Close the session afterwards. */
+  async openTransfers(limits: TransferLimits, sudo?: SudoAccess): Promise<TransferSession> {
+    if (!this.client || !this.connected) throw new Error(`opsh: ${this.host.name} is not connected`);
+    if (sudo) return new SudoTransfers(this.client, this.host.name, sudo, limits);
     const profile = resolveTargetProfile(this.host);
-    const sftp = await this.openSftp(options.idleTimeoutMs);
-    const token = `${process.pid}.${randomBytes(4).toString('hex')}`;
-    return uploadOverSftp(sftp, sftpPathFor(path, profile), source, token, profile.supportsPosixMetadata, options);
-  }
-
-  /** Stream the approved size of any remote file into `write`. */
-  async downloadFile(
-    path: string,
-    approved: RemoteFileStat,
-    write: (chunk: Buffer) => Promise<void>,
-    limits: TransferLimits,
-  ): Promise<{ changed: boolean }> {
     const sftp = await this.openSftp(limits.idleTimeoutMs);
-    return downloadOverSftp(sftp, sftpPathFor(path, resolveTargetProfile(this.host)), approved, write, limits);
+    return new SftpTransfers(sftp, (path) => sftpPathFor(path, profile), profile.supportsPosixMetadata, limits);
   }
 
   /** Open an SFTP session with a bounded wait. */

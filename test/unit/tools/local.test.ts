@@ -29,20 +29,24 @@ async function setup() {
   }));
   const writeFileAtomic = vi.fn(async () => ({}));
   const uploaded: Buffer[] = [];
-  const uploadFile = vi.fn(async (_host: string, _path: string, source: AsyncIterable<Buffer>, _options: unknown) => {
+  const uploadFile = vi.fn(async (_path: string, source: AsyncIterable<Buffer>, _options: unknown) => {
     for await (const chunk of source) uploaded.push(chunk);
     return {};
   });
   const remote = { content: Buffer.from('old remote'), changed: false };
   const statFile = vi.fn(async () => ({ size: remote.content.length, mtimeMs: 1 }));
-  const downloadFile = vi.fn(async (_host: string, _path: string, _stat: unknown, write: (chunk: Buffer) => Promise<void>) => {
+  const downloadFile = vi.fn(async (_path: string, _stat: unknown, write: (chunk: Buffer) => Promise<void>) => {
     await write(remote.content);
     return { changed: remote.changed };
   });
+  const openTransfers = vi.fn(async () => ({
+    stat: statFile,
+    upload: uploadFile,
+    download: downloadFile,
+    close: () => {},
+  }));
   const sessions = {
-    uploadFile,
-    statFile,
-    downloadFile,
+    openTransfers,
     status: () => 'connected' as const,
     exec: vi.fn(),
     readFile,
@@ -89,6 +93,7 @@ async function setup() {
     writeFileAtomic,
     readFile,
     append,
+    openTransfers,
     uploadFile,
     uploaded,
     downloadFile,
@@ -158,7 +163,7 @@ describe('local tools', () => {
   });
 
   it('uploads a workspace file after a transfer approval', async () => {
-    const { executor, context, approveTransfer, uploadFile, uploaded } = await setup();
+    const { executor, context, approveTransfer, openTransfers, uploadFile, uploaded } = await setup();
     const result = await executor.uploadFile(
       { hosts: ['web-01'], local_path: 'deploy.sh', remote_path: '/tmp/deploy.sh' },
       context,
@@ -166,21 +171,24 @@ describe('local tools', () => {
     expect(result.ok).toBe(true);
     expect(approveTransfer).toHaveBeenCalledTimes(1);
     expect(approveTransfer).toHaveBeenCalledWith(
-      'upload',
-      'deploy.sh',
-      '/tmp/deploy.sh',
-      ['web-01'],
-      22,
-      expect.stringMatching(/^[0-9a-f]{64}$/),
-      '#!/bin/sh\necho deploy\n',
-      expect.anything(),
-      'linux',
+      {
+        direction: 'upload',
+        localPath: 'deploy.sh',
+        remotePath: '/tmp/deploy.sh',
+        hosts: ['web-01'],
+        size: 22,
+        hash: expect.stringMatching(/^[0-9a-f]{64}$/),
+        text: '#!/bin/sh\necho deploy\n',
+        platform: 'linux',
+        sudo: false,
+      },
+      context.signal,
     );
+    expect(openTransfers).toHaveBeenCalledWith('web-01', { idleTimeoutMs: 30_000, signal: context.signal }, undefined);
     expect(uploadFile).toHaveBeenCalledWith(
-      'web-01',
       '/tmp/deploy.sh',
       expect.anything(),
-      expect.objectContaining({ size: 22, idleTimeoutMs: 30_000, signal: context.signal }),
+      expect.objectContaining({ size: 22, hash: expect.stringMatching(/^[0-9a-f]{64}$/) }),
     );
     expect(Buffer.concat(uploaded).toString()).toBe('#!/bin/sh\necho deploy\n');
   });
@@ -225,7 +233,7 @@ describe('local tools', () => {
     const up = await executor.uploadFile({ hosts: ['web-01'], local_path: 'app.bin', remote_path: '/tmp/app.bin' }, context);
     expect(up.ok).toBe(true);
     expect(Buffer.concat(uploaded)).toEqual(binary);
-    expect((approveTransfer.mock.calls[0] as unknown[])[6]).toBeUndefined();
+    expect((approveTransfer.mock.calls[0] as unknown[])[0]).not.toHaveProperty('text');
 
     remote.content = binary;
     const down = await executor.downloadFile({ hosts: ['web-01'], remote_path: '/tmp/app.bin', local_path: 'copy.bin' }, context);
@@ -264,7 +272,7 @@ describe('local tools', () => {
 
   it('keeps the local file when a download fails, and audits the failure', async () => {
     const { executor, context, root, downloadFile, append } = await setup();
-    downloadFile.mockImplementationOnce(async (_host, _path, _stat, write) => {
+    downloadFile.mockImplementationOnce(async (_path, _stat, write) => {
       await write(Buffer.from('half'));
       throw new Error('connection lost');
     });

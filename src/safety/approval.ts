@@ -811,20 +811,27 @@ export class ApprovalManager {
 
   /** Uploads and downloads are explicit data flows, never auto-approved. */
   async approveTransfer(
-    direction: 'upload' | 'download',
-    localPath: string,
-    remotePath: string,
-    hosts: string[],
-    size: number,
-    /** Unknown for a download, whose content is not read before the approval. */
-    hash: string | undefined,
-    diff?: string,
+    transfer: {
+      direction: 'upload' | 'download';
+      localPath: string;
+      remotePath: string;
+      hosts: string[];
+      size: number;
+      /** Unknown for a download, whose content is not read before the approval. */
+      hash?: string;
+      /** Content of a small text upload. */
+      text?: string;
+      platform?: TargetPlatform;
+      /** The remote file is read or replaced as root. */
+      sudo?: boolean;
+    },
     signal?: AbortSignal,
-    platform: TargetPlatform = 'linux',
   ): Promise<CommandApprovalResult> {
+    const { direction, localPath, remotePath, hosts, size, hash, text, platform = 'linux', sudo = false } = transfer;
     const upload = direction === 'upload';
     const critical = upload && classifyWritePath(remotePath, platform) === 'critical';
-    const safeDiff = diff ? this.redactor.redact(diff) : undefined;
+    const safeDiff = text ? this.redactor.redact(text) : undefined;
+    const withSudo = sudo ? 'with sudo ' : '';
     return this.authorize(
       {
         kind: 'transfer',
@@ -833,10 +840,12 @@ export class ApprovalManager {
         capabilities: [
           upload ? 'local.transfer.up' : 'local.transfer.down',
           ...(critical ? (['fs.write.critical'] as const) : []),
+          ...(sudo ? (['priv.escalate'] as const) : []),
         ],
         risk: critical ? 'destructive' : 'modifying',
         hosts,
-        title: upload ? `Upload ${localPath}?` : `Download ${remotePath}?`,
+        // Sudo comes before the path, so a long path cannot hide it.
+        title: upload ? `Upload ${withSudo}${localPath}?` : `Download ${withSudo}${remotePath}?`,
         detail: (line) => [
           upload ? `Local: ${localPath}` : `Local destination: ${localPath}`,
           upload ? `Remote: ${remotePath}` : `Remote source: ${remotePath}`,

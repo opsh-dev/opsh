@@ -317,15 +317,17 @@ export class Workspace {
   /**
    * Fill a file from a stream. `fill` writes to a temporary file, which only
    * replaces the target when `fill` succeeds and the target is still what
-   * `expected` describes. A replaced file is kept as `.opsh.bak`.
+   * `expected` describes. A replaced file keeps its mode and stays available as
+   * `.opsh.bak`; `newMode` applies to a new file.
    */
   async receive(
     input: string,
     expected: { exists: boolean; hash?: string },
     fill: (write: (chunk: Buffer) => Promise<void>) => Promise<void>,
+    newMode = 0o644,
   ): Promise<{ path: string; size: number; hash: string; backupPath?: string }> {
     const { target, parent, previous } = await this.writeTarget(input);
-    const mode = previous ? previous.mode & 0o777 : 0o644;
+    const mode = previous ? previous.mode & 0o777 : newMode;
     const temp = path.join(parent, `.opsh-${process.pid}.${randomBytes(4).toString('hex')}.tmp`);
     const hash = createHash('sha256');
     let size = 0;

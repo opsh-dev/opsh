@@ -9,8 +9,8 @@ import type {
   RunningCommand,
   SudoAccess,
 } from '../core/types.js';
-import type { RemoteFileStat, TransferLimits, UploadOptions } from './sftpTransfer.js';
 import type { SudoFile } from './sudoFiles.js';
+import type { TransferLimits, TransferSession } from './transfer.js';
 import { KnownHosts } from './knownHosts.js';
 import { SshAuthError, SshConnection, SshHostKeyError, type SshSecretPrompts } from './connection.js';
 
@@ -492,33 +492,10 @@ export class ConnectionManager extends EventEmitter {
     return connection.writeFileAtomic(path, content, options);
   }
 
-  private connected(name: string): SshConnection {
+  async openTransfers(name: string, limits: TransferLimits, sudo?: SudoAccess): Promise<TransferSession> {
     const connection = this.connection(name);
     if (!connection) throw new Error(`opsh: ${name} is not connected (${this.status(name)})`);
-    return connection;
-  }
-
-  async statFile(name: string, path: string, limits: TransferLimits): Promise<RemoteFileStat> {
-    return this.connected(name).statFile(path, limits);
-  }
-
-  async uploadFile(
-    name: string,
-    path: string,
-    source: AsyncIterable<Buffer>,
-    options: UploadOptions,
-  ): Promise<{ backupPath?: string }> {
-    return this.connected(name).uploadFile(path, source, options);
-  }
-
-  async downloadFile(
-    name: string,
-    path: string,
-    approved: RemoteFileStat,
-    write: (chunk: Buffer) => Promise<void>,
-    limits: TransferLimits,
-  ): Promise<{ changed: boolean }> {
-    return this.connected(name).downloadFile(path, approved, write, limits);
+    return connection.openTransfers(limits, sudo);
   }
 
   async shutdown(): Promise<void> {

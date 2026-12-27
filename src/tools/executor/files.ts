@@ -283,10 +283,13 @@ async function approveChanges(
 }
 
 /** Why a file change cannot use sudo here, checked before any I/O. */
-function sudoFileError(runtime: ToolRuntime, scope: FileScope, path: string): string | undefined {
-  if (scope.workspace) return 'sudo is only supported for remote hosts.';
+export function sudoFileError(
+  runtime: ToolRuntime,
+  hosts: readonly string[],
+  path: string,
+): string | undefined {
   if (!path.startsWith('/')) return 'path must be absolute when sudo is true';
-  const profiles = scope.hosts.map((host) => runtime.options.targets.profile(host));
+  const profiles = hosts.map((host) => runtime.options.targets.profile(host));
   const unsupported = profiles.find((profile) => !profile.resolved || !profile.supportsSudo);
   return unsupported && `sudo is not supported on ${profileLabel(unsupported)}.`;
 }
@@ -324,7 +327,9 @@ async function changeFile(
   if (!path) return scope.refuse('path must be a non-empty string');
   if (change.invalid) return scope.refuse(change.invalid);
   const sudo = input.sudo === true;
-  const sudoError = sudo && sudoFileError(runtime, scope, path);
+  const sudoError =
+    sudo &&
+    (scope.workspace ? 'sudo is only supported for remote hosts.' : sudoFileError(runtime, scope.hosts, path));
   if (sudoError) return scope.refuse(sudoError);
   // Plan mode refuses the write below. Do not use root before that.
   const refusedByMode = sudo && runtime.options.approvals.getMode() === 'plan';

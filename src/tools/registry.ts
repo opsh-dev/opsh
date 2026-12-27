@@ -175,7 +175,7 @@ const fileSudo = z
   .boolean()
   .optional()
   .describe(
-    'POSIX remote scope only. Read and replace the file as root, for files the login user cannot change, such as most of /etc. Requires an absolute path.',
+    'POSIX remote scope only. Read and replace the remote file as root, for files the login user cannot change, such as most of /etc. Requires an absolute path.',
   );
 
 /**
@@ -692,6 +692,7 @@ const TOOLS: ToolSpec[] = [
         hosts: z.array(z.string()).min(1),
         local_path: z.string().min(1).describe('Workspace-relative local file.'),
         remote_path: z.string().min(1).describe('Absolute remote path.'),
+        sudo: fileSudo,
       })
       .strict(),
     availableInPlan: false,
@@ -716,6 +717,7 @@ const TOOLS: ToolSpec[] = [
         hosts: z.array(z.string()).min(1),
         remote_path: z.string().min(1).describe('Absolute remote path.'),
         local_path: z.string().min(1).describe('Workspace-relative destination.'),
+        sudo: fileSudo,
       })
       .strict(),
     availableInPlan: false,

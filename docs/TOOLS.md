@@ -51,8 +51,9 @@ memory, and a transfer has no total time limit: it stops when nothing moves for
 - A replaced file is kept as `<name>.opsh.bak` on both sides. A cancelled or
   failed transfer leaves the target unchanged and removes the partial file; if
   the connection is lost, a `<name>.opsh.*.tmp` file can remain on the host.
-- Transfers do not use `sudo`. Upload to a writable directory, then move the
-  file with a `sudo` command.
+- With `sudo: true`, the remote file is read or replaced as root, on Linux,
+  macOS, and FreeBSD targets. The path must be absolute and must not be a
+  symbolic link. A file downloaded this way gets mode `0600` in the workspace.
 
 Both results show the first 32 characters of the SHA-256, to compare with
 `sha256sum`. The full 64 characters would be masked by redaction like a key. Use
@@ -234,7 +235,8 @@ Remote operations keep the existing safety model:
   and FreeBSD targets, for files the login user cannot change. The diff,
   approval, changed-during-approval check, and `.opsh.bak` backup are the same.
   The path must be absolute and the file must be UTF-8 text. ACLs and security
-  labels are kept where the target's `cp -a` keeps them. The other file tools
+  labels are kept where the target's `cp -a` keeps them. `upload_file` and
+  `download_file` take `sudo` too, for files of any type. The other file tools
   always run as the login user.
 - `list_files`, `delete_file`, `move_file`, and `mkdir` use SFTP
   (`readdir`, `unlink`/`rmdir`, `rename`, `mkdir`) on every profile. The target
