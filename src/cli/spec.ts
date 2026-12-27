@@ -93,6 +93,7 @@ export const COMMAND_SPECS: readonly CliCommandSpec[] = [
       { command: 'runbook show <id>', summary: 'print one runbook' },
       { command: 'runbook validate [id] [--json]', summary: 'check runbook files without running them' },
       { command: 'runbook run <id> --target <expr> [options]', summary: 'run a saved procedure' },
+      { command: 'runbook run <id> --resume <task-id>', summary: 'finish a rolling run on the remaining hosts' },
     ],
     optionGroups: [
       {
@@ -100,6 +101,9 @@ export const COMMAND_SPECS: readonly CliCommandSpec[] = [
         options: [
           { flags: '--target <expr>', description: 'hosts to act on (required)' },
           { flags: '--set name=value', description: 'set a runbook variable (repeatable)' },
+          { flags: '--batch <sizes>', description: 'run in batches of hosts, for example 1,25%' },
+          { flags: '--max-failures <n>', description: 'stop when more hosts than this fail (default 0)' },
+          { flags: '--pause <seconds>', description: 'wait between batches' },
           { flags: '--allow-secret-command', description: 'allow local secret-source commands from the runbook' },
           { flags: '--mode plan|build', description: 'approval mode (defaults to approval.profile)' },
           { flags: '--dry-run', description: 'print resolved steps and risks without executing' },

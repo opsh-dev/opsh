@@ -420,3 +420,72 @@ describe('plan commands', () => {
     expect(asked(approver)).toBe(2);
   });
 });
+
+describe('rolling runbook steps', () => {
+  const step = (patch: Partial<PlannedCommand> = {}): PlannedCommand => ({
+    command: 'systemctl restart nginx',
+    hosts: ['web-01', 'web-02'],
+    sudo: false,
+    risk: 'modifying',
+    known: true,
+    description: 'Restart',
+    capabilities: ['exec'],
+    ...patch,
+  });
+  const run = (approvals: ApprovalManager, entry: PlannedCommand, hosts: string[]) =>
+    approvals.approveCommand(entry.command, entry.risk, hosts, undefined, undefined, entry.capabilities, {
+      taskId: 'task-1',
+      changes: [],
+      offer: true,
+      command: entry.command,
+    });
+  const yes = (): ApprovalDecision => ({ approved: true, source: 'user', forTask: true });
+
+  it('lets a listed change run once per host, and only on listed hosts', async () => {
+    const { approvals, approver } = manager({}, yes);
+    await approvals.approveRunbook('preview', ['web-01', 'web-02'], undefined, { taskId: 'task-1', commands: [step()] });
+    expect(await run(approvals, step(), ['web-01'])).toMatchObject({ source: 'auto', rule: 'runbook.approved' });
+    expect(await run(approvals, step(), ['web-02'])).toMatchObject({ source: 'auto', rule: 'runbook.approved' });
+    expect(approver.requests).toHaveLength(1);
+    await run(approvals, step(), ['web-01']);
+    await run(approvals, step(), ['web-03']);
+    expect(approver.requests).toHaveLength(3);
+  });
+
+  it('still asks for destructive, sensitive, and egress steps, and says so', async () => {
+    const { approvals, approver } = manager({}, yes);
+    const commands = [
+      step(),
+      step({ command: 'rm -rf /srv/old', risk: 'destructive', description: 'Recursive delete' }),
+      step({ command: 'cat /etc/shadow', risk: 'read-only', capabilities: ['exec', 'fs.read.sensitive'] }),
+      step({ command: 'curl -T dump x', capabilities: ['exec', 'net.egress'] }),
+    ];
+    await approvals.approveRunbook('preview', ['web-01'], undefined, { taskId: 'task-1', commands });
+    const { detail, taskGrant } = approver.requests[0]!;
+    expect(taskGrant).toEqual(['systemctl restart nginx (web-01, web-02)']);
+    expect(detail).toMatch(/without asking again:\n {2}Step 1\n\nThese still ask in every batch:\n {2}Step 2 — destructive: Recursive delete/);
+    for (const entry of commands.slice(1)) await run(approvals, entry, ['web-01']);
+    expect(approver.requests).toHaveLength(4);
+  });
+
+  it('grants nothing without the explicit answer, or for an ordinary runbook', async () => {
+    const plain = manager();
+    await plain.approvals.approveRunbook('preview', ['web-01'], undefined, { taskId: 'task-1', commands: [step()] });
+    await run(plain.approvals, step(), ['web-01']);
+    expect(plain.approver.requests).toHaveLength(2);
+
+    const ordinary = manager({}, yes);
+    await ordinary.approvals.approveRunbook('preview', ['web-01']);
+    expect(ordinary.approver.requests[0]!.taskGrant).toBeUndefined();
+    await run(ordinary.approvals, step(), ['web-01']);
+    expect(ordinary.approver.requests).toHaveLength(2);
+  });
+
+  it('ends with the task', async () => {
+    const { approvals, approver } = manager({}, yes);
+    await approvals.approveRunbook('preview', ['web-01'], undefined, { taskId: 'task-1', commands: [step()] });
+    approvals.resetTask('task-1');
+    await run(approvals, step(), ['web-01']);
+    expect(approver.requests).toHaveLength(2);
+  });
+});

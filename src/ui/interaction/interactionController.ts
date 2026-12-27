@@ -1,3 +1,4 @@
+import { approvalIncludesGrant } from '../../core/approvals.js';
 import type { ApprovalDecision, ApprovalRequest } from '../../core/types.js';
 import { discoverPrivateKeys, nextKeyPath } from '../../ssh/keys.js';
 import type { UiErrorDeps, UiNoticeDeps, UiStateDeps } from '../controllerDeps.js';
@@ -202,11 +203,11 @@ export class InteractionController {
       this.deps.notice('No pending approval.', 'warn');
       return;
     }
-    // Approving an unedited plan approves the commands its dialog lists.
-    const plan = interaction.request.kind === 'plan' && interaction.mode === 'decide';
+    // Approving an unedited plan or a rolling runbook approves the commands its dialog lists.
+    const listed = approvalIncludesGrant(interaction.request) && interaction.mode === 'decide';
     this.finishInteraction({
       approved,
-      ...(approved && plan && interaction.request.taskGrant ? { forTask: true } : {}),
+      ...(approved && listed && interaction.request.taskGrant ? { forTask: true } : {}),
       ...(interaction.mode === 'edit-plan' ? { editedText: interaction.draft } : {}),
       ...(interaction.mode === 'answer' ? { answer: interaction.answer } : {}),
     });

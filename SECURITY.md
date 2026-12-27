@@ -228,7 +228,19 @@ Shared prompt recall history is stored in `~/.local/share/opsh/prompt-history.js
 
 ### Runbooks
 
-A runbook is a YAML file of sequential commands and variables. It does not store a target; every run uses the operator's current target, and the CLI requires an explicit `--target`. A step may narrow that target with `hosts` but can never expand it. A runbook is not a new execution path: every step goes through `ToolExecutor` and `ApprovalManager`, so target containment, risk classification, approvals, sudo prompting, timeout/kill, redaction, audit, and the run journal still apply. A configured `plan` profile refuses a runbook containing any modifying or destructive step before the first step executes. The TUI shows a whole-runbook preview before the first step; each changing command still asks for approval. `opsh runbook run` is non-interactive and fails closed with the same `--allow-modifying`, `--allow-destructive`, and `--allow-sensitive-read` flags as `opsh exec`. Runbook variables are shell-quoted literals, not command fragments, and are not a secret store.
+A runbook is a YAML file of sequential commands and variables. It does not store a target; every run uses the operator's current target, and the CLI requires an explicit `--target`. A step may narrow that target with `hosts` but can never expand it. A runbook is not a new execution path: every step goes through `ToolExecutor` and `ApprovalManager`, so target containment, risk classification, approvals, sudo prompting, timeout/kill, redaction, audit, and the run journal still apply. A configured `plan` profile refuses a runbook containing any modifying or destructive step before the first step executes. The TUI shows a whole-runbook preview before the first step; each changing command still asks for approval, except in a [rolling run](#rolling-runbooks). `opsh runbook run` is non-interactive and fails closed with the same `--allow-modifying`, `--allow-destructive`, and `--allow-sensitive-read` flags as `opsh exec`. Runbook variables are shell-quoted literals, not command fragments, and are not a secret store.
+
+### Rolling runbooks
+
+A runbook with a `rollout` repeats its steps for each batch of hosts. So that the operator does not answer the same question in every batch, approving its **Run runbook?** dialog lets the ordinary changes among its steps run **once on each listed host**, under the same rules as [the commands of a plan](#approving-the-commands-of-a-plan):
+
+- The command text, host, and sudo setting must match exactly, and the risk is computed again when the command runs. A repeat, another host, or another command asks.
+- Destructive commands, sensitive reads, egress, and commands with a redacted value or invisible characters are listed under **These still ask in every batch**.
+- Unrecognized commands can be covered and are marked `not recognized by opsh`.
+- It ends with the run and does not exist in `plan`. `opsh runbook run` never creates it; its `--allow-*` flags apply to every batch.
+- The answer is audited with `taskGrant`, and each command it lets through with `approvalSource: "auto"` and `policyRule: "runbook.approved"`.
+
+A refused command stops every batch. `--resume` reads the host lists and non-secret variables from the task file, runs the current runbook only if its steps are unchanged, and carries over no approval; every command is classified and approved again.
 
 ### Headless execution
 

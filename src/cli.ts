@@ -24,6 +24,9 @@ function suppressFfiExperimentalWarning(): void {
   }) as typeof process.emitWarning;
 }
 
+/** How long shutdown may take once a signal ended the TUI; nobody is left to interrupt it. */
+const SIGNAL_SHUTDOWN_MS = 15_000;
+
 async function startTui(options: { resume?: string; daemon?: boolean } = {}): Promise<void> {
   // Bun builds embed their own runtime and use OpenTUI's Bun FFI backend, so the
   // Node version gate only applies to the Node build.
@@ -97,9 +100,25 @@ async function startTui(options: { resume?: string; daemon?: boolean } = {}): Pr
   // does not leave an empty strip while the debounce expires.
   const stopResizeFastPath = installResizeFastPath(renderer);
 
+  // Closing the terminal can send SIGHUP more than once, and OpenTUI stops
+  // handling it after the first. Without this, the second one would end the
+  // process before its tasks are cancelled and its sessions saved.
+  process.on('SIGHUP', () => {});
+
   const root = createRoot(renderer);
+  let quit = false;
   const exited = new Promise<void>((resolve) => {
-    root.render(React.createElement(App, { controller, onExit: resolve }));
+    // On SIGHUP, SIGTERM, and similar signals OpenTUI only destroys the
+    // renderer, so the app itself never asks to exit.
+    renderer.once('destroy', () => {
+      if (!quit) setTimeout(() => process.exit(1), SIGNAL_SHUTDOWN_MS).unref();
+      resolve();
+    });
+    const onExit = (): void => {
+      quit = true;
+      resolve();
+    };
+    root.render(React.createElement(App, { controller, onExit }));
   });
   saveCodeCacheWhenIdle();
 

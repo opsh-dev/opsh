@@ -1,4 +1,5 @@
 import process from 'node:process';
+import { approvalIncludesGrant } from '../core/approvals.js';
 import type { ApprovalDecision, ApprovalRequest } from '../core/types.js';
 
 /** Lines of a diff shown before the approval question. */
@@ -57,8 +58,8 @@ function describe(request: ApprovalRequest): string {
   if (request.hosts.length > 0) lines.push(`hosts: ${request.hosts.join(', ')}`);
   if (request.capabilities?.length) lines.push(`capabilities: ${request.capabilities.join(', ')}`);
   if (request.detail) lines.push(request.detail);
-  // A plan's command is its text, which the detail already shows.
-  if (request.command && request.kind !== 'plan') lines.push(`$ ${request.command}`);
+  // The command of a plan or runbook is its text, which the detail already shows.
+  if (request.command && !approvalIncludesGrant(request)) lines.push(`$ ${request.command}`);
   if (request.diff) {
     const diff = request.diff.split('\n');
     lines.push(...diff.slice(0, MAX_DIFF_LINES));
@@ -87,7 +88,7 @@ export async function askApprovalAtTerminal(
     return { approved: true, answer: chosen };
   }
   const grant = request.taskGrant !== undefined;
-  const plan = request.kind === 'plan';
+  const plan = approvalIncludesGrant(request);
   const prompt = grant && !plan ? 'Approve? [y/N, a = allow for this task] ' : 'Approve? [y/N] ';
   const answer = await readTerminalLine(prompt, signal);
   if (answer === undefined) return undefined;

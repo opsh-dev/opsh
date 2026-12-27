@@ -228,7 +228,8 @@ export interface ApprovalRequest {
   /**
    * What the operator may allow ahead of time with `forTask`. For a command,
    * the changes that stop asking on these hosts for the rest of the task. For
-   * a plan, the exact commands that then run once on each listed host.
+   * a plan or a rolling runbook, the exact commands that then run once on
+   * each listed host.
    */
   taskGrant?: string[];
 }
@@ -292,6 +293,25 @@ export interface TodoItem {
   status: 'pending' | 'in_progress' | 'completed' | 'cancelled';
 }
 
+/** Where a rolling runbook run got to, kept so `--resume` can finish it. */
+export interface RolloutRecord {
+  runbookId: string;
+  /** Hash of the steps and variable declarations; a changed runbook cannot be resumed. */
+  digest: string;
+  /** Resolved non-secret variables, redacted. */
+  variables: Record<string, string>;
+  settings: { batches: (number | `${number}%`)[]; max_failures?: number; pause?: number };
+  /** Hosts that went through every step, including those done before a resume. */
+  done: string[];
+  /** Hosts that dropped out, with the step that failed. */
+  failed: { host: string; step: string }[];
+  /** Failures of steps with `on_failure: continue`; they do not count towards the limit. */
+  allowed: { host: string; step: string }[];
+  /** Hosts whose batch started but was stopped before its last step. */
+  partial: string[];
+  notStarted: string[];
+}
+
 export interface TaskRecord {
   id: string;
   prompt: string;
@@ -314,6 +334,8 @@ export interface TaskRecord {
   toolCalls: ToolCallRecord[];
   /** Visible retry attempts, persisted in the task history. */
   retries?: TaskRetryRecord[];
+  /** Progress per host, for a runbook that runs in batches. */
+  rollout?: RolloutRecord;
   /** Chronological reasoning, narrative, and tool-call markers. */
   activity?: TaskActivity[];
   summary?: string;

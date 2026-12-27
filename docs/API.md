@@ -107,7 +107,7 @@ try {
 
 - `prompt`: an agent task, with optional `workspaceRoot`, `mentions`, `sessionId`, `persistSession`, `modelId`, `effort`, and `context`.
 - `direct`: a `/run`-equivalent command on the target set.
-- `runbook`: a runbook body, resolved variables, and optional secret variables.
+- `runbook`: a runbook body (with an optional `rollout`), resolved variables, and optional secret variables. `completedHosts` lists hosts of the target that an earlier rollout finished; they are skipped.
 
 Use `approvals: { kind: 'interactive' }` when a client can answer prompts. Use `approvals: { kind: 'headless', allowModifying, allowDestructive, allowPlan, allowSensitiveRead }` only for unattended runs; unattended interacting prompts are denied after the daemon's `approvalTimeoutMinutes`.
 
@@ -153,8 +153,9 @@ type HeadlessRecord =
 
 - `started` uses `seq: 0`; events preserve the daemon run's monotonic `seq`; `result` uses the next sequence number after the last delivered event.
 - A `waiting` event marks the time a run waits for an answer: `since` (epoch ms) is present when the wait starts and absent when it ends, and `waitedMs` is the total of the completed waits. `task-end` carries the final `task.waitedMs`.
+- The final `task-end` event of a rolling runbook carries `task.rollout` with `done`, `failed`, `allowed`, `partial`, and `notStarted` hosts.
 - `opsh exec --detach --json` prints only the `started` record and exits; attach later with `opsh daemon follow <run-id> --json`.
-- `opsh runbook run --dry-run --json` prints a single `{ schemaVersion: 1, type: 'dry-run', runbook, target, hosts, steps }` record. `opsh runbook validate --json` prints `{ schemaVersion: 1, type: 'runbook-validate', ok, runbooks, issues }`.
+- `opsh runbook run --dry-run --json` prints a single `{ schemaVersion: 1, type: 'dry-run', runbook, target, hosts, steps }` record, plus `rollout: { batches, maxFailures, pause }` for a rolling run. `opsh runbook validate --json` prints `{ schemaVersion: 1, type: 'runbook-validate', ok, runbooks, issues }`.
 - Records are redacted with the active configured redaction patterns as a final safety net; the daemon/engine also redacts before events enter the run buffer.
 - Exit codes: `0` completed, `1` failed, `130` cancelled. `opsh daemon follow` cancelling on SIGINT detaches with `130` and leaves the run going.
 - stdout is reserved for protocol records; use stderr or the structured `error`/`notice` events for diagnostics.

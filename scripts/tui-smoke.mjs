@@ -38,6 +38,7 @@ const DEFAULT_STEPS = [
 ];
 const STEP_KINDS = new Set(['type', 'key', 'wait', 'gone', 'sleep', 'shot']);
 const WAIT_MS = 15_000;
+const EXIT_MS = 10_000;
 
 function fail(message) {
   console.error(`tui-smoke: ${message}`);
@@ -181,7 +182,38 @@ async function drive(size) {
     // Let the TUI handle this input before the next step.
     if (kind === 'type' || kind === 'key') await pause(150);
   }
-  return { ok: true, output };
+  return { ok: await exitsWithTerminal(size, tmux, show), output };
+}
+
+/** Close the terminal and check that opsh ends with it instead of staying in the background. */
+async function exitsWithTerminal(size, tmux, show) {
+  const shell = (await tmux('list-panes', '-t', size.name, '-F', '#{pane_pid}')).trim();
+  const children = await run('pgrep', ['-P', shell]).catch(() => ({ stdout: '' }));
+  const pid = Number(children.stdout.trim().split('\n')[0]);
+  if (!pid) {
+    show('FAILED: opsh is not running', await tmux('capture-pane', '-p', '-t', size.name));
+    return false;
+  }
+  await tmux('kill-session', '-t', size.name);
+  const deadline = Date.now() + EXIT_MS;
+  while (isAlive(pid)) {
+    if (Date.now() > deadline) {
+      process.kill(pid, 'SIGKILL');
+      show('FAILED', `opsh was still running ${EXIT_MS / 1000}s after its terminal closed`);
+      return false;
+    }
+    await pause(50);
+  }
+  return true;
+}
+
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 for (const size of sizes) open(size);

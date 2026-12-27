@@ -77,6 +77,7 @@ src/
     services.ts   config/SSH/tool assembly shared by the TUI and headless runs
     headless.ts   flag-based HeadlessApprover for non-interactive runs
     runbooks.ts   runbook schema, loader, variables, target containment, preview
+    rollout.ts    batches, rollout report, and resume of rolling runbooks
     runbookRunner.ts  sequential runbook execution through the normal executor
   protocol/       HTTP/SSE wire types, validation schemas, route table, registration, and health
   server/         task server: HTTP API, client registry, runs, interactions, services
@@ -165,7 +166,7 @@ npm run build
 node scripts/tui-smoke.mjs     # prompt, approval, and finished turn at 80x24 and 160x50
 ```
 
-Pass steps to check something else. They run in order at each size, and the script exits `1` with the current screen when a `wait:` or `gone:` step times out:
+Pass steps to check something else. They run in order at each size, and the script exits `1` with the current screen when a `wait:` or `gone:` step times out. After the steps it closes the terminal and fails if opsh is still running 10 seconds later:
 
 ```bash
 node scripts/tui-smoke.mjs --size 80x24 'wait:Ask anything' key:C-p sleep:300 shot:palette

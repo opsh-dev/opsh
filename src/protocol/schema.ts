@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
+import { rolloutSchema } from '../agent/rollout.js';
 import { parseConversationContext } from '../schema/session.js';
 import {
   approvalModeSchema,
@@ -134,9 +135,11 @@ const runbookSchema = z
     name: z.string().min(1).max(256),
     description: z.string().max(MAX_TEXT).optional(),
     variables: z.record(z.string().max(256), runbookVariableSchema),
+    rollout: rolloutSchema.optional(),
     steps: z.array(runbookStepSchema).min(1).max(1_000),
     path: z.string().max(4_096),
     source: z.enum(['user', 'project']),
+    packageName: z.string().min(1).max(256).optional(),
   })
   .strict();
 
@@ -167,6 +170,7 @@ export const runRequestSchema = z.discriminatedUnion('kind', [
       variables: z.record(z.string().max(256), lineText),
       secretVariables: z.record(z.string().max(256), lineText).optional(),
       confirmRunbook: z.boolean().optional(),
+      completedHosts: z.array(z.string().min(1).max(256)).max(10_000).optional(),
     })
     .strict(),
 ]);

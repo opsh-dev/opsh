@@ -232,6 +232,34 @@ describe('daemon lifecycle', () => {
     ).toBe(200);
   });
 
+  it('refuses finished hosts outside the target, or without a rollout', async () => {
+    await saveHostsFile([host('web-01'), host('web-02')]);
+    await start();
+    const client = await connect('cli');
+    const runbook = {
+      id: 'deploy',
+      name: 'deploy',
+      variables: {},
+      steps: [{ name: 'a', command: 'id' }],
+      path: '/tmp/deploy.yaml',
+      source: 'user' as const,
+    };
+    const run = (completedHosts: string[], rollout?: { batches: number[] }) =>
+      client.request('run.start', {
+        kind: 'runbook',
+        cwd: process.cwd(),
+        targetExpression: 'web-01',
+        targetHosts: ['web-01'],
+        mode: 'build',
+        approvals: { kind: 'headless', allowModifying: false, allowDestructive: false, allowPlan: false, allowSensitiveRead: false },
+        runbook: { ...runbook, ...(rollout ? { rollout } : {}) },
+        variables: {},
+        completedHosts,
+      });
+    await expect(run(['web-02'], { batches: [1] })).rejects.toThrow('completedHosts');
+    await expect(run(['web-01'])).rejects.toThrow('completedHosts');
+  });
+
   it('validates request parameters', async () => {
     await start();
     const client = await connect('cli');
@@ -631,7 +659,7 @@ describe('public discovery API', () => {
     await start();
     const client = await connect('cli');
     const info = await client.request('daemon.info', {});
-    expect(info).toMatchObject({ apiVersion: 1, protocol: 4 });
+    expect(info).toMatchObject({ apiVersion: 1, protocol: 5 });
   });
 });
 

@@ -1,4 +1,5 @@
-import type { TaskRecord } from '../core/types.js';
+import { setTimeout as sleep } from 'node:timers/promises';
+import type { RolloutRecord, TaskRecord } from '../core/types.js';
 import type { AgentRuntime } from './runtime.js';
 import {
   formatRunbookPreview,
@@ -7,6 +8,7 @@ import {
   type RenderedRunbookStep,
 } from './runbooks.js';
 import { classifyRunbookSteps, checkRunbookTargets } from './runbookPlan.js';
+import { formatRolloutSummary, planBatches, runbookDigest } from './rollout.js';
 import { newTaskId } from './taskId.js';
 import { detectionFailureMessage } from '../core/targetRuntime.js';
 import type { RunbookRunOptions } from './types.js';
@@ -17,6 +19,7 @@ import { secretRedactionValues, validateSecretVariables } from './runbookSecrets
  * Execute a runbook sequentially without the LLM. Every step goes through
  * `ToolExecutor`, so target containment, risk classification, approvals,
  * sudo prompts, timeouts, redaction, audit, and the run journal are unchanged.
+ * With a rollout, all steps run on one batch of hosts before the next batch.
  */
 export async function runRunbook(
   runtime: AgentRuntime,
@@ -44,7 +47,10 @@ export async function runRunbook(
   options.approvals.resetTask(task.id);
   runtime.emit({ type: 'task-start', task });
 
-  const targetSet = new Set(run.targetHosts);
+  const rollout = runbook.rollout;
+  const completedHosts = new Set(rollout ? run.completedHosts : []);
+  const hosts = run.targetHosts.filter((host) => !completedHosts.has(host));
+  const targetSet = new Set(hosts);
   const abort = new AbortController();
   const onAbort = (): void => abort.abort();
   run.signal?.addEventListener('abort', onAbort, { once: true });
@@ -56,7 +62,14 @@ export async function runRunbook(
     return runtime.finish(task, signal, run.signal, onAbort);
   }
 
+  if (hosts.length === 0) {
+    task.status = 'failed';
+    task.summary = `Runbook "${runbook.id}" has no hosts left to run on.`;
+    return runtime.finish(task, signal, run.signal, onAbort);
+  }
+
   let runRedactor = options.redactor;
+  let record: RolloutRecord | undefined;
   try {
     // A caller may pass only overrides. Resolve defaults and reject missing
     // required values before any host is touched.
@@ -67,7 +80,7 @@ export async function runRunbook(
     }
     const resolvedVariables = { ...variables, ...secretVariables };
     const detection = await options.targets.prepare(
-      run.targetHosts,
+      hosts,
       { taskId: task.id, prompt: task.prompt },
       signal,
     );
@@ -79,7 +92,7 @@ export async function runRunbook(
       return runtime.finish(task, signal, run.signal, onAbort);
     }
 
-    const targetCheck = checkRunbookTargets(options.targets, run.targetHosts);
+    const targetCheck = checkRunbookTargets(options.targets, hosts);
     if (!targetCheck.ok) {
       task.status = 'failed';
       task.summary = `Runbook "${runbook.id}" cannot run: ${targetCheck.reason}`;
@@ -98,14 +111,17 @@ export async function runRunbook(
       variables: resolvedVariables,
       targets: options.targets,
       targetHosts: run.targetHosts,
+      completedHosts,
       shell: targetCheck.shell,
       classifier: runtime.options.executor.options.classifier,
     });
+    const batches = rollout ? planBatches(hosts, rollout.batches, run.targetHosts.length) : [hosts];
     const preview = formatRunbookPreview(
       runbook,
       run.targetExpression,
-      run.targetHosts,
+      hosts,
       steps.map((step) => ({ ...step, command: runRedactor.redact(step.command) })),
+      rollout ? { rollout, batches, completedHosts: [...completedHosts] } : undefined,
     );
 
     if (options.approvals.getMode() === 'plan') {
@@ -119,7 +135,19 @@ export async function runRunbook(
     }
 
     if (run.confirmRunbook) {
-      const approval = await options.approvals.approveRunbook(preview, run.targetHosts, signal);
+      const approval = await options.approvals.approveRunbook(
+        preview,
+        hosts,
+        signal,
+        rollout
+          ? {
+              taskId: task.id,
+              commands: steps.map((step) =>
+                options.executor.planCommand(step.command, step.hosts, step.sudo),
+              ),
+            }
+          : undefined,
+      );
       if (!approval.approved) {
         task.status = 'cancelled';
         task.summary = `Runbook "${runbook.id}" was not approved.`;
@@ -128,67 +156,158 @@ export async function runRunbook(
     }
 
     let failedStep: RenderedRunbookStep | undefined;
+    let deniedStep: RenderedRunbookStep | undefined;
+    let declined = false;
     const outcomes: string[] = [];
-    let previousOutcomes = new Map<string, 'success' | 'failure' | 'skipped'>();
     let executed = 0;
-    for (const [index, step] of steps.entries()) {
-      if (signal.aborted) throw new Error('cancelled');
-      const activeHosts = step.hosts.filter((host) => {
-        if (step.when === 'always') return true;
-        const previous = previousOutcomes.get(host);
-        return step.when === 'success' ? previous === 'success' : previous === 'failure';
-      });
-      if (activeHosts.length === 0) {
-        previousOutcomes = new Map(step.hosts.map((host) => [host, 'skipped'] as const));
-        outcomes.push(`${step.name}: skipped (when ${step.when})`);
-        continue;
-      }
-      task.iterations++;
-      executed++;
-      const input: Record<string, unknown> = {
-        hosts: activeHosts,
-        command: step.command,
-        ...(step.sudo ? { sudo: true } : {}),
-        ...(runbook.steps[index]?.timeout ? { timeout: runbook.steps[index]!.timeout } : {}),
+    if (rollout) {
+      record = {
+        runbookId: runbook.id,
+        digest: runbookDigest(runbook),
+        variables: runRedactor.redactObject(variables),
+        settings: rollout,
+        done: [...completedHosts],
+        failed: [],
+        allowed: [],
+        partial: [],
+        notStarted: [...hosts],
       };
-      const context = {
-        taskId: task.id,
-        prompt: `${prompt}: ${step.name}`,
-        targetExpression: run.targetExpression,
-        targetHosts: run.targetHosts,
-        targetSet,
-        signal,
-      };
-      const result = await settleToolCall(
-        options.executor,
-        runRedactor,
-        toolCallDescriptor(options.executor, 'run_command', input, context),
-        () => options.executor.runCommand(input, context),
-        { rethrow: true },
-      );
-      task.toolCalls.push({
-        id: `runbook-${index + 1}-${Date.now()}`,
-        name: 'run_command',
-        input: runRedactor.redactObject(input),
-        result,
-      });
-      const resultByHost = new Map((result.results ?? []).map((entry) => [entry.host, entry]));
-      const stepOutcomes = new Map<string, 'success' | 'failure'>();
-      for (const host of activeHosts) {
-        stepOutcomes.set(host, resultByHost.get(host)?.status === 'ok' ? 'success' : 'failure');
+      task.rollout = record;
+    }
+    const maxFailures = rollout?.max_failures ?? 0;
+    /** Hosts out of the run: a step that must succeed failed there. */
+    const dropped = new Set<string>();
+
+    rolling: for (const [batchIndex, batch] of batches.entries()) {
+      if (record) {
+        if (batchIndex > 0) {
+          if (rollout?.pause) {
+            runtime.emit({ type: 'notice', message: `Waiting ${rollout.pause}s before the next batch.` });
+            await sleep(rollout.pause * 1000, undefined, { signal });
+          }
+          if (batchIndex === 1 && run.confirmRunbook) {
+            const decision = await options.approvals.approveRolloutContinue(
+              continueReport(record, batches),
+              record.notStarted,
+              signal,
+            );
+            if (!decision.approved) {
+              if (signal.aborted) throw new Error('cancelled');
+              declined = true;
+              break;
+            }
+          }
+          // A long rollout can outlive the connections made at its start.
+          await options.targets.ensureConnected(batch, signal);
+        }
+        if (signal.aborted) throw new Error('cancelled');
+        runtime.emit({
+          type: 'notice',
+          message: `Batch ${batchIndex + 1} of ${batches.length}: ${batch.join(', ')}`,
+        });
+        record.notStarted = record.notStarted.filter((host) => !batch.includes(host));
+        record.partial = [...batch];
       }
-      previousOutcomes = new Map(
-        step.hosts.map((host) => [host, stepOutcomes.get(host) ?? 'skipped'] as const),
-      );
-      outcomes.push(`${step.name}: ${result.summary}`);
-      const failed = !result.ok || activeHosts.some((host) => stepOutcomes.get(host) !== 'success');
-      if (failed) {
+
+      const inBatch = new Set(batch);
+      let previousOutcomes = new Map<string, 'success' | 'failure' | 'skipped'>();
+      for (const [index, step] of steps.entries()) {
+        if (signal.aborted) throw new Error('cancelled');
+        if (batch.every((host) => dropped.has(host))) break;
+        const scope = step.hosts.filter((host) => inBatch.has(host) && !dropped.has(host));
+        const activeHosts = scope.filter((host) => {
+          if (step.when === 'always') return true;
+          const previous = previousOutcomes.get(host);
+          return step.when === 'success' ? previous === 'success' : previous === 'failure';
+        });
+        if (activeHosts.length === 0) {
+          previousOutcomes = new Map(scope.map((host) => [host, 'skipped'] as const));
+          outcomes.push(`${step.name}: skipped (when ${step.when})`);
+          continue;
+        }
+        task.iterations++;
+        executed++;
+        const input: Record<string, unknown> = {
+          hosts: activeHosts,
+          command: step.command,
+          ...(step.sudo ? { sudo: true } : {}),
+          ...(runbook.steps[index]?.timeout ? { timeout: runbook.steps[index]!.timeout } : {}),
+        };
+        const context = {
+          taskId: task.id,
+          prompt: `${prompt}: ${step.name}`,
+          targetExpression: run.targetExpression,
+          targetHosts: hosts,
+          targetSet,
+          signal,
+        };
+        const result = await settleToolCall(
+          options.executor,
+          runRedactor,
+          toolCallDescriptor(options.executor, 'run_command', input, context),
+          () => options.executor.runCommand(input, context),
+          { rethrow: true },
+        );
+        task.toolCalls.push({
+          id: `runbook-${batchIndex + 1}-${index + 1}-${Date.now()}`,
+          name: 'run_command',
+          input: runRedactor.redactObject(input),
+          result,
+        });
+        const resultByHost = new Map((result.results ?? []).map((entry) => [entry.host, entry]));
+        const stepOutcomes = new Map<string, 'success' | 'failure'>();
+        for (const host of activeHosts) {
+          stepOutcomes.set(host, resultByHost.get(host)?.status === 'ok' ? 'success' : 'failure');
+        }
+        previousOutcomes = new Map(
+          scope.map((host) => [host, stepOutcomes.get(host) ?? 'skipped'] as const),
+        );
+        outcomes.push(`${step.name}: ${result.summary}`);
+        const failedHosts = activeHosts.filter((host) => stepOutcomes.get(host) !== 'success');
+        // A step cut short by a cancel is not a failure.
+        if (signal.aborted && failedHosts.length > 0) throw new Error('cancelled');
+        if (result.ok && failedHosts.length === 0) continue;
         failedStep ??= step;
-        if (step.on_failure !== 'continue') break;
+        if (!record) {
+          if (step.on_failure !== 'continue') break;
+          continue;
+        }
+        // A refusal is about the command, not the hosts: no other batch may run it either.
+        if (result.denied || result.blocked) {
+          deniedStep = step;
+          break rolling;
+        }
+        const failures = failedHosts.map((host) => ({ host, step: step.name }));
+        if (step.on_failure === 'continue') {
+          record.allowed.push(...failures);
+          continue;
+        }
+        record.failed.push(...failures);
+        for (const host of failedHosts) dropped.add(host);
+        record.partial = record.partial.filter((host) => !dropped.has(host));
+        if (dropped.size > maxFailures) break rolling;
+      }
+      if (record) {
+        record.done.push(...record.partial);
+        record.partial = [];
       }
     }
 
-    if (failedStep) {
+    if (record) {
+      const failedCount = `${dropped.size} ${dropped.size === 1 ? 'host' : 'hosts'} failed`;
+      const finished = record.partial.length === 0 && record.notStarted.length === 0;
+      task.status = declined ? 'cancelled' : failedStep ? 'failed' : 'completed';
+      const outcome = declined
+        ? 'was not continued after the first batch'
+        : deniedStep
+          ? `stopped: step "${deniedStep.name}" was not allowed to run`
+          : dropped.size > 0
+            ? `${finished ? 'finished, but' : 'stopped:'} ${failedCount} (limit ${maxFailures})`
+            : failedStep
+              ? 'finished, but some steps failed'
+              : 'completed';
+      task.summary = runRedactor.redact(formatRolloutSummary(task.id, record, outcome));
+    } else if (failedStep) {
       task.status = 'failed';
       task.summary = runRedactor.redact(
         `Runbook "${runbook.id}" failed at step "${failedStep.name}". ${outcomes.join(' | ')}`,
@@ -209,11 +328,40 @@ export async function runRunbook(
     task.endedAt = new Date().toISOString();
   } catch (error) {
     task.status = signal.aborted ? 'cancelled' : 'failed';
-    task.summary = signal.aborted
-      ? 'Runbook cancelled by the operator.'
-      : runRedactor.redact(error instanceof Error ? error.message : String(error));
+    const message = runRedactor.redact(error instanceof Error ? error.message : String(error));
+    task.summary = record
+      ? runRedactor.redact(
+          formatRolloutSummary(
+            task.id,
+            record,
+            signal.aborted ? 'was cancelled by the operator' : `stopped: ${message.replace(/\.$/, '')}`,
+          ),
+        )
+      : signal.aborted
+        ? 'Runbook cancelled by the operator.'
+        : message;
     runtime.emit({ type: 'error', message: task.summary });
   }
 
   return runtime.finish(task, signal, run.signal, onAbort);
+}
+
+/** What the operator sees after the first batch, before the other hosts are touched. */
+function continueReport(record: RolloutRecord, batches: readonly string[][]): string {
+  const [first = [], ...rest] = batches;
+  const failed = new Map(record.failed.map(({ host, step }) => [host, step]));
+  const allowed = new Map(record.allowed.map(({ host, step }) => [host, step]));
+  return [
+    'Batch 1 finished:',
+    ...first.map((host) =>
+      failed.has(host)
+        ? `  ${host}: failed at "${failed.get(host)}"`
+        : `  ${host}: done${allowed.has(host) ? `, "${allowed.get(host)}" failed and was allowed` : ''}`,
+    ),
+    '',
+    'Still to do:',
+    ...rest.map((batch, index) => `  Batch ${index + 2}: ${batch.join(', ')}`),
+    '',
+    'The remaining batches then start on their own. Steps that always ask still ask.',
+  ].join('\n');
 }

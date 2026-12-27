@@ -121,6 +121,8 @@ export interface RunbookRunOptions {
   secretVariables?: Record<string, string>;
   targetExpression: string;
   targetHosts: string[];
+  /** Hosts of the target that an earlier rollout finished; they are not touched again. */
+  completedHosts?: string[];
   signal?: AbortSignal;
   onEvent?: (event: AgentEvent) => void;
   /** Ask for a whole-runbook preview before executing any step. */

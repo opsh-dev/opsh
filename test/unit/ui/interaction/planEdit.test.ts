@@ -47,6 +47,18 @@ describe('plan editing', () => {
     expect(await edited).toEqual({ approved: true, source: 'user', editedText: 'two' });
   });
 
+  it('approves the listed steps of a rolling runbook with a plain approval', async () => {
+    const controller = new AppController();
+    const request: ApprovalRequest = { ...planRequest, kind: 'runbook', title: 'Run runbook?', hosts: ['web-01'] };
+    const rolling = controller.dialogs.requestApproval({ ...request, taskGrant: ['id (web-01)'] });
+    controller.dialogs.respondApproval(true);
+    expect(await rolling).toEqual({ approved: true, source: 'user', forTask: true });
+
+    const ordinary = controller.dialogs.requestApproval(request);
+    controller.dialogs.respondApproval(true);
+    expect(await ordinary).toEqual({ approved: true, source: 'user' });
+  });
+
   it('edits and returns runbook-save review YAML', async () => {
     const controller = new AppController();
     const pending = controller.dialogs.requestApproval({

@@ -9,7 +9,7 @@ There are two kinds of task server, running the same code:
 | **Shared daemon** (`opsh daemon start`) | A background process per user, shared by every client. | Tasks that must survive closing the terminal; following or approving a run from another terminal. |
 | **Private server** | Started inside one TUI or command and stopped with it. Nobody else can connect. | The default when no daemon runs, and `--no-daemon`: SSH connections and cached sudo passwords end with the process, and the shell's own environment is used. |
 
-While the shared daemon runs, a task survives closing the terminal: reopen the session, or run `opsh daemon follow <run-id>`, to see its output and answer its approvals.
+While the shared daemon runs, a task survives closing the terminal: reopen the session, or run `opsh daemon follow <run-id>`, to see its output and answer its approvals. Without it, closing the terminal is like quitting: opsh cancels its running tasks, stops their remote commands, and saves the sessions.
 
 ## Quick start
 
