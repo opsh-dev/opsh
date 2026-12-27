@@ -7,9 +7,13 @@ import type {
   HostView,
   RemoteDirectoryEntry,
   RunningCommand,
+  SudoAccess,
 } from '../core/types.js';
+import type { SudoFile } from './sudoFiles.js';
 import { KnownHosts } from './knownHosts.js';
 import { SshAuthError, SshConnection, SshHostKeyError, type SshSecretPrompts } from './connection.js';
+
+const SUDO_CHECK_TIMEOUT_MS = 10_000;
 
 export function reconnectDelay(attempt: number, initialDelayMs: number, maxDelayMs: number): number {
   const safeAttempt = Math.max(1, Math.floor(attempt));
@@ -404,6 +408,28 @@ export class ConnectionManager extends EventEmitter {
     return connection.readFile(path, maxBytes, timeoutMs, offset);
   }
 
+  async readFileWithSudo(
+    name: string,
+    path: string,
+    maxBytes: number,
+    sudo: SudoAccess,
+    timeoutMs?: number,
+  ): Promise<SudoFile | undefined> {
+    const connection = this.connection(name);
+    if (!connection) throw new Error(`opsh: ${name} is not connected (${this.status(name)})`);
+    return connection.readFileWithSudo(path, maxBytes, sudo, timeoutMs);
+  }
+
+  /** Run a no-op exactly as a real command would run, to see whether sudo wants a password. */
+  async hasPasswordlessSudo(name: string, signal?: AbortSignal): Promise<boolean> {
+    const result = await this.exec(name, ':', {
+      timeoutMs: SUDO_CHECK_TIMEOUT_MS,
+      sudo: {},
+      ...(signal ? { signal } : {}),
+    });
+    return result.exitCode === 0;
+  }
+
   async listDirectory(name: string, path: string, timeoutMs?: number): Promise<RemoteDirectoryEntry[]> {
     const connection = this.connection(name);
     if (!connection) throw new Error(`opsh: ${name} is not connected (${this.status(name)})`);
@@ -457,6 +483,7 @@ export class ConnectionManager extends EventEmitter {
       };
       backup: boolean;
       timeoutMs?: number;
+      sudo?: SudoAccess;
     },
   ): Promise<{ backupPath?: string }> {
     const connection = this.connection(name);

@@ -109,6 +109,7 @@ TARGET PLATFORMS:
 - Finish with a concise answer written for the operator. If the task calls for a change, present a numbered plan: the proposed change, which hosts it affects, and how each step will be verified. If it is diagnostic only, report the findings.
 - Do not execute changes. The operator reviews the plan and switches to build mode to run it.`
       : `- Explore with glob, grep, and read_file before running commands. Planning is optional: run lookups and simple tasks directly, on any number of hosts. Call propose_plan with a short numbered plan only when the user asks for one or when several dependent changes are worth reviewing together. The user can edit, approve, or reject it. List the exact changing commands in commands so one approval covers them, then send each one verbatim to run_command.
+- Change remote text files with edit_file, multi_edit, or write_file; set sudo true when the login user cannot write the file. Do not edit files through sudo with sed -i, tee, or redirection: those skip the diff and the backup.
 - Execute steps in order, using results from one step to inform the next. For multi-step work, keep a short update_todo list and mark steps as you go.`;
   const focus = localOnly
     ? '- Answer exactly what was asked and touch only the files the task needs.'

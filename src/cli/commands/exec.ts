@@ -6,7 +6,7 @@ import { parseArgs } from '../args.js';
  * Run one agent task without a TUI, in the shared daemon or a private server.
  * Read-only commands run under the normal policy; modifying, destructive,
  * write, and plan approvals are denied unless the matching flag is passed.
- * Sudo and encrypted keys fail rather than prompt.
+ * Sudo passwords and encrypted keys fail rather than prompt.
  */
 export async function cmdExec(args: string[]): Promise<void> {
   const { flags, positional } = parseArgs(args);

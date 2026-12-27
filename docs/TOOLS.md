@@ -210,6 +210,12 @@ Remote operations keep the existing safety model:
   Windows paths use drive-letter-aware sensitivity rules.
 - `write_file` and `edit_file` show a diff, and ask once for all hosts in the call. POSIX targets preserve mode and
   ownership; Windows targets write through SFTP without POSIX metadata.
+- `write_file`, `edit_file`, and `multi_edit` take `sudo: true` on Linux, macOS,
+  and FreeBSD targets, for files the login user cannot change. The diff,
+  approval, changed-during-approval check, and `.opsh.bak` backup are the same.
+  The path must be absolute and the file must be UTF-8 text. ACLs and security
+  labels are kept where the target's `cp -a` keeps them. The other file tools
+  always run as the login user.
 - `list_files`, `delete_file`, `move_file`, and `mkdir` use SFTP
   (`readdir`, `unlink`/`rmdir`, `rename`, `mkdir`) on every profile. The target
   needs no `ls`, `rm`, `mv`, or `mkdir`; vendor profiles have no SFTP and these

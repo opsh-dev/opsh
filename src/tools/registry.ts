@@ -171,6 +171,13 @@ function searchDetail(input: Record<string, unknown>, name: string): string {
   return `${text(input, 'pattern') || name}${path ? ` in ${path}` : ''}`;
 }
 
+const fileSudo = z
+  .boolean()
+  .optional()
+  .describe(
+    'POSIX remote scope only. Read and replace the file as root, for files the login user cannot change, such as most of /etc. Requires an absolute path.',
+  );
+
 /**
  * Every model-facing tool: schema, policy metadata, presentation, and handler.
  * The executor is imported as a type only, so the TUI can read the metadata
@@ -235,7 +242,7 @@ const TOOLS: ToolSpec[] = [
           .boolean()
           .optional()
           .describe(
-            'POSIX remote scope only. Run through sudo; the user is prompted for a password. Windows and vendor targets reject it.',
+            'POSIX remote scope only. Run through sudo; the user is asked for a password only when the host needs one. Windows and vendor targets reject it.',
           ),
         background: z
           .boolean()
@@ -528,6 +535,7 @@ const TOOLS: ToolSpec[] = [
         scope,
         hosts,
         path: z.string().min(1),
+        sudo: fileSudo,
         content: z.string(),
         mode: z
           .number()
@@ -555,6 +563,7 @@ const TOOLS: ToolSpec[] = [
         scope,
         hosts,
         path: z.string().min(1),
+        sudo: fileSudo,
         old_text: z
           .string()
           .min(1)
@@ -583,6 +592,7 @@ const TOOLS: ToolSpec[] = [
         scope,
         hosts,
         path: z.string().min(1),
+        sudo: fileSudo,
         edits: z
           .array(
             z

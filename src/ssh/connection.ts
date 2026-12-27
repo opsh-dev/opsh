@@ -10,11 +10,20 @@ import type {
   RemoteDirectoryEntry,
   RunningCommand,
   RunStopReason,
+  SudoAccess,
 } from '../core/types.js';
 import { resolveTargetProfile, type TargetProfile } from '../core/profile.js';
 import { CappedText } from './capture.js';
 import { KnownHosts, keyTypeFromBlob, hostKeyErrorMessage, type HostKeyVerification } from './knownHosts.js';
 import { resolveProxyJump } from './proxyJump.js';
+import { killScript } from './remoteKill.js';
+import {
+  readFileWithSudo,
+  shellQuote,
+  sudoPrefix,
+  writeFileWithSudo,
+  type SudoFile,
+} from './sudoFiles.js';
 import { RemoteTerminal, type TerminalHandlers, type TerminalOptions } from './terminal.js';
 
 export class SshAuthError extends Error {
@@ -118,10 +127,6 @@ async function loadSsh2(): Promise<Ssh2> {
   return ssh2Module;
 }
 
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
 /**
  * Run a PowerShell command through `-EncodedCommand`. This avoids the target's
  * default-shell quoting rules (cmd.exe or PowerShell) and carries the exit code
@@ -150,6 +155,8 @@ function sftpPathFor(path: string, profile: TargetProfile): string {
   return profile.platform === 'windows' ? path.replace(/\\/g, '/') : path;
 }
 
+/** Time for sudo to check the password and for the kill to finish. */
+const SUDO_KILL_GRACE_MS = 5_000;
 const DELETE_ENTRY_LIMIT = 10_000;
 const DELETE_DEPTH_LIMIT = 32;
 
@@ -479,7 +486,7 @@ export class SshConnection {
     });
 
     const profile = resolveTargetProfile(this.host);
-    if (options.sudoPassword && profile.family !== 'posix') {
+    if (options.sudo && profile.family !== 'posix') {
       throw new Error(`opsh: sudo is not supported on ${profile.platform} with the ${profile.shell} shell`);
     }
     const isVendor = profile.family === 'vendor';
@@ -509,8 +516,8 @@ export class SshConnection {
       ? command
       : isPowerShell
         ? powershellWrapper(command, profile.platform === 'windows' ? 'powershell.exe' : 'pwsh')
-        : options.sudoPassword
-          ? `sudo -S -p '' ${wrapper}`
+        : options.sudo
+          ? `${sudoPrefix(options.sudo)} ${wrapper}`
           : wrapper;
 
     const finalize = (error?: Error): void => {
@@ -554,27 +561,28 @@ export class SshConnection {
         });
         return;
       }
-      if (profile.platform === 'linux') {
-        client.exec(
-          `kill -TERM -- -${killedPid} 2>/dev/null || kill -TERM ${killedPid} 2>/dev/null; sleep 0.3; kill -KILL -- -${killedPid} 2>/dev/null || kill -KILL ${killedPid} 2>/dev/null`,
-          (error, killStream) => {
-            if (error) return;
-            killStream.on('close', () => undefined);
-            killStream.resume();
-          },
-        );
-        return;
-      }
-      // macOS/BSD without util-linux setsid: kill the child tree we can see.
-      // A daemon that creates a new process group can escape this fallback.
-      client.exec(
-        `pkill -TERM -P ${killedPid} 2>/dev/null; kill -TERM ${killedPid} 2>/dev/null; sleep 0.3; pkill -KILL -P ${killedPid} 2>/dev/null; kill -KILL ${killedPid} 2>/dev/null`,
-        (error, killStream) => {
-          if (error) return;
-          killStream.on('close', () => undefined);
-          killStream.resume();
-        },
-      );
+      // The login user may not signal a root process, so a sudo command is killed through sudo.
+      const script = `sh -c ${shellQuote(killScript(killedPid, profile.platform))}`;
+      const { sudo } = options;
+      client.exec(sudo ? `${sudoPrefix(sudo)} ${script}` : script, (error, killStream) => {
+        if (error) return;
+        let killed = false;
+        killStream.on('exit', (code: number | null) => {
+          killed = code === 0;
+        });
+        killStream.on('close', () => {
+          if (killed || done) return;
+          remoteKilled = false;
+          const notice = '\nopsh: could not kill the command; it may still be running on the host.\n';
+          stderr.append(notice);
+          options.onStderr?.(notice);
+          stream?.close();
+          finalize();
+        });
+        killStream.resume();
+        killStream.stderr.resume();
+        killStream.end(sudo?.password === undefined ? undefined : `${sudo.password}\n`);
+      });
     };
 
     const requestStop = (reason: RunStopReason = 'killed'): void => {
@@ -608,13 +616,15 @@ export class SshConnection {
       }
       killRemote();
       // Cancellation closes at once; a timeout gets a moment for the remote
-      // kill to land and the channel to close on its own.
+      // kill to land and the channel to close on its own. A sudo kill always
+      // gets one: closing the connection before sudo reads its password would
+      // leave the command running.
       closeTimer = setTimeout(
         () => {
           stream?.close();
           finalize();
         },
-        stopReason === 'cancelled' ? 0 : 1500,
+        options.sudo ? SUDO_KILL_GRACE_MS : stopReason === 'cancelled' ? 0 : 1500,
       );
     };
 
@@ -632,8 +642,8 @@ export class SshConnection {
         options.signal?.addEventListener('abort', onAbort, { once: true });
       }
       timer = setTimeout(() => requestStop('timeout'), options.timeoutMs);
-      if (options.sudoPassword) {
-        channel.write(`${options.sudoPassword}\n`);
+      if (options.sudo?.password !== undefined) {
+        channel.write(`${options.sudo.password}\n`);
       }
       channel.end();
       channel.on('data', (chunk: Buffer) => {
@@ -799,6 +809,17 @@ export class SshConnection {
     });
   }
 
+  /** Read a whole text file through sudo; undefined when it does not exist. */
+  async readFileWithSudo(
+    path: string,
+    maxBytes: number,
+    sudo: SudoAccess,
+    timeoutMs = 30_000,
+  ): Promise<SudoFile | undefined> {
+    if (!this.client || !this.connected) throw new Error(`opsh: ${this.host.name} is not connected`);
+    return readFileWithSudo(this.client, path, { host: this.host.name, sudo, maxBytes, timeoutMs });
+  }
+
   async writeFile(path: string, content: string, mode = 0o644, timeoutMs = 30_000): Promise<void> {
     if (!this.client || !this.connected) throw new Error(`opsh: ${this.host.name} is not connected`);
     const profile = resolveTargetProfile(this.host);
@@ -858,12 +879,17 @@ export class SshConnection {
       };
       backup: boolean;
       timeoutMs?: number;
+      sudo?: SudoAccess;
     },
   ): Promise<{ backupPath?: string }> {
     if (!this.client || !this.connected) throw new Error(`opsh: ${this.host.name} is not connected`);
     const profile = resolveTargetProfile(this.host);
     const targetPath = sftpPathFor(path, profile);
     const timeoutMs = options.timeoutMs ?? 30_000;
+    if (options.sudo) {
+      const { mode, expected, sudo } = options;
+      return writeFileWithSudo(this.client, path, content, { host: this.host.name, sudo, mode, expected, timeoutMs });
+    }
     const sftp = await new Promise<SFTPWrapper>((resolve, reject) => {
       const timer = setTimeout(
         () => reject(new Error(`opsh: write_file timed out on ${this.host.name}`)),

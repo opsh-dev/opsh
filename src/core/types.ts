@@ -45,6 +45,8 @@ export interface RunRecord {
   command: string;
   risk: RiskLevel;
   timeoutMs: number;
+  /** The command runs through sudo, so only root can stop it. */
+  sudo?: true;
   /** Process-group leader on the target, once the marker line is parsed. */
   pid?: number;
   /** Effective target platform, when the run is remote. */
@@ -92,9 +94,15 @@ export interface CommandResult {
   endedAt: string;
 }
 
+/** How to run sudo on a host. Without a password, the host lets the user run it without one. */
+export interface SudoAccess {
+  password?: string;
+}
+
 export interface ExecOptions {
   timeoutMs: number;
-  sudoPassword?: string;
+  /** Run through sudo. */
+  sudo?: SudoAccess;
   signal?: AbortSignal;
   /** Hard ceiling per stream retained in memory; defaults to the SSH capture limit. */
   maxCaptureBytes?: number;
@@ -240,7 +248,10 @@ export interface Approver {
 
 
 export interface SudoPrompt {
-  getPassword(host: string, signal?: AbortSignal): Promise<string>;
+  /** Find out, without asking anyone, whether the host needs a password. */
+  probe(host: string, signal?: AbortSignal): Promise<void>;
+  /** How to run sudo on the host; asks the operator only when it needs a password. */
+  access(host: string, signal?: AbortSignal): Promise<SudoAccess>;
   clear(host?: string): void;
 }
 
