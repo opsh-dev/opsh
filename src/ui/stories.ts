@@ -314,6 +314,15 @@ export const TUI_STORIES: readonly TuiStory[] = [
     },
   },
   {
+    id: 'upgrade-daemon',
+    title: 'Upgrade dialog with an old daemon',
+    description: 'Installed release while the background daemon still runs the old one.',
+    surface: 'upgrade',
+    state: {
+      upgradeDialog: { phase: 'installed', current: '0.2.4', latest: '0.2.7', daemonVersion: '0.2.4' },
+    },
+  },
+  {
     id: 'header-daemon-lost',
     title: 'Header after losing the daemon',
     description: 'Task server status on the right of the header.',

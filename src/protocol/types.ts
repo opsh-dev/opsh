@@ -13,7 +13,9 @@ import type { EffortSetting } from '../llm/effort.js';
 /**
  * Wire version. A client and daemon with different versions refuse each other
  * at the health check; bump it whenever a request or event shape changes
- * incompatibly.
+ * incompatibly. `daemon.info` and `daemon.stop` are the exception: after an
+ * upgrade the new opsh uses them on the old daemon (`client/lifecycle.ts`), so
+ * they must stay compatible across versions.
  */
 export const PROTOCOL_VERSION = 4;
 

@@ -105,6 +105,8 @@ export interface UpgradeDialogState {
   current: string;
   latest?: string;
   message?: string;
+  /** Release of a background daemon that still runs the old version. */
+  daemonVersion?: string;
   /** Present while the install is running. */
   progress?: UpgradeProgressState;
   /** First visible line when an error or long status overflows. */

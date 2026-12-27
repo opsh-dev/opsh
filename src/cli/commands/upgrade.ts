@@ -2,7 +2,9 @@ import process from 'node:process';
 import { OPSH_VERSION } from '../../config/defaults.js';
 import { fail } from '../../startup.js';
 import { createUpgradeProgress } from '../progress.js';
+import { selfCommand } from '../../client/discovery.js';
 import { upgrade } from '../../update/upgrade.js';
+import { offerDaemonRestart } from '../daemonUpgrade.js';
 
 const HELP = `Usage: opsh upgrade [options]
 
@@ -32,11 +34,14 @@ export async function cmdUpgrade(args: string[]): Promise<void> {
     }
   }
 
+  // Resolved before the install replaces this executable.
+  const self = selfCommand();
   const reporter = check ? undefined : createUpgradeProgress();
   const log = (line: string): void => {
     reporter?.clear();
     process.stdout.write(`${line}\n`);
   };
+  let installed: string | undefined;
   try {
     const result = await upgrade({
       currentVersion: OPSH_VERSION,
@@ -46,7 +51,9 @@ export async function cmdUpgrade(args: string[]): Promise<void> {
       ...(reporter ? { onProgress: reporter.update } : {}),
     });
     if (check && result.outdated) process.exitCode = 1;
+    if (!check) installed = result.updated ? result.latest : result.current;
   } finally {
     reporter?.finish();
   }
+  if (installed) await offerDaemonRestart(installed, self);
 }

@@ -2,6 +2,7 @@ import {
   GLYPHS,
   OVERLAY,
   OVERLAY_CHROME_COLUMNS,
+  TEXT_PANEL_CHROME_COLUMNS,
 } from './design.js';
 import { actionsText, type DialogAction } from './dialogActions.js';
 import { formatBytes, percentOf, progressBar } from '../util/progress.js';
@@ -39,7 +40,14 @@ export function upgradeDialogBody(dialog: UpgradeDialogState): string {
     case 'installing':
       return installingBody(dialog);
     case 'installed':
-      return `opsh ${dialog.latest ?? dialog.current} installed.\n\nRestart opsh to use the new version.`;
+      return [
+        `opsh ${dialog.latest ?? dialog.current} installed.`,
+        '',
+        'Restart opsh to use the new version.',
+        ...(dialog.daemonVersion
+          ? ['', `The daemon still runs opsh ${dialog.daemonVersion}. Update it with:`, 'opsh daemon restart --wait']
+          : []),
+      ].join('\n');
     case 'error':
       return dialog.message ?? 'The update could not be completed.';
   }
@@ -104,5 +112,5 @@ export function upgradeDialogWidth(
     ...body.split('\n').map((line) => line.length),
     footer.length,
   );
-  return Math.max(36, Math.min(OVERLAY.menuWidth, longest + OVERLAY_CHROME_COLUMNS));
+  return Math.max(36, Math.min(OVERLAY.menuWidth, longest + OVERLAY_CHROME_COLUMNS + TEXT_PANEL_CHROME_COLUMNS));
 }

@@ -1,7 +1,7 @@
 import process from 'node:process';
 import { DaemonClient, clientIdentity } from '../client/client.js';
 import { loadConfig } from '../config/loader.js';
-import { DaemonUnavailableError, ensureDaemon, findDaemon, type TaskServer } from '../client/discovery.js';
+import { DaemonUnavailableError, ensureDaemon, findDaemon, versionSkew, type TaskServer } from '../client/discovery.js';
 import type { ClientKind } from '../protocol/types.js';
 import { startDaemon } from '../server/daemon.js';
 
@@ -41,7 +41,7 @@ export interface TaskServerChoice {
   use: 'auto' | 'never';
   /** Start the shared daemon when none runs (`--daemon`, `--detach`). */
   start?: boolean;
-  /** Report why a running daemon could not be used before falling back. */
+  /** Report a daemon of another release, or why one could not be used before falling back. */
   warn?: (message: string) => void;
 }
 
@@ -54,7 +54,11 @@ export async function connectTaskServer(kind: ClientKind, choice: TaskServerChoi
   if (choice.use === 'auto') {
     try {
       const client = await findDaemon(kind);
-      if (client) return sharedServer(client);
+      if (client) {
+        const skew = versionSkew(client.registration);
+        if (skew) choice.warn?.(skew);
+        return sharedServer(client);
+      }
     } catch (error) {
       if (!(error instanceof DaemonUnavailableError)) throw error;
       choice.warn?.(`${error.message} Using a private server for this process.`);

@@ -4,8 +4,9 @@ import os from 'node:os';
 import { daemonLockHolder, daemonLogPath, readRegistration } from '../protocol/registration.js';
 import { isProcessAlive } from '../util/process.js';
 import { probeDaemon } from '../protocol/health.js';
+import { OPSH_VERSION } from '../config/defaults.js';
 import { PROTOCOL_VERSION, type ClientKind, type DaemonRegistration } from '../protocol/types.js';
-import { DaemonClient, clientIdentity } from './client.js';
+import { DaemonClient, clientIdentity, protocolMismatch } from './client.js';
 
 /** How long `ensureDaemon` waits for a freshly spawned daemon to answer. */
 const START_TIMEOUT_MS = 15_000;
@@ -24,6 +25,12 @@ export async function liveRegistration(): Promise<DaemonRegistration | undefined
   return registration;
 }
 
+/** A note when the daemon still runs another opsh release, as after an upgrade. */
+export function versionSkew(registration: DaemonRegistration): string | undefined {
+  if (registration.version === OPSH_VERSION) return undefined;
+  return `opsh: the running daemon is opsh ${registration.version}; this is opsh ${OPSH_VERSION}. Run "opsh daemon restart --wait" to replace it once its active runs finish.`;
+}
+
 /**
  * Find and probe the running daemon, or return `undefined` when none answers.
  * A daemon from a different opsh release is reported as an error so the
@@ -33,16 +40,12 @@ export async function findDaemon(kind: ClientKind, timeoutMs = 2_000): Promise<D
   const registration = await liveRegistration();
   if (!registration) return undefined;
   if (registration.protocol !== PROTOCOL_VERSION) {
-    throw new DaemonUnavailableError(
-      `opsh: the running daemon (pid ${registration.pid}, opsh ${registration.version}) speaks protocol ${registration.protocol}; this opsh speaks ${PROTOCOL_VERSION}. Stop it with "opsh daemon stop --force" (this cancels active runs), then start it again.`,
-    );
+    throw new DaemonUnavailableError(protocolMismatch(registration, registration.protocol));
   }
   const info = await probeDaemon(registration, timeoutMs);
   if (!info) return undefined;
   if (info.protocol !== PROTOCOL_VERSION) {
-    throw new DaemonUnavailableError(
-      `opsh: the running daemon (pid ${registration.pid}, opsh ${registration.version}) speaks protocol ${info.protocol}; this opsh speaks ${PROTOCOL_VERSION}. Stop it with "opsh daemon stop --force" (this cancels active runs), then start it again.`,
-    );
+    throw new DaemonUnavailableError(protocolMismatch(registration, info.protocol));
   }
   return DaemonClient.connect(registration, clientIdentity(kind), timeoutMs);
 }

@@ -320,6 +320,13 @@ command. `upgrade()` reports stages and download bytes through `onProgress`;
 the CLI renders them in place when stdout is a terminal, and the TUI dialog
 throttles them into a small bar.
 
+After an install, `src/cli/daemonUpgrade.ts` offers to restart a shared daemon
+that still runs the old release. It runs `opsh daemon restart --wait` in the
+newly installed opsh, because the old process may not speak the new daemon's
+protocol. The new opsh reaches the old daemon through `client/lifecycle.ts`,
+which uses only `daemon.info` and `daemon.stop`: keep those two routes
+compatible when you bump `PROTOCOL_VERSION`.
+
 `opsh uninstall` removes the installed binary and the installer's PATH block.
 With `--purge` it also deletes `~/.config/opsh`, `~/.local/share/opsh`, and
 `~/.cache/opsh`; `--dry-run` prints the plan, and `--purge` requires `--yes`

@@ -16,6 +16,11 @@ const surfaceSnippets: Record<NonNullable<TuiStory['surface']>, string> = {
   toast: 'Copied to clipboard',
 };
 
+/** Stories whose text differs from the usual one of their surface. */
+const storySnippets: Record<string, string> = {
+  'upgrade-daemon': 'opsh daemon restart --wait',
+};
+
 describe('TUI story fixtures', () => {
   it('defines unique, complete stories', () => {
     expect(new Set(TUI_STORIES.map((story) => story.id)).size).toBe(TUI_STORIES.length);
@@ -79,7 +84,7 @@ describe('TUI story fixtures', () => {
       try {
         const frame = setup.captureCharFrame();
         expect(frame.trim().length, story.id).toBeGreaterThan(0);
-        expect(frame, story.id).toContain(surfaceSnippets[story.surface]);
+        expect(frame, story.id).toContain(storySnippets[story.id] ?? surfaceSnippets[story.surface]);
         // A session waiting for an answer shows a still marker, not a spinner.
         if (story.surface === 'tabs') expect(frame).toContain('● Rotate logs');
       } finally {

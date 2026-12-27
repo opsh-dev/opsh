@@ -69,6 +69,9 @@ The daemon reads model API keys and `SSH_AUTH_SOCK` from **its own** environment
 ```text
 opsh daemon start            start the background daemon
 opsh daemon stop [--force]   stop it; --force cancels active runs
+opsh daemon restart [--wait|--force]
+                             stop it and start this opsh version; --wait lets
+                             active runs finish first, --force cancels them
 opsh daemon status [--json]  show whether it runs, its pid, clients, and active runs
 opsh daemon list [--all] [--json]
                              list active runs (--all includes finished ones)
@@ -97,6 +100,23 @@ A private server uses an ephemeral loopback port and writes none of these files.
 - With no client connected and no active run, the daemon stops after `daemon.idleTimeoutMinutes` (30 by default; `0` disables).
 - Finished runs stay listed for `daemon.retainRunsMinutes` (one day by default).
 - `opsh daemon stop` refuses while runs are active; `--force` cancels them, waits for their remote commands to be stopped, and then exits. `SIGTERM` behaves like `--force`.
-- A client of a different protocol version is refused, and `opsh daemon stop --force` stops the old daemon (cancelling its active runs). After upgrading opsh, stop the old daemon and start it again.
+- A client of a different protocol version is refused. `opsh daemon stop` and `opsh daemon restart` still work on that daemon, with the same rules for active runs.
+
+### After an upgrade
+
+A running daemon keeps the old release until it restarts. `opsh upgrade` tells you when that is the case and, in a terminal, offers to restart it. The restart waits for active runs and never cancels them; `Ctrl+C` stops waiting and leaves the old daemon running. Without a terminal nothing is restarted, so a script does it explicitly:
+
+```bash
+opsh upgrade && opsh daemon restart --wait
+```
+
+`opsh daemon restart` starts the daemon if none is running. While runs are active it refuses unless you pass `--wait` or `--force`. A run that is waiting for an approval counts as active until someone answers or the approval times out.
+
+A restart has two side effects:
+
+- The new daemon takes its environment (API keys, `SSH_AUTH_SOCK`) from the terminal that restarts it.
+- SSH connections, passwords, and the sudo cache held by the old daemon are gone. An open TUI loses its connection and uses a private server for new tasks until you restart it.
+
+When the daemon and opsh are different releases with the same protocol, the TUI, `opsh exec`, and `opsh runbook run` use the daemon and warn about the difference.
 
 See [Configuration](CONFIGURATION.md#daemon) for the settings and the [Security model](../SECURITY.md#daemon) for the local trust boundary.

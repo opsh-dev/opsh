@@ -19,6 +19,8 @@ export interface UpdateControllerDeps extends UiStateDeps, UiErrorDeps {
   check?: (version: string, options?: { signal?: AbortSignal }) => Promise<UpdateCheck>;
   install?: (options: UpgradeOptions) => Promise<{ latest: string; updated: boolean; current: string }>;
   currentVersion?: string;
+  /** Release of a running background daemon older than `installed`. */
+  outdatedDaemon?: (installed: string) => Promise<string | undefined>;
 }
 
 /**
@@ -97,6 +99,11 @@ export class UpdateController {
     if (phase === 'up-to-date' || phase === 'installed' || phase === 'error') this.close();
   }
 
+  private async showInstalled(current: string, latest: string): Promise<void> {
+    const daemonVersion = await this.deps.outdatedDaemon?.(latest).catch(() => undefined);
+    this.show({ phase: 'installed', current, latest, ...(daemonVersion ? { daemonVersion } : {}) });
+  }
+
   private waitForDecision(): Promise<boolean> {
     return new Promise((resolve) => {
       this.decision = resolve;
@@ -159,7 +166,7 @@ export class UpdateController {
 
     const initial = this.currentState();
     if (initial.status === 'installed' && initial.latest) {
-      this.show({ phase: 'installed', current: initial.current, latest: initial.latest });
+      await this.showInstalled(initial.current, initial.latest);
       return;
     }
 
@@ -224,7 +231,7 @@ export class UpdateController {
       this.deps.update({
         update: { status: 'installed', current: check.current, latest: result.latest || latest },
       });
-      this.show({ phase: 'installed', current: check.current, latest: result.latest || latest });
+      await this.showInstalled(check.current, result.latest || latest);
     } catch (error) {
       if (controller.signal.aborted) return;
       const message = error instanceof Error ? error.message : String(error);
