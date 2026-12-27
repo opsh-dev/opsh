@@ -31,12 +31,11 @@ approval, and audit rules.
 
 Two transfer tools remain deliberately cross-scope:
 
-- `upload_file` copies a workspace file to remote hosts.
-- `download_file` copies a file from one remote host into the workspace. The
-  model gets its path, size, and hash, not its content.
+- `upload_file` copies a workspace file or directory to remote hosts.
+- `download_file` copies a file or directory from one remote host into the
+  workspace. The model gets its path, size, and hash, not its content.
 
-Both copy one file of any type, byte for byte, up to 1 GiB. For a directory,
-create an archive first. Content is streamed, so a large file does not need
+Both copy files of any type, byte for byte, up to 1 GiB. Content is streamed, so a large file does not need
 memory, and a transfer has no total time limit: it stops when nothing moves for
 `app.commandTimeoutMs`, or when you cancel.
 
@@ -55,7 +54,20 @@ memory, and a transfer has no total time limit: it stops when nothing moves for
   macOS, and FreeBSD targets. The path must be absolute and must not be a
   symbolic link. A file downloaded this way gets mode `0600` in the workspace.
 
-Both results show the first 32 characters of the SHA-256, to compare with
+For a directory:
+
+- Its contents are merged into the destination, which is created if missing.
+  Other files there stay. Links, special files, `.opsh.bak` backups, and names
+  with a backslash or control character are skipped and counted.
+- You approve it once. The dialog lists every file, which ones exist already and
+  will be replaced, and which look sensitive. The limits are 5,000 entries and
+  1 GiB in total; use an archive for more.
+- Each file is replaced on its own, not the directory as a whole. The transfer
+  stops at the first failure and says how many files were copied. Those stay.
+- A file that appeared or disappeared since the dialog stops the transfer.
+- New files are executable if the source is.
+
+Results for one file show the first 32 characters of the SHA-256, to compare with
 `sha256sum`. The full 64 characters would be masked by redaction like a key. Use
 `read_file` with scope `local` to inspect a downloaded text file.
 

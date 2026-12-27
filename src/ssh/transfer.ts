@@ -1,3 +1,5 @@
+import type { FileTree } from '../util/fileTree.js';
+
 /** Every SFTP server must accept packets that carry this much data. */
 export const TRANSFER_CHUNK_BYTES = 32 * 1024;
 
@@ -10,19 +12,28 @@ export interface TransferLimits {
 export interface RemoteFileStat {
   size: number;
   mtimeMs: number;
+  directory?: true;
 }
+
+export type PathKind = 'missing' | 'file' | 'directory' | 'link' | 'other';
 
 /** What the operator approved. The target is not replaced by anything else. */
 export interface ApprovedUpload {
   size: number;
   hash: string;
+  /** Mode of a new file; 0644 by default. */
+  mode?: number;
+  /** Whether the operator approved replacing a file. Left out when the dialog did not say. */
+  replaces?: boolean;
   /** Bytes sent since the last call. */
   onProgress?: (bytes: number) => void;
 }
 
 /** File transfers with one host, as the login user or as root. */
 export interface TransferSession {
-  /** Size and time of a regular file. */
+  /** How many files to copy side by side. Small files spend their time on round trips. */
+  readonly filesAtOnce: number;
+  /** Size and time of a regular file or directory. */
   stat(path: string): Promise<RemoteFileStat>;
   /**
    * Stream a file to `path`. It is written beside the target and moved into
@@ -45,6 +56,12 @@ export interface TransferSession {
     write: (chunk: Buffer) => Promise<void>,
     onProgress?: (bytes: number) => void,
   ): Promise<{ changed: boolean }>;
+  /** Everything below a directory. Links are not followed. */
+  list(path: string, maxEntries: number): Promise<FileTree<RemoteFileStat>>;
+  /** What each path is now, without following links. */
+  kinds(paths: readonly string[]): Promise<PathKind[]>;
+  /** Create directories in order. Each must be missing. */
+  makeDirectories(paths: readonly string[]): Promise<void>;
   close(): void;
 }
 

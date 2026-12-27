@@ -686,11 +686,11 @@ const TOOLS: ToolSpec[] = [
       verb: 'upload',
     }),
     description:
-      'Upload one file of any type, up to 1 GiB, from the active local workspace to remote hosts. The operator must approve the transfer, and the remote write is atomic. A new file gets mode 0644; a replaced file keeps its mode and owner. Use this for archives, packages, and binaries instead of encoding them into commands.',
+      'Upload a file of any type or a whole directory, up to 1 GiB, from the active local workspace to remote hosts. The operator must approve the transfer. Each file is replaced atomically and keeps its mode and owner; a single new file gets mode 0644. The contents of a directory are merged into remote_path, which is created if missing; other remote files stay and links are skipped. Use this for archives, packages, and binaries instead of encoding them into commands.',
     input: z
       .object({
         hosts: z.array(z.string()).min(1),
-        local_path: z.string().min(1).describe('Workspace-relative local file.'),
+        local_path: z.string().min(1).describe('Workspace-relative local file or directory.'),
         remote_path: z.string().min(1).describe('Absolute remote path.'),
         sudo: fileSudo,
       })
@@ -711,7 +711,7 @@ const TOOLS: ToolSpec[] = [
       verb: 'download',
     }),
     description:
-      'Download one file of any type, up to 1 GiB, from a remote host into the active local workspace. The operator must approve the transfer. Returns the local path, size, and the first 32 characters of the SHA-256; use read_file with scope "local" to inspect a text file.',
+      'Download a file of any type or a whole directory, up to 1 GiB, from a remote host into the active local workspace. The contents of a directory are merged into local_path; links are skipped. The operator must approve the transfer. Returns the size and, for one file, the first 32 characters of the SHA-256; use read_file with scope "local" to inspect a text file.',
     input: z
       .object({
         hosts: z.array(z.string()).min(1),

@@ -4,6 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { PromptMention } from './types.js';
 import { UserError } from '../util/errors.js';
+import { isUsableName, tooManyEntries, type FileTree } from '../util/fileTree.js';
 
 /** Directories that make a file picker slow and are rarely useful as context. */
 const IGNORED_DIRECTORIES = new Set(['.git', '.opsh', 'node_modules', 'dist', 'build', '.cache']);
@@ -312,6 +313,48 @@ export class Workspace {
     }
     const text = size > 0 && size <= textBytes ? decodeText(Buffer.concat(head)) : undefined;
     return { size, hash: hash.digest('hex'), ...(text !== undefined ? { text } : {}) };
+  }
+
+  /** Whether the path is a directory inside the workspace. A missing path is not. */
+  async isDirectory(input: string): Promise<boolean> {
+    const base = await this.realActive();
+    try {
+      const real = await fsp.realpath(this.resolve(input));
+      return within(base, real) && (await fsp.stat(real)).isDirectory();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
+  }
+
+  /** Everything below a directory. Links are not followed. */
+  async tree(input: string, maxEntries: number): Promise<FileTree<{ size: number }>> {
+    const base = await this.realActive();
+    const root = await fsp.realpath(this.resolve(input));
+    if (!within(base, root)) throw new UserError(`opsh: path escapes the workspace: ${input}`);
+    const tree: FileTree<{ size: number }> = { directories: [], files: [], skipped: 0 };
+    let entries = 0;
+    const read = async (directory: string): Promise<void> => {
+      const found = await fsp.readdir(path.join(root, directory), { withFileTypes: true });
+      for (const entry of found.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+        if (++entries > maxEntries) throw tooManyEntries(input, maxEntries);
+        const name = directory ? `${directory}/${entry.name}` : entry.name;
+        if (!isUsableName(entry.name)) tree.skipped++;
+        else if (entry.isDirectory()) {
+          tree.directories.push(name);
+          await read(name);
+        } else if (entry.isFile()) {
+          const stat = await fsp.lstat(path.join(root, name));
+          tree.files.push({
+            path: name,
+            size: stat.size,
+            executable: process.platform !== 'win32' && (stat.mode & 0o100) !== 0,
+          });
+        } else tree.skipped++;
+      }
+    };
+    await read('');
+    return tree;
   }
 
   /**

@@ -1,134 +1,18 @@
 import { classifyWritePath } from '../../safety/paths.js';
-import type { CommandApprovalResult } from '../../safety/approval.js';
-import { isSudoPasswordError } from '../../safety/sudo.js';
-import { TRANSFER_CHUNK_BYTES, type TransferSession } from '../../ssh/transfer.js';
+import { TRANSFER_CHUNK_BYTES } from '../../ssh/transfer.js';
 import { mapLimit } from '../../util/mapLimit.js';
-import { auditTool } from './audit.js';
 import { prepareSudo } from './commands.js';
 import { isMissingFileError } from './fileOps.js';
-import { sudoFileError } from './files.js';
 import { failedHostResult, localBlockedResult, localToolResult } from './results.js';
 import type { ToolRuntime } from './runtime.js';
-import { containHosts, sftpError, textInput } from './scope.js';
+import { openTransfer, startProgress, TRANSFER_LIMIT_BYTES } from './transferContext.js';
+import { downloadTree, uploadTree } from './transferTree.js';
 import type { ToolContext, ToolHostResult, ToolResult } from './types.js';
 
-type Direction = 'upload' | 'download';
-
-/** Transfers stream, so this bounds a mistake rather than memory. */
-export const TRANSFER_LIMIT_BYTES = 1024 * 1024 * 1024;
 /** A text upload up to this size is shown in the approval dialog. */
 const PREVIEW_BYTES = 20_000;
 /** Redaction masks a full 64-character hash like a key; half of it is still enough to compare files. */
 const shortHash = (hash: string): string => hash.slice(0, 32);
-
-const PROGRESS_INTERVAL_MS = 500;
-
-/** Show the host as running, and return a callback that reports how far it is. */
-function startProgress(
-  runtime: ToolRuntime,
-  tool: string,
-  host: string,
-  total: number,
-): (bytes: number) => void {
-  runtime.emit({ type: 'host-start', name: tool, host });
-  let done = 0;
-  let last = Date.now();
-  return (bytes) => {
-    done += bytes;
-    if (Date.now() - last < PROGRESS_INTERVAL_MS) return;
-    last = Date.now();
-    runtime.emit({ type: 'host-progress', host, done, total });
-  };
-}
-
-/** Everything both directions validate and record in the same way. */
-async function openTransfer(
-  runtime: ToolRuntime,
-  input: Record<string, unknown>,
-  context: ToolContext,
-  direction: Direction,
-) {
-  const tool = `${direction}_file`;
-  const { workspace } = context;
-  if (!workspace) return { blocked: localBlockedResult(tool, 'No local workspace is active.') };
-  const localPath = textInput(input, 'local_path');
-  const remotePath = textInput(input, 'remote_path');
-  const contained = await containHosts(
-    runtime,
-    context,
-    input.hosts,
-    {
-      tool,
-      action: direction,
-      verb: direction,
-      capability: direction === 'upload' ? 'local.transfer.up' : 'local.transfer.down',
-      path: remotePath,
-    },
-    'transfer',
-  );
-  if ('blocked' in contained) return contained;
-  if (!localPath) return { blocked: localBlockedResult(tool, 'local_path must be a non-empty string') };
-  if (!remotePath) return { blocked: localBlockedResult(tool, 'remote_path must be a non-empty string') };
-
-  const refuse = (reason: string): ToolResult => runtime.blockedResult(tool, contained.hosts, reason);
-  const hosts = contained.hosts.filter(
-    (host) => runtime.options.sessions.status(host) === 'connected',
-  );
-  if (hosts.length === 0) return { blocked: refuse('No connected hosts.') };
-  const unsupported = sftpError(runtime, hosts);
-  if (unsupported) return { blocked: refuse(unsupported) };
-  const { approvals, config, sessions, sudo: access } = runtime.options;
-  if (!sessions.openTransfers) return { blocked: refuse('This transport does not support file transfers.') };
-  const sudo = input.sudo === true;
-  const sudoError = sudo && sudoFileError(runtime, hosts, remotePath);
-  if (sudoError) return { blocked: refuse(sudoError) };
-
-  const audit = (
-    host: string,
-    approval: CommandApprovalResult,
-    decision: 'allow' | 'deny',
-    durationMs = 0,
-    failed = false,
-  ): Promise<void> =>
-    auditTool(runtime, context, {
-      host,
-      scope: 'transfer',
-      command: `${
-        direction === 'upload'
-          ? `upload_file ${localPath} -> ${remotePath}`
-          : `download_file ${remotePath} -> ${localPath}`
-      }${sudo ? ' (sudo)' : ''}`,
-      risk: direction === 'upload' ? 'modifying' : 'read-only',
-      approvalSource: approval.source,
-      exitCode: decision !== 'allow' ? null : failed ? 1 : 0,
-      durationMs,
-      action: direction,
-      decision,
-      path: direction === 'upload' ? remotePath : localPath,
-      ...(approval.rule ? { policyRule: approval.rule } : {}),
-      ...(approval.capabilities ? { capabilities: approval.capabilities } : {}),
-    });
-  /** Work with the files of one host, and forget a password that sudo refused. */
-  const connect = async <T>(host: string, run: (session: TransferSession) => Promise<T>): Promise<T> => {
-    let session: TransferSession | undefined;
-    try {
-      session = await sessions.openTransfers!(
-        host,
-        { idleTimeoutMs: config.commandTimeoutMs, signal: context.signal },
-        sudo ? await access.access(host, context.signal) : undefined,
-      );
-      return await run(session);
-    } catch (error) {
-      if (sudo && isSudoPasswordError((error as Error).message)) access.clear(host);
-      throw error;
-    } finally {
-      session?.close();
-    }
-  };
-  // Plan mode refuses every transfer. Do not use root to find that out.
-  const refusedByMode = sudo && approvals.getMode() === 'plan';
-  return { workspace, localPath, remotePath, hosts, refuse, audit, connect, sudo, refusedByMode };
-}
 
 export async function uploadFile(
   runtime: ToolRuntime,
@@ -140,6 +24,7 @@ export async function uploadFile(
   const { workspace, localPath, remotePath, hosts, refuse, audit, connect, sudo } = transfer;
   const { approvals, config, redactor, targets } = runtime.options;
   try {
+    if (await workspace.isDirectory(localPath)) return await uploadTree(runtime, context, transfer);
     const file = await workspace.inspect(localPath, {
       maxBytes: TRANSFER_LIMIT_BYTES,
       textBytes: PREVIEW_BYTES,
@@ -223,8 +108,9 @@ export async function downloadFile(
   const host = hosts[0]!;
   try {
     const file = refusedByMode
-      ? { size: 0, mtimeMs: 0 }
+      ? { size: 0, mtimeMs: 0, directory: undefined }
       : await connect(host, (session) => session.stat(remotePath));
+    if (file.directory) return await downloadTree(runtime, context, transfer, host);
     if (file.size > TRANSFER_LIMIT_BYTES) {
       return localBlockedResult('download_file', `remote file is larger than ${TRANSFER_LIMIT_BYTES} bytes`);
     }

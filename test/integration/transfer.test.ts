@@ -159,8 +159,48 @@ describe.skipIf(!sshdAvailable).each([
     await fs.symlink(path.join(dir, 'real'), path.join(dir, 'link'));
     await expect(upload(path.join(dir, 'link'), Buffer.from('y'))).rejects.toThrow('symbolic link');
     await expect(upload(dir, Buffer.from('y'))).rejects.toThrow('not a regular file');
-    await expect(stat(dir)).rejects.toThrow('not a regular file');
+    expect(await stat(dir)).toMatchObject({ directory: true });
+    await expect(download(dir, { size: 0, mtimeMs: 0 }, async () => {})).rejects.toThrow('not a regular file');
     await expect(stat(path.join(dir, 'none'))).rejects.toThrow('No such file');
+  });
+
+  it('lists a directory without following links or being misled by names', async () => {
+    const outside = await fs.mkdtemp(path.join(bin, 'outside-'));
+    await fs.writeFile(path.join(outside, 'shadow'), 'secret');
+    await fs.mkdir(path.join(dir, 'conf d', 'empty'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'conf d', "it's $(x).conf"), 'abc');
+    await fs.writeFile(path.join(dir, 'run'), '', { mode: 0o755 });
+    await fs.writeFile(path.join(dir, 'run.opsh.bak'), '');
+    await fs.symlink(outside, path.join(dir, 'link'));
+    // Printed one per line, this looks like ./link/shadow.
+    await fs.mkdir(path.join(dir, 'x\n.', 'link'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'x\n.', 'link', 'shadow'), '');
+    const tree = await session((transfers) => transfers.list(dir, 100));
+    expect(tree.directories).toEqual(['conf d', 'conf d/empty']);
+    expect(tree.files.sort((a, b) => a.path.localeCompare(b.path))).toMatchObject([
+      { path: "conf d/it's $(x).conf", size: 3, executable: false },
+      { path: 'run', size: 0, executable: true },
+    ]);
+    expect(tree.skipped).toBeGreaterThanOrEqual(3);
+    await expect(session((transfers) => transfers.list(dir, 4))).rejects.toThrow('more than 4 entries');
+    await expect(session((transfers) => transfers.list(path.join(dir, 'none'), 4))).rejects.toThrow('No such file');
+  });
+
+  it('tells what paths are, creates directories, and respects what was approved', async () => {
+    await fs.writeFile(path.join(dir, 'file'), 'old');
+    await fs.symlink(dir, path.join(dir, 'link'));
+    const at = (name: string): string => path.join(dir, name);
+    const kinds = () => session((transfers) => transfers.kinds([dir, at('file'), at('link'), at('a b'), at('a b/c')]));
+    expect(await kinds()).toEqual(['directory', 'file', 'link', 'missing', 'missing']);
+    await session((transfers) => transfers.makeDirectories([at('a b'), at('a b/c')]));
+    expect(await kinds()).toEqual(['directory', 'file', 'link', 'directory', 'directory']);
+    await expect(session((transfers) => transfers.makeDirectories([at('file')]))).rejects.toThrow();
+
+    await expect(upload(at('file'), Buffer.from('new'), { replaces: false })).rejects.toThrow('created during approval');
+    await expect(upload(at('gone'), Buffer.from('new'), { replaces: true })).rejects.toThrow('removed during approval');
+    await upload(at('tool'), Buffer.from('new'), { replaces: false, mode: 0o755 });
+    expect((await fs.stat(at('tool'))).mode & 0o777).toBe(0o755);
+    await files(['a b', 'file', 'link', 'tool']);
   });
 
   it('copies the approved part of a growing file and says so, but refuses a shorter one', async () => {

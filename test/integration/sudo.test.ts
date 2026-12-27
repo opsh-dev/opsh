@@ -365,6 +365,28 @@ describe.skipIf(!available)('sudo over SSH', () => {
       expect(requests.at(-1)!.title).toContain('with sudo');
     });
 
+    it('copies a directory both ways', async () => {
+      await fs.mkdir(path.join(local, 'site/sub'), { recursive: true });
+      await fs.writeFile(path.join(local, 'site/index.html'), 'one');
+      await fs.writeFile(path.join(local, 'site/sub/run'), binary, { mode: 0o755 });
+      await fs.symlink('/etc/hostname', path.join(local, 'site/link'));
+      const up = () => transfer('uploadFile', { local_path: 'site', remote_path: `${root}/www/` });
+      expect((await up()).ok).toBe(true);
+      expect(await sh(`cd ${root}/www; stat -c '%a %n' index.html sub sub/run; ls`)).toBe(
+        '644 index.html\n755 sub\n755 sub/run\nindex.html\nsub\n',
+      );
+      expect(requests[0]!.title).toBe('Upload with sudo directory site?');
+      expect(requests[0]!.detail).toContain('Replaces: 0 existing files\nSkipped: 1 links');
+      expect((await up()).ok).toBe(true);
+      expect(requests[1]!.detail).toContain('replace: sub/run (9 B)');
+
+      const down = await transfer('downloadFile', { local_path: 'copy', remote_path: `${root}/www` });
+      expect(down.results[0]?.stdout).toContain('Downloaded 2 files');
+      expect(await fs.readFile(path.join(local, 'copy/sub/run'))).toEqual(binary);
+      expect((await fs.stat(path.join(local, 'copy/sub/run'))).mode & 0o777).toBe(0o700);
+      expect((await fs.stat(path.join(local, 'copy/index.html'))).mode & 0o777).toBe(0o600);
+    });
+
     it('does not follow a link that could point at any file of the host', async () => {
       await sh(`ln -s /etc/hostname ${root}/link`);
       expect(failure(await transfer('downloadFile', { remote_path: `${root}/link`, local_path: 'x' }))).toContain('symbolic link');

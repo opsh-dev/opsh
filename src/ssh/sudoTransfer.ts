@@ -1,10 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Client as SshClient } from 'ssh2';
 import type { SudoAccess } from '../core/types.js';
+import { isUsableName, tooManyEntries, type FileTree } from '../util/fileTree.js';
 import { COMMON, READY, startAsRoot, type RootScript } from './sudoFiles.js';
 import {
   TransferGuard,
   type ApprovedUpload,
+  type PathKind,
   type RemoteFileStat,
   type TransferLimits,
   type TransferSession,
@@ -19,14 +21,58 @@ import {
 const MAX_LINE_BYTES = 8 * 1024;
 
 const TRANSFER_COMMON = `${COMMON}
-info() { stat -c '%s %Y' "$1" 2>/dev/null || stat -f '%z %m' "$1"; }
+info() { stat -c '%s %Y %a' "$1" 2>/dev/null || stat -f '%z %m %Lp' "$1"; }
+node() {
+  if [ ! -L "$1" ] && [ -d "$1" ]; then echo directory; else kind "$1"; fi
+}
+token() {
+  while IFS= read -r line; do
+    [ "$line" != "$1" ] || return 0
+  done
+  exit 1
+}
 `;
 
 const STAT_SCRIPT = `${TRANSFER_COMMON}
-k=$(kind "$1")
+k=$(node "$1")
 [ "$k" = file ] || { echo "$k"; exit 0; }
 i=$(info "$1") || exit 1
 echo "file $i"
+`;
+
+/**
+ * Arguments: directory and the number of entries to print. A name with a line
+ * break prints broken lines, which the reader drops because they fit no
+ * directory listed before them.
+ */
+const LIST_SCRIPT = `${TRANSFER_COMMON}
+k=$(node "$1")
+[ "$k" = directory ] || { echo "$k"; exit 0; }
+cd "$1" || exit 1
+echo list
+{ find . -print || echo '!'; } | head -n "$2" | while IFS= read -r p; do
+  if [ "$p" = '!' ]; then echo unreadable
+  elif [ -L "$p" ]; then echo "link $p"
+  elif [ -d "$p" ]; then echo "directory $p"
+  elif [ -f "$p" ]; then echo "file $(info "$p") $p"
+  else echo "other $p"
+  fi
+done
+echo end
+`;
+
+/** Arguments: token. Reads one path per line up to a line with a dot, and prints what each one is. */
+const KINDS_SCRIPT = `${TRANSFER_COMMON}
+token "$1"
+while IFS= read -r p && [ "$p" != . ]; do node "$p"; done
+`;
+
+/** Arguments: token. Reads paths in the same way and creates each directory. */
+const MKDIR_SCRIPT = `${TRANSFER_COMMON}
+token "$1"
+umask 022
+while IFS= read -r p && [ "$p" != . ]; do mkdir "$p" || exit 1; done
+echo ok
 `;
 
 /** Arguments: path and approved size. Prints a status line, the content, and the state afterwards. */
@@ -42,7 +88,8 @@ echo "$(kind "$1") $(info "$1")"
 `;
 
 /**
- * Arguments: target, token, size, SHA-256, and the mode of a new file. The
+ * Arguments: target, token, size, SHA-256, the mode of a new file, and whether
+ * the file must be `missing` or `present`, or `any`. The
  * script and opsh take turns, so a cancel before "go" changes nothing:
  *
  *   token ->, <- send, content ->, <- stored, go ->, <- ok | replaced
@@ -50,7 +97,7 @@ echo "$(kind "$1") $(info "$1")"
  * The clone keeps the mode, owner, ACL, and security label of a replaced file.
  */
 const UPLOAD_SCRIPT = `${TRANSFER_COMMON}
-target=$1 token=$2 size=$3 hash=$4 mode=$5
+target=$1 token=$2 size=$3 hash=$4 mode=$5 expected=$6
 tmp="$target.opsh.$token.tmp" old="$target.opsh.$token.old" backup="$target.opsh.bak"
 trap 'rm -f "$tmp" "$old"' EXIT
 trap 'exit 1' HUP INT TERM PIPE
@@ -66,12 +113,12 @@ state() {
     stat -f '%i %m %z %Lp %u %g' "$target")"
   echo "$k"
 }
-found=
-while IFS= read -r line; do
-  if [ "$line" = "$token" ]; then found=1; break; fi
-done
-[ -n "$found" ] || exit 1
+token "$token"
 before=$(state)
+case "$expected $before" in
+  'missing file '*) echo created; exit 0;;
+  'present missing') echo removed; exit 0;;
+esac
 case "$before" in
   link|other) echo "$before"; exit 0;;
   missing)
@@ -176,6 +223,7 @@ function statusError(status: string, path: string): Error {
     case 'link':
       return new Error(`refusing to follow or replace symbolic link ${path} with sudo`);
     case 'other':
+    case 'directory':
       return new Error(`${path} is not a regular file`);
     case 'backup':
       return new Error(`refusing to replace non-regular backup ${path}.opsh.bak`);
@@ -183,6 +231,9 @@ function statusError(status: string, path: string): Error {
       return new Error(`${path} changed during the upload`);
     case 'incomplete':
       return new Error(`${path} was not replaced: the host did not store the whole file`);
+    case 'created':
+    case 'removed':
+      return new Error(`${path} was ${status} during approval`);
     case 'shorter':
       return new Error(`${path} became shorter during approval`);
     default:
@@ -198,6 +249,9 @@ function parseStat(line: string, path: string): RemoteFileStat {
 
 /** Transfers as root. */
 export class SudoTransfers implements TransferSession {
+  /** Each file is a channel of its own, and sshd allows 10 per connection by default. */
+  readonly filesAtOnce = 4;
+
   constructor(
     private readonly client: SshClient,
     private readonly host: string,
@@ -230,7 +284,10 @@ export class SudoTransfers implements TransferSession {
   }
 
   stat(path: string): Promise<RemoteFileStat> {
-    return this.run(STAT_SCRIPT, [path], async (dialog) => parseStat(await dialog.line(), path));
+    return this.run(STAT_SCRIPT, [path], async (dialog) => {
+      const line = await dialog.line();
+      return line === 'directory' ? { size: 0, mtimeMs: 0, directory: true } : parseStat(line, path);
+    });
   }
 
   upload(
@@ -239,7 +296,9 @@ export class SudoTransfers implements TransferSession {
     file: ApprovedUpload,
   ): Promise<{ backupPath?: string }> {
     const token = randomBytes(8).toString('hex');
-    return this.run(UPLOAD_SCRIPT, [path, token, String(file.size), file.hash, '644'], async (dialog, guard) => {
+    const expected = file.replaces === undefined ? 'any' : file.replaces ? 'present' : 'missing';
+    const args = [path, token, String(file.size), file.hash, (file.mode ?? 0o644).toString(8), expected];
+    return this.run(UPLOAD_SCRIPT, args, async (dialog, guard) => {
       const expect = async (...accepted: string[]): Promise<string> => {
         const status = await dialog.line();
         if (!accepted.includes(status)) throw statusError(status, path);
@@ -289,6 +348,82 @@ export class SudoTransfers implements TransferSession {
       if ((await dialog.line()) !== '') throw new Error(`${path} changed while it was read`);
       const after = parseStat(await dialog.line(), path);
       return { changed: after.size !== approved.size || after.mtimeMs !== approved.mtimeMs };
+    });
+  }
+
+  list(path: string, maxEntries: number): Promise<FileTree<RemoteFileStat>> {
+    // One line more for the directory itself, and one to notice that there is more.
+    // Every line counts, so odd names cannot hide that the list was cut.
+    return this.run(LIST_SCRIPT, [path, String(maxEntries + 2)], async (dialog, guard) => {
+      const status = await dialog.line();
+      if (status !== 'list') throw statusError(status, path);
+      const tree: FileTree<RemoteFileStat> = { directories: [], files: [], skipped: 0 };
+      const directories = new Set(['']);
+      const seen = new Set<string>();
+      let entries = 0;
+      if ((await dialog.line()) !== 'directory .') throw statusError('', path);
+      for (let line = await dialog.line(); line !== 'end'; line = await dialog.line()) {
+        guard.check();
+        guard.progress();
+        if (line === 'unreadable') throw new Error(`${path} could not be read completely`);
+        if (++entries > maxEntries) throw tooManyEntries(path, maxEntries);
+        const match = /^(?:(directory|link|other)|file (\d+) (\d+) (\d+)) \.\/(.+)$/.exec(line);
+        const names = match?.[5]!.split('/') ?? [];
+        const parent = names.slice(0, -1).join('/');
+        const kind = match && (match[1] ?? 'file');
+        if (
+          (kind !== 'file' && kind !== 'directory') ||
+          !names.every(isUsableName) ||
+          !directories.has(parent) ||
+          seen.has(names.join('/'))
+        ) {
+          tree.skipped++;
+          continue;
+        }
+        const name = names.join('/');
+        seen.add(name);
+        if (kind === 'directory') {
+          directories.add(name);
+          tree.directories.push(name);
+        } else {
+          tree.files.push({
+            path: name,
+            size: Number(match![2]),
+            mtimeMs: Number(match![3]) * 1000,
+            executable: (Number.parseInt(match![4]!, 8) & 0o100) !== 0,
+          });
+        }
+      }
+      return tree;
+    });
+  }
+
+  /** Send paths to a script that reads one per line. */
+  private async sendPaths(dialog: Dialog, token: string, paths: readonly string[]): Promise<void> {
+    if (paths.some((path) => !path.startsWith('/') || path.includes('\n'))) {
+      throw new Error('paths must be absolute and must not contain line breaks');
+    }
+    await dialog.write([token, ...paths, '.', ''].join('\n'));
+  }
+
+  kinds(paths: readonly string[]): Promise<PathKind[]> {
+    const token = randomBytes(8).toString('hex');
+    return this.run(KINDS_SCRIPT, [token], async (dialog, guard) => {
+      await this.sendPaths(dialog, token, paths);
+      const kinds: PathKind[] = [];
+      while (kinds.length < paths.length) {
+        kinds.push((await dialog.line()) as PathKind);
+        guard.progress();
+      }
+      return kinds;
+    });
+  }
+
+  async makeDirectories(paths: readonly string[]): Promise<void> {
+    const token = randomBytes(8).toString('hex');
+    await this.run(MKDIR_SCRIPT, [token], async (dialog) => {
+      await this.sendPaths(dialog, token, paths);
+      if ((await dialog.line()) !== 'ok') throw new Error('unexpected output from sudo');
     });
   }
 

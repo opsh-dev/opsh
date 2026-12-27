@@ -1,9 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { SFTPWrapper, Stats } from 'ssh2';
+import { isUsableName, tooManyEntries, type FileTree } from '../util/fileTree.js';
+import { mapLimit } from '../util/mapLimit.js';
 import {
   TRANSFER_CHUNK_BYTES,
   TransferGuard,
   type ApprovedUpload,
+  type PathKind,
   type RemoteFileStat,
   type TransferLimits,
   type TransferSession,
@@ -185,7 +188,7 @@ async function upload(
     onProgress?: (bytes: number) => void,
   ): Promise<{ size: number; hash: string }> => {
     guard.check();
-    const mode = like ? like.mode & 0o777 : 0o644;
+    const mode = like ? like.mode & 0o777 : (file.mode ?? 0o644);
     leftovers.add(path);
     handle = await open(sftp, path, 'wx', mode);
     const sent = await writeAll(sftp, handle, content, guard, onProgress);
@@ -224,6 +227,9 @@ async function upload(
   const work = (async () => {
     const previous = await lstat(sftp, target);
     regularFile(previous, target);
+    if (file.replaces !== undefined && file.replaces !== Boolean(previous)) {
+      throw new Error(`${target} was ${previous ? 'created' : 'removed'} during approval`);
+    }
     const sent = await create(temp, source, previous, file.onProgress);
     if (sent.size !== file.size || sent.hash !== file.hash) {
       throw new Error('the local file changed after it was approved');
@@ -258,6 +264,7 @@ async function stat(
   limits: TransferLimits,
 ): Promise<RemoteFileStat> {
   const stats = await new TransferGuard(limits).run(value<Stats>((done) => sftp.stat(path, done)));
+  if (stats.isDirectory()) return { size: 0, mtimeMs: stats.mtime * 1000, directory: true };
   if (!stats.isFile()) throw new Error(`${path} is not a regular file`);
   return { size: stats.size, mtimeMs: stats.mtime * 1000 };
 }
@@ -292,8 +299,59 @@ async function download(
   }
 }
 
+async function list(
+  sftp: SFTPWrapper,
+  root: string,
+  maxEntries: number,
+  limits: TransferLimits,
+): Promise<FileTree<RemoteFileStat>> {
+  const guard = new TransferGuard(limits);
+  const work = async (): Promise<FileTree<RemoteFileStat>> => {
+    const tree: FileTree<RemoteFileStat> = { directories: [], files: [], skipped: 0 };
+    let entries = 0;
+    // `directories` grows while it is walked, so every level is read.
+    for (const directory of (function* () {
+      yield '';
+      yield* tree.directories;
+    })()) {
+      const found = await value<{ filename: string; attrs: Stats }[]>((done) =>
+        sftp.readdir(directory ? `${root}/${directory}` : root, done),
+      );
+      guard.check();
+      guard.progress();
+      for (const { filename, attrs } of found) {
+        if (filename === '.' || filename === '..') continue;
+        if (++entries > maxEntries) throw tooManyEntries(root, maxEntries);
+        const path = directory ? `${directory}/${filename}` : filename;
+        if (!isUsableName(filename)) tree.skipped++;
+        else if (attrs.isDirectory()) tree.directories.push(path);
+        else if (attrs.isFile()) {
+          tree.files.push({
+            path,
+            size: attrs.size,
+            mtimeMs: attrs.mtime * 1000,
+            executable: (attrs.mode & 0o100) !== 0,
+          });
+        } else tree.skipped++;
+      }
+    }
+    return tree;
+  };
+  return guard.run(work());
+}
+
+function kindOf(stats: Stats | undefined): PathKind {
+  if (!stats) return 'missing';
+  if (stats.isSymbolicLink()) return 'link';
+  if (stats.isDirectory()) return 'directory';
+  return stats.isFile() ? 'file' : 'other';
+}
+
 /** Transfers as the login user. */
 export class SftpTransfers implements TransferSession {
+  /** All of them share one channel. */
+  readonly filesAtOnce = 16;
+
   constructor(
     private readonly sftp: SFTPWrapper,
     /** Turns a path of the target platform into one SFTP understands. */
@@ -322,6 +380,35 @@ export class SftpTransfers implements TransferSession {
     onProgress?: (bytes: number) => void,
   ): Promise<{ changed: boolean }> {
     return download(this.sftp, this.sftpPath(path), approved, write, this.limits, onProgress);
+  }
+
+  list(path: string, maxEntries: number): Promise<FileTree<RemoteFileStat>> {
+    return list(this.sftp, this.sftpPath(path), maxEntries, this.limits);
+  }
+
+  kinds(paths: readonly string[]): Promise<PathKind[]> {
+    const guard = new TransferGuard(this.limits);
+    return guard.run(
+      mapLimit(paths, WINDOW, async (path) => {
+        guard.check();
+        const kind = kindOf(await lstat(this.sftp, this.sftpPath(path)));
+        guard.progress();
+        return kind;
+      }),
+    );
+  }
+
+  makeDirectories(paths: readonly string[]): Promise<void> {
+    const guard = new TransferGuard(this.limits);
+    return guard.run(
+      (async () => {
+        for (const path of paths) {
+          guard.check();
+          await call((done) => this.sftp.mkdir(this.sftpPath(path), { mode: 0o755 }, done));
+          guard.progress();
+        }
+      })(),
+    );
   }
 
   close(): void {
