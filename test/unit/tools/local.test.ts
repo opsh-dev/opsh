@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -5,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Workspace } from '../../../src/core/workspace.js';
 import { Redactor } from '../../../src/safety/redaction.js';
 import { ToolExecutor } from '../../../src/tools/executor.js';
-import type { ToolContext } from '../../../src/tools/executor/types.js';
+import type { ToolContext, ToolResult } from '../../../src/tools/executor/types.js';
 import { host } from '../../support/fixtures.js';
 import { targetRuntime } from '../../support/targets.js';
 
@@ -196,7 +197,7 @@ describe('local tools', () => {
       'old remote',
     );
     expect(result.results[0]?.stdout).not.toContain('old remote');
-    expect(result.results[0]?.stdout).toContain('sha256:');
+    expect(result.results[0]?.stdout).toContain('sha256 starts with:');
     expect(result.data).toMatchObject({
       localPath: 'app.conf',
       remotePath: '/etc/app.conf',
@@ -230,6 +231,16 @@ describe('local tools', () => {
     const down = await executor.downloadFile({ hosts: ['web-01'], remote_path: '/tmp/app.bin', local_path: 'copy.bin' }, context);
     expect(down.ok).toBe(true);
     expect(await fs.readFile(path.join(root, 'copy.bin'))).toEqual(binary);
+  });
+
+  it('shows a hash that redaction leaves readable', async () => {
+    const { executor, context, root } = await setup();
+    const up = await executor.uploadFile({ hosts: ['web-01'], local_path: 'deploy.sh', remote_path: '/tmp/a' }, context);
+    const down = await executor.downloadFile({ hosts: ['web-01'], remote_path: '/tmp/a', local_path: 'a' }, context);
+    const sha = (data: Buffer): string => createHash('sha256').update(data).digest('hex').slice(0, 32);
+    const shown = (result: ToolResult): string => new Redactor().redactObject(result).results[0]!.stdout;
+    expect(shown(up)).toContain(sha(await fs.readFile(path.join(root, 'deploy.sh'))));
+    expect(shown(down)).toContain(sha(await fs.readFile(path.join(root, 'a'))));
   });
 
   it('reads nothing from the host before a download is approved', async () => {

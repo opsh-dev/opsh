@@ -33,7 +33,7 @@ Two transfer tools remain deliberately cross-scope:
 
 - `upload_file` copies a workspace file to remote hosts.
 - `download_file` copies a file from one remote host into the workspace. The
-  model gets its path and size, not its content.
+  model gets its path, size, and hash, not its content.
 
 Both copy one file of any type, byte for byte, up to 1 GiB. For a directory,
 create an archive first. Content is streamed, so a large file does not need
@@ -52,9 +52,9 @@ memory, and a transfer has no total time limit: it stops when nothing moves for
 - Transfers do not use `sudo`. Upload to a writable directory, then move the
   file with a `sudo` command.
 
-The result also contains the SHA-256, which the default redaction patterns mask
-like any 64-character key. Use `read_file` with scope `local` to inspect a
-downloaded text file.
+Both results show the first 32 characters of the SHA-256, to compare with
+`sha256sum`. The full 64 characters would be masked by redaction like a key. Use
+`read_file` with scope `local` to inspect a downloaded text file.
 
 ### Output and background jobs
 

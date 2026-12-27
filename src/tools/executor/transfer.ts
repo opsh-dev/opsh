@@ -15,6 +15,8 @@ type Direction = 'upload' | 'download';
 export const TRANSFER_LIMIT_BYTES = 1024 * 1024 * 1024;
 /** A text upload up to this size is shown in the approval dialog. */
 const PREVIEW_BYTES = 20_000;
+/** Redaction masks a full 64-character hash like a key; half of it is still enough to compare files. */
+const shortHash = (hash: string): string => hash.slice(0, 32);
 const UNSUPPORTED = 'This transport does not support file transfers.';
 
 /** Everything both directions validate and record in the same way. */
@@ -133,7 +135,7 @@ export async function uploadFile(
           status: 'ok',
           exitCode: 0,
           durationMs: Date.now() - started,
-          stdout: `Uploaded ${file.size} bytes${backupPath ? `, backup ${backupPath}` : ''}`,
+          stdout: `Uploaded ${file.size} bytes, sha256 starts with ${shortHash(file.hash)}${backupPath ? `, backup ${backupPath}` : ''}`,
           stderr: '',
         };
       } catch (error) {
@@ -147,7 +149,7 @@ export async function uploadFile(
       ok: done === results.length,
       summary: `Uploaded ${localPath} to ${done}/${results.length} hosts`,
       results,
-      data: { localPath, remotePath, size: file.size, hash: file.hash },
+      data: { localPath, remotePath, size: file.size, hash: shortHash(file.hash) },
     };
   } catch (error) {
     return localBlockedResult('upload_file', redactor.redact((error as Error).message));
@@ -213,7 +215,7 @@ export async function downloadFile(
           [
             `path: ${written.path}`,
             `size: ${written.size} bytes`,
-            `sha256: ${written.hash}`,
+            `sha256 starts with: ${shortHash(written.hash)}`,
             ...(written.backupPath ? [`backup: ${written.backupPath}`] : []),
             ...(changed
               ? [`note: the remote file changed during the transfer; this is a copy of its first ${file.size} bytes and may mix old and new content`]
@@ -221,7 +223,7 @@ export async function downloadFile(
           ].join('\n'),
           started,
         ),
-        data: { localPath, remotePath, host, size: written.size, hash: written.hash, ...(changed ? { changed } : {}) },
+        data: { localPath, remotePath, host, size: written.size, hash: shortHash(written.hash), ...(changed ? { changed } : {}) },
       };
     } catch (error) {
       await audit(host, approval, 'allow', Date.now() - started, true);
