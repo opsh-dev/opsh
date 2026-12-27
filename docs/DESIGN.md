@@ -41,6 +41,7 @@ CLI (src/cli.ts → src/cli/commands/)
         ├─ agent/headless.ts    flag-based HeadlessApprover for non-interactive runs
         ├─ agent/runbooks.ts    runbook schema, loading, variables, step target narrowing
         ├─ agent/runbookPlan.ts shared target checks and step classification for runbooks
+        ├─ agent/rollout.ts     batches, failure limits, and resume for rolling runbooks
         ├─ agent/runbookRunner.ts  sequential runbook execution through ToolExecutor
         ├─ agent/engine.ts      agent facade: provider, context, persistence
         │    └─ agent/          task loop, direct path, tool dispatch, system prompt,
@@ -246,7 +247,7 @@ There is no alternate execution path in the TUI or CLI. `opsh exec` runs the sam
 
 `/run` skips the LLM, but calls the same command path with the same target set, classifier, approval manager, concurrency, timeout, redaction, audit, and task history. It is implemented by `AgentEngine.runDirectCommand` and is not a safety bypass.
 
-Runbooks are a coordinator, not a second executor. `AgentEngine.runRunbook` resolves variables and step targets, classifies every step, optionally takes a whole-runbook preview approval, then calls `ToolExecutor.runCommand` once per step. Runbooks do not store a target: they execute on the current target, and a step can narrow it but never expand it. The CLI requires `--target` explicitly. Plan mode refuses a runbook containing any modifying or destructive step before the first step executes. The TUI and `opsh runbook run` share the same runner and safety path.
+Runbooks are a coordinator, not a second executor. `AgentEngine.runRunbook` resolves variables and step targets, classifies every step, optionally takes a whole-runbook preview approval, then calls `ToolExecutor.runCommand` once per step. With a `rollout`, `agent/rollout.ts` splits the hosts into batches and the runner repeats the steps for each one, records progress per host in `TaskRecord.rollout`, and `--resume` sends the same target with the finished hosts as `completedHosts`. Runbooks do not store a target: they execute on the current target, and a step can narrow it but never expand it. The CLI requires `--target` explicitly. Plan mode refuses a runbook containing any modifying or destructive step before the first step executes. The TUI and `opsh runbook run` share the same runner and safety path.
 
 ## Daemon
 

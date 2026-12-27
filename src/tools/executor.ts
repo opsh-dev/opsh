@@ -1,9 +1,11 @@
 import type { RiskLevel } from '../config/types.js';
 import type { AuditEntry, CommandResult } from '../core/types.js';
+import type { PlannedCommand } from '../safety/approval.js';
 import type { Redactor } from '../safety/redaction.js';
 import { truncateMiddle } from '../util/text.js';
 import { askUser, proposePlan, summarize, updateTodo, useSkill } from './executor/agentTools.js';
 import { auditTool } from './executor/audit.js';
+import { planCommand } from './executor/commands.js';
 import { jobOutput, jobStop, jobWait, listJobs } from './executor/jobs.js';
 import { persistOutput, readOutput as readOutputTool } from './executor/outputs.js';
 import { webFetch } from './executor/webfetch.js';
@@ -136,6 +138,11 @@ export class ToolExecutor implements ToolRuntime {
       value: (event: ToolStreamEvent) => this.emit({ ...event, callId: context.callId }),
     });
     return runtime;
+  }
+
+  /** Assess a command before it runs, with the rules `runCommand` uses. */
+  planCommand(command: string, hosts: string[], sudo: boolean): PlannedCommand {
+    return planCommand(this, command, hosts, sudo);
   }
 
   validateHosts(input: unknown, context: ToolContext): { hosts: string[]; blocked?: string[] } {

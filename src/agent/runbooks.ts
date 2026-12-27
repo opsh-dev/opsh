@@ -7,6 +7,7 @@ import { resolveTarget } from '../core/target.js';
 import { loadInstalledPackages } from '../config/packages.js';
 import { projectRunbooksDir, runbooksDir } from '../util/paths.js';
 import { UserError } from '../util/errors.js';
+import { describeRollout, rolloutSchema, type RunbookRollout } from './rollout.js';
 import { migrateVersioned, type VersionedFormat } from '../util/formatVersion.js';
 
 export type RunbookStepCondition = 'always' | 'success' | 'failure';
@@ -78,6 +79,8 @@ export interface RunbookDocument {
   name: string;
   description?: string;
   variables: Record<string, RunbookVariable>;
+  /** Run in batches; without it every step runs on all hosts at once. */
+  rollout?: RunbookRollout;
   steps: RunbookStep[];
   path: string;
   source: RunbookSource;
@@ -182,6 +185,7 @@ const documentSchema = z
     name: z.string().min(1).optional(),
     description: z.string().min(1).optional(),
     variables: z.record(z.string(), variableSchema).optional(),
+    rollout: rolloutSchema.optional(),
     steps: z.array(stepSchema).min(1),
   })
   .strict();
@@ -273,6 +277,7 @@ export function parseRunbook(
     name: data.name ?? meta.id,
     ...(data.description ? { description: data.description } : {}),
     variables,
+    ...(data.rollout ? { rollout: data.rollout } : {}),
     steps: data.steps,
     path: meta.path,
     source: meta.source,
@@ -748,11 +753,14 @@ export function formatRunbookPreview(
   targetExpression: string,
   targetHosts: readonly string[],
   steps: readonly RenderedRunbookStep[],
+  rolling?: { rollout: RunbookRollout; batches: readonly string[][]; completedHosts?: readonly string[] },
 ): string {
   const lines = [
     `Runbook: ${oneLine(runbook.name)}${runbook.name === runbook.id ? '' : ` (${runbook.id})`}`,
     ...(runbook.description ? [`Description: ${oneLine(runbook.description)}`] : []),
     `Target: ${targetExpression} -> ${targetHosts.join(', ') || '(none)'}`,
+    ...(rolling?.completedHosts?.length ? [`Already done: ${rolling.completedHosts.join(', ')}`] : []),
+    ...(rolling ? describeRollout(rolling.rollout, rolling.batches) : []),
   ];
   const secrets = Object.entries(runbook.variables ?? {}).filter(([, variable]) => variable.secret === true);
   if (secrets.length > 0) {

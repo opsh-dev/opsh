@@ -292,6 +292,8 @@ A `/run` command is shown as a prompt block containing the command and its per-h
 
 Steps execute sequentially on the current target set. Each step appears as a normal tool block, and a modifying or destructive command still asks for approval unless you allowed the same change for the task. A step's `hosts` expression can narrow the current target but never expand it. `when` runs a step only on hosts matching the previous step's result, and `on_failure` decides whether the run stops or continues after a failed step. `plan` mode refuses a runbook containing any change before the first step runs.
 
+A runbook with a [`rollout`](RUNBOOKS.md#rolling-runs) runs in batches of hosts. Its preview lists the batches, and approving it covers the ordinary changes on every listed host; the dialog names the steps that still ask. After the first batch, **Continue rollout?** shows its result and asks once before the other hosts are touched.
+
 To save a session turn as a runbook, right-click its prompt and choose **Save as runbook**. Only successful remote `run_command` actions become steps; host subsets, `sudo`, and `timeout` are preserved, while local, unsupported, or failed actions are listed as skipped. Choose user or project runbooks, id and name, then review the generated YAML in the **Save runbook?** dialog; press `e` to edit the YAML before approving. Overwrites require explicit approval, and redacted or placeholder values are flagged.
 
 The full schema, variable rules, CLI commands, and safety model are in [Runbooks](RUNBOOKS.md).

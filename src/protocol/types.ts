@@ -17,7 +17,7 @@ import type { EffortSetting } from '../llm/effort.js';
  * upgrade the new opsh uses them on the old daemon (`client/lifecycle.ts`), so
  * they must stay compatible across versions.
  */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /**
  * Public local API version. This is separate from the internal client/daemon
@@ -134,6 +134,8 @@ export interface RunbookRunRequest extends RunRequestBase {
   secretVariables?: Record<string, string>;
   /** Ask for a whole-runbook preview before executing any step. */
   confirmRunbook?: boolean;
+  /** Hosts in `targetHosts` that an earlier rollout finished; needs a runbook with a rollout. */
+  completedHosts?: string[];
 }
 
 export type RunRequest = PromptRunRequest | DirectRunRequest | RunbookRunRequest;

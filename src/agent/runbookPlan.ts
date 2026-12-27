@@ -53,13 +53,17 @@ export function classifyRunbookSteps(options: {
   variables: Readonly<Record<string, string>>;
   targets: TargetRuntime;
   targetHosts: readonly string[];
+  /** Hosts a resumed rollout already finished; steps resolve against the full target without them. */
+  completedHosts?: ReadonlySet<string>;
   shell: RunbookShell;
   classifier: RunbookStepClassifier;
 }): RenderedRunbookStep[] {
   const { runbook, variables, targets, targetHosts, shell, classifier } = options;
   return runbook.steps.map((step) => {
     const command = renderCommand(step.command, variables, shell);
-    const hosts = resolveStepHosts(step, targets.hosts, targetHosts);
+    const hosts = resolveStepHosts(step, targets.hosts, targetHosts).filter(
+      (host) => !options.completedHosts?.has(host),
+    );
     const assessments = hosts.map((host) => classifier.classify(command, targets.profile(host)));
     return {
       name: step.name,

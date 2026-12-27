@@ -6,6 +6,7 @@ import {
   SPACING,
   overlayContentWidth,
 } from '../design.js';
+import { approvalIncludesGrant } from '../../core/approvals.js';
 import type { DialogActionGroups } from '../dialogActions.js';
 import type { Interaction } from '../interaction/types.js';
 import {
@@ -178,7 +179,7 @@ export function Modal(props: {
               ],
               // Primary actions are never dropped, so the wider grant stays visible on narrow terminals.
               primary: [
-                ...(request.taskGrant && request.kind !== 'plan'
+                ...(request.taskGrant && !approvalIncludesGrant(request)
                   ? [{ label: 'allow for task', key: 'a', onTrigger: props.onApproveForTask }]
                   : []),
                 { label: 'approve', key: 'y', onTrigger: props.onApprove },

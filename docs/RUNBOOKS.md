@@ -63,6 +63,7 @@ steps:
 | `name` | No | Display name. Defaults to the id. |
 | `description` | No | One-line summary shown in the runbook preview. The picker lists names only. |
 | `variables` | No | Map of variable name to variable settings. |
+| `rollout` | No | Run in batches of hosts; see [Rolling runs](#rolling-runs). |
 | `steps` | Yes | Non-empty ordered list of steps. |
 
 Unknown keys are rejected. A runbook does not store a target: it runs on the target selected in the session, or the `--target` expression passed to the CLI.
@@ -181,6 +182,55 @@ Steps run sequentially, in file order.
 
 Runbook format version `1` files that use `continueOnError: true` are migrated in memory to `on_failure: continue`; `continueOnError: false` becomes the default `stop`. Explicit version `2` files reject `continueOnError`.
 
+## Rolling runs
+
+By default every step runs on all target hosts at once. A `rollout` runs the whole runbook on one batch of hosts before the next batch starts, so a bad change stops at the first few hosts:
+
+```yaml
+rollout:
+  batches: [1, 25%]    # one host first, then 25% of the target at a time
+  max_failures: 0
+  pause: 30
+
+steps:
+  - name: Restart service
+    command: systemctl restart nginx
+    sudo: true
+
+  - name: Verify service
+    command: curl -fsS http://127.0.0.1/health
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `batches` | Yes | Batch sizes in order, as host counts or percentages of the whole target (rounded up). The last size repeats until every host is done. |
+| `max_failures` | No | Stop when more hosts than this fail. Defaults to `0`: the first failed host stops the rollout. |
+| `pause` | No | Seconds to wait between batches. |
+
+From the CLI, `--batch 1,25%`, `--max-failures 2`, and `--pause 30` set or override these values; `--batch 100%` runs everything in one batch. `--dry-run` and the **Run runbook?** dialog list the hosts of each batch.
+
+End the runbook with a step that verifies the host. There is no separate health check: a batch is good when its steps succeed.
+
+- **A failed host drops out.** It runs no further steps, and the rest of its batch continues while the number of failed hosts is within `max_failures`. Above it, no other step or batch starts; a command already running in that step finishes on its other hosts, unless `app.failFast` is on; hosts it cancels count as failed.
+- **Unreachable hosts count as failed.** So does a host whose command timed out. opsh reconnects a batch's hosts before it starts.
+- **`on_failure: continue`** failures do not count towards the limit and the host stays in, but the run is still marked failed.
+- **A refused command stops the rollout**, whatever the limit, because no other batch could run it either.
+- A step's `hosts` runs in the batches that contain those hosts, not once for the whole run. Keep a step that must run before everything else, such as a database migration, in its own runbook.
+
+In the TUI, opsh asks **Continue rollout?** once, after the first batch. `opsh runbook run` never asks.
+
+### Resuming
+
+The summary lists the hosts that are done, failed, stopped partway, and not started, with the command that finishes the rest:
+
+```bash
+opsh runbook run deploy --resume task_20260102030405_1a2b3c4d --allow-modifying
+```
+
+A resumed run skips the hosts that are done and runs the others **from the first step**, so steps should be safe to repeat. It keeps the target, variables, and rollout settings of the earlier run; `--set`, `--batch`, `--max-failures`, and `--pause` override them. Approvals, `--mode`, and `--allow-*` flags are never carried over, and secret variables are resolved again. Always use the id of the latest attempt, because it also knows the hosts finished by earlier ones.
+
+Resume is refused when the runbook's steps or variables changed, or when a host of the target is no longer in the inventory. A variable whose saved value was redacted must be passed again with `--set`.
+
 ## Targets
 
 Runbooks have no top-level target. They execute on the target set selected in the session, or the `--target` expression passed to `opsh runbook run`. The operator's selection is the single source of truth, so inventory changes cannot silently expand a saved procedure.
@@ -222,7 +272,7 @@ service=nginx health_url="http://127.0.0.1/health"
 
 Leave the field empty to use the declared defaults. Values with spaces must be quoted. Required variables without defaults are listed as a warning and must be supplied.
 
-Before the first step, a **Run runbook?** dialog shows every resolved command, its risk, and its host set. Approve it to start. Each modifying or destructive command still goes through the normal approval dialog; a routine change can be allowed for the rest of the run. `Esc` twice or `/stop` cancels the run and in-flight commands.
+Before the first step, a **Run runbook?** dialog shows every resolved command, its risk, and its host set. Approve it to start. Each modifying or destructive command still goes through the normal approval dialog; a routine change can be allowed for the rest of the run. In a [rolling run](#rolling-runs), approving this dialog also lets the ordinary changes it lists run once on each host, so you are not asked again in every batch; the dialog names the steps that still ask. `Esc` twice or `/stop` cancels the run and in-flight commands.
 
 During the run:
 
@@ -258,6 +308,8 @@ opsh runbook run restart-nginx --target tag:web
 opsh runbook run restart-nginx --target tag:web --set service=nginx
 opsh runbook run restart-nginx --target tag:web --set service=nginx --set health_url=http://127.0.0.1/health
 opsh runbook run restart-nginx --target tag:web --dry-run
+opsh runbook run restart-nginx --target tag:web --batch 1,25% --max-failures 2
+opsh runbook run restart-nginx --resume task_20260102030405_1a2b3c4d
 opsh runbook run rotate-secret --target tag:web --allow-secret-command
 ```
 
@@ -271,7 +323,7 @@ Validation exits `0` when everything is valid and `1` when any file is invalid o
 opsh runbook run deploy --target tag:web --set "message=hello world"
 ```
 
-`--dry-run` resolves variables and the target, classifies every step, and prints the commands and risks without executing. It does not connect when every target has a concrete platform. If the target set contains `platform: auto`, dry-run connects to detect the platform first, because the command language and risk depend on it; a failed detection refuses the dry-run. `--target` is required for every `runbook run` invocation.
+`--dry-run` resolves variables and the target, classifies every step, and prints the commands and risks without executing. It does not connect when every target has a concrete platform. If the target set contains `platform: auto`, dry-run connects to detect the platform first, because the command language and risk depend on it; a failed detection refuses the dry-run. `--target` is required for every `runbook run` invocation except `--resume`.
 
 `opsh runbook run` is non-interactive and fails closed, like `opsh exec`:
 
@@ -301,8 +353,9 @@ Do not put secrets in runbook YAML or ordinary variable values. Redaction of tho
 
 ## Limitations
 
-- Sequential only: no parallel groups, loops, or dependency graph. The only condition is `when`, based on the previous step's result on the same host.
+- Steps and batches are sequential: no parallel groups, loops, or dependency graph. The only condition is `when`, based on the previous step's result on the same host.
 - No desired-state management and no automatic idempotency. A restart step runs every time.
+- A rollout can be resumed only after opsh recorded its end. If the task server itself is killed mid-run, check the audit log for the hosts it reached.
 - No rollback engine. File writes keep their normal `.opsh.bak` behavior, but runbooks do not coordinate multi-step rollback.
 - Variables are literal shell values. If a command needs a variable to be a command fragment or a list of options, keep that fixed in the runbook.
 - A step has one command. Use a pipeline when the output needs shaping; do not join independent steps with `;`.

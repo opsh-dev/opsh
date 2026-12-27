@@ -77,6 +77,7 @@ src/
     services.ts   config/SSH/tool assembly shared by the TUI and headless runs
     headless.ts   flag-based HeadlessApprover for non-interactive runs
     runbooks.ts   runbook schema, loader, variables, target containment, preview
+    rollout.ts    batches, rollout report, and resume of rolling runbooks
     runbookRunner.ts  sequential runbook execution through the normal executor
   protocol/       HTTP/SSE wire types, validation schemas, route table, registration, and health
   server/         task server: HTTP API, client registry, runs, interactions, services

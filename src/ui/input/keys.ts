@@ -1,6 +1,7 @@
 import type { Dispatch, SetStateAction } from 'react';
 import { decodePasteBytes } from '@opentui/core';
 import { useKeyboard, usePaste } from '@opentui/react';
+import { approvalIncludesGrant } from '../../core/approvals.js';
 import type { AppController } from '../AppController.js';
 import {
   approvalDialogLayout,
@@ -216,7 +217,7 @@ function approvalKeys(
     approve: () => controller.dialogs.respondApproval(true),
     deny,
     escape: deny,
-    ...(request.taskGrant && request.kind !== 'plan' ? { approveForTask: () => controller.dialogs.approveForTask() } : {}),
+    ...(request.taskGrant && !approvalIncludesGrant(request) ? { approveForTask: () => controller.dialogs.approveForTask() } : {}),
     ...(request.kind === 'plan' || request.kind === 'runbook-save'
       ? { editPlan: () => controller.dialogs.setApprovalMode('edit-plan') }
       : {}),

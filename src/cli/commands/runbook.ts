@@ -13,14 +13,25 @@ import {
   type RunbookDocument,
   type RunbookValidation,
 } from '../../agent/runbooks.js';
+import {
+  hostsByName,
+  loadRollout,
+  parseBatches,
+  planBatches,
+  resumeVariables,
+  rolloutSchema,
+  type RunbookRollout,
+  type SavedRollout,
+} from '../../agent/rollout.js';
 import { classifyRunbookSteps, checkRunbookTargets } from '../../agent/runbookPlan.js';
 import { resolveSecretVariables } from '../../agent/runbookSecrets.js';
 import { createServices } from '../../agent/services.js';
 import { detectionFailureMessage } from '../../core/targetRuntime.js';
 import { HEADLESS_SCHEMA_VERSION } from '../../protocol/headless.js';
 import { isApprovalMode } from '../../safety/modes.js';
-import { projectRunbooksDir, runbooksDir } from '../../util/paths.js';
+import { projectRunbooksDir, runbooksDir, tasksDir } from '../../util/paths.js';
 import { fail } from '../../startup.js';
+import { UserError } from '../../util/errors.js';
 import { parseArgs } from '../args.js';
 import { nonInteractivePromptSecret, nonInteractivePrompts } from '../services.js';
 
@@ -128,6 +139,42 @@ function writeRunbookValidation(
   for (const line of report.stdout) process.stdout.write(`${line}\n`);
 }
 
+/** Combine `--batch`, `--max-failures`, and `--pause` with the rollout of the file or the resumed task. */
+export function rolloutFromFlags(
+  flags: ReadonlyMap<string, string | true>,
+  base: RunbookRollout | undefined,
+): RunbookRollout | undefined {
+  const text = (name: string): string | undefined => {
+    const value = flags.get(name);
+    if (value === true || value === '') throw new UserError(`--${name} requires a value`);
+    return value;
+  };
+  const whole = (name: string): number | undefined => {
+    const value = text(name);
+    if (value === undefined) return undefined;
+    if (!/^\d+$/.test(value)) throw new UserError(`--${name} must be a whole number`);
+    return Number(value);
+  };
+  const batch = text('batch');
+  const maxFailures = whole('max-failures');
+  const pause = whole('pause');
+  const batches = batch !== undefined ? parseBatches(batch) : base?.batches;
+  if (!batches) {
+    if (maxFailures !== undefined || pause !== undefined) {
+      throw new UserError('--max-failures and --pause need --batch or a rollout in the runbook');
+    }
+    return undefined;
+  }
+  const parsed = rolloutSchema.safeParse({
+    ...base,
+    batches,
+    ...(maxFailures !== undefined ? { max_failures: maxFailures } : {}),
+    ...(pause !== undefined ? { pause } : {}),
+  });
+  if (!parsed.success) throw new UserError('--pause must be at most 86400 seconds');
+  return parsed.data;
+}
+
 export async function cmdRunbook(args: string[]): Promise<void> {
   const sub = args[0] ?? 'list';
   if (sub === 'list') {
@@ -180,7 +227,7 @@ export async function cmdRunbook(args: string[]): Promise<void> {
 
   const id = args[1];
   if (!id) fail('opsh: usage: opsh runbook run <id> --target <expr> [--set name=value]');
-  const runbook = await loadRunbook(id);
+  let runbook = await loadRunbook(id);
   let parsedArgs;
   try {
     parsedArgs = parseArgs(args.slice(2), { repeatable: ['set'] });
@@ -192,7 +239,24 @@ export async function cmdRunbook(args: string[]): Promise<void> {
   if (positional.length > 0) {
     fail(`opsh: unexpected argument "${positional[0]}". Use --set name=value for variables.`);
   }
-  const targetFlag = flags.get('target');
+  let saved: SavedRollout | undefined;
+  const resumeFlag = flags.get('resume');
+  if (resumeFlag !== undefined) {
+    if (typeof resumeFlag !== 'string') fail('opsh: --resume requires a task id.');
+    if (flags.has('target')) fail('opsh: --resume uses the hosts of the earlier task; leave out --target.');
+    try {
+      saved = await loadRollout(resumeFlag, tasksDir());
+    } catch (error) {
+      fail(`opsh: ${(error as Error).message}`);
+    }
+  }
+  try {
+    const rollout = rolloutFromFlags(flags, saved?.rollout.settings ?? runbook.rollout);
+    if (rollout) runbook = { ...runbook, rollout };
+  } catch (error) {
+    fail(`opsh: ${(error as Error).message}`);
+  }
+  const targetFlag = saved?.targetExpression ?? flags.get('target');
   if (typeof targetFlag !== 'string') {
     fail('opsh: runbook run requires --target <expr>; runbooks use the target you choose for the run.');
   }
@@ -209,7 +273,16 @@ export async function cmdRunbook(args: string[]): Promise<void> {
     }
     assignments[name] = value;
   }
-  const variables = resolveVariables(runbook, assignments);
+  let variables: Record<string, string>;
+  try {
+    variables = resolveVariables(
+      runbook,
+      saved ? resumeVariables(saved, runbook, assignments) : assignments,
+    );
+  } catch (error) {
+    fail(`opsh: ${(error as Error).message}`);
+  }
+  const completedHosts = saved?.rollout.done ?? [];
   let secretVariables: Record<string, string> = {};
   if (!flags.has('dry-run')) {
     try {
@@ -244,6 +317,7 @@ export async function cmdRunbook(args: string[]): Promise<void> {
           runbook,
           variables,
           ...(Object.keys(secretVariables).length > 0 ? { secretVariables } : {}),
+          ...(saved ? { resume: { targetHosts: saved.targetHosts, completedHosts } } : {}),
         },
         target: targetFlag,
         ...(typeof modeFlag === 'string' ? { mode: modeFlag } : {}),
@@ -272,15 +346,18 @@ export async function cmdRunbook(args: string[]): Promise<void> {
     if (configuredMode === 'plan' && mode !== 'plan') {
       fail('opsh: approval.profile is plan; build mode is locked by configuration.');
     }
-    const resolvedTarget = resolveInvocationTarget(services.hostConfigs, {
-      expression: targetFlag,
-    });
+    const resolvedTarget = saved
+      ? { expression: targetFlag, hosts: hostsByName(saved.targetHosts, services.hostConfigs) }
+      : resolveInvocationTarget(services.hostConfigs, { expression: targetFlag });
     if (resolvedTarget.hosts.length === 0) {
       fail(`opsh: runbook "${runbook.id}" target resolved to zero hosts.`);
     }
-    const targetNames = resolvedTarget.hosts.map((host) => host.name);
-    if (resolvedTarget.hosts.some((host) => host.platform === 'auto')) {
-      const autoNames = resolvedTarget.hosts
+    const allHosts = resolvedTarget.hosts.map((host) => host.name);
+    const completed = new Set(completedHosts);
+    const pendingHosts = resolvedTarget.hosts.filter((host) => !completed.has(host.name));
+    const targetNames = pendingHosts.map((host) => host.name);
+    if (pendingHosts.some((host) => host.platform === 'auto')) {
+      const autoNames = pendingHosts
         .filter((host) => host.platform === 'auto')
         .map((host) => host.name);
       await services.targets.ensureConnected(autoNames);
@@ -304,15 +381,19 @@ export async function cmdRunbook(args: string[]): Promise<void> {
       runbook,
       variables,
       targets: services.targets,
-      targetHosts: targetNames,
+      targetHosts: allHosts,
+      completedHosts: completed,
       shell: targetCheck.shell,
       classifier: services.executor.options.classifier,
     });
+    const { rollout } = runbook;
+    const batches = rollout ? planBatches(targetNames, rollout.batches, allHosts.length) : [];
     const preview = formatRunbookPreview(
       runbook,
       resolvedTarget.expression,
-      resolvedTarget.hosts.map((host) => host.name),
+      targetNames,
       steps,
+      rollout ? { rollout, batches, completedHosts } : undefined,
     );
 
     const safeSteps = steps.map((step) => ({
@@ -326,7 +407,16 @@ export async function cmdRunbook(args: string[]): Promise<void> {
           type: 'dry-run',
           runbook: runbook.id,
           target: resolvedTarget.expression,
-          hosts: resolvedTarget.hosts.map((host) => host.name),
+          hosts: targetNames,
+          ...(rollout
+            ? {
+                rollout: {
+                  batches,
+                  maxFailures: rollout.max_failures ?? 0,
+                  pause: rollout.pause ?? 0,
+                },
+              }
+            : {}),
           steps: safeSteps,
         })}\n`,
       );

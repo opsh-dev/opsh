@@ -1,6 +1,7 @@
 import type { RiskLevel } from '../../config/types.js';
 import type { AuditAction, Capability, CommandResult, ExecResult, SudoAccess } from '../../core/types.js';
 import { mixedFamilyError, profileLabel } from '../../core/profile.js';
+import type { PlannedCommand } from '../../safety/approval.js';
 import { commandCapabilities } from '../../safety/capabilities.js';
 import { findSensitiveReadPath } from '../../safety/paths.js';
 import { maxAssessment, type RiskAssessment } from '../../safety/risk.js';
@@ -50,6 +51,25 @@ export function assessCommand(
       egress: assessment.ruleId === 'egress',
       sensitiveRead: sensitivePath !== undefined,
     }),
+  };
+}
+
+/** Assess a command listed ahead of time, in a plan or a runbook. */
+export function planCommand(
+  runtime: ToolRuntime,
+  command: string,
+  hosts: string[],
+  sudo: boolean,
+): PlannedCommand {
+  const { assessment, capabilities } = assessCommand(runtime, command, hosts, sudo);
+  return {
+    command,
+    hosts,
+    sudo,
+    risk: assessment.level,
+    known: assessment.known,
+    description: assessment.description,
+    capabilities,
   };
 }
 
@@ -217,6 +237,7 @@ export async function runCommand(
       ok: false,
       summary: `Command was not executed: ${approval.reason ?? 'not approved'}`,
       results: runtime.skippedResults(validation.hosts, approval.reason ?? 'Approval denied'),
+      denied: true,
       data: { risk, approvalSource: approval.source, classification: baseRisk, capabilities },
     };
   }

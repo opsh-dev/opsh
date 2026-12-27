@@ -1,6 +1,6 @@
 import type { TaskPlan } from '../../core/types.js';
 import type { PlannedCommand } from '../../safety/approval.js';
-import { assessCommand } from './commands.js';
+import { planCommand } from './commands.js';
 import { localBlockedResult, localToolResult } from './results.js';
 import { isStringArray, type ToolRuntime } from './runtime.js';
 import { readSkillSupportFile } from './skillFile.js';
@@ -104,16 +104,7 @@ function plannedCommands(runtime: ToolRuntime, input: unknown, context: ToolCont
     const { hosts, blocked } = runtime.validateHosts(entry.hosts, context);
     if (blocked) return `command ${index + 1} names hosts outside the current target set: ${blocked.join(', ')}`;
     const sudo = entry.sudo === true;
-    const { assessment, capabilities } = assessCommand(runtime, command, hosts, sudo);
-    planned.push({
-      command,
-      hosts,
-      sudo,
-      risk: assessment.level,
-      known: assessment.known,
-      description: assessment.description,
-      capabilities,
-    });
+    planned.push(planCommand(runtime, command, hosts, sudo));
   }
   return planned;
 }

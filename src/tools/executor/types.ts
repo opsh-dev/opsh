@@ -163,6 +163,8 @@ export interface ToolResult {
   summary: string;
   results: ToolHostResult[];
   blocked?: string[];
+  /** The approval gate refused the command, so no host ran it. */
+  denied?: boolean;
   data?: unknown;
   /** Presentation metadata retained for transcript restoration, not sent to the model. */
   risk?: RiskLevel;

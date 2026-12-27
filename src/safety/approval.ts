@@ -118,8 +118,8 @@ export class ApprovalManager {
   private readonly deniedMcpCalls = new Set<string>();
   /** Per task: `change` + host pairs the operator allowed. Never persisted. */
   private readonly taskGrants = new Map<string, Set<string>>();
-  /** Per task: how often each exact command may still run on a host under the approved plan. */
-  private readonly planGrants = new Map<string, Map<string, number>>();
+  /** Per task: how often each exact command may still run on a host under the approved plan or rolling runbook. */
+  private readonly planGrants = new Map<string, { source: 'plan' | 'runbook'; left: Map<string, number> }>();
   private readonly hooks?: HookRegistry;
   private requestCounter = 0;
 
@@ -207,8 +207,9 @@ export class ApprovalManager {
     if (grant && grant.keys.every((key) => this.taskGrants.get(grant.taskId)?.has(key))) {
       return { approved: true, source: 'auto', reason: 'Allowed by the user for this task.', ...decided, rule: 'grant.task' };
     }
-    if (this.claimPlanned(action)) {
-      return { approved: true, source: 'auto', reason: 'Listed in the approved plan.', ...decided, rule: 'plan.approved' };
+    const planned = this.claimPlanned(action);
+    if (planned) {
+      return { approved: true, source: 'auto', reason: `Listed in the approved ${planned}.`, ...decided, rule: `${planned}.approved` };
     }
     if (!this.approver) {
       if (!action.unattended) {
@@ -258,14 +259,18 @@ export class ApprovalManager {
     };
   }
 
-  /** Use up one plan entry per host when the approved plan lists this exact command for all of them. */
-  private claimPlanned({ task, hosts = [], capabilities, risk }: GatedAction): boolean {
-    const planned = task && this.planGrants.get(task.taskId);
-    if (!planned || hosts.length === 0 || !isOrdinaryChange(risk, capabilities)) return false;
+  /**
+   * Use up one entry per host when the approved plan or runbook lists this
+   * exact command for all of them. Returns which one allowed it.
+   */
+  private claimPlanned({ task, hosts = [], capabilities, risk }: GatedAction): 'plan' | 'runbook' | undefined {
+    const grant = task && this.planGrants.get(task.taskId);
+    if (!grant || hosts.length === 0 || !isOrdinaryChange(risk, capabilities)) return undefined;
+    const planned = grant.left;
     const keys = hosts.map((host) => plannedKey(task.command, capabilities.includes('priv.escalate'), host));
-    if (!keys.every((key) => (planned.get(key) ?? 0) > 0)) return false;
+    if (!keys.every((key) => (planned.get(key) ?? 0) > 0)) return undefined;
     for (const key of keys) planned.set(key, planned.get(key)! - 1);
-    return true;
+    return grant.source;
   }
 
   /**
@@ -368,26 +373,10 @@ export class ApprovalManager {
     const safePlan = this.redactor.redact(plan);
     const commands = planned?.commands ?? [];
     if (planned) this.planGrants.delete(planned.taskId);
-    const authorized: number[] = [];
-    const runs: string[] = [];
-    const asks: string[] = [];
-    const reads: string[] = [];
-    const refused: string[] = [];
-    commands.forEach((entry, index) => {
+    const { authorized, runs, asks, reads, refused } = this.sortPlanned(commands, (entry, index, note) => {
       const text = this.redactor.redact(entry.command);
       const where = `on ${entry.hosts.join(', ')}${entry.sudo ? ', with sudo' : ''}`;
-      const line = (note?: string): string =>
-        `  ${index + 1}. $ ${text.replaceAll('\n', '\n       ')}\n     ${where}${note ? ` — ${note}` : ''}`;
-      const ordinary = isOrdinaryChange(entry.risk, entry.capabilities);
-      if (this.deniedCommands.has(normalizeCommandKey(entry.command))) refused.push(line());
-      else if (entry.risk === 'read-only' && !entry.capabilities.includes('fs.read.sensitive')) reads.push(line());
-      else if (!ordinary) asks.push(line(entry.risk === 'read-only' ? 'reads a sensitive file' : `${entry.risk}: ${entry.description}`));
-      else if (text !== entry.command) asks.push(line('contains a redacted value'));
-      else if (DECEPTIVE.test(entry.command)) asks.push(line('contains invisible characters'));
-      else {
-        authorized.push(index);
-        runs.push(line(entry.known ? undefined : 'not recognized by opsh, review it closely'));
-      }
+      return `  ${index + 1}. $ ${text.replaceAll('\n', '\n       ')}\n     ${where}${note ? ` — ${note}` : ''}`;
     });
     // The checked commands come first, so text the model wrote cannot pose as this list.
     const section = (title: string, lines: string[]): string[] => (lines.length > 0 ? [title, ...lines, ''] : []);
@@ -410,10 +399,7 @@ export class ApprovalManager {
         command: safePlan,
         ...(authorized.length > 0
           ? {
-              taskGrant: authorized.map((index) => {
-                const { command, hosts, sudo } = commands[index]!;
-                return `${sudo ? 'sudo: ' : ''}${command} (${hosts.join(', ')})`;
-              }),
+              taskGrant: this.plannedGrant(commands, authorized),
             }
           : {}),
       },
@@ -423,16 +409,55 @@ export class ApprovalManager {
     if (!planned || !decision.approved || decision.forTask !== true || decision.editedText !== undefined) {
       return { ...decision, authorized: [] };
     }
-    const grants = new Map<string, number>();
+    this.grantPlanned('plan', planned.taskId, commands, authorized);
+    return { ...decision, authorized };
+  }
+
+  /** Decide which listed commands an approval covers. Plans and rolling runbooks share these rules. */
+  private sortPlanned(
+    commands: readonly PlannedCommand[],
+    line: (entry: PlannedCommand, index: number, note?: string) => string,
+  ): { authorized: number[]; runs: string[]; asks: string[]; reads: string[]; refused: string[] } {
+    const sorted = { authorized: [] as number[], runs: [] as string[], asks: [] as string[], reads: [] as string[], refused: [] as string[] };
+    commands.forEach((entry, index) => {
+      const add = (list: string[], note?: string): void => void list.push(line(entry, index, note));
+      const ordinary = isOrdinaryChange(entry.risk, entry.capabilities);
+      if (this.deniedCommands.has(normalizeCommandKey(entry.command))) add(sorted.refused);
+      else if (entry.risk === 'read-only' && !entry.capabilities.includes('fs.read.sensitive')) add(sorted.reads);
+      else if (!ordinary) add(sorted.asks, entry.risk === 'read-only' ? 'reads a sensitive file' : `${entry.risk}: ${entry.description}`);
+      else if (this.redactor.redact(entry.command) !== entry.command) add(sorted.asks, 'contains a redacted value');
+      else if (DECEPTIVE.test(entry.command)) add(sorted.asks, 'contains invisible characters');
+      else {
+        sorted.authorized.push(index);
+        add(sorted.runs, entry.known ? undefined : 'not recognized by opsh, review it closely');
+      }
+    });
+    return sorted;
+  }
+
+  /** What the audit log records as granted. */
+  private plannedGrant(commands: readonly PlannedCommand[], authorized: readonly number[]): string[] {
+    return authorized.map((index) => {
+      const { command, hosts, sudo } = commands[index]!;
+      return `${sudo ? 'sudo: ' : ''}${command} (${hosts.join(', ')})`;
+    });
+  }
+
+  private grantPlanned(
+    source: 'plan' | 'runbook',
+    taskId: string,
+    commands: readonly PlannedCommand[],
+    authorized: readonly number[],
+  ): void {
+    const left = new Map<string, number>();
     for (const index of authorized) {
       const { command, hosts, sudo } = commands[index]!;
       for (const host of hosts) {
         const key = plannedKey(command, sudo, host);
-        grants.set(key, (grants.get(key) ?? 0) + 1);
+        left.set(key, (left.get(key) ?? 0) + 1);
       }
     }
-    this.planGrants.set(planned.taskId, grants);
-    return { ...decision, authorized };
+    this.planGrants.set(taskId, { source, left });
   }
 
   /**
@@ -501,21 +526,65 @@ export class ApprovalManager {
     return result;
   }
 
-  /** Whole-runbook preview before the first step runs. */
+  /**
+   * Whole-runbook preview before the first step runs. A rolling run passes its
+   * steps as `planned`: approving then lets every ordinary change among them
+   * run once on each host, so the operator is not asked again in every batch.
+   */
   async approveRunbook(
     preview: string,
     hosts: string[],
     signal?: AbortSignal,
+    planned?: { taskId: string; commands: readonly PlannedCommand[] },
+  ): Promise<ApprovalDecision> {
+    const commands = planned?.commands ?? [];
+    const { authorized, runs, asks, refused } = this.sortPlanned(
+      commands,
+      (_entry, index, note) => `  Step ${index + 1}${note ? ` — ${note}` : ''}`,
+    );
+    const section = (title: string, lines: string[]): string[] => (lines.length > 0 ? [title, ...lines, ''] : []);
+    const detail = [
+      ...section('Approving runs these once on each host without asking again:', runs),
+      ...section('These still ask in every batch:', asks),
+      ...section('You denied these earlier in this session, so they will not run:', refused),
+      preview,
+    ].join('\n');
+    const decision = await this.askRunbook(
+      'Run runbook?',
+      detail,
+      hosts,
+      signal,
+      this.plannedGrant(commands, authorized),
+    );
+    if (planned && decision.approved && decision.forTask === true) {
+      this.grantPlanned('runbook', planned.taskId, commands, authorized);
+    }
+    return decision;
+  }
+
+  /** Ask once, after the first batch of a rolling run, before the other hosts are touched. */
+  async approveRolloutContinue(report: string, hosts: string[], signal?: AbortSignal): Promise<ApprovalDecision> {
+    return this.askRunbook('Continue rollout?', report, hosts, signal);
+  }
+
+  private async askRunbook(
+    title: string,
+    detail: string,
+    hosts: string[],
+    signal?: AbortSignal,
+    taskGrant: string[] = [],
   ): Promise<ApprovalDecision> {
     if (!this.approver) throw new UserError('opsh: runbook approval requires an interactive approver.');
+    const safeDetail = this.redactor.redact(detail);
     return this.requestApproval(
       {
         id: `approval-${++this.requestCounter}`,
         kind: 'runbook',
-        title: 'Run runbook?',
-        detail: this.redactor.redact(preview),
+        title,
+        detail: safeDetail,
         hosts,
-        command: this.redactor.redact(preview),
+        command: safeDetail,
+        ...(taskGrant.length > 0 ? { taskGrant } : {}),
       },
       signal,
     );

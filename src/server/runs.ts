@@ -265,9 +265,9 @@ export class RunManager {
       request.kind === 'runbook'
         ? (() => {
             try {
-              const { id, path, source, name, description, variables, steps } = request.runbook;
+              const { id, path, source, name, description, variables, rollout, steps } = request.runbook;
               return parseRunbook(
-                { name, ...(description ? { description } : {}), variables, steps },
+                { name, ...(description ? { description } : {}), variables, ...(rollout ? { rollout } : {}), steps },
                 { id, path, source },
               );
             } catch (error) {
@@ -275,6 +275,12 @@ export class RunManager {
             }
           })()
         : undefined;
+    if (request.kind === 'runbook' && request.completedHosts) {
+      const target = new Set(request.targetHosts);
+      if (!runbook?.rollout || request.completedHosts.some((name) => !target.has(name))) {
+        throw new RunError('bad-request', 'completedHosts needs a runbook rollout and hosts from the target set');
+      }
+    }
     let secretVariables: Record<string, string> = {};
     if (runbook) {
       try {
@@ -396,6 +402,7 @@ export class RunManager {
               targetExpression: request.targetExpression,
               targetHosts: request.targetHosts,
               ...(request.confirmRunbook ? { confirmRunbook: true } : {}),
+              ...(request.completedHosts ? { completedHosts: request.completedHosts } : {}),
               signal,
               onEvent,
             });

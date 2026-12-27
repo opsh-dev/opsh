@@ -2,6 +2,7 @@ import process from 'node:process';
 import { SessionStore } from '../../agent/session.js';
 import type { ConversationContextSnapshot } from '../../schema/session.js';
 import { loadConfig } from '../../config/loader.js';
+import { hostsByName } from '../../agent/rollout.js';
 import { resolveTarget } from '../../core/target.js';
 import { findAnyModel, modelDisplay } from '../../llm/registry.js';
 import type { RunbookDocument } from '../../agent/runbooks.js';
@@ -25,6 +26,8 @@ export type ExecTask =
       runbook: RunbookDocument;
       variables: Record<string, string>;
       secretVariables?: Record<string, string>;
+      /** Finish an earlier rollout: its exact hosts, and those already done. */
+      resume?: { targetHosts: string[]; completedHosts: string[] };
     };
 
 export interface ExecOptions {
@@ -56,14 +59,17 @@ export async function runExec(options: ExecOptions, connect: () => Promise<TaskS
   const model = options.modelId ? findAnyModel(config.llm, options.modelId) : undefined;
   if (options.modelId && !model) fail(`opsh: unknown model "${options.modelId}". Run "opsh models list".`);
   const { hosts } = await loadHostInventory(cwd);
-  let resolved!: ReturnType<typeof resolveTarget>;
+  const task = options.task;
+  const resume = task.kind === 'runbook' ? task.resume : undefined;
+  let resolved: Pick<ReturnType<typeof resolveTarget>, 'expression' | 'hosts'>;
   try {
-    resolved = resolveTarget(options.target, hosts);
+    resolved = resume
+      ? { expression: options.target, hosts: hostsByName(resume.targetHosts, hosts) }
+      : resolveTarget(options.target, hosts);
   } catch (error) {
     fail((error as Error).message);
   }
   if (resolved.hosts.length === 0) fail(`opsh: target "${options.target}" matched no hosts.`);
-  const task = options.task;
   let context: ConversationContextSnapshot | undefined;
   if (options.sessionId) {
     const session = await new SessionStore().load(options.sessionId);
@@ -102,6 +108,7 @@ export async function runExec(options: ExecOptions, connect: () => Promise<TaskS
               ? { secretVariables: task.secretVariables }
               : {}),
             confirmRunbook: false,
+            ...(resume ? { completedHosts: resume.completedHosts } : {}),
           };
     run = await client.request('run.start', request);
   } catch (error) {
@@ -130,7 +137,7 @@ export async function runExec(options: ExecOptions, connect: () => Promise<TaskS
     const where = server.shared ? ` · daemon run ${run.id}` : '';
     const what =
       task.kind === 'runbook'
-        ? `runbook ${task.runbook.id} · ${mode} · ${resolved.hosts.length} host(s)`
+        ? `runbook ${task.runbook.id} · ${mode} · ${resolved.hosts.length - (resume?.completedHosts.length ?? 0)} host(s)`
         : `${mode} on ${resolved.hosts.length} host(s) · ${model ? modelDisplay(model) : 'configured model'}`;
     process.stderr.write(`opsh: ${what}${where}\n`);
   }
