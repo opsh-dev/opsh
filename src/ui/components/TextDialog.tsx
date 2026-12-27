@@ -4,6 +4,7 @@ import {
   BORDER_STYLE,
   GLYPHS,
   SPACING,
+  TEXT_PANEL_CHROME_COLUMNS,
   overlayContentWidth,
 } from '../design.js';
 import type { DialogActionGroups } from '../dialogActions.js';
@@ -35,7 +36,7 @@ export function TextDialog(props: {
   const theme = useTheme();
   const scrollRef = React.useRef<ScrollBoxRenderable>(null);
   const dialogWidth = props.dialogWidth ?? approvalDialogWidth(props.width);
-  const contentWidth = Math.max(10, overlayContentWidth(dialogWidth));
+  const contentWidth = Math.max(10, overlayContentWidth(dialogWidth) - TEXT_PANEL_CHROME_COLUMNS);
   const totalLines = Math.max(1, wrappedWordLineCount(props.body, contentWidth));
   const maxRows = Math.max(1, props.height - 8);
   const rows = Math.min(maxRows, totalLines);

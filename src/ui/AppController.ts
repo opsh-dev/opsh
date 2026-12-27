@@ -32,6 +32,7 @@ import { ModelController } from './models/modelController.js';
 import { DialogViewController } from './dialogViewController.js';
 import { SessionShortcuts } from './session/sessionShortcuts.js';
 import { RunbookShortcuts } from './runbooks/runbookShortcuts.js';
+import { findOutdatedDaemon } from '../update/daemon.js';
 import { UpdateController } from './updateController.js';
 import { UiPreferences } from './preferences.js';
 import { loadCustomThemes } from './theme.js';
@@ -170,6 +171,7 @@ export class AppController {
   });
   readonly updates = new UpdateController({
     ...this.uiDeps,
+    outdatedDaemon: async (installed) => (await findOutdatedDaemon(installed))?.version,
   });
   private stream = new TranscriptStream({
     ...this.uiDeps,

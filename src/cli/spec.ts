@@ -78,6 +78,7 @@ export const COMMAND_SPECS: readonly CliCommandSpec[] = [
     name: 'daemon',
     usage: [
       { command: 'daemon start|stop|status', summary: 'manage the background daemon that keeps runs going' },
+      { command: 'daemon restart [--wait]', summary: 'replace the daemon, for example after an upgrade' },
       { command: 'daemon list [--all]', summary: 'list daemon runs' },
       { command: 'daemon follow <run-id>', summary: 'replay and stream a run; answer its approvals' },
       { command: 'daemon cancel <run-id>', summary: 'cancel a daemon run' },

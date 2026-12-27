@@ -57,6 +57,10 @@ export class DaemonTransportError extends Error {
   }
 }
 
+export function protocolMismatch(registration: DaemonRegistration, protocol: number): string {
+  return `opsh: the running daemon (pid ${registration.pid}, opsh ${registration.version}) speaks protocol ${protocol}; this opsh speaks ${PROTOCOL_VERSION}. Run "opsh daemon restart --wait" to replace it once its active runs finish.`;
+}
+
 export function clientIdentity(kind: ClientKind): ClientIdentity {
   return { id: `cl_${randomUUID()}`, kind, pid: process.pid, version: OPSH_VERSION };
 }
@@ -112,7 +116,7 @@ export class DaemonClient {
     if (info.protocol !== PROTOCOL_VERSION) {
       throw new DaemonRequestError(
         'protocol-mismatch',
-        `opsh: the running daemon (pid ${registration.pid}, opsh ${registration.version}) speaks protocol ${info.protocol}; this opsh speaks ${PROTOCOL_VERSION}. Stop it with "opsh daemon stop --force" (this cancels active runs), then start it again.`,
+        protocolMismatch(registration, info.protocol),
       );
     }
     return new DaemonClient(registration, identity);

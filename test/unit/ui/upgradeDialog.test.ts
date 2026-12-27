@@ -22,7 +22,10 @@ describe('upgrade dialog view', () => {
     ).toContain('New version       0.2.0');
     expect(
       upgradeDialogBody({ phase: 'installed', current: '0.1.9', latest: '0.2.0' }),
-    ).toContain('Restart opsh to use the new version.');
+    ).toBe('opsh 0.2.0 installed.\n\nRestart opsh to use the new version.');
+    expect(
+      upgradeDialogBody({ phase: 'installed', current: '0.1.9', latest: '0.2.0', daemonVersion: '0.1.9' }),
+    ).toContain('The daemon still runs opsh 0.1.9. Update it with:\nopsh daemon restart --wait');
     expect(
       upgradeDialogBody({
         phase: 'error',

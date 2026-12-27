@@ -24,6 +24,7 @@ function setup(options: {
   checkError?: Error;
   installResult?: Install;
   installError?: Error;
+  outdatedDaemon?: UpdateControllerDeps['outdatedDaemon'];
 } = {}) {
   let state: UIState = { ...initialUIState(), ...options.state };
   const error = vi.fn();
@@ -44,6 +45,7 @@ function setup(options: {
     check,
     install,
     currentVersion: '0.1.9',
+    ...(options.outdatedDaemon ? { outdatedDaemon: options.outdatedDaemon } : {}),
   });
   return { controller, state: () => state, error, check, install };
 }
@@ -106,6 +108,26 @@ describe('update controller', () => {
       phase: 'installed',
       latest: '0.2.0',
     });
+  });
+
+  it('names a background daemon that still runs the old release', async () => {
+    const outdatedDaemon = vi.fn(async () => '0.1.9' as string | undefined);
+    const harness = setup({ outdatedDaemon });
+    const running = harness.controller.upgrade();
+    await vi.waitFor(() => expect(harness.state().upgradeDialog?.phase).toBe('available'));
+    harness.controller.respond(true);
+    await running;
+    expect(outdatedDaemon).toHaveBeenCalledWith('0.2.0');
+    expect(harness.state().upgradeDialog).toMatchObject({ phase: 'installed', daemonVersion: '0.1.9' });
+
+    // Reopened after the daemon was restarted, the dialog no longer names it.
+    outdatedDaemon.mockResolvedValue(undefined);
+    await harness.controller.upgrade();
+    expect(harness.state().upgradeDialog).toEqual({ phase: 'installed', current: '0.1.9', latest: '0.2.0' });
+
+    outdatedDaemon.mockRejectedValue(new Error('unreadable'));
+    await harness.controller.upgrade();
+    expect(harness.state().upgradeDialog?.phase).toBe('installed');
   });
 
   it('shows download progress while installing', async () => {

@@ -54,6 +54,8 @@ opsh upgrade --check   # report only; exits 1 when a newer release exists
 
 Inside the TUI, `/upgrade` performs the same check and asks before installing.
 
+If the [background daemon](docs/DAEMON.md#after-an-upgrade) is running, `opsh upgrade` offers to restart it once its active runs finish.
+
 To remove opsh:
 
 ```bash

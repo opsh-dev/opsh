@@ -6,11 +6,14 @@ import { SessionStore } from '../../../src/agent/session.js';
 import { saveHostsFile } from '../../../src/config/loader.js';
 import { DaemonClient, DaemonRequestError, clientIdentity } from '../../../src/client/client.js';
 import { API_VERSION, OpshClient } from '../../../src/client/public.js';
+import { requestStop, requestStopWhenIdle } from '../../../src/client/lifecycle.js';
 import { RunStream } from '../../../src/client/runStream.js';
 import { resetModelCatalogSourceForTests } from '../../../src/llm/catalogSource.js';
 import { resetCredentialCacheForTests } from '../../../src/llm/credentials.js';
 import type { LLMProvider } from '../../../src/llm/types.js';
-import { readRegistration, registrationPath } from '../../../src/protocol/registration.js';
+import { OPSH_VERSION } from '../../../src/config/defaults.js';
+import { readRegistration, registrationPath, writeRegistration } from '../../../src/protocol/registration.js';
+import { findOutdatedDaemon } from '../../../src/update/daemon.js';
 import { basicAuth } from '../../../src/protocol/auth.js';
 import { probeDaemon } from '../../../src/protocol/health.js';
 import { requestHttp } from '../../../src/protocol/transport.js';
@@ -26,7 +29,7 @@ import { startDaemon, type RunningDaemon } from '../../../src/server/daemon.js';
 import { auditPath, configPath, hostsPath, mcpPath } from '../../../src/util/paths.js';
 import { fileURLToPath } from 'node:url';
 import { runExec } from '../../../src/cli/commands/execRun.js';
-import { startPrivateServer, type TaskServer } from '../../../src/cli/taskServer.js';
+import { connectTaskServer, startPrivateServer, type TaskServer } from '../../../src/cli/taskServer.js';
 import { AppController } from '../../../src/ui/AppController.js';
 import { exitCodeFor } from '../../../src/cli/daemonRun.js';
 import { cmdDaemon } from '../../../src/cli/commands/daemon.js';
@@ -251,6 +254,59 @@ describe('daemon lifecycle', () => {
     await daemon!.closed;
     daemon = undefined;
     expect((await followed.ended).status).not.toBe('running');
+  });
+
+  it('waits for active runs before stopping an incompatible daemon', async () => {
+    const running = await start();
+    const registration = { ...running.registration, protocol: 1 };
+    const client = await connect();
+    const run = await client.request('run.start', promptRequest());
+    const followed = follow(client, run.id);
+    await until(() => followed.interactions[0]);
+    expect(await requestStop(registration, false)).toBe('busy');
+
+    const waits: number[] = [];
+    const stopped = requestStopWhenIdle(registration, {
+      pollMs: 20,
+      onWaiting: (runs) => waits.push(runs.length),
+    });
+    await until(() => waits[0]);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect((await client.request('run.list', { active: true })).map((entry) => entry.id)).toEqual([run.id]);
+    await client.request('interaction.reply', {
+      interactionId: followed.interactions[0]!.id,
+      reply: { kind: 'approval', decision: { approved: true } },
+    });
+    expect(await stopped).toBe('stopping');
+    await running.closed;
+    daemon = undefined;
+    expect((await followed.ended).status).toBe('completed');
+    expect(waits.length).toBeLessThanOrEqual(2);
+  });
+
+  it('does not treat a refused password as a stopped daemon', async () => {
+    const running = await start();
+    expect(await requestStop({ ...running.registration, password: 'x'.repeat(43) }, true)).toBe('unanswered');
+    expect(await probeDaemon(running.registration)).toBeDefined();
+  });
+
+  it('finds a daemon older than an installed release', async () => {
+    expect(await findOutdatedDaemon('99.0.0')).toBeUndefined();
+    await start();
+    expect(await findOutdatedDaemon('99.0.0')).toMatchObject({ pid: process.pid, version: OPSH_VERSION });
+    expect(await findOutdatedDaemon(OPSH_VERSION)).toBeUndefined();
+  });
+
+  it('warns when the shared daemon runs another release', async () => {
+    const running = await start();
+    const warn = vi.fn();
+    (await connectTaskServer('exec', { use: 'auto', warn })).client.close();
+    expect(warn).not.toHaveBeenCalled();
+    await writeRegistration({ ...running.registration, version: '0.0.1' });
+    const server = await connectTaskServer('exec', { use: 'auto', warn });
+    server.client.close();
+    expect(server.shared).toBe(true);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('opsh daemon restart --wait'));
   });
 });
 

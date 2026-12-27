@@ -30,6 +30,9 @@ export const OVERLAY = {
  */
 export const OVERLAY_CHROME_COLUMNS = 4;
 
+/** Columns consumed by the bordered text panel inside a `TextDialog`. */
+export const TEXT_PANEL_CHROME_COLUMNS = 4;
+
 /** Usable content columns inside an `OverlayFrame` of `width` columns. */
 export function overlayContentWidth(width: number): number {
   return Math.max(1, width - OVERLAY_CHROME_COLUMNS);
