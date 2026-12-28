@@ -10,6 +10,7 @@ import type {
   SudoAccess,
 } from '../core/types.js';
 import type { SudoFile } from './sudoFiles.js';
+import type { TransferLimits, TransferSession } from './transfer.js';
 import { KnownHosts } from './knownHosts.js';
 import { SshAuthError, SshConnection, SshHostKeyError, type SshSecretPrompts } from './connection.js';
 
@@ -489,6 +490,12 @@ export class ConnectionManager extends EventEmitter {
     const connection = this.connection(name);
     if (!connection) throw new Error(`opsh: ${name} is not connected (${this.status(name)})`);
     return connection.writeFileAtomic(path, content, options);
+  }
+
+  async openTransfers(name: string, limits: TransferLimits, sudo?: SudoAccess): Promise<TransferSession> {
+    const connection = this.connection(name);
+    if (!connection) throw new Error(`opsh: ${name} is not connected (${this.status(name)})`);
+    return connection.openTransfers(limits, sudo);
   }
 
   async shutdown(): Promise<void> {

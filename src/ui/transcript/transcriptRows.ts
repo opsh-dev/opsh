@@ -34,6 +34,7 @@ export type TranscriptRow = { key: string; gap: number } & (
       waitingSince?: number;
       expanded: boolean;
       showHint: boolean;
+      transfer?: string;
     } & TurnCounts)
   | { kind: 'step'; block: TranscriptBlock; first: boolean }
   | { kind: 'note'; item: TranscriptItem }
@@ -76,6 +77,7 @@ function pushTurnRows(
       ...(turn.waitingSince !== undefined ? { waitingSince: turn.waitingSince } : {}),
       expanded: turn.expanded,
       showHint,
+      ...(turn.transfer ? { transfer: turn.transfer } : {}),
     });
     if (turn.expanded) {
       turn.steps.forEach((block, index) => {

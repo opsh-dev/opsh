@@ -13,7 +13,7 @@ import type {
   UserItem,
 } from './blocks.js';
 import { toolParts } from './toolGroup.js';
-import { countTurnSteps, emptyTurnCounts } from './turnSummary.js';
+import { countTurnSteps, emptyTurnCounts, turnTransfer } from './turnSummary.js';
 import type { AgentTurnState, TranscriptItem } from './types.js';
 
 /**
@@ -370,6 +370,7 @@ export function buildTranscriptTurns(
           ? summaryBlock.at
           : undefined);
     const counts = countTurnSteps(steps, { active: finishedAt === undefined });
+    const transfer = finishedAt === undefined ? turnTransfer(steps) : undefined;
     const agentTurn: AgentTurnBlock = {
       kind: 'agent-turn',
       id: turn.id,
@@ -385,6 +386,7 @@ export function buildTranscriptTurns(
       ...(state?.waitingSince !== undefined ? { waitingSince: state.waitingSince } : {}),
       expanded: state?.expanded ?? false,
       counts,
+      ...(transfer ? { transfer } : {}),
       ...(state?.retry ? { retry: state.retry } : {}),
     };
     return agentTurn;

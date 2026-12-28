@@ -1,5 +1,6 @@
 import type { ApprovalConfig, ApprovalMode, RiskLevel } from '../config/types.js';
 import { UserError } from '../util/errors.js';
+import { formatBytes } from '../util/progress.js';
 import type { HookRegistry } from '../core/hooks.js';
 import type { ApprovalDecision, ApprovalRequest, Approver, Capability, OperationScope } from '../core/types.js';
 import { Redactor } from './redaction.js';
@@ -9,6 +10,34 @@ import { normalizeCommandKey } from './commandKey.js';
 import { classifyReadPath, classifyWritePath, type PathSensitivity } from './paths.js';
 import type { TargetPlatform } from '../config/types.js';
 import { PolicyEngine } from './policy.js';
+
+/** Counts first, then every file with the replaced ones on top, so nothing in a directory is copied unseen. */
+function transferTreeDetail(
+  tree: {
+    directories: number;
+    skipped: number;
+    files: readonly { path: string; size: number; replaces: readonly string[] }[];
+  },
+  source: string,
+  destinations: number,
+): { summary: string[]; files: string[] } {
+  const replaced = tree.files.filter((file) => file.replaces.length > 0);
+  const sensitive = tree.files.filter(
+    (file) => classifyReadPath(`${source}/${file.path}`) === 'sensitive',
+  );
+  return {
+    summary: [
+      `Files: ${tree.files.length} in ${tree.directories + 1} directories`,
+      `Replaces: ${replaced.length} existing files${replaced.length > 0 ? ', kept as .opsh.bak' : ''}`,
+      ...(tree.skipped > 0 ? [`Skipped: ${tree.skipped} links, special files, backups, or unusual names`] : []),
+      ...(sensitive.length > 0 ? [`Sensitive files: ${sensitive.map((file) => file.path).join(', ')}`] : []),
+    ],
+    files: [...replaced, ...tree.files.filter((file) => file.replaces.length === 0)].map(({ path, size, replaces }) => {
+      const where = replaces.length === 0 ? 'new' : replaces.length < destinations ? `replace on ${replaces.join(', ')}` : 'replace';
+      return `${where}: ${path} (${formatBytes(size)})`;
+    }),
+  };
+}
 
 export class AutoApprover implements Approver {
   constructor(private readonly decision: boolean = true) {}
@@ -810,19 +839,36 @@ export class ApprovalManager {
 
   /** Uploads and downloads are explicit data flows, never auto-approved. */
   async approveTransfer(
-    direction: 'upload' | 'download',
-    localPath: string,
-    remotePath: string,
-    hosts: string[],
-    size: number,
-    hash: string,
-    diff?: string,
+    transfer: {
+      direction: 'upload' | 'download';
+      localPath: string;
+      remotePath: string;
+      hosts: string[];
+      size: number;
+      /** Unknown for a download, whose content is not read before the approval. */
+      hash?: string;
+      /** Content of a small text upload. */
+      text?: string;
+      platform?: TargetPlatform;
+      /** The remote file is read or replaced as root. */
+      sudo?: boolean;
+      /** Set for a directory. Paths are relative to it. */
+      tree?: {
+        directories: number;
+        skipped: number;
+        /** `replaces` names the hosts, or the workspace, where a file exists already. */
+        files: readonly { path: string; size: number; replaces: readonly string[] }[];
+      };
+    },
     signal?: AbortSignal,
-    platform: TargetPlatform = 'linux',
   ): Promise<CommandApprovalResult> {
+    const { direction, localPath, remotePath, hosts, size, hash, text, platform = 'linux', sudo = false, tree } = transfer;
     const upload = direction === 'upload';
-    const critical = upload && classifyWritePath(remotePath, platform) === 'critical';
-    const safeDiff = diff ? this.redactor.redact(diff) : undefined;
+    const targets = [remotePath, ...(tree?.files.map((file) => `${remotePath}/${file.path}`) ?? [])];
+    const critical = upload && targets.some((path) => classifyWritePath(path, platform) === 'critical');
+    const contents = tree && transferTreeDetail(tree, upload ? localPath : remotePath, upload ? hosts.length : 1);
+    const safeDiff = text ? this.redactor.redact(text) : undefined;
+    const withSudo = sudo ? 'with sudo ' : '';
     return this.authorize(
       {
         kind: 'transfer',
@@ -831,18 +877,22 @@ export class ApprovalManager {
         capabilities: [
           upload ? 'local.transfer.up' : 'local.transfer.down',
           ...(critical ? (['fs.write.critical'] as const) : []),
+          ...(sudo ? (['priv.escalate'] as const) : []),
         ],
         risk: critical ? 'destructive' : 'modifying',
         hosts,
-        title: upload ? `Upload ${localPath}?` : `Download ${remotePath}?`,
+        // Sudo comes before the path, so a long path cannot hide it.
+        title: `${upload ? 'Upload' : 'Download'} ${withSudo}${tree ? 'directory ' : ''}${upload ? localPath : remotePath}?`,
         detail: (line) => [
           upload ? `Local: ${localPath}` : `Local destination: ${localPath}`,
           upload ? `Remote: ${remotePath}` : `Remote source: ${remotePath}`,
           `Hosts (${hosts.length}): ${hosts.join(', ')}`,
-          `Size: ${size} bytes`,
-          `SHA-256: ${hash}`,
+          `Size: ${size < 1024 ? '' : `${formatBytes(size)}, `}${size} bytes`,
+          ...(contents ? contents.summary : [`SHA-256: ${hash ?? 'computed while downloading'}`]),
+          ...(upload && !tree && !safeDiff ? ['Content: not shown (empty, binary, or larger than 20 kB)'] : []),
           line.capabilities,
           line.policy,
+          ...(contents ? ['', ...contents.files] : []),
           ...(safeDiff ? ['', safeDiff] : []),
         ],
         command: this.redactor.redact(upload ? remotePath : localPath),

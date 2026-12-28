@@ -20,6 +20,7 @@ import type { EgressOptions } from '../../safety/egress.js';
 import type { AuditLog } from '../../safety/audit.js';
 import type { Redactor } from '../../safety/redaction.js';
 import type { RiskClassifier } from '../../safety/risk.js';
+import type { TransferLimits, TransferSession } from '../../ssh/transfer.js';
 import type { RunSupervisor } from '../runs/supervisor.js';
 import type { McpManager } from '../mcp/manager.js';
 
@@ -80,6 +81,8 @@ interface RemoteSessions {
     sudo: SudoAccess,
     timeoutMs?: number,
   ): Promise<Omit<RemoteFileInfo, 'truncated'> | undefined>;
+  /** Streaming transfers of any content; absent on transports without them. */
+  openTransfers?(host: string, limits: TransferLimits, sudo?: SudoAccess): Promise<TransferSession>;
   /** SFTP directory listing; absent on transports that cannot list. */
   listDirectory?(host: string, path: string, timeoutMs?: number): Promise<RemoteDirectoryEntry[]>;
   deletePath?(host: string, path: string, recursive: boolean, timeoutMs?: number): Promise<void>;
@@ -130,6 +133,8 @@ export type ToolStreamEvent = { callId?: string } & (
     }
   | { type: 'host-start'; name: string; host: string; command?: string }
   | { type: 'host-data'; host: string; stream: 'stdout' | 'stderr'; chunk: string }
+  /** How far a file transfer is, at most a few times a second. */
+  | { type: 'host-progress'; host: string; done: number; total: number }
   | { type: 'host-complete'; result: CommandResult }
   | { type: 'tool-result'; name: string; result: ToolResult }
   | { type: 'blocked'; name: string; reason: string; hosts: string[] }

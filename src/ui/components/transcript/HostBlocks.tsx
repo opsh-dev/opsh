@@ -6,6 +6,7 @@ import { countLabel, formatDuration } from '../../format.js';
 import { hostOutputStyle } from '../../hosts/hostStatus.js';
 import type { HostOutputItem, ToolGroup } from '../../transcript/blocks.js';
 import {
+  hostActivity,
   hostLineCount,
   hostStatusLabel,
   hostStderr,
@@ -75,7 +76,7 @@ export const HostSection = React.memo(function HostSection(props: {
       )}
       {item.collapsed ? null : props.compact ? (
         <>
-          {item.status === 'running' ? <text fg={runningColor(theme)}>{GLYPHS.ellipsis} streaming</text> : null}
+          {item.status === 'running' ? <text fg={runningColor(theme)}>{GLYPHS.ellipsis} {hostActivity(item)}</text> : null}
           {item.skippedReason ? (
             <text wrapMode="word" fg={theme.text.faint}>
               {item.status === 'blocked' ? 'reason: ' : 'skipped: '}
@@ -99,7 +100,7 @@ export const HostSection = React.memo(function HostSection(props: {
         </>
       ) : (
         <>
-          {item.status === 'running' ? <text fg={runningColor(theme)}>{GLYPHS.ellipsis} streaming</text> : null}
+          {item.status === 'running' ? <text fg={runningColor(theme)}>{GLYPHS.ellipsis} {hostActivity(item)}</text> : null}
           {item.skippedReason ? (
             <text wrapMode="word" fg={theme.text.faint}>
               {item.status === 'blocked' ? 'reason: ' : 'skipped: '}
@@ -216,7 +217,7 @@ export const StandaloneHost = React.memo(function StandaloneHost(props: {
       <text wrapMode="word" fg={theme.text.base}><span fg={theme.hue.accent[200]}>{GLYPHS.command} </span>{item.command}</text>
       {item.collapsed ? null : (
         <box flexDirection="column" paddingLeft={SPACING.sm}>
-          {item.status === 'running' ? <text fg={runningColor(theme)}>{GLYPHS.ellipsis} streaming</text> : null}
+          {item.status === 'running' ? <text fg={runningColor(theme)}>{GLYPHS.ellipsis} {hostActivity(item)}</text> : null}
           {item.skippedReason ? <text wrapMode="word" fg={theme.text.faint}>{item.skippedReason}</text> : null}
           {item.error ? <text wrapMode="word" fg={theme.text.feedback.error.base}>{item.error}</text> : null}
           {item.diff ? <DiffBlock diff={item.diff} /> : null}

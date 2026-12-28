@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { AppController } from '../../../src/ui/AppController.js';
 import { UIStore } from '../../../src/ui/store.js';
+import { toolNote } from '../../../src/ui/transcript/toolGroup.js';
+import { turnSummaryLine } from '../../../src/ui/transcript/turnSummary.js';
 import { TranscriptStream } from '../../../src/ui/transcript/transcriptStream.js';
 import { buildTranscriptTurns } from '../../../src/ui/transcript/transcriptModel.js';
 import { themes } from '../../../src/ui/theme.js';
@@ -489,6 +491,46 @@ describe('agent turn state', () => {
     const outputB = transcript.find((item) => item.kind === 'host-output' && item.toolId === toolB?.id);
     expect(outputA?.stdout).toBe('A');
     expect(outputB?.stdout).toBe('B');
+  });
+
+  it('shows the progress of a transfer until it ends', () => {
+    const store = new UIStore();
+    const stream = makeStream(store);
+    stream.handleAgentEvent({ type: 'task-start', task: { id: 'up-1', startedAt: new Date().toISOString() } } as never);
+    const emit = (event: Record<string, unknown>): void =>
+      stream.handleAgentEvent({ type: 'tool-event', event: { callId: 'call-a', ...event } } as never);
+    const note = (): string | undefined => {
+      const { transcript } = store.getSnapshot();
+      const tool = transcript.find((item) => item.kind === 'tool')!;
+      const outputs = transcript.filter((item) => item.kind === 'host-output');
+      return toolNote({ kind: 'tool-group', id: tool.id, tool, outputs } as never);
+    };
+    const summary = (): string => {
+      const { transcript, turns } = store.getSnapshot();
+      const turn = buildTranscriptTurns(transcript, turns).find((block) => block.kind === 'agent-turn')!;
+      return turnSummaryLine(turn as never);
+    };
+    emit({ type: 'tool-start', name: 'upload_file', summary: 'upload', hosts: ['a', 'b'] });
+    for (const host of ['a', 'b']) emit({ type: 'host-start', name: 'upload_file', host });
+    expect(note()).toBeUndefined();
+    emit({ type: 'host-progress', host: 'a', done: 1024, total: 4096 });
+    expect(note()).toBe('1.0 KB of 4.0 KB, 25%');
+    emit({ type: 'host-progress', host: 'b', done: 3072, total: 4096 });
+    expect(note()).toBe('4.0 KB of 8.0 KB, 50%');
+    // The steps are collapsed by default, so the summary line shows it too.
+    expect(summary()).toContain('Copying 50% of 8.0 KB');
+    emit({
+      type: 'tool-result',
+      name: 'upload_file',
+      result: {
+        tool: 'upload_file',
+        ok: true,
+        summary: 'done',
+        results: ['a', 'b'].map((host) => ({ host, status: 'ok', exitCode: 0, durationMs: 1, stdout: 'x', stderr: '' })),
+      },
+    });
+    expect(note()).toBeUndefined();
+    expect(summary()).not.toContain('Copying');
   });
 
   it('shows failure reasons for settled tools without host output', () => {

@@ -182,20 +182,31 @@ describe('approval policy', () => {
 
   it('asks for an upload to a critical remote path as destructive', async () => {
     const { approvals, approver } = manager();
-    await approvals.approveTransfer(
-      'upload',
-      'scripts/deploy.sh',
-      '/root/deploy.sh',
-      ['web-01'],
-      120,
-      'hash',
-    );
+    await approvals.approveTransfer({
+      direction: 'upload',
+      localPath: 'scripts/deploy.sh',
+      remotePath: '/root/deploy.sh',
+      hosts: ['web-01'],
+      size: 120,
+      hash: 'hash',
+    });
     expect(approver.requests[0]).toMatchObject({
       kind: 'transfer',
       risk: 'destructive',
       capabilities: ['local.transfer.up', 'fs.write.critical'],
     });
     expect('confirmation' in approver.requests[0]!).toBe(false);
+  });
+
+  it('says when a transfer uses sudo, before the path', async () => {
+    const { approvals, approver } = manager();
+    const transfer = { localPath: 'a.bin', remotePath: '/srv/a.bin', hosts: ['web-01'], size: 1, sudo: true };
+    await approvals.approveTransfer({ ...transfer, direction: 'upload', hash: 'hash' });
+    await approvals.approveTransfer({ ...transfer, direction: 'download' });
+    expect(approver.requests).toMatchObject([
+      { title: 'Upload with sudo a.bin?', capabilities: ['local.transfer.up', 'priv.escalate'] },
+      { title: 'Download with sudo /srv/a.bin?', capabilities: ['local.transfer.down', 'priv.escalate'] },
+    ]);
   });
 
   it('asks before reading a sensitive file and allows ordinary reads', async () => {

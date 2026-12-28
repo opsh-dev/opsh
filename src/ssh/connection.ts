@@ -16,6 +16,9 @@ import { resolveTargetProfile, type TargetProfile } from '../core/profile.js';
 import { CappedText } from './capture.js';
 import { KnownHosts, keyTypeFromBlob, hostKeyErrorMessage, type HostKeyVerification } from './knownHosts.js';
 import { ProxyCommandStream } from './proxyCommand.js';
+import { renameOver, SftpTransfers } from './sftpTransfer.js';
+import { SudoTransfers } from './sudoTransfer.js';
+import type { TransferLimits, TransferSession } from './transfer.js';
 import { resolveProxyJump } from './proxyJump.js';
 import { killScript } from './remoteKill.js';
 import {
@@ -954,8 +957,6 @@ export class SshConnection {
       callVoid((done) => sftp.unlink(target, done));
     const rename = (from: string, to: string): Promise<void> =>
       callVoid((done) => sftp.rename(from, to, done));
-    const posixRename = (from: string, to: string): Promise<void> =>
-      callVoid((done) => sftp.ext_openssh_rename(from, to, done));
     const fsync = async (target: string): Promise<void> => {
       const handle = await new Promise<Buffer>((resolve, reject) =>
         sftp.open(target, 'r', (error, value) => (error ? reject(error) : resolve(value))),
@@ -1053,26 +1054,7 @@ export class SshConnection {
       if (cancelled) throw new Error(`opsh: write_file timed out on ${this.host.name}`);
 
       if (previous) {
-        try {
-          await posixRename(tempPath, targetPath);
-        } catch (error) {
-          // Older servers may not expose OpenSSH's atomic overwrite rename.
-          // Move the current file aside, install the new one, then remove the
-          // displaced copy; restore it if the install fails.
-          const displaced = `${targetPath}.opsh.${token}.old`;
-          try {
-            await rename(targetPath, displaced);
-            try {
-              await rename(tempPath, targetPath);
-              await unlink(displaced).catch(() => {});
-            } catch (installError) {
-              await rename(displaced, targetPath).catch(() => {});
-              throw installError;
-            }
-          } catch {
-            throw error;
-          }
-        }
+        await renameOver(sftp, tempPath, targetPath, token);
       } else {
         await rename(tempPath, targetPath);
       }
@@ -1094,6 +1076,15 @@ export class SshConnection {
       if (!renamed) await unlink(tempPath).catch(() => {});
       sftp.end();
     }
+  }
+
+  /** Transfer files of any type, as the login user or as root. Close the session afterwards. */
+  async openTransfers(limits: TransferLimits, sudo?: SudoAccess): Promise<TransferSession> {
+    if (!this.client || !this.connected) throw new Error(`opsh: ${this.host.name} is not connected`);
+    if (sudo) return new SudoTransfers(this.client, this.host.name, sudo, limits);
+    const profile = resolveTargetProfile(this.host);
+    const sftp = await this.openSftp(limits.idleTimeoutMs);
+    return new SftpTransfers(sftp, (path) => sftpPathFor(path, profile), profile.supportsPosixMetadata, limits);
   }
 
   /** Open an SFTP session with a bounded wait. */

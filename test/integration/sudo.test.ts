@@ -327,6 +327,85 @@ describe.skipIf(!available)('sudo over SSH', () => {
     expect(await sh(`cat ${root}/app.conf`)).toBe('one\n');
   });
 
+  describe('transfers', () => {
+    const binary = Buffer.from([0, 255, 254, 1, 0xc3, 0x28, 10, 13, 10]);
+    let local: string;
+
+    beforeEach(async () => {
+      local = await fs.mkdtemp(path.join(bin, 'workspace-'));
+      await fs.writeFile(path.join(local, 'app.bin'), binary);
+      await sh(`chmod 700 ${root}`);
+    });
+
+    const transfer = (tool: 'uploadFile' | 'downloadFile', input: Record<string, unknown>, hosts = [HOST]): Promise<ToolResult> =>
+      executor[tool](
+        { hosts, sudo: true, local_path: 'app.bin', remote_path: `${root}/app.bin`, ...input },
+        { ...context(), workspace: new Workspace(local) },
+      );
+
+    it.each([HOST, PASSWORD_HOST])('copies binary content both ways on %s, and keeps mode and owner', async (host) => {
+      if (host === PASSWORD_HOST) answers = ['wrong'];
+      if (host === PASSWORD_HOST) expect(failure(await transfer('uploadFile', {}, [host]))).toContain('incorrect password');
+      expect((await transfer('uploadFile', {}, [host])).ok).toBe(true);
+      expect(await sh(`stat -c %a ${root}/app.bin`)).toBe('644\n');
+      await sh(`chmod ${realPort ? '2750' : '750'} ${root}/app.bin; ${realPort ? `chown 12:34 ${root}/app.bin` : ':'}`);
+      const before = await sh(`stat -c '%a %u %g' ${root}/app.bin`);
+
+      await fs.writeFile(path.join(local, 'app.bin'), 'second');
+      const second = await transfer('uploadFile', {}, [host]);
+      expect(second.results[0]).toMatchObject({ status: 'ok', stdout: expect.stringContaining(`backup ${root}/app.bin.opsh.bak`) });
+      expect(await sh(`stat -c '%a %u %g' ${root}/app.bin; cat ${root}/app.bin`)).toBe(`${before}second`);
+      expect((await sh(`ls -A ${root}`)).trim().split('\n')).toEqual(['app.bin', 'app.bin.opsh.bak']);
+
+      const down = await transfer('downloadFile', { remote_path: `${root}/app.bin.opsh.bak`, local_path: 'back.bin' }, [host]);
+      expect(down.ok).toBe(true);
+      expect(await fs.readFile(path.join(local, 'back.bin'))).toEqual(binary);
+      expect((await fs.stat(path.join(local, 'back.bin'))).mode & 0o777).toBe(0o600);
+      expect(audits.at(-1)).toMatchObject({ action: 'download', exitCode: 0, command: expect.stringContaining('(sudo)') });
+      expect(requests.at(-1)!.title).toContain('with sudo');
+    });
+
+    it('copies a directory both ways', async () => {
+      await fs.mkdir(path.join(local, 'site/sub'), { recursive: true });
+      await fs.writeFile(path.join(local, 'site/index.html'), 'one');
+      await fs.writeFile(path.join(local, 'site/sub/run'), binary, { mode: 0o755 });
+      await fs.symlink('/etc/hostname', path.join(local, 'site/link'));
+      const up = () => transfer('uploadFile', { local_path: 'site', remote_path: `${root}/www/` });
+      expect((await up()).ok).toBe(true);
+      expect(await sh(`cd ${root}/www; stat -c '%a %n' index.html sub sub/run; ls`)).toBe(
+        '644 index.html\n755 sub\n755 sub/run\nindex.html\nsub\n',
+      );
+      expect(requests[0]!.title).toBe('Upload with sudo directory site?');
+      expect(requests[0]!.detail).toContain('Replaces: 0 existing files\nSkipped: 1 links');
+      expect((await up()).ok).toBe(true);
+      expect(requests[1]!.detail).toContain('replace: sub/run (9 B)');
+
+      const down = await transfer('downloadFile', { local_path: 'copy', remote_path: `${root}/www` });
+      expect(down.results[0]?.stdout).toContain('Downloaded 2 files');
+      expect(await fs.readFile(path.join(local, 'copy/sub/run'))).toEqual(binary);
+      expect((await fs.stat(path.join(local, 'copy/sub/run'))).mode & 0o777).toBe(0o700);
+      expect((await fs.stat(path.join(local, 'copy/index.html'))).mode & 0o777).toBe(0o600);
+    });
+
+    it('does not follow a link that could point at any file of the host', async () => {
+      await sh(`ln -s /etc/hostname ${root}/link`);
+      expect(failure(await transfer('downloadFile', { remote_path: `${root}/link`, local_path: 'x' }))).toContain('symbolic link');
+      expect(failure(await transfer('uploadFile', { remote_path: `${root}/link` }))).toContain('symbolic link');
+      expect(requests).toHaveLength(1);
+    });
+
+    it('does not use root in plan mode or before an upload is approved', async () => {
+      executor = build('plan');
+      failure(await transfer('uploadFile', {}, [PASSWORD_HOST]));
+      failure(await transfer('downloadFile', { local_path: 'x' }, [PASSWORD_HOST]));
+      executor = build('build');
+      approve = false;
+      failure(await transfer('uploadFile', {}, [PASSWORD_HOST]));
+      expect(prompts).toBe(0);
+      expect(await sh(`ls -A ${root}`)).toBe('');
+    });
+  });
+
   it('refuses a relative path, the workspace, and hosts without sudo', async () => {
     expect(failure(await write({ path: 'app.conf', content: 'x' }))).toContain('absolute');
     const local = await executor.writeFile(

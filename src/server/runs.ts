@@ -135,16 +135,29 @@ export class DaemonRun {
     const hostData = event.type === 'tool-event' && event.event.type === 'host-data';
     if (event.type === 'task-checkpoint') {
       // Each checkpoint supersedes the previous one.
-      const previous = this.buffer.findIndex((item) => item.envelope.event.type === 'task-checkpoint');
-      if (previous >= 0) {
-        this.bufferBytes -= this.buffer[previous]!.bytes;
-        this.buffer.splice(previous, 1);
-      }
+      this.dropBuffered((item) => item.type === 'task-checkpoint');
+    }
+    if (event.type === 'tool-event' && event.event.type === 'host-progress') {
+      // So does each progress report of the same transfer.
+      const { callId, host } = event.event;
+      this.dropBuffered((item) =>
+        item.type === 'tool-event' &&
+        item.event.type === 'host-progress' &&
+        item.event.callId === callId &&
+        item.event.host === host,
+      );
     }
     this.buffer.push({ envelope, bytes, hostData });
     this.bufferBytes += bytes;
     this.trim();
     for (const client of this.subscribers.values()) client.send({ type: 'event', ...envelope });
+  }
+
+  private dropBuffered(match: (event: AgentEvent) => boolean): void {
+    const index = this.buffer.findIndex((item) => match(item.envelope.event));
+    if (index < 0) return;
+    this.bufferBytes -= this.buffer[index]!.bytes;
+    this.buffer.splice(index, 1);
   }
 
   /** Buffered events after `fromSeq`, and whether some of them were dropped. */

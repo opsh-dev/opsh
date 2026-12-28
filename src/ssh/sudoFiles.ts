@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { Client as SshClient } from 'ssh2';
+import type { Client as SshClient, ClientChannel } from 'ssh2';
 import type { SudoAccess } from '../core/types.js';
 
 /**
@@ -21,13 +21,14 @@ export function sudoPrefix(access: SudoAccess, prompt = ''): string {
   return access.password === undefined ? 'sudo -n' : `sudo -k -S -p ${shellQuote(prompt)}`;
 }
 
-const READY = '__OPSH_READY__';
+/** Printed by every script before anything else, so shell startup output is skipped. */
+export const READY = '__OPSH_READY__';
 /** Printed by sudo each time it wants a password; a second one means the first was wrong. */
 const ASK = '__OPSH_ASK__';
 const MAX_STDERR_BYTES = 4_096;
 
 /** `meta` prints mode, uid, gid, and size; mode is decimal and keeps only the permission bits. */
-const COMMON = `
+export const COMMON = `
 LC_ALL=C; export LC_ALL
 echo ${READY}
 meta() {
@@ -115,13 +116,21 @@ interface ScriptOptions {
   maxStdoutBytes: number;
 }
 
-/** Run a fixed script as root and return the bytes it printed after the ready line. */
-function runScript(
+/** A fixed script running as root. */
+export interface RootScript {
+  channel: ClientChannel;
+  exitCode(): number | null;
+  /** Why the script ended without doing its work. */
+  failure(): Error;
+}
+
+/** Start a fixed script as root and answer sudo's password prompt. The script prints `READY` first. */
+export function startAsRoot(
   client: SshClient,
   script: string,
   args: readonly string[],
-  options: ScriptOptions,
-): Promise<Buffer> {
+  options: { host: string; sudo: SudoAccess },
+): Promise<RootScript> {
   const { host, sudo } = options;
   const command = `${sudoPrefix(sudo, ASK)} sh -c ${[script, 'opsh', ...args].map(shellQuote).join(' ')}`;
   return new Promise((resolve, reject) => {
@@ -130,55 +139,73 @@ function runScript(
         reject(error);
         return;
       }
-      const marker = Buffer.from(`${READY}\n`);
-      let stdout = Buffer.alloc(0);
       let stderr = '';
-      let ready = false;
       let exitCode: number | null = null;
-      let failure: Error | undefined;
-      const fail = (reason: Error): void => {
-        failure ??= reason;
-        channel.close();
-        clearTimeout(timer);
-        reject(failure);
-      };
-      const timer = setTimeout(
-        () => fail(new Error(`opsh: file access with sudo timed out on ${host}`)),
-        options.timeoutMs,
-      );
-      channel.on('data', (chunk: Buffer) => {
-        stdout = Buffer.concat([stdout, chunk]);
-        if (!ready) {
-          const at = stdout.indexOf(marker);
-          if (at >= 0) {
-            ready = true;
-            stdout = stdout.subarray(at + marker.length);
-            channel.end(options.stdin);
-          }
-        }
-        if (stdout.length > options.maxStdoutBytes) {
-          fail(new Error(`opsh: unexpected output from sudo on ${host}`));
-        }
-      });
       channel.stderr.on('data', (chunk: Buffer) => {
         if (stderr.length < MAX_STDERR_BYTES) stderr += chunk.toString('utf8');
         // End the input instead of letting sudo wait, so one wrong password is one failed login.
-        if (!ready && stderr.split(ASK).length > 2 && !channel.writableEnded) channel.end();
+        if (stderr.split(ASK).length > 2 && !channel.writableEnded) channel.end();
       });
       channel.on('exit', (code: number | null) => {
         exitCode = code;
       });
-      channel.on('error', fail);
-      channel.on('close', () => {
-        clearTimeout(timer);
-        if (failure) return;
-        if (ready && exitCode === 0) resolve(stdout);
-        else {
-          const detail = stderr.replaceAll(ASK, '').trim() || `exit status ${exitCode ?? 'unknown'}`;
-          reject(new Error(`opsh: sudo failed on ${host}: ${detail}`));
-        }
-      });
       if (sudo.password !== undefined) channel.write(`${sudo.password}\n`);
+      resolve({
+        channel,
+        exitCode: () => exitCode,
+        failure: () => {
+          const detail = stderr.replaceAll(ASK, '').trim() || `exit status ${exitCode ?? 'unknown'}`;
+          return new Error(`opsh: sudo failed on ${host}: ${detail}`);
+        },
+      });
+    });
+  });
+}
+
+/** Run a fixed script as root and return the bytes it printed after the ready line. */
+async function runScript(
+  client: SshClient,
+  script: string,
+  args: readonly string[],
+  options: ScriptOptions,
+): Promise<Buffer> {
+  const { host } = options;
+  const { channel, exitCode, failure } = await startAsRoot(client, script, args, options);
+  return new Promise((resolve, reject) => {
+    const marker = Buffer.from(`${READY}\n`);
+    let stdout = Buffer.alloc(0);
+    let ready = false;
+    let failed = false;
+    const fail = (reason: Error): void => {
+      failed = true;
+      channel.close();
+      clearTimeout(timer);
+      reject(reason);
+    };
+    const timer = setTimeout(
+      () => fail(new Error(`opsh: file access with sudo timed out on ${host}`)),
+      options.timeoutMs,
+    );
+    channel.on('data', (chunk: Buffer) => {
+      stdout = Buffer.concat([stdout, chunk]);
+      if (!ready) {
+        const at = stdout.indexOf(marker);
+        if (at >= 0) {
+          ready = true;
+          stdout = stdout.subarray(at + marker.length);
+          channel.end(options.stdin);
+        }
+      }
+      if (stdout.length > options.maxStdoutBytes) {
+        fail(new Error(`opsh: unexpected output from sudo on ${host}`));
+      }
+    });
+    channel.on('error', fail);
+    channel.on('close', () => {
+      clearTimeout(timer);
+      if (failed) return;
+      if (ready && exitCode() === 0) resolve(stdout);
+      else reject(failure());
     });
   });
 }

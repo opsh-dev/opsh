@@ -1,5 +1,6 @@
 import { toolCountKey } from '../../tools/registry.js';
 import { GLYPHS, SPINNER_FRAMES } from '../design.js';
+import { formatBytes, percentOf } from '../../util/progress.js';
 import { countLabel, formatDuration } from '../format.js';
 import type {
   AgentTurnBlock,
@@ -8,6 +9,7 @@ import type {
   TranscriptBlock,
   TurnCounts,
 } from './blocks.js';
+import { transferProgress } from './toolGroup.js';
 import type { AgentTurnRetryState } from './types.js';
 
 export function emptyTurnCounts(): TurnCounts {
@@ -94,6 +96,12 @@ export function countTurnSteps(
   return counts;
 }
 
+/** Progress of the running file transfer, short enough for the summary line at 80 columns. */
+export function turnTransfer(steps: readonly TranscriptBlock[]): string | undefined {
+  const progress = transferProgress(steps.flatMap((step) => (step.kind === 'tool-group' ? step.outputs : [])));
+  return progress && `Copying ${percentOf(progress.done, progress.total)}% of ${formatBytes(progress.total)}`;
+}
+
 /** Total finished tool calls in a turn, across every catalog bucket. */
 export function turnToolCount(counts: TurnCounts): number {
   return counts.commands + counts.edits + counts.reads + counts.searches + counts.other;
@@ -142,7 +150,7 @@ function summaryBreakdown(counts: TurnCounts, active: boolean): string {
 export function turnSummaryLine(
   turn: Pick<
     AgentTurnBlock,
-    'counts' | 'startedAt' | 'finishedAt' | 'waitedMs' | 'waitingSince' | 'expanded'
+    'counts' | 'transfer' | 'startedAt' | 'finishedAt' | 'waitedMs' | 'waitingSince' | 'expanded'
   >,
   options: { now?: number; spinner?: string; showHint?: boolean } = {},
 ): string {
@@ -155,7 +163,7 @@ export function turnSummaryLine(
         ]!
       : GLYPHS.ready);
   const duration = formatTurnDuration(turnDurationMs(turn, options.now));
-  const label = summaryBreakdown(turn.counts, active);
+  const label = (active && turn.transfer) || summaryBreakdown(turn.counts, active);
   // Only the turn Ctrl+O actually targets advertises the shortcut; older
   // summaries remain clickable but would otherwise show a dead hint.
   const hint =

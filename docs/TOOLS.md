@@ -31,12 +31,45 @@ approval, and audit rules.
 
 Two transfer tools remain deliberately cross-scope:
 
-- `upload_file` copies a UTF-8 workspace file to remote hosts.
-- `download_file` copies a remote UTF-8 file into the workspace and returns
-  only its path, size, and SHA-256.
+- `upload_file` copies a workspace file or directory to remote hosts.
+- `download_file` copies a file or directory from one remote host into the
+  workspace. The model gets its path, size, and hash, not its content.
 
-Transfers are limited to text up to 1 MiB. Use `read_file` with scope `local`
-to inspect downloaded content.
+Both copy files of any type, byte for byte, up to 1 GiB. Content is streamed, so a large file does not need
+memory, and a transfer has no total time limit: it stops when nothing moves for
+`app.commandTimeoutMs`, or when you cancel.
+
+- While a transfer runs, the TUI shows its progress. Headless text output prints a
+  line at most every 10%, and JSON output has `host-progress` events.
+- An upload is written beside the target and replaces it only when it is
+  complete and matches the approved SHA-256. A replaced file keeps its mode and
+  owner; a new one gets mode `0644`. The dialog shows a text up to 20 kB.
+- Nothing is read from the host before you approve a download, so its dialog
+  shows the size but not the hash. If the file changed meanwhile, for example a
+  growing log, the approved size is copied and the result says so.
+- A replaced file is kept as `<name>.opsh.bak` on both sides. A cancelled or
+  failed transfer leaves the target unchanged and removes the partial file; if
+  the connection is lost, a `<name>.opsh.*.tmp` file can remain on the host.
+- With `sudo: true`, the remote file is read or replaced as root, on Linux,
+  macOS, and FreeBSD targets. The path must be absolute and must not be a
+  symbolic link. A file downloaded this way gets mode `0600` in the workspace.
+
+For a directory:
+
+- Its contents are merged into the destination, which is created if missing.
+  Other files there stay. Links, special files, `.opsh.bak` backups, and names
+  with a backslash or control character are skipped and counted.
+- You approve it once. The dialog lists every file, which ones exist already and
+  will be replaced, and which look sensitive. The limits are 5,000 entries and
+  1 GiB in total; use an archive for more.
+- Each file is replaced on its own, not the directory as a whole. The transfer
+  stops at the first failure and says how many files were copied. Those stay.
+- A file that appeared or disappeared since the dialog stops the transfer.
+- New files are executable if the source is.
+
+Results for one file show the first 32 characters of the SHA-256, to compare with
+`sha256sum`. The full 64 characters would be masked by redaction like a key. Use
+`read_file` with scope `local` to inspect a downloaded text file.
 
 ### Output and background jobs
 
@@ -214,7 +247,8 @@ Remote operations keep the existing safety model:
   and FreeBSD targets, for files the login user cannot change. The diff,
   approval, changed-during-approval check, and `.opsh.bak` backup are the same.
   The path must be absolute and the file must be UTF-8 text. ACLs and security
-  labels are kept where the target's `cp -a` keeps them. The other file tools
+  labels are kept where the target's `cp -a` keeps them. `upload_file` and
+  `download_file` take `sudo` too, for files of any type. The other file tools
   always run as the login user.
 - `list_files`, `delete_file`, `move_file`, and `mkdir` use SFTP
   (`readdir`, `unlink`/`rmdir`, `rename`, `mkdir`) on every profile. The target
