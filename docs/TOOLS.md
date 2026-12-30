@@ -44,7 +44,7 @@ memory, and a transfer has no total time limit: it stops when nothing moves for
 - An upload is written beside the target and replaces it only when it is
   complete and matches the approved SHA-256. A replaced file keeps its mode and
   owner; a new one gets mode `0644`. The dialog shows a text up to 20 kB.
-- Nothing is read from the host before you approve a download, so its dialog
+- No content is read from the host before you approve a download, so its dialog
   shows the size but not the hash. If the file changed meanwhile, for example a
   growing log, the approved size is copied and the result says so.
 - A replaced file is kept as `<name>.opsh.bak` on both sides. A cancelled or
@@ -52,7 +52,7 @@ memory, and a transfer has no total time limit: it stops when nothing moves for
   the connection is lost, a `<name>.opsh.*.tmp` file can remain on the host.
 - With `sudo: true`, the remote file is read or replaced as root, on Linux,
   macOS, and FreeBSD targets. The path must be absolute and must not be a
-  symbolic link. A file downloaded this way gets mode `0600` in the workspace.
+  symbolic link. A new file downloaded this way is readable only by you.
 
 For a directory:
 
@@ -305,7 +305,9 @@ that are not contained reads.
 - `src/tools/executor/files.ts` (read, write, edit, list), `search.ts` (glob,
   grep), and `pathOps.ts` (delete, move, mkdir) hold one implementation per tool
   for both scopes. `fileOps.ts` has the two file backends they use.
-- `src/tools/executor/transfer.ts` uploads and downloads files.
+- `src/tools/executor/transfer.ts` uploads and downloads single files, and
+  `transferTree.ts` directories. `transferContext.ts` holds the checks, audit, and
+  progress they share.
 - `src/tools/executor/shell.ts` routes `run_command` and runs local commands;
   `commands.ts` runs every remote action.
 - `src/tools/executor/edits.ts` applies ordered exact edits for `edit_file` and

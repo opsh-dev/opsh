@@ -401,7 +401,11 @@ export class SshConnection {
           client.destroy();
         } else resolve();
       };
-      const onReady = (): void => finish();
+      const onReady = (): void => {
+        // As OpenSSH does. Otherwise each small SFTP request waits about 40 ms for a delayed ACK.
+        client.setNoDelay(true);
+        finish();
+      };
       const onError = (error: Error & { level?: string }): void => {
         const hostKeyFailure = this.lastHostKey && this.lastHostKey.status !== 'match';
         if (hostKeyFailure) {

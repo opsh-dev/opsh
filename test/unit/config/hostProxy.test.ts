@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadHostsFile, loadProjectHosts } from '../../../src/config/loader.js';
+import { loadHostsFile, loadProjectHosts, saveHostsFile } from '../../../src/config/loader.js';
 import { hostsPath } from '../../../src/util/paths.js';
 
 let home: string;
@@ -37,6 +37,13 @@ describe('proxyCommand and hostKeyAlias settings', () => {
   ])('refuses %j', async (line, message) => {
     await fs.writeFile(hostsPath(), hostWith(line));
     await expect(loadHostsFile()).rejects.toThrow(message);
+  });
+
+  it('does not save a host that could not be loaded again', async () => {
+    const host = { name: 'web', address: '10.0.0.1', port: 22, user: 'ops', auth: { type: 'agent' as const }, tags: [] };
+    await saveHostsFile([host]);
+    await expect(saveHostsFile([{ ...host, proxyCommand: 'nc %h\n%p' }])).rejects.toThrow('must be one line');
+    expect((await loadHostsFile()).hosts).toEqual([host]);
   });
 
   it.each(['proxyCommand: touch /tmp/x', 'hostKeyAlias: github.com'])(
