@@ -246,8 +246,16 @@ async function upload(
     }
     await renameOver(sftp, temp, target, token);
     leftovers.delete(temp);
-    if (await lstat(sftp, backupPath)) await renameOver(sftp, backupTemp, backupPath, `${token}.bak`);
-    else await call((done) => sftp.rename(backupTemp, backupPath, done));
+    // Now the only copy of the previous version, so cleanup must not remove it.
+    leftovers.delete(backupTemp);
+    try {
+      if (await lstat(sftp, backupPath)) await renameOver(sftp, backupTemp, backupPath, `${token}.bak`);
+      else await call((done) => sftp.rename(backupTemp, backupPath, done));
+    } catch (error) {
+      throw new Error(
+        `${target} was replaced, but its previous version could not be moved to ${backupPath} and is in ${backupTemp}: ${(error as Error).message}`,
+      );
+    }
     return { backupPath };
   })();
   try {

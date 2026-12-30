@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ApprovalRequest, AuditEntry } from '../../src/core/types.js';
 import { Workspace } from '../../src/core/workspace.js';
@@ -189,7 +190,12 @@ describe.skipIf(!sshdAvailable)('directory transfers', () => {
     const big = 'x'.repeat(2 * 1024 * 1024);
     await put(path.join(local, 'site'), Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`f${i}`, big])));
     onApproval = async () => {
-      setTimeout(() => abort.abort(), 60);
+      // Cancel in the middle of the copy, however fast the machine is.
+      const cancelOnceCopying = async (): Promise<void> => {
+        while ((await fs.readdir(`${remote}/www`).catch(() => [])).length === 0) await sleep(1);
+        abort.abort();
+      };
+      void cancelOnceCopying();
       return true;
     };
     expect(failure(await run('uploadFile', {}))).toContain('cancelled');

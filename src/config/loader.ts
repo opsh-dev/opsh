@@ -412,13 +412,13 @@ export async function loadHostsFile(): Promise<HostsFile> {
   return { version: HOSTS_FORMAT.current, ...parsed.data, groups: parsed.data.groups ?? [] };
 }
 
+/** Refuses hosts that `loadHostsFile` would refuse, so one bad entry cannot lock the user out of the others. */
 export async function saveHostsFile(hosts: HostConfig[], groups: string[] = []): Promise<void> {
   const trimmed = groups.map((group) => group.trim()).filter(Boolean);
-  const body = YAML.stringify({
-    version: HOSTS_FORMAT.current,
-    ...(trimmed.length > 0 ? { groups: trimmed } : {}),
-    hosts,
-  });
+  const content = { ...(trimmed.length > 0 ? { groups: trimmed } : {}), hosts };
+  const parsed = hostsFileSchema.safeParse(content);
+  if (!parsed.success) throw formatZodError(parsed.error, `${hostsPath()}; nothing was saved`);
+  const body = YAML.stringify({ version: HOSTS_FORMAT.current, ...content });
   const tmp = `${hostsPath()}.tmp`;
   await fs.writeFile(
     tmp,

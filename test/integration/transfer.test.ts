@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import type { SFTPWrapper } from 'ssh2';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConnectionManager } from '../../src/ssh/manager.js';
 import type { ApprovedUpload, RemoteFileStat, TransferLimits, TransferSession } from '../../src/ssh/transfer.js';
@@ -113,6 +114,25 @@ describe.skipIf(!sshdAvailable).each([
       expect((await fs.stat(target)).mode & 0o777).toBe(0o750);
     }
     await files(['app', 'app.opsh.bak']);
+  });
+
+  it.skipIf(sudo)('keeps the previous version when it cannot become the backup', async () => {
+    const target = path.join(dir, 'app');
+    await fs.writeFile(target, 'old');
+    await expect(
+      session((transfers) => {
+        const { sftp } = transfers as unknown as { sftp: SFTPWrapper };
+        const rename = sftp.rename.bind(sftp);
+        sftp.rename = (from, to, done) =>
+          to.endsWith('.opsh.bak') ? done(new Error('disk trouble')) : rename(from, to, done);
+        const data = Buffer.from('new');
+        return transfers.upload(target, chunks(data), { size: data.length, hash: sha256(data) });
+      }),
+    ).rejects.toThrow(/was replaced, but its previous version .* is in .*disk trouble/);
+    expect(await fs.readFile(target, 'utf8')).toBe('new');
+    const [kept, ...others] = (await fs.readdir(dir)).filter((name) => name !== 'app');
+    expect(others).toEqual([]);
+    expect(await fs.readFile(path.join(dir, kept!), 'utf8')).toBe('old');
   });
 
   it('leaves the target alone when the content is not what was approved', async () => {
