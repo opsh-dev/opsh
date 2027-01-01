@@ -18,6 +18,8 @@ export interface AgentRuntime {
   readonly reasoningEffort?: ReasoningEffort;
   readOnly: boolean;
   emit(event: AgentEvent): void;
+  /** Save a running task, without its command output, so that its progress survives a crash. */
+  checkpoint(task: TaskRecord): Promise<void>;
   finish(
     task: TaskRecord,
     signal: AbortSignal,

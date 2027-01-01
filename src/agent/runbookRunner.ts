@@ -175,6 +175,20 @@ export async function runRunbook(
       task.rollout = record;
     }
     const maxFailures = rollout?.max_failures ?? 0;
+    let unsaved = false;
+    /** Save which hosts are done and which are being changed, in case this process dies. */
+    const checkpoint = async (): Promise<void> => {
+      try {
+        await runtime.checkpoint(task);
+      } catch (error) {
+        if (unsaved) return;
+        unsaved = true;
+        runtime.emit({
+          type: 'notice',
+          message: `The progress of this run could not be saved, so it cannot be resumed if opsh stops unexpectedly: ${(error as Error).message}`,
+        });
+      }
+    };
     /** Hosts out of the run: a step that must succeed failed there. */
     const dropped = new Set<string>();
 
@@ -207,6 +221,13 @@ export async function runRunbook(
         });
         record.notStarted = record.notStarted.filter((host) => !batch.includes(host));
         record.partial = [...batch];
+        await checkpoint();
+        if (batchIndex === 0 && !unsaved) {
+          runtime.emit({
+            type: 'notice',
+            message: `If opsh stops unexpectedly, continue with: opsh runbook run ${runbook.id} --resume ${task.id}`,
+          });
+        }
       }
 
       const inBatch = new Set(batch);
@@ -290,6 +311,7 @@ export async function runRunbook(
       if (record) {
         record.done.push(...record.partial);
         record.partial = [];
+        await checkpoint();
       }
     }
 

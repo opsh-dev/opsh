@@ -1,3 +1,4 @@
+import type { ProcessIdentity } from '../util/process.js';
 import type { ApprovalMode, HostConfig, RiskLevel, TargetPlatform } from '../config/types.js';
 import type { PromptMention, TaskStatus } from '../schema/primitives.js';
 export type { PromptMention } from '../schema/primitives.js';
@@ -293,7 +294,7 @@ export interface TodoItem {
   status: 'pending' | 'in_progress' | 'completed' | 'cancelled';
 }
 
-/** Where a rolling runbook run got to, kept so `--resume` can finish it. */
+/** Where a rolling runbook run got to, saved around every batch so `--resume` can finish it. */
 export interface RolloutRecord {
   runbookId: string;
   /** Hash of the steps and variable declarations; a changed runbook cannot be resumed. */
@@ -336,6 +337,8 @@ export interface TaskRecord {
   retries?: TaskRetryRecord[];
   /** Progress per host, for a runbook that runs in batches. */
   rollout?: RolloutRecord;
+  /** The process running the task. Only in a file saved while it runs, to tell a crash from a slow run. */
+  owner?: ProcessIdentity;
   /** Chronological reasoning, narrative, and tool-call markers. */
   activity?: TaskActivity[];
   summary?: string;

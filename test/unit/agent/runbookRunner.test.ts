@@ -124,6 +124,7 @@ function harness(options: {
     currentTask: undefined as TaskRecord | undefined,
     currentOnEvent: undefined as ((event: AgentEvent) => void) | undefined,
     emit: (event: AgentEvent) => events.push(event),
+    checkpoint: vi.fn(async (_task: TaskRecord) => undefined),
     finish: async (task: TaskRecord) => {
       finished = task;
       return task;
@@ -465,6 +466,31 @@ describe('rolling runbook', () => {
     expect(task.status).toBe('completed');
     expect(task.summary).toBe('Runbook "restart" completed. 4 of 4 hosts done.');
     expect(task.rollout).toMatchObject({ done: names, failed: [], partial: [], notStarted: [] });
+  });
+
+  it('saves its progress before and after every batch', async () => {
+    const { h, run } = rolling({});
+    const saved: string[] = [];
+    vi.mocked(h.runtime.checkpoint).mockImplementation(async ({ rollout }) => {
+      saved.push(`${h.calls.length}: ${[rollout!.done, rollout!.partial, rollout!.notStarted].map((list) => list.length).join('/')}`);
+    });
+    const task = await run;
+    // Nothing runs on a host before the file says that its batch started.
+    const total = names.length;
+    expect(saved[0]).toBe(`0: 0/1/${total - 1}`);
+    expect(saved[1]).toBe(`2: 1/0/${total - 1}`);
+    expect(saved[2]).toBe(`2: 1/2/${total - 3}`);
+    expect(saved.at(-1)).toBe(`${h.calls.length}: ${total}/0/0`);
+    expect(h.events).toContainEqual(expect.objectContaining({ type: 'notice', message: expect.stringContaining(`--resume ${task.id}`) }));
+  });
+
+  it('keeps going and warns once when progress cannot be saved', async () => {
+    const { h, run } = rolling({});
+    vi.mocked(h.runtime.checkpoint).mockRejectedValue(new Error('disk full'));
+    expect((await run).status).toBe('completed');
+    const notices = h.events.flatMap((event) => (event.type === 'notice' ? [event.message] : []));
+    expect(notices.filter((text) => text.includes('disk full'))).toHaveLength(1);
+    expect(notices.join()).not.toContain('--resume');
   });
 
   it('stops at the first failed host by default and reports every host', async () => {
