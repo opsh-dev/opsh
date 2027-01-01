@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 
-const USAGE = `usage: node scripts/tui-smoke.mjs [--size 80x24]... [--node <path>] [step]...
+const USAGE = `usage: node scripts/tui-smoke.mjs [--size 80x24]... [--node <path>] [--scenario <name>] [step]...
 
 Steps run in order, once per size (default sizes: 80x24 and 160x50):
   type:<text>   type text literally
@@ -23,19 +23,41 @@ Steps run in order, once per size (default sizes: 80x24 and 160x50):
   shot:<name>   print the screen as text
 
 Any prompt makes the fake model write out.txt (which asks for approval) and
-then answer "All done.". Without steps, that scenario runs and is checked.`;
+then answer "All done.". Without steps, that scenario runs and is checked.
+--scenario hidden-text runs a command with invisible characters instead, and
+checks that the approval and the answer show them.`;
 
-const DEFAULT_STEPS = [
-  'wait:Ask anything',
-  'type:write the file',
-  'key:Enter',
-  'wait:approve y',
-  'shot:approval',
-  'key:y',
-  'wait:1 command',
-  'wait:All done.',
-  'shot:finished',
-];
+const SCENARIOS = {
+  write: {
+    call: { name: 'write_file', input: { scope: 'local', path: 'out.txt', content: 'hello\n' } },
+    steps: [
+      'wait:Ask anything',
+      'type:write the file',
+      'key:Enter',
+      'wait:approve y',
+      'shot:approval',
+      'key:y',
+      'wait:1 command',
+      'wait:All done.',
+      'shot:finished',
+    ],
+  },
+  'hidden-text': {
+    call: { name: 'run_command', input: { scope: 'local', command: "echo 'a\u202eb\u{e0041}c' > out.txt" } },
+    answer: 'All done. Saw x\u202ey\u{e0041}z.',
+    steps: [
+      'wait:Ask anything',
+      'type:run the command',
+      'key:Enter',
+      'wait:approve y',
+      'wait:a\\u202eb\\u{e0041}c',
+      'shot:approval',
+      'key:y',
+      'wait:Saw x\\u202ey\\u{e0041}z.',
+      'shot:finished',
+    ],
+  },
+};
 const STEP_KINDS = new Set(['type', 'key', 'wait', 'gone', 'sleep', 'shot']);
 const WAIT_MS = 15_000;
 const EXIT_MS = 10_000;
@@ -52,6 +74,7 @@ try {
     options: {
       size: { type: 'string', multiple: true },
       node: { type: 'string' },
+      scenario: { type: 'string', default: 'write' },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -67,7 +90,9 @@ const sizes = (args.values.size ?? ['80x24', '160x50']).map((value) => {
   if (!match) fail(`invalid size "${value}"; use <columns>x<rows>`);
   return { name: value, columns: match[1], rows: match[2] };
 });
-const steps = (args.positionals.length > 0 ? args.positionals : DEFAULT_STEPS).map((step) => {
+if (!Object.hasOwn(SCENARIOS, args.values.scenario)) fail(`unknown scenario "${args.values.scenario}"\n\n${USAGE}`);
+const scenario = SCENARIOS[args.values.scenario];
+const steps = (args.positionals.length > 0 ? args.positionals : scenario.steps).map((step) => {
   const colon = step.indexOf(':');
   const kind = step.slice(0, colon);
   const value = step.slice(colon + 1);
@@ -87,7 +112,7 @@ if (spawnSync(node, ['--experimental-ffi', '-e', "require('node:ffi')"]).status 
   );
 }
 
-/** OpenAI-compatible endpoint: one write_file call, then a final answer. */
+/** OpenAI-compatible endpoint: the scenario's tool call, then a final answer. */
 const model = http.createServer((request, response) => {
   let body = '';
   request.on('data', (chunk) => (body += chunk));
@@ -102,12 +127,11 @@ const model = http.createServer((request, response) => {
     response.writeHead(200, { 'content-type': 'text/event-stream' });
     // Session-title requests carry no tools and get the plain answer.
     if (tools?.length && messages.at(-1).role !== 'tool') {
-      const input = { scope: 'local', path: 'out.txt', content: 'hello\n' };
-      const call = { name: 'write_file', arguments: JSON.stringify(input) };
+      const call = { name: scenario.call.name, arguments: JSON.stringify(scenario.call.input) };
       send({ delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: call }] } });
       send({ delta: {}, finish_reason: 'tool_calls' });
     } else {
-      send({ delta: { content: 'All done.' } });
+      send({ delta: { content: scenario.answer ?? 'All done.' } });
       send({ delta: {}, finish_reason: 'stop' });
     }
     response.end('data: [DONE]\n\n');

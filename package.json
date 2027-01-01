@@ -32,6 +32,7 @@
     "dev": "tsx src/cli.ts",
     "test:unit": "vitest run test/unit",
     "test:integration": "vitest run test/integration",
+    "test:hosts": "node scripts/test-hosts.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "tsc -p tsconfig.json --noEmit --noUnusedLocals --noUnusedParameters",
     "version": "node scripts/sync-version.mjs && git add src/config/defaults.ts",

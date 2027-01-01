@@ -42,6 +42,7 @@ applies if you installed a newer npm separately.
 | `npm test` | Run unit and integration tests. |
 | `npm run test:unit` | Run only `test/unit`. |
 | `npm run test:integration` | Run only `test/integration`. |
+| `npm run test:hosts` | Run the SSH tests against disposable containers. See [Disposable hosts](#disposable-hosts). |
 | `npm run release` | Create a release pull request or manually tag a release. See [Releases](#releases). |
 
 ## Project layout
@@ -138,6 +139,19 @@ Unit tests cover:
 
 Integration tests start real `sshd` processes with generated keys. They verify key auth, concurrent channels, multiple hosts, jump hosts, host-key refusal, auth failure, SFTP read/write, and remote timeout kills.
 
+### Disposable hosts
+
+`npm run test:hosts` starts containers with podman or docker and runs the SSH suites against them, with a real `sudo` and the tools of each distribution. It uses its own keys and temporary directories, and removes the containers at the end; the images (`localhost/opsh-disposable`) stay as a cache.
+
+```bash
+npm run test:hosts                    # debian, alpine, rocky, and slow
+npm run test:hosts -- alpine rocky    # only these
+```
+
+`slow` is Debian behind a link that adds 50 ms each way. Run this after changing SSH, sudo, file tool, or transfer code; CI runs only `alpine` and `rocky`, which differ most from its Ubuntu runner. Run `slow` yourself after changing transfer or connection code; if it fails, `debian` tells whether the delay is the cause. To add a distribution, add it to `TARGETS` in `scripts/test-hosts.mjs`. macOS, Windows, and vendor targets are not covered.
+
+### Docker fixture
+
 Run the Docker fixture when containers are preferred:
 
 ```bash
@@ -165,6 +179,8 @@ See [the Docker fixture README](../test/integration/docker/README.md) for the fu
 npm run build
 node scripts/tui-smoke.mjs     # prompt, approval, and finished turn at 80x24 and 160x50
 ```
+
+`--scenario hidden-text` checks instead that an approval and an answer show invisible characters as escapes.
 
 Pass steps to check something else. They run in order at each size, and the script exits `1` with the current screen when a `wait:` or `gone:` step times out. After the steps it closes the terminal and fails if opsh is still running 10 seconds later:
 

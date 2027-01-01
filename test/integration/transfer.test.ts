@@ -7,7 +7,7 @@ import type { SFTPWrapper } from 'ssh2';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConnectionManager } from '../../src/ssh/manager.js';
 import type { ApprovedUpload, RemoteFileStat, TransferLimits, TransferSession } from '../../src/ssh/transfer.js';
-import { LocalSshd, noPrompts, testAppConfig, testSshConfig } from './fixtures/sshd.js';
+import { externalHost, LocalSshd, noPrompts, testAppConfig, testSshConfig } from './fixtures/sshd.js';
 
 const sshdAvailable = existsSync('/usr/sbin/sshd') && existsSync('/usr/bin/ssh-keygen');
 const sha256 = (data: Buffer): string => createHash('sha256').update(data).digest('hex');
@@ -21,9 +21,13 @@ async function* chunks(data: Buffer, onChunk: (offset: number) => void | Promise
 
 describe.skipIf(!sshdAvailable).each([
   { name: 'SFTP', sftpArgs: '' },
-  { name: 'SFTP without hard links and atomic rename', sftpArgs: '-P hardlink,posix-rename,fsync' },
-  // A stand-in that keeps the login user; sudo.test.ts can run against a real one.
-  { name: 'sudo', sftpArgs: '', sudo: {} },
+  // These need an sshd of their own. The sudo stand-in keeps the login user; sudo.test.ts covers a real one.
+  ...(externalHost
+    ? []
+    : [
+        { name: 'SFTP without hard links and atomic rename', sftpArgs: '-P hardlink,posix-rename,fsync' },
+        { name: 'sudo', sftpArgs: '', sudo: {} },
+      ]),
 ])('streaming transfers over real SSH: $name', ({ sftpArgs, sudo }) => {
   let fixture: LocalSshd;
   let manager: ConnectionManager;
@@ -169,7 +173,7 @@ describe.skipIf(!sshdAvailable).each([
   it('gives up when nothing moves', async () => {
     const data = randomBytes(100_000);
     await expect(
-      upload(path.join(dir, 'app'), data, { idleTimeoutMs: 300 }, chunks(data, (offset) => (offset === 65_536 ? new Promise(() => {}) : undefined))),
+      upload(path.join(dir, 'app'), data, { idleTimeoutMs: 1_500 }, chunks(data, (offset) => (offset === 65_536 ? new Promise(() => {}) : undefined))),
     ).rejects.toThrow('stalled');
     await files([]);
   });

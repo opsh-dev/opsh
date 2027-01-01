@@ -19,11 +19,11 @@ import { LocalSshd, noPrompts, testAppConfig, testSshConfig } from './fixtures/s
 /**
  * Sudo over a real SSH server. By default a stand-in `sudo` on the server's
  * PATH applies sudo's password rules but keeps the login user. To check against
- * a real sudo, set OPSH_TEST_SUDO_PORT, OPSH_TEST_KEY, and
- * OPSH_TEST_KNOWN_HOSTS for a disposable host with two users: `free`
+ * a real sudo, set OPSH_TEST_HOST_PORT, OPSH_TEST_KEY, and
+ * OPSH_TEST_KNOWN_HOSTS, or run `npm run test:hosts`, for a disposable host with two users: `free`
  * (passwordless) and `pass` (password `secret-pw`).
  */
-const realPort = process.env.OPSH_TEST_SUDO_PORT;
+const realPort = process.env.OPSH_TEST_HOST_PORT;
 const available = realPort !== undefined || (existsSync('/usr/sbin/sshd') && existsSync('/usr/bin/ssh-keygen'));
 
 const FAKE_SUDO = `#!/bin/sh

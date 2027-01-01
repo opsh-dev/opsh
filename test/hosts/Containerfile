@@ -1,0 +1,8 @@
+ARG BASE
+FROM ${BASE}
+RUN if command -v apk >/dev/null; then apk add --no-cache openssh sudo; \
+    elif command -v apt-get >/dev/null; then \
+      apt-get update && apt-get install -y --no-install-recommends openssh-server sudo && rm -rf /var/lib/apt/lists/*; \
+    else microdnf install -y openssh-server sudo shadow-utils findutils procps-ng && microdnf clean all; fi
+COPY entrypoint.sh /usr/local/bin/opsh-host
+ENTRYPOINT ["/bin/sh", "/usr/local/bin/opsh-host"]
