@@ -18,8 +18,8 @@ const TARGETS = {
   debian: { base: 'docker.io/library/debian:13-slim' },
   alpine: { base: 'docker.io/library/alpine:3.22' },
   rocky: { base: 'quay.io/rockylinux/rockylinux:9-minimal' },
-  // Debian behind a link that adds 50 ms each way. The other suites make too many round trips for it.
-  slow: { base: 'docker.io/library/debian:13-slim', delayMs: 50, suites: ['hosts', 'sudo', 'transfer'] },
+  // Debian behind a link that adds 50 ms each way. The file tools make too many round trips for it.
+  slow: { base: 'docker.io/library/debian:13-slim', delayMs: 50, suites: ['hosts', 'sudo', 'transfer', 'transferTree'] },
 };
 const WORKERS = 3;
 
