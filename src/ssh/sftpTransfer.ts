@@ -14,6 +14,10 @@ import {
 
 /** Requests in flight. One at a time would be limited by the round trip, not the bandwidth. */
 const WINDOW = 64;
+/** Files copied side by side. Servers limit open files, so this stays well below common limits. */
+const FILES_AT_ONCE = 32;
+/** Directories read or created side by side. */
+const DIRECTORIES_AT_ONCE = 16;
 const CLEANUP_TIMEOUT_MS = 3_000;
 
 type Done = (error?: Error | null) => void;
@@ -56,6 +60,7 @@ async function writeAll(
   handle: Buffer,
   source: AsyncIterable<Buffer>,
   guard: TransferGuard,
+  window: () => number,
   onProgress?: (bytes: number) => void,
 ): Promise<{ size: number; hash: string }> {
   const hash = createHash('sha256');
@@ -73,7 +78,7 @@ async function writeAll(
     });
     write.catch(() => {});
     pending.push(write);
-    if (pending.length >= WINDOW) await pending.shift();
+    while (pending.length >= window()) await pending.shift();
   }
   await Promise.all(pending);
   guard.check();
@@ -86,6 +91,7 @@ async function* readAll(
   handle: Buffer,
   size: number,
   guard: TransferGuard,
+  window: () => number,
 ): AsyncGenerator<Buffer> {
   const readChunk = async (position: number, length: number): Promise<Buffer> => {
     const buffer = Buffer.allocUnsafe(length);
@@ -103,7 +109,7 @@ async function* readAll(
   let next = 0;
   while (next < size || pending.length > 0) {
     guard.check();
-    while (next < size && pending.length < WINDOW) {
+    while (next < size && pending.length < window()) {
       const chunk = readChunk(next, Math.min(TRANSFER_CHUNK_BYTES, size - next));
       chunk.catch(() => {});
       pending.push(chunk);
@@ -165,6 +171,7 @@ async function upload(
   token: string,
   posixMetadata: boolean,
   limits: TransferLimits,
+  window: () => number,
   file: ApprovedUpload,
 ): Promise<{ backupPath?: string }> {
   const guard = new TransferGuard(limits);
@@ -191,16 +198,25 @@ async function upload(
     const mode = like ? like.mode & 0o777 : (file.mode ?? 0o644);
     leftovers.add(path);
     handle = await open(sftp, path, 'wx', mode);
-    const sent = await writeAll(sftp, handle, content, guard, onProgress);
-    if (posixMetadata) {
+    const opened = handle;
+    /** Independent of the content, so it does not wait for it. */
+    const applyMetadata = async (): Promise<void> => {
+      if (!posixMetadata) return;
       await call((done) => sftp.chmod(path, mode, done));
-      const created = await fstat(sftp, handle);
-      if (like && (created.uid !== like.uid || created.gid !== like.gid)) {
+      if (!like) return;
+      const created = await fstat(sftp, opened);
+      if (created.uid !== like.uid || created.gid !== like.gid) {
         await call((done) => sftp.chown(path, like.uid, like.gid, done));
       }
-    }
-    await value((done) => sftp.ext_openssh_fsync(handle!, done)).catch(() => {});
-    const { size } = await fstat(sftp, handle);
+    };
+    const [sent] = await Promise.all([
+      writeAll(sftp, opened, content, guard, window, onProgress),
+      applyMetadata(),
+    ]);
+    const [{ size }] = await Promise.all([
+      fstat(sftp, opened),
+      value((done) => sftp.ext_openssh_fsync(opened, done)).catch(() => {}),
+    ]);
     if (size !== sent.size) throw new Error(`only ${size} of ${sent.size} bytes were stored`);
     await closeHandle();
     return sent;
@@ -217,7 +233,7 @@ async function upload(
       guard.check();
       const current = await open(sftp, target, 'r');
       try {
-        await create(backupTemp, readAll(sftp, current, previous.size, guard), previous);
+        await create(backupTemp, readAll(sftp, current, previous.size, guard, window), previous);
       } finally {
         await close(sftp, current).catch(() => {});
       }
@@ -283,6 +299,7 @@ async function download(
   approved: RemoteFileStat,
   write: (chunk: Buffer) => Promise<void>,
   limits: TransferLimits,
+  window: () => number,
   onProgress?: (bytes: number) => void,
 ): Promise<{ changed: boolean }> {
   const guard = new TransferGuard(limits);
@@ -292,7 +309,7 @@ async function download(
     const before = await fstat(sftp, handle);
     if (!before.isFile()) throw new Error(`${path} is not a regular file`);
     if (before.size < approved.size) throw new Error(`${path} became shorter during approval`);
-    for await (const chunk of readAll(sftp, handle, approved.size, guard)) {
+    for await (const chunk of readAll(sftp, handle, approved.size, guard, window)) {
       await write(chunk);
       guard.check();
       onProgress?.(chunk.length);
@@ -317,31 +334,36 @@ async function list(
   const work = async (): Promise<FileTree<RemoteFileStat>> => {
     const tree: FileTree<RemoteFileStat> = { directories: [], files: [], skipped: 0 };
     let entries = 0;
-    // `directories` grows while it is walked, so every level is read.
-    for (const directory of (function* () {
-      yield '';
-      yield* tree.directories;
-    })()) {
-      const found = await value<{ filename: string; attrs: Stats }[]>((done) =>
-        sftp.readdir(directory ? `${root}/${directory}` : root, done),
-      );
-      guard.check();
-      guard.progress();
-      for (const { filename, attrs } of found) {
-        if (filename === '.' || filename === '..') continue;
-        if (++entries > maxEntries) throw tooManyEntries(root, maxEntries);
-        const path = directory ? `${directory}/${filename}` : filename;
-        if (!isUsableName(filename)) tree.skipped++;
-        else if (attrs.isDirectory()) tree.directories.push(path);
-        else if (attrs.isFile()) {
-          tree.files.push({
-            path,
-            size: attrs.size,
-            mtimeMs: attrs.mtime * 1000,
-            executable: (attrs.mode & 0o100) !== 0,
-          });
-        } else tree.skipped++;
+    // One level at a time, so the order does not depend on which answer comes first.
+    for (let level = ['']; level.length > 0; ) {
+      const listings = await mapLimit(level, DIRECTORIES_AT_ONCE, async (directory) => {
+        guard.check();
+        const found = await value<{ filename: string; attrs: Stats }[]>((done) =>
+          sftp.readdir(directory ? `${root}/${directory}` : root, done),
+        );
+        guard.progress();
+        entries += found.filter(({ filename }) => filename !== '.' && filename !== '..').length;
+        if (entries > maxEntries) throw tooManyEntries(root, maxEntries);
+        return { directory, found };
+      });
+      level = [];
+      for (const { directory, found } of listings) {
+        for (const { filename, attrs } of found) {
+          if (filename === '.' || filename === '..') continue;
+          const path = directory ? `${directory}/${filename}` : filename;
+          if (!isUsableName(filename)) tree.skipped++;
+          else if (attrs.isDirectory()) level.push(path);
+          else if (attrs.isFile()) {
+            tree.files.push({
+              path,
+              size: attrs.size,
+              mtimeMs: attrs.mtime * 1000,
+              executable: (attrs.mode & 0o100) !== 0,
+            });
+          } else tree.skipped++;
+        }
       }
+      tree.directories.push(...level);
     }
     return tree;
   };
@@ -358,7 +380,10 @@ function kindOf(stats: Stats | undefined): PathKind {
 /** Transfers as the login user. */
 export class SftpTransfers implements TransferSession {
   /** All of them share one channel. */
-  readonly filesAtOnce = 16;
+  readonly filesAtOnce = FILES_AT_ONCE;
+  private copying = 0;
+  /** Files that are copied side by side share the requests in flight. */
+  private readonly window = (): number => Math.max(1, Math.floor(WINDOW / this.copying));
 
   constructor(
     private readonly sftp: SFTPWrapper,
@@ -367,6 +392,15 @@ export class SftpTransfers implements TransferSession {
     private readonly posixMetadata: boolean,
     private readonly limits: TransferLimits,
   ) {}
+
+  private async copy<T>(work: () => Promise<T>): Promise<T> {
+    this.copying++;
+    try {
+      return await work();
+    } finally {
+      this.copying--;
+    }
+  }
 
   stat(path: string): Promise<RemoteFileStat> {
     return stat(this.sftp, this.sftpPath(path), this.limits);
@@ -378,7 +412,9 @@ export class SftpTransfers implements TransferSession {
     file: ApprovedUpload,
   ): Promise<{ backupPath?: string }> {
     const token = `${process.pid}.${randomBytes(4).toString('hex')}`;
-    return upload(this.sftp, this.sftpPath(path), source, token, this.posixMetadata, this.limits, file);
+    return this.copy(() =>
+      upload(this.sftp, this.sftpPath(path), source, token, this.posixMetadata, this.limits, this.window, file),
+    );
   }
 
   download(
@@ -387,7 +423,9 @@ export class SftpTransfers implements TransferSession {
     write: (chunk: Buffer) => Promise<void>,
     onProgress?: (bytes: number) => void,
   ): Promise<{ changed: boolean }> {
-    return download(this.sftp, this.sftpPath(path), approved, write, this.limits, onProgress);
+    return this.copy(() =>
+      download(this.sftp, this.sftpPath(path), approved, write, this.limits, this.window, onProgress),
+    );
   }
 
   list(path: string, maxEntries: number): Promise<FileTree<RemoteFileStat>> {
@@ -410,10 +448,18 @@ export class SftpTransfers implements TransferSession {
     const guard = new TransferGuard(this.limits);
     return guard.run(
       (async () => {
+        // Side by side within a level: a parent always exists before its children.
+        const levels = new Map<number, string[]>();
         for (const path of paths) {
-          guard.check();
-          await call((done) => this.sftp.mkdir(this.sftpPath(path), { mode: 0o755 }, done));
-          guard.progress();
+          const depth = path.split(/[/\\]/).length;
+          levels.set(depth, [...(levels.get(depth) ?? []), path]);
+        }
+        for (const [, level] of [...levels].sort(([a], [b]) => a - b)) {
+          await mapLimit(level, DIRECTORIES_AT_ONCE, async (path) => {
+            guard.check();
+            await call((done) => this.sftp.mkdir(this.sftpPath(path), { mode: 0o755 }, done));
+            guard.progress();
+          });
         }
       })(),
     );
