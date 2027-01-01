@@ -9,6 +9,10 @@ add_user() {
 # `free` gets the uid that runs the tests, so both sides can use the shared directory.
 add_user free "$OPSH_UID"
 add_user pass "$((OPSH_UID + 1))"
+# RHEL ships it with mode 0000, which root reads only with CAP_DAC_OVERRIDE. The
+# AppArmor profile that Ubuntu applies to PAM's unix_chkpwd, also in containers,
+# denies that, and then sudo fails.
+chmod u+r /etc/shadow
 mkdir -p /etc/sudoers.d /run/sshd
 echo 'free ALL=(ALL) NOPASSWD: ALL' >/etc/sudoers.d/opsh
 echo 'pass ALL=(ALL) ALL' >>/etc/sudoers.d/opsh
