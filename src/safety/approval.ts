@@ -1,6 +1,7 @@
 import type { ApprovalConfig, ApprovalMode, RiskLevel } from '../config/types.js';
 import { UserError } from '../util/errors.js';
 import { formatBytes } from '../util/progress.js';
+import { hasHiddenCharacters } from '../util/terminalText.js';
 import type { HookRegistry } from '../core/hooks.js';
 import type { ApprovalDecision, ApprovalRequest, Approver, Capability, OperationScope } from '../core/types.js';
 import { Redactor } from './redaction.js';
@@ -92,9 +93,6 @@ export interface PlanApprovalResult extends ApprovalDecision {
 const isOrdinaryChange = (risk: RiskLevel, capabilities: readonly Capability[]): boolean =>
   risk === 'modifying' &&
   capabilities.every((capability) => capability === 'exec' || capability === 'priv.escalate');
-
-/** Characters that can make a command look different from what runs. */
-const DECEPTIVE = /[\0-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
 
 const plannedKey = (command: string, sudo: boolean, host: string): string =>
   JSON.stringify([command.trim(), sudo, host]);
@@ -455,7 +453,7 @@ export class ApprovalManager {
       else if (entry.risk === 'read-only' && !entry.capabilities.includes('fs.read.sensitive')) add(sorted.reads);
       else if (!ordinary) add(sorted.asks, entry.risk === 'read-only' ? 'reads a sensitive file' : `${entry.risk}: ${entry.description}`);
       else if (this.redactor.redact(entry.command) !== entry.command) add(sorted.asks, 'contains a redacted value');
-      else if (DECEPTIVE.test(entry.command)) add(sorted.asks, 'contains invisible characters');
+      else if (hasHiddenCharacters(entry.command)) add(sorted.asks, 'contains invisible characters');
       else {
         sorted.authorized.push(index);
         add(sorted.runs, entry.known ? undefined : 'not recognized by opsh, review it closely');

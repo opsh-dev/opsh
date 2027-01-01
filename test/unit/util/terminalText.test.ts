@@ -49,6 +49,19 @@ describe('terminalSafe', () => {
     expect(shown).toBe('safe\\u202espoof\\u200b\\ufeff');
   });
 
+  it('escapes tag characters, blank fillers, and other characters drawn as nothing', () => {
+    expect(terminalSafe('ok\u{e0072}\u{e006d}')).toBe('ok\\u{e0072}\\u{e006d}');
+    expect(terminalSafe('a\u00ad\u034f\u115f\u180e\u3164\uffa0\ufff9\u{e0100}b')).toBe(
+      'a\\xad\\u034f\\u115f\\u180e\\u3164\\uffa0\\ufff9\\u{e0100}b',
+    );
+  });
+
+  it('keeps emoji style selectors and ordinary non-Latin text', () => {
+    for (const text of ['\u26a0\ufe0f disk 91%', '日本語 한국어 العربية', '🚀 café']) {
+      expect(terminalSafe(text)).toBe(text);
+    }
+  });
+
   it('is idempotent', () => {
     const once = terminalSafe('\x1b[31mx\x1b]0;t\x07\r\ny\x9b');
     expect(terminalSafe(once)).toBe(once);
@@ -66,6 +79,10 @@ describe('terminalVisible', () => {
     expect(terminalVisible('echo \u202esafe \u200b')).toBe(
       'echo \\u202esafe \\u200b',
     );
+  });
+
+  it('shows every invisible character, including emoji style selectors', () => {
+    expect(terminalVisible('rm x\ufe0f \u{e0041}\u3164')).toBe('rm x\\ufe0f \\u{e0041}\\u3164');
   });
 });
 

@@ -390,6 +390,16 @@ describe('plan commands', () => {
     expect(asked(approver)).toBe(1);
   });
 
+  it.each(['\u061c', '\u206a', '\u00ad', '\u3164', '\ufe0f', '\u{e0041}'])(
+    'never authorizes a listed command that hides %j',
+    async (hidden) => {
+      const { approvals, approver } = manager({}, forTask);
+      const result = await plan(approvals, [{ ...restart, command: `${restart.command}${hidden}` }]);
+      expect(result.authorized).toEqual([]);
+      expect(approver.requests[0]!.detail).toContain('invisible characters');
+    },
+  );
+
   it('flags an unrecognized command and reports one that was denied earlier', async () => {
     const { approvals, approver } = manager({}, (request) =>
       request.kind === 'plan' ? forTask() : { approved: false, source: 'user' },
