@@ -1,3 +1,4 @@
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -253,9 +254,9 @@ describe('ssh config includes', () => {
         '  ProxyJump gw',
         'Host d',
         '  ProxyCommand none',
-        'Match user x',
+        'Match tagged x',
         '  Port 1',
-        'Match user y',
+        'Match host d exec "touch /tmp/x"',
         '  Port 2',
         'Host *',
         '  ProxyCommand nc %h %p',
@@ -265,7 +266,11 @@ describe('ssh config includes', () => {
     expect(hosts.map((host) => host.proxyJump)).toEqual([undefined, undefined, 'gw', undefined]);
     expect(hosts.map((host) => host.proxyCommand)).toEqual(['ssh -W %h:%p gw', 'nc %h %p', undefined, undefined]);
     expect(hosts.map((host) => host.hostKeyAlias)).toEqual([undefined, 'real-b', undefined, undefined]);
-    expect(warnings).toEqual(['Match blocks are not supported; their settings were ignored']);
+    expect(hosts.map((host) => host.port)).toEqual([22, 22, 22, 22]);
+    expect(warnings).toEqual([
+      '"Match tagged x" was skipped with its settings: the condition "tagged" is not supported',
+      '"Match host d exec "touch /tmp/x"" was skipped with its settings: the condition "exec" is not supported',
+    ]);
   });
 
   it('keeps a ProxyCommand exactly as written and skips an unusable HostKeyAlias', async () => {
@@ -296,9 +301,36 @@ describe('ssh config includes', () => {
     expect(skipped).toEqual(['*.lan']);
   });
 
-  it('ignores includes inside Match blocks', async () => {
-    const { hosts } = await importHome({ config: 'Match all\n  Include inc\nHost web\n', inc: 'Host hidden\n' });
-    expect(hosts.map((host) => host.name)).toEqual(['web']);
+  it('reads includes inside Match blocks only where the block applies', async () => {
+    const { hosts } = await importHome({
+      config: 'Match all\n  Include a\nMatch originalhost web\n  Include b\nMatch exec true\n  Include c\nHost web\n',
+      a: 'Host shown\n',
+      b: 'Port 2222\nHost never\n',
+      c: 'Host hidden\n',
+    });
+    const { username } = os.userInfo();
+    expect(summary(hosts)).toEqual([`${username}@shown:22`, `${username}@web:2222`]);
+  });
+
+  it('applies keys and jump hosts from Match blocks', async () => {
+    const { ssh, hosts, skipped, warnings } = await importHome({
+      config: 'Host web\n  HostName 10.0.0.5\nHost db\nMatch host 10.0.0.*\n  IdentityFile ~/.ssh/k\n  ProxyJump gw\n',
+      k: 'key',
+    });
+    expect(hosts[0]).toMatchObject({ proxyJump: 'gw', auth: { type: 'key', keyPath: path.join(ssh, 'k') } });
+    expect(hosts[1]?.proxyJump).toBeUndefined();
+    expect(hosts[1]?.auth).toEqual({ type: 'agent' });
+    expect({ skipped, warnings }).toEqual({ skipped: [], warnings: [] });
+  });
+
+  it.each([
+    ['Match', 'it has no condition'],
+    ['Match host', '"host" needs a value'],
+    ['Match all host web', '"all" must be the last condition'],
+  ])('skips the invalid line %j with a warning', async (line, reason) => {
+    const { hosts, warnings } = await importHome({ config: `Host web\n${line}\n  Port 99\n` });
+    expect(hosts[0]?.port).toBe(22);
+    expect(warnings).toEqual([`"${line}" was skipped with its settings: ${reason}`]);
   });
 
   it('warns about loops and unsupported paths without failing', async () => {
@@ -318,5 +350,47 @@ describe('ssh config includes', () => {
     const { hosts, warnings } = await importHome(files);
     expect(hosts.map((host) => host.name)).toContain('web');
     expect(warnings).toContain('only the first 500 included files were read');
+  });
+});
+
+describe.skipIf(spawnSync('ssh', ['-V']).status !== 0)('ssh config import compared with ssh -G', () => {
+  const me = os.userInfo().username;
+  it.each([
+    'Host web\n HostName 10.0.0.5\nMatch host 10.0.0.5\n User a',
+    'Match host 10.0.0.5\n User a\nHost web\n HostName 10.0.0.5',
+    'Host web\n HostName 10.0.0.5\nMatch host web\n User a',
+    'Host web\nMatch host web\n User a\n HostName x\nMatch host x\n Port 99',
+    'Host web\n HostName %h.example.com\nMatch host *.example.com\n Port 99',
+    'Host web\n User bob\nMatch user bob\n Port 99',
+    'Host web\n User bob\nMatch user BOB\n Port 99',
+    'Match user bob\n Port 99\nHost web\n User bob',
+    `Match user ${me}\n Port 99\nHost web\n User bob`,
+    `Host web\n User bob\nMatch localuser ${me}\n Port 99`,
+    'Host web\nMatch localuser nobody-here\n Port 99',
+    'Host web\nMatch originalhost foo,web host !bar,*\n Port 99',
+    'Host web\nMatch host !bar\n Port 99',
+    'Host web\nMatch !host bar\n Port 99',
+    'Host web\nMatch !host web\n Port 99',
+    'Host web\nMatch HOST=WEB\n Port 99',
+    'Host web\nMatch host web all # note\n Port 99',
+    'Host web\nMatch !all\n Port 99',
+    'Host web\nMatch all\n Port 99\nMatch all\n Port 98',
+    // The rest of a block after an Include still belongs to it, whatever the included file set.
+    'Host web\nMatch host web\n Include DIR/inc\n Port 99',
+    'Host web\nMatch host other\n Include DIR/inc\n Port 99',
+  ])('%j', async (text) => {
+    const file = await tempConfig('');
+    const dir = path.dirname(file);
+    await fs.writeFile(path.join(dir, 'inc'), 'HostName moved\nMatch host moved\n User inner\n', { mode: 0o600 });
+    await fs.writeFile(file, `${text.replace('DIR', dir)}\n`, { mode: 0o600 });
+    const output = execFileSync('ssh', ['-G', '-F', file, 'web'], { encoding: 'utf8' });
+    const expected = (key: string) => new RegExp(`^${key} (.*)$`, 'm').exec(output)?.[1];
+    const { hosts, warnings } = await importSshConfig(file);
+    expect(warnings).toEqual([]);
+    expect(hosts.find((host) => host.name === 'web')).toMatchObject({
+      address: expected('hostname'),
+      user: expected('user'),
+      port: Number(expected('port')),
+    });
   });
 });

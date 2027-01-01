@@ -5,10 +5,19 @@ import { expandHome, sshConfigPath } from '../util/paths.js';
 import { isHostKeyAlias } from './hostKeyAlias.js';
 import type { AuthMethod, HostConfig } from './types.js';
 
+/** One supported criterion of a Match line. */
+interface MatchCondition {
+  attribute: 'all' | 'host' | 'originalhost' | 'user' | 'localuser';
+  negated: boolean;
+  patterns: string[];
+}
+
 interface Block {
   patterns: string[];
-  /** Host patterns around the Include that brought this block in; all must match. */
-  within: string[][];
+  /** Conditions of a Match block; all must hold. */
+  match?: MatchCondition[];
+  /** The block around the Include that brought this one in, or that this one continues. It must apply too. */
+  parent?: Block;
   options: Map<string, string[]>;
   /** Not a `Host` line of its own: the start of an included file, or the rest of a block after an Include. */
   continued?: boolean;
@@ -70,13 +79,14 @@ interface ParseState {
 /**
  * Parse the useful subset of OpenSSH config syntax, reading `Include` files in
  * place. Problems with an included file are reported in `warnings` and never
- * fail the parse. Match blocks are ignored.
+ * fail the parse, and so are Match blocks with an unsupported condition, which
+ * are ignored.
  */
 export async function parseSshConfig(
   text: string,
   options: { file?: string; warnings?: string[] } = {},
 ): Promise<Block[]> {
-  const root: Block = { patterns: ['*'], within: [], options: new Map() };
+  const root: Block = { patterns: ['*'], options: new Map() };
   const state: ParseState = {
     blocks: [root],
     warnings: options.warnings ?? [],
@@ -89,24 +99,31 @@ export async function parseSshConfig(
 
 /** Parse one file whose leading options belong to `start`. */
 async function parseInto(text: string, start: Block, state: ParseState): Promise<void> {
-  // Undefined inside a Match block, whose content is ignored.
+  // Undefined inside an unsupported Match block, whose content is ignored.
   let current: Block | undefined = start;
   for (const rawLine of text.split(/\r?\n/)) {
     const line = stripComment(rawLine).trim();
     if (!line) continue;
-    const match = /^([A-Za-z][A-Za-z0-9]*)\s*(?:=|\s)\s*(.*)$/.exec(line);
+    // A Match without conditions is invalid, but must still end the block above it.
+    const match = /^([A-Za-z][A-Za-z0-9]*)\s*(?:=|\s)\s*(.*)$/.exec(line) ?? /^(match)$/i.exec(line);
     if (!match) continue;
     const key = match[1]!.toLowerCase();
     const values = key === 'proxycommand' ? [rawProxyCommand(rawLine)] : tokenize(match[2] ?? '');
     if (key === 'host') {
-      current = { patterns: values, within: start.within, options: new Map() };
+      current = { patterns: values, parent: start, options: new Map() };
       state.blocks.push(current);
       continue;
     }
     if (key === 'match') {
-      // Importing conditional hosts is surprising.
-      state.warnings.push('Match blocks are not supported; their settings were ignored');
-      current = undefined;
+      const conditions = parseMatch(values);
+      if (typeof conditions === 'string') {
+        // Guessing could import a wrong user or key, and `exec` would run a command.
+        state.warnings.push(`"${line}" was skipped with its settings: ${conditions}`);
+        current = undefined;
+        continue;
+      }
+      current = { patterns: ['*'], match: conditions, parent: start, options: new Map() };
+      state.blocks.push(current);
       continue;
     }
     if (!current) continue;
@@ -117,13 +134,36 @@ async function parseInto(text: string, start: Block, state: ParseState): Promise
         }
       }
       // Later options of this block rank after the included ones.
-      current = { ...current, options: new Map(), continued: true };
+      current = { patterns: ['*'], parent: current, options: new Map(), continued: true };
       state.blocks.push(current);
       continue;
     }
     const existing = current.options.get(key) ?? [];
     current.options.set(key, [...existing, ...values]);
   }
+}
+
+/** The conditions of a Match line, or why opsh cannot use it. */
+function parseMatch(args: string[]): MatchCondition[] | string {
+  const conditions: MatchCondition[] = [];
+  for (let index = 0; index < args.length; index++) {
+    const [, not, name, inline] = /^(!?)([^=]*)(?:=(.*))?$/s.exec(args[index]!)!;
+    const attribute = name!.toLowerCase();
+    const negated = not === '!';
+    if (attribute === 'all') {
+      if (inline !== undefined || index < args.length - 1) return '"all" must be the last condition';
+      conditions.push({ attribute, negated, patterns: [] });
+    } else if (
+      attribute === 'host' || attribute === 'originalhost' || attribute === 'user' || attribute === 'localuser'
+    ) {
+      const value = inline ?? args[++index];
+      if (!value) return `"${attribute}" needs a value`;
+      conditions.push({ attribute, negated, patterns: value.split(',') });
+    } else {
+      return `the condition "${attribute}" is not supported`;
+    }
+  }
+  return conditions.length > 0 ? conditions : 'it has no condition';
 }
 
 async function parseIncluded(file: string, parent: Block, state: ParseState): Promise<void> {
@@ -156,7 +196,7 @@ async function parseIncluded(file: string, parent: Block, state: ParseState): Pr
   // Everything in the file applies only where the including block does.
   const start: Block = {
     patterns: ['*'],
-    within: [...parent.within, parent.patterns],
+    parent,
     options: new Map(),
     continued: true,
   };
@@ -217,7 +257,7 @@ function wildcardPattern(segment: string): RegExp {
   }
 }
 
-function globMatches(pattern: string, value: string): boolean {
+function globMatches(pattern: string, value: string, flags = 'i'): boolean {
   const source = pattern
     .split('')
     .map((char) => {
@@ -226,33 +266,57 @@ function globMatches(pattern: string, value: string): boolean {
       return char.replace(/[.+^${}()|[\]\\]/g, '\\$&');
     })
     .join('');
-  return new RegExp(`^${source}$`, 'i').test(value);
+  return new RegExp(`^${source}$`, flags).test(value);
 }
 
-/** Whether a Host block applies to `alias`, honoring `!` negations. */
-function hostMatches(patterns: string[], alias: string): boolean {
+/** Whether a pattern list matches, honoring `!` negations. Host names ignore case; pass no flags for users. */
+function listMatches(patterns: string[], value: string, flags = 'i'): boolean {
   let matched = false;
   for (const pattern of patterns) {
     if (pattern.startsWith('!')) {
-      if (globMatches(pattern.slice(1), alias)) return false;
-    } else if (globMatches(pattern, alias)) {
+      if (globMatches(pattern.slice(1), value, flags)) return false;
+    } else if (globMatches(pattern, value, flags)) {
       matched = true;
     }
   }
   return matched;
 }
 
-/** Whether a block applies to `alias`, including the blocks that included it. */
-function blockApplies(block: Block, alias: string): boolean {
-  return [...block.within, block.patterns].every((patterns) => hostMatches(patterns, alias));
+/**
+ * The blocks that apply to `alias`, in reading order. Like OpenSSH, a Match
+ * condition sees only the HostName and User set above it, and is decided once:
+ * a later setting never changes whether an earlier block applied.
+ */
+function blocksFor(blocks: Block[], alias: string): Block[] {
+  const applied = new Set<Block>();
+  const holds = ({ attribute, negated, patterns }: MatchCondition): boolean => {
+    const found = [...applied];
+    const matched =
+      attribute === 'all' ||
+      (attribute === 'host' && listMatches(patterns, addressOf(found, alias))) ||
+      (attribute === 'originalhost' && listMatches(patterns, alias)) ||
+      (attribute === 'user' && listMatches(patterns, option(found, 'user') ?? os.userInfo().username, '')) ||
+      (attribute === 'localuser' && listMatches(patterns, os.userInfo().username, ''));
+    return matched !== negated;
+  };
+  for (const block of blocks) {
+    if (block.parent && !applied.has(block.parent)) continue;
+    if (block.match ? block.match.every(holds) : listMatches(block.patterns, alias)) applied.add(block);
+  }
+  return [...applied];
 }
 
-function option(blocks: Block[], key: string, alias: string): string | undefined {
+/** The address of `alias`: its HostName with `%h` expanded, or the alias itself. */
+function addressOf(applied: Block[], alias: string): string {
+  const hostname = option(applied, 'hostname');
+  return (hostname && expandTokens(hostname, { h: alias })) ?? hostname ?? alias;
+}
+
+function option(applied: Block[], key: string): string | undefined {
   // OpenSSH applies the first value it finds while walking the file top to
   // bottom. The pseudo-block at index 0 holds options before the first Host.
-  // Crucially, a non-matching Host block must never contribute values.
-  for (const block of blocks) {
-    if (!blockApplies(block, alias)) continue;
+  // Crucially, a block that does not apply must never contribute values.
+  for (const block of applied) {
     const values = block.options.get(key);
     if (values?.length) return values[0];
   }
@@ -260,9 +324,8 @@ function option(blocks: Block[], key: string, alias: string): string | undefined
 }
 
 /** OpenSSH uses whichever of ProxyJump and ProxyCommand it reads first, even when that one is `none`. */
-function firstProxy(blocks: Block[], alias: string): { key: string; value: string } | undefined {
-  for (const block of blocks) {
-    if (!blockApplies(block, alias)) continue;
+function firstProxy(applied: Block[]): { key: string; value: string } | undefined {
+  for (const block of applied) {
     // Options keep the order in which the block sets them.
     for (const [key, values] of block.options) {
       if ((key !== 'proxyjump' && key !== 'proxycommand') || !values[0]) continue;
@@ -273,8 +336,8 @@ function firstProxy(blocks: Block[], alias: string): { key: string; value: strin
 }
 
 /** Every value of an option that accumulates, such as IdentityFile, in reading order. */
-function allOptions(blocks: Block[], key: string, alias: string): string[] {
-  return blocks.filter((block) => blockApplies(block, alias)).flatMap((block) => block.options.get(key) ?? []);
+function allOptions(applied: Block[], key: string): string[] {
+  return applied.flatMap((block) => block.options.get(key) ?? []);
 }
 
 /** Expand `%` tokens in one pass. Undefined when the value uses one opsh does not know. */
@@ -320,7 +383,7 @@ export async function importSshConfig(file = sshConfigPath()): Promise<ImportRes
   const seen = new Set<string>();
   const severalKeys: string[] = [];
   for (const [index, block] of blocks.entries()) {
-    if (index === 0 || block.continued) continue;
+    if (index === 0 || block.continued || block.match) continue;
     if (block.patterns.length === 0) continue;
     if (block.patterns.some((pattern) => /[*?!]/.test(pattern))) {
       skipped.push(block.patterns.join(' '));
@@ -328,13 +391,13 @@ export async function importSshConfig(file = sshConfigPath()): Promise<ImportRes
     }
     for (const alias of block.patterns) {
       if (!alias || seen.has(alias)) continue;
-      // A Host inside a file included by another Host block may never apply.
-      if (!blockApplies(block, alias)) continue;
+      const applied = blocksFor(blocks, alias);
+      // A Host inside a file included by another Host or Match block may never apply.
+      if (!applied.includes(block)) continue;
       seen.add(alias);
-      const hostname = option(blocks, 'hostname', alias);
-      const address = (hostname && expandTokens(hostname, { h: alias })) ?? hostname ?? alias;
-      const user = option(blocks, 'user', alias) ?? os.userInfo().username;
-      const configuredPort = Number(option(blocks, 'port', alias) ?? '22');
+      const address = addressOf(applied, alias);
+      const user = option(applied, 'user') ?? os.userInfo().username;
+      const configuredPort = Number(option(applied, 'port') ?? '22');
       const port = Number.isFinite(configuredPort) && configuredPort > 0 ? configuredPort : 22;
       const tokens = {
         d: os.homedir(),
@@ -345,7 +408,7 @@ export async function importSshConfig(file = sshConfigPath()): Promise<ImportRes
         u: os.userInfo().username,
       };
       const identities: string[] = [];
-      for (const value of allOptions(blocks, 'identityfile', alias)) {
+      for (const value of allOptions(applied, 'identityfile')) {
         if (value.toLowerCase() === 'none') continue;
         const expanded = value.includes('${') ? undefined : expandTokens(value, tokens);
         if (expanded === undefined) {
@@ -359,8 +422,8 @@ export async function importSshConfig(file = sshConfigPath()): Promise<ImportRes
       for (const identity of new Set(identities)) if (await fileExists(identity)) existing.push(identity);
       if (existing.length > 1) severalKeys.push(alias);
       const identity = existing[0] ?? identities[0];
-      const proxy = firstProxy(blocks, alias);
-      const keyAlias = option(blocks, 'hostkeyalias', alias);
+      const proxy = firstProxy(applied);
+      const keyAlias = option(applied, 'hostkeyalias');
       const usableAlias = keyAlias !== undefined && isHostKeyAlias(keyAlias);
       if (keyAlias && !usableAlias) warnings.push(`HostKeyAlias ${keyAlias} of ${alias} was skipped: it is not a plain name`);
       const auth: AuthMethod = identity
