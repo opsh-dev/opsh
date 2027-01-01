@@ -25,7 +25,10 @@ export async function killRecordedRun(
 ): Promise<KillOutcome> {
   if (record.sudo) {
     const listed = await exec(elapsedCommand(record.pid), { timeoutMs: KILL_TIMEOUT_MS });
-    if (listed.exitCode === null) throw new Error(`opsh: could not list processes on ${record.host}`);
+    // Without a working `ps` the list is empty, which must not read as "gone".
+    if (listed.exitCode !== 0) {
+      throw new Error(`opsh: could not list processes on ${record.host}; the command may still be running (is ps installed?)`);
+    }
     const elapsed = parseElapsed(listed.stdout, record.pid);
     if (elapsed === undefined) return { status: 'gone' };
     const expected = (now - Date.parse(record.startedAt)) / 1000;
