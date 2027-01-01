@@ -50,6 +50,16 @@ async function waitForPort(port: number, child: ChildProcess, logFile: string): 
   throw new Error(`sshd did not listen on port ${port}`);
 }
 
+/** Set by `npm run test:hosts`: tests use this disposable host instead of starting their own sshd. */
+export const externalHost = process.env.OPSH_TEST_HOST_PORT
+  ? {
+      port: Number(process.env.OPSH_TEST_HOST_PORT),
+      user: 'free',
+      key: process.env.OPSH_TEST_KEY!,
+      knownHosts: process.env.OPSH_TEST_KNOWN_HOSTS!,
+    }
+  : undefined;
+
 export class LocalSshd {
   private child?: ChildProcess;
   private constructor(
@@ -63,6 +73,11 @@ export class LocalSshd {
   ) {}
 
   static async create(options: { path?: string; sftpArgs?: string } = {}): Promise<LocalSshd> {
+    if (externalHost) {
+      const { port, key, knownHosts } = externalHost;
+      const [, type, base64] = (await fs.readFile(knownHosts, 'utf8')).trim().split(' ');
+      return new LocalSshd(path.dirname(key), port, type!, base64!, key, key, knownHosts);
+    }
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-sshd-'));
     const hostKey = path.join(dir, 'host_ed25519');
     const userKey = path.join(dir, 'user_ed25519');
@@ -117,7 +132,7 @@ ${options.path ? `SetEnv PATH=${options.path}\n` : ''}`,
   }
 
   get user(): string {
-    return os.userInfo().username;
+    return externalHost?.user ?? os.userInfo().username;
   }
 
   hostConfig(name = 'local', patch: Partial<HostConfig> = {}): HostConfig {
