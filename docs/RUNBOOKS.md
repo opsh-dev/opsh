@@ -227,7 +227,15 @@ The summary lists the hosts that are done, failed, stopped partway, and not star
 opsh runbook run deploy --resume task_20260102030405_1a2b3c4d --allow-modifying
 ```
 
-A resumed run skips the hosts that are done and runs the others **from the first step**, so steps should be safe to repeat. It keeps the target, variables, and rollout settings of the earlier run; `--set`, `--batch`, `--max-failures`, and `--pause` override them. Approvals, `--mode`, and `--allow-*` flags are never carried over, and secret variables are resolved again. Always use the id of the latest attempt, because it also knows the hosts finished by earlier ones.
+A resumed run skips the hosts that are done and runs the others **from the first step**, so steps should be safe to repeat. It keeps the target, variables, and rollout settings of the earlier run; `--set`, `--batch`, `--max-failures`, and `--pause` override them. Approvals, `--mode`, and `--allow-*` flags are never carried over, and secret variables are resolved again. Always use the id of the latest attempt, because it also knows the hosts finished by earlier ones. `--resume latest` finds it for you.
+
+opsh saves the progress before and after every batch, so a run can also be resumed when opsh crashed, was killed, or lost power. The batch it was working on counts as stopped partway. A run whose process is still alive cannot be resumed.
+
+A command that was running at that moment may still be running on its host. Resuming names such commands, with the `opsh runs kill` command that stops each one, but does not wait for them. Check first with `--dry-run`:
+
+```bash
+opsh runbook run deploy --resume latest --dry-run
+```
 
 Resume is refused when the runbook's steps or variables changed, or when a host of the target is no longer in the inventory. A variable whose saved value was redacted must be passed again with `--set`.
 
@@ -355,7 +363,7 @@ Do not put secrets in runbook YAML or ordinary variable values. Redaction of tho
 
 - Steps and batches are sequential: no parallel groups, loops, or dependency graph. The only condition is `when`, based on the previous step's result on the same host.
 - No desired-state management and no automatic idempotency. A restart step runs every time.
-- A rollout can be resumed only after opsh recorded its end. If the task server itself is killed mid-run, check the audit log for the hosts it reached.
+- After a crash, resuming repeats the whole interrupted batch, also on hosts that had finished their steps. Without Linux process start times, on macOS and Windows, a run also counts as alive when another program reused its process id; use `--target` with the remaining hosts then.
 - No rollback engine. File writes keep their normal `.opsh.bak` behavior, but runbooks do not coordinate multi-step rollback.
 - Variables are literal shell values. If a command needs a variable to be a command fragment or a list of options, keep that fixed in the runbook.
 - A step has one command. Use a pipeline when the output needs shaping; do not join independent steps with `;`.
