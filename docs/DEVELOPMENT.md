@@ -148,7 +148,7 @@ npm run test:hosts                    # debian, alpine, rocky, and slow
 npm run test:hosts -- alpine rocky    # only these
 ```
 
-`slow` is Debian behind a link that adds 50 ms each way. Run this after changing SSH, sudo, file tool, or transfer code; CI runs every host except `debian`, which `slow` and the main job already cover; use it locally to tell whether a `slow` failure comes from the delay. To add a distribution, add it to `TARGETS` in `scripts/test-hosts.mjs`. macOS, Windows, and vendor targets are not covered.
+`slow` is Debian behind a link that adds 50 ms each way. Run this after changing SSH, sudo, file tool, or transfer code; CI runs only `alpine` and `rocky`, which differ most from its Ubuntu runner. Run `slow` yourself after changing transfer or connection code; if it fails, `debian` tells whether the delay is the cause. To add a distribution, add it to `TARGETS` in `scripts/test-hosts.mjs`. macOS, Windows, and vendor targets are not covered.
 
 ### Docker fixture
 
