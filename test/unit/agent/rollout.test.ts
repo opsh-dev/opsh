@@ -1,5 +1,19 @@
-import { describe, expect, it } from 'vitest';
-import { hostsByName, parseBatches, planBatches, resumeVariables, runbookDigest, type SavedRollout } from '../../../src/agent/rollout.js';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  hostsByName,
+  latestRollout,
+  loadRollout,
+  parseBatches,
+  planBatches,
+  resumeVariables,
+  runbookDigest,
+  wasInterrupted,
+  type SavedRollout,
+} from '../../../src/agent/rollout.js';
+import { processIdentity } from '../../../src/util/process.js';
 import { parseRunbook } from '../../../src/agent/runbooks.js';
 import { rolloutFromFlags } from '../../../src/cli/commands/runbook.js';
 import { runRequestSchema } from '../../../src/protocol/schema.js';
@@ -60,6 +74,8 @@ describe('rollout settings', () => {
 
 describe('resume', () => {
   const saved = (patch: Partial<SavedRollout['rollout']> = {}): SavedRollout => ({
+    id: 'task_1',
+    status: 'failed',
     targetExpression: 'tag:web',
     targetHosts: ['a', 'b'],
     rollout: {
@@ -74,6 +90,40 @@ describe('resume', () => {
       notStarted: [],
       ...patch,
     },
+  });
+
+  describe('from a task file', () => {
+    let dir: string;
+    beforeEach(async () => {
+      dir = await fs.mkdtemp(path.join(os.tmpdir(), 'opsh-rollout-'));
+    });
+    afterEach(() => fs.rm(dir, { recursive: true, force: true }));
+    const write = (id: string, patch: object = {}): Promise<void> =>
+      fs.writeFile(path.join(dir, `${id}.json`), JSON.stringify({ ...saved(), id, ...patch }));
+
+    it('refuses a run that is still going, but not one whose process died', async () => {
+      await write('task_1', { status: 'running', owner: processIdentity() });
+      await expect(loadRollout('task_1', dir)).rejects.toThrow(`still running in process ${process.pid}`);
+      await write('task_1', { status: 'running', owner: { pid: 2 ** 30 } });
+      expect(wasInterrupted(await loadRollout('task_1', dir))).toBe(true);
+      await write('task_1', { owner: undefined });
+      expect(wasInterrupted(await loadRollout('task_1', dir))).toBe(false);
+    });
+
+    it.skipIf(process.platform !== 'linux')('is not fooled by a process that reused the pid', async () => {
+      await write('task_1', { status: 'running', owner: { pid: process.pid, start: '1-00000000' } });
+      expect(wasInterrupted(await loadRollout('task_1', dir))).toBe(true);
+    });
+
+    it('finds the newest rolling run of a runbook', async () => {
+      await write('task_20260101000000_a');
+      await write('task_20260102000000_a');
+      await write('task_20260103000000_a', { rollout: saved({ runbookId: 'other' }).rollout });
+      await write('task_20260104000000_a', { rollout: undefined });
+      await fs.writeFile(path.join(dir, 'task_20260105000000_a.json'), '{"ro');
+      expect(await latestRollout('deploy', dir)).toBe('task_20260102000000_a');
+      await expect(latestRollout('missing', dir)).rejects.toThrow('no rolling run');
+    });
   });
 
   it('keeps the variables of the first run and accepts overrides', () => {

@@ -15,11 +15,13 @@ import {
 } from '../../agent/runbooks.js';
 import {
   hostsByName,
+  latestRollout,
   loadRollout,
   parseBatches,
   planBatches,
   resumeVariables,
   rolloutSchema,
+  wasInterrupted,
   type RunbookRollout,
   type SavedRollout,
 } from '../../agent/rollout.js';
@@ -29,6 +31,8 @@ import { createServices } from '../../agent/services.js';
 import { detectionFailureMessage } from '../../core/targetRuntime.js';
 import { HEADLESS_SCHEMA_VERSION } from '../../protocol/headless.js';
 import { isApprovalMode } from '../../safety/modes.js';
+import { RunJournal } from '../../tools/runs/journal.js';
+import { isTerminalStatus } from '../../tools/runs/supervisor.js';
 import { projectRunbooksDir, runbooksDir, tasksDir } from '../../util/paths.js';
 import { fail } from '../../startup.js';
 import { UserError } from '../../util/errors.js';
@@ -139,6 +143,24 @@ function writeRunbookValidation(
   for (const line of report.stdout) process.stdout.write(`${line}\n`);
 }
 
+/** opsh died during that run: say where it was, and what it may have left running. */
+async function warnInterrupted(saved: SavedRollout): Promise<void> {
+  const { partial } = saved.rollout;
+  process.stderr.write(
+    `opsh: warning: ${saved.id} was interrupted${
+      partial.length > 0 ? ` during the batch ${partial.join(', ')}, which runs again from the first step` : ' between batches'
+    }.\n`,
+  );
+  const open = (await new RunJournal().list()).filter(
+    (run) => run.taskId === saved.id && (run.status === 'interrupted' || !isTerminalStatus(run.status)),
+  );
+  for (const run of open) {
+    process.stderr.write(
+      `opsh: warning: its command may still be running on ${run.host}; stop it with: opsh runs kill ${run.id} --yes\n`,
+    );
+  }
+}
+
 /** Combine `--batch`, `--max-failures`, and `--pause` with the rollout of the file or the resumed task. */
 export function rolloutFromFlags(
   flags: ReadonlyMap<string, string | true>,
@@ -242,10 +264,12 @@ export async function cmdRunbook(args: string[]): Promise<void> {
   let saved: SavedRollout | undefined;
   const resumeFlag = flags.get('resume');
   if (resumeFlag !== undefined) {
-    if (typeof resumeFlag !== 'string') fail('opsh: --resume requires a task id.');
+    if (typeof resumeFlag !== 'string') fail('opsh: --resume requires a task id, or "latest".');
     if (flags.has('target')) fail('opsh: --resume uses the hosts of the earlier task; leave out --target.');
     try {
-      saved = await loadRollout(resumeFlag, tasksDir());
+      const taskId = resumeFlag === 'latest' ? await latestRollout(runbook.id, tasksDir()) : resumeFlag;
+      saved = await loadRollout(taskId, tasksDir());
+      if (wasInterrupted(saved)) await warnInterrupted(saved);
     } catch (error) {
       fail(`opsh: ${(error as Error).message}`);
     }

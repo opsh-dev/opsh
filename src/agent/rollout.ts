@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { HostConfig } from '../config/types.js';
 import type { RolloutRecord } from '../core/types.js';
 import { UserError } from '../util/errors.js';
+import { isSameProcessAlive } from '../util/process.js';
 import type { RunbookDocument } from './runbooks.js';
 
 const PERCENT = /^(?:100|[1-9]\d?)%$/;
@@ -121,6 +122,9 @@ export function formatRolloutSummary(taskId: string, record: RolloutRecord, outc
 const hostNames = z.array(z.string().min(1));
 const failures = z.array(z.object({ host: z.string().min(1), step: z.string() }));
 const savedTaskSchema = z.object({
+  id: z.string(),
+  status: z.string(),
+  owner: z.object({ pid: z.number(), start: z.string().optional() }).optional(),
   targetExpression: z.string(),
   targetHosts: hostNames.min(1),
   rollout: z.object({
@@ -146,7 +150,7 @@ export async function loadRollout(taskId: string, dir: string): Promise<SavedRol
     raw = JSON.parse(await fs.readFile(path.join(dir, `${taskId}.json`), 'utf8'));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      throw new UserError(`task "${taskId}" was not found; it may still be running`);
+      throw new UserError(`task "${taskId}" was not found; a run is saved when its first batch starts`);
     }
     throw new UserError(`task "${taskId}" could not be read: ${(error as Error).message}`);
   }
@@ -155,8 +159,33 @@ export async function loadRollout(taskId: string, dir: string): Promise<SavedRol
   }
   const parsed = savedTaskSchema.safeParse(raw);
   if (!parsed.success) throw new UserError(`task "${taskId}" has an unreadable rollout record`);
+  const { status, owner } = parsed.data;
+  if (status === 'running' && owner && isSameProcessAlive(owner)) {
+    throw new UserError(
+      `task "${taskId}" is still running in process ${owner.pid}; wait for it or cancel it first. ` +
+        'If that process is not opsh, run the remaining hosts with --target instead of --resume',
+    );
+  }
   return parsed.data;
 }
+
+/** The newest rolling run of a runbook, for `--resume latest`. */
+export async function latestRollout(runbookId: string, dir: string): Promise<string> {
+  const files = await fs.readdir(dir).catch((): string[] => []);
+  // Task ids start with their time.
+  for (const file of files.filter((name) => /^task_\w+\.json$/.test(name)).sort().reverse()) {
+    try {
+      const task = JSON.parse(await fs.readFile(path.join(dir, file), 'utf8')) as Partial<SavedRollout> | null;
+      if (task?.rollout?.runbookId === runbookId) return file.slice(0, -'.json'.length);
+    } catch {
+      // An unreadable file is not a run that could be resumed.
+    }
+  }
+  throw new UserError(`no rolling run of runbook "${runbookId}" was found`);
+}
+
+/** Whether the process died during the rollout, so that its last batch may be half done. */
+export const wasInterrupted = (saved: SavedRollout): boolean => saved.status === 'running';
 
 /** The hosts a saved rollout targeted. All must still exist, or the rest of the rollout would change meaning. */
 export function hostsByName(names: readonly string[], hosts: readonly HostConfig[]): HostConfig[] {

@@ -93,7 +93,7 @@ export const COMMAND_SPECS: readonly CliCommandSpec[] = [
       { command: 'runbook show <id>', summary: 'print one runbook' },
       { command: 'runbook validate [id] [--json]', summary: 'check runbook files without running them' },
       { command: 'runbook run <id> --target <expr> [options]', summary: 'run a saved procedure' },
-      { command: 'runbook run <id> --resume <task-id>', summary: 'finish a rolling run on the remaining hosts' },
+      { command: 'runbook run <id> --resume <task-id>|latest', summary: 'finish a rolling run on the remaining hosts' },
     ],
     optionGroups: [
       {

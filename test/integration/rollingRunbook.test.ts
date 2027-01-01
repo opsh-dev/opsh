@@ -1,11 +1,11 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LocalSshd } from './fixtures/sshd.js';
 
 const cli = fileURLToPath(new URL('../../src/cli.ts', import.meta.url));
@@ -54,7 +54,7 @@ describe.skipIf(!sshdAvailable)('rolling runbook from the CLI over real SSH', ()
     await fs.rm(home, { recursive: true, force: true });
   });
 
-  async function opsh(...args: string[]): Promise<{ code: number | null; output: string }> {
+  function start(...args: string[]): { child: ChildProcess; done: Promise<{ code: number | null; output: string }> } {
     const env = { ...process.env, HOME: home };
     for (const name of ['CONFIG', 'DATA', 'CACHE', 'STATE']) delete (env as NodeJS.ProcessEnv)[`XDG_${name}_HOME`];
     const child = spawn(process.execPath, ['--import', loader, cli, ...args], {
@@ -65,9 +65,12 @@ describe.skipIf(!sshdAvailable)('rolling runbook from the CLI over real SSH', ()
     let output = '';
     child.stdout.on('data', (chunk: Buffer) => (output += chunk.toString()));
     child.stderr.on('data', (chunk: Buffer) => (output += chunk.toString()));
-    const code = await new Promise<number | null>((resolve) => child.once('exit', resolve));
-    return { code, output };
+    const done = new Promise<{ code: number | null; output: string }>((resolve) =>
+      child.once('close', (code) => resolve({ code, output })),
+    );
+    return { child, done };
   }
+  const opsh = (...args: string[]) => start(...args).done;
   const deployed = async (): Promise<number> =>
     (await fs.readFile(path.join(home, 'log'), 'utf8').catch(() => '')).split('\n').filter(Boolean).length;
 
@@ -97,5 +100,51 @@ describe.skipIf(!sshdAvailable)('rolling runbook from the CLI over real SSH', ()
     expect(resumed.code).toBe(0);
     expect(resumed.output).not.toContain('[web-01]');
     expect(await deployed()).toBe(4);
+  }, 90_000);
+
+  it('resumes after opsh was killed in the middle of a batch', async () => {
+    const file = path.join(home, '.config', 'opsh', 'runbooks', 'slow.yaml');
+    await fs.writeFile(
+      file,
+      YAML.stringify({
+        version: 2,
+        variables: { dir: home },
+        rollout: { batches: [1] },
+        steps: [
+          { name: 'Deploy', command: 'echo deployed >> {{dir}}/log' },
+          // Hangs on the second host until `fixed` exists.
+          {
+            name: 'Verify',
+            command: 'test "$(wc -l < {{dir}}/log)" -ne 2 || test -e {{dir}}/fixed || { touch {{dir}}/hanging; sleep 300; }',
+          },
+        ],
+      }),
+    );
+    const { child, done } = start('runbook', 'run', 'slow', '--target', 'tag:web', '--allow-modifying');
+    await vi.waitFor(() => fs.access(path.join(home, 'hanging')), { timeout: 30_000, interval: 100 });
+
+    const early = await opsh('runbook', 'run', 'slow', '--resume', 'latest', '--allow-modifying');
+    expect(early.code).toBe(1);
+    expect(early.output).toContain(`still running in process ${child.pid}`);
+
+    child.kill('SIGKILL');
+    const taskId = /--resume (task_\w+)/.exec((await done).output)![1]!;
+
+    const check = await opsh('runbook', 'run', 'slow', '--resume', 'latest', '--dry-run');
+    expect(check.output).toContain(`${taskId} was interrupted during the batch web-02`);
+    const runId = /opsh runs kill (run_\w+) --yes/.exec(check.output)![1]!;
+    expect((await opsh('runs', 'kill', runId, '--yes')).code).toBe(0);
+
+    await fs.writeFile(path.join(home, 'fixed'), '');
+    const resumed = await opsh('runbook', 'run', 'slow', '--resume', 'latest', '--allow-modifying');
+    expect(resumed.output).toContain('completed. 3 of 3 hosts done.');
+    expect(resumed.output).not.toContain('opsh runs kill');
+    expect(resumed.output).not.toContain('[web-01]');
+    expect(resumed.code).toBe(0);
+    // web-01 once, web-02 before and after the crash, web-03 once.
+    expect(await deployed()).toBe(4);
+
+    const again = await opsh('runbook', 'run', 'slow', '--resume', 'latest', '--allow-modifying');
+    expect(again.output).toContain('already finished on every host');
   }, 90_000);
 });

@@ -1,14 +1,14 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import type { LLMMessage, LLMProvider, LLMToolUseBlock } from '../llm/types.js';
 import type { ReasoningEffort } from '../llm/effort.js';
 import type { ToolResult, ToolStreamEvent } from '../tools/executor.js';
 import type { TaskRecord } from '../core/types.js';
+import { processIdentity } from '../util/process.js';
 import { runDirectCommand } from './direct.js';
 import { ConversationContext } from './context.js';
 import type { AgentRuntime } from './runtime.js';
 import { runRunbook } from './runbookRunner.js';
 import { runTask } from './runTask.js';
+import { writeTaskFile } from './taskFile.js';
 import { executeTool } from './tools.js';
 import type {
   AgentEngineOptions,
@@ -157,6 +157,11 @@ export class AgentEngine implements AgentRuntime {
     if (event.type === 'plan') this.emit({ type: 'plan', plan: event.plan });
   }
 
+  async checkpoint(task: TaskRecord): Promise<void> {
+    const progress = { ...task, commandResults: [], toolCalls: [], owner: processIdentity() };
+    await writeTaskFile(this.options.tasksDir, this.options.redactor.redactObject(progress));
+  }
+
   async finish(
     task: TaskRecord,
     signal: AbortSignal,
@@ -178,12 +183,7 @@ export class AgentEngine implements AgentRuntime {
       messages,
     );
     try {
-      await fs.mkdir(this.options.tasksDir, { recursive: true });
-      await fs.writeFile(
-        path.join(this.options.tasksDir, `${task.id}.json`),
-        JSON.stringify(this.options.redactor.redactObject(task), null, 2),
-        { mode: 0o600 },
-      );
+      await writeTaskFile(this.options.tasksDir, this.options.redactor.redactObject(task));
     } catch {
       // Task history is best effort; the audit log is the durable command record.
     }
